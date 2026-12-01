@@ -65,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="teleport",
         description="Chuyển file và clipboard trong mạng LAN, không qua cloud.",
         epilog=(
-            "Trang chủ: https://tungkernel.github.io/zcl-hub/  ·  "
+            "Trang chủ: https://tungkernel.github.io/#apps/teleport  ·  "
             "Ủng hộ dự án: https://github.com/sponsors/tungkernel"
         ),
     )

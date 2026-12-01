@@ -138,7 +138,7 @@ ZCL Teleport hoàn toàn miễn phí, không quảng cáo, không cần tài kho
 
 Nếu ứng dụng giúp bạn tiết kiệm thời gian mỗi ngày, bạn có thể ủng hộ tự nguyện để duy trì việc phát triển, đóng gói đa nền tảng và ký mã số cho các bản phát hành:
 
-- **Trang chủ ZCL Hub (VietQR nội địa & GitHub Sponsors):** https://tungkernel.github.io/zcl-hub/
+- **Trang chủ dự án:** https://tungkernel.github.io/#apps/teleport
 - **Ủng hộ quốc tế qua GitHub Sponsors:** https://github.com/sponsors/tungkernel
 
 ---

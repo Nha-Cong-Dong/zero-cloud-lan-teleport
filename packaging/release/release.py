@@ -64,7 +64,7 @@ FIXED_NOTES = "\n".join(
         " bản zip lẫn thư mục cài). Mã nguồn thư viện LGPL đóng kèm: {sources}.",
         "- Ủng hộ dự án: ZCL Teleport miễn phí, mã nguồn mở và không thu thập dữ liệu. Nếu ứng dụng"
         " hữu ích, bạn có thể ủng hộ tự nguyện tại https://github.com/sponsors/tungkernel hoặc"
-        " https://tungkernel.github.io/zcl-hub/.",
+        " https://tungkernel.github.io/#apps/teleport.",
         "",
     )
 )
@@ -88,7 +88,7 @@ SIGNED_FIXED_NOTES = "\n".join(
         " bản zip lẫn thư mục cài). Mã nguồn thư viện LGPL đóng kèm: {sources}.",
         "- Ủng hộ dự án: ZCL Teleport miễn phí, mã nguồn mở và không thu thập dữ liệu. Nếu ứng dụng"
         " hữu ích, bạn có thể ủng hộ tự nguyện tại https://github.com/sponsors/tungkernel hoặc"
-        " https://tungkernel.github.io/zcl-hub/.",
+        " https://tungkernel.github.io/#apps/teleport.",
         "",
     )
 )
