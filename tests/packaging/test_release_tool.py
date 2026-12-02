@@ -643,3 +643,104 @@ def test_release_notes_include_voluntary_support_links(fake_changelog, signed: b
     body = rel.release_notes("v1.8.0", "1.8.0", signed=signed)
     assert "https://github.com/sponsors/tungkernel" in body
     assert "https://tungkernel.github.io/#apps/teleport" in body
+
+
+# ---------------------------------------------------------------- update-manifests
+
+
+_SETUP_SHA = "a1b2c3d4" * 8
+_DMG_SHA = "0f1e2d3c" * 8
+
+
+def test_parse_checksums_parses_standard_and_binary_lines() -> None:
+    text = f"{_SETUP_SHA.upper()}  teleport-setup-1.8.1-x64.exe\n\n{_DMG_SHA} *Teleport-1.8.1-macOS.dmg\n"
+    parsed = rel.parse_checksums(text)
+    assert parsed == {
+        "teleport-setup-1.8.1-x64.exe": _SETUP_SHA,
+        "Teleport-1.8.1-macOS.dmg": _DMG_SHA,
+    }
+
+
+@pytest.mark.parametrize(
+    "bad_text",
+    [
+        "",
+        "   \n",
+        "not-a-sha  file.exe\n",
+        f"{_SETUP_SHA} file.exe\n",  # thiếu dấu cách thứ hai hoặc '*'
+        f"{_SETUP_SHA}  a.exe\n{_DMG_SHA}  a.exe\n",  # trùng tên
+    ],
+)
+def test_parse_checksums_rejects_invalid_content(bad_text: str) -> None:
+    with pytest.raises(ReleaseError):
+        rel.parse_checksums(bad_text)
+
+
+def test_render_winget_and_homebrew_match_real_templates() -> None:
+    winget = rel.render_winget_manifests("1.8.1", "v1.8.1", _SETUP_SHA, "2026-12-02")
+    assert set(winget) == {
+        "NhaCongDong.ZCLTeleport.yaml",
+        "NhaCongDong.ZCLTeleport.installer.yaml",
+        "NhaCongDong.ZCLTeleport.locale.en-US.yaml",
+    }
+    assert "PackageVersion: 1.8.1" in winget["NhaCongDong.ZCLTeleport.yaml"]
+    inst = winget["NhaCongDong.ZCLTeleport.installer.yaml"]
+    assert "PackageVersion: 1.8.1" in inst
+    assert "ReleaseDate: 2026-12-02" in inst
+    assert (
+        "InstallerUrl: https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/"
+        "releases/download/v1.8.1/teleport-setup-1.8.1-x64.exe"
+    ) in inst
+    assert f"InstallerSha256: {_SETUP_SHA.upper()}" in inst
+    loc = winget["NhaCongDong.ZCLTeleport.locale.en-US.yaml"]
+    assert "PackageVersion: 1.8.1" in loc
+    assert (
+        "ReleaseNotesUrl: https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases/tag/v1.8.1" in loc
+    )
+
+    cask = rel.render_homebrew_cask("1.8.1", _DMG_SHA.upper())
+    assert '  version "1.8.1"' in cask
+    assert f'  sha256 "{_DMG_SHA.lower()}"' in cask
+
+
+def test_main_update_manifests_writes_files_and_validates_inputs(
+    fake_version, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_version("1.8.1")
+    checksums = tmp_path / "SHA256SUMS.txt"
+    checksums.write_text(
+        f"{_SETUP_SHA}  teleport-setup-1.8.1-x64.exe\n{_DMG_SHA}  Teleport-1.8.1-macOS.dmg\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "manifests"
+    assert (
+        rel.main(
+            [
+                "update-manifests",
+                "v1.8.1",
+                "--checksums",
+                str(checksums),
+                "--out",
+                str(out),
+                "--date",
+                "2026-12-02",
+            ]
+        )
+        == 0
+    )
+    assert f"InstallerSha256: {_SETUP_SHA.upper()}" in (
+        out / "winget" / "NhaCongDong.ZCLTeleport.installer.yaml"
+    ).read_text(encoding="utf-8")
+    assert f'sha256 "{_DMG_SHA}"' in (out / "homebrew" / "zcl-teleport.rb").read_text(encoding="utf-8")
+
+    # Thiếu gói macOS hoặc sai ngày hoặc tag không khớp → mã thoát 1.
+    checksums.write_text(f"{_SETUP_SHA}  teleport-setup-1.8.1-x64.exe\n", encoding="utf-8")
+    assert rel.main(["update-manifests", "v1.8.1", "--checksums", str(checksums), "--out", str(out)]) == 1
+    assert capsys.readouterr().err.strip()
+    assert rel.main(["update-manifests", "v1.8.0", "--checksums", str(checksums), "--out", str(out)]) == 1
+    with pytest.raises(ReleaseError):
+        rel.render_winget_manifests("1.8.1", "v1.8.1", "bad", "2026-12-02")
+    with pytest.raises(ReleaseError):
+        rel.render_winget_manifests("1.8.1", "v1.8.1", _SETUP_SHA, "2026-99-99")
+    with pytest.raises(ReleaseError):
+        rel.render_homebrew_cask("1.8.1", "bad")

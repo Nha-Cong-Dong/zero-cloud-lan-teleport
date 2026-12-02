@@ -3,7 +3,7 @@
 > **Vai trò:** đặc tả sản phẩm — giải quyết vấn đề gì, cho ai, gồm những gì, trông ra sao, đạt chuẩn nào thì được phát hành.
 > **Nguồn duy nhất cho:** phạm vi MVP, tính năng và tiêu chí chấp nhận (F1–F12), yêu cầu phi chức năng (N1–N12), thông báo lỗi, tiêu chí phát hành.
 > **Không chứa:** thiết kế kỹ thuật, lộ trình và tiến độ → [ke_hoach.md](ke_hoach.md). Ý tưởng, nguyên tắc và tầm nhìn → [y_tuong.md](y_tuong.md). Thuật ngữ, quy ước và bản đồ tài liệu → [README.md](../README.md).
-> **Cập nhật:** 2026-11-18 (mở rộng tới v1.3.0 tại mục 4.2; đặc tả v1.0 giữ nguyên chuẩn đối chiếu)
+> **Cập nhật:** 2026-12-02 (mở rộng tới v1.8.1 tại mục 4.2; đặc tả v1.0 giữ nguyên chuẩn đối chiếu)
 
 ---
 
@@ -99,7 +99,7 @@ Từ 03/11 tới hết buổi demo, `main` đóng băng tính năng: chỉ nhậ
 
 Kịch bản demo hackathon (5 phút): các dòng 0:00–3:00 của mục 13, thêm H4 (đóng app nhận rồi mở lại) và dòng 4:00 (tắt Internet của router). Bỏ clipboard và so sánh với lưu trữ đám mây.
 
-### 4.2. Các tính năng mở rộng sau v1.0 (v1.1.0 – v1.4.0)
+### 4.2. Các tính năng mở rộng sau v1.0 (v1.1.0 – v1.8.1)
 
 Bảng phạm vi ở mục 4 là mốc chuẩn của bản `v1.0.0`. Từ sau `v1.0.0`, các mục từng nằm ở cột “Không có trong MVP” dưới đây đã được hoàn thành và phát hành:
 
@@ -108,6 +108,10 @@ Bảng phạm vi ở mục 4 là mốc chuẩn của bản `v1.0.0`. Từ sau `v
 - **IPC dòng lệnh ↔ giao diện & đóng gói đa nền tảng:** lệnh CLI tự động giao tiếp trực tiếp với tiến trình giao diện đang chạy nền (không bị khóa `node.lock`), kèm tùy chọn tự gom tệp nhận vào thư mục con theo từng lượt chuyển (`[Tên thiết bị] (YYYY-MM-DD HH-MM)`).
 - **v1.3.0 — Nâng cấp Chế độ khách & tối ưu bộ nhớ:** cho phép kéo thả nhiều tệp hoặc cả thư mục từ trình duyệt điện thoại, tải nhiều tệp hoặc thư mục chia sẻ dưới dạng gói `.zip` truyền thẳng không tạo tệp tạm trên đĩa, khóa tạm thời nếu nhập sai mã kết nối nhiều lần, và tối ưu thuật toán kiểm tra toàn vẹn dùng bộ nhớ $O(\log_2 N)$.
 - **v1.4.0 — Hoàn thiện giao diện ngang hàng dòng lệnh & Cài đặt đầy đủ:** hỗ trợ chọn gửi thư mục (`allow_dirs=True`) và gửi đồng thời nhiều máy ngay trên giao diện đồ họa; bổ sung công tắc chế độ ẩn danh hoàn toàn (`stealth`), mục quản lý/hủy lượt nhận đang chờ kèm dung lượng giữ chỗ, và nút kiểm tra/tải bản cập nhật thủ công trong Cài đặt.
+- **v1.5.0 — Phục hồi gửi hai chiều, Web QR 2.0 & biên lai có chữ ký:** tự khôi phục cả lượt gửi đang dở khi tắt hoặc sập ứng dụng, phân quyền phiên và chế độ 1 lượt cho Web QR kèm nhắn văn bản hai chiều và chụp ảnh từ điện thoại, cùng biên lai truyền nhận ký số kiểm chứng ngoại tuyến.
+- **v1.6.0 — Truyền thông minh phần thay đổi, tự phân loại & cổng đẩy tự động:** chỉ gửi các phần dữ liệu thay đổi khi máy nhận đã có tệp tương tự, tự phân loại tệp nhận theo quy tắc và tự động gửi tệp mới thả vào thư mục theo dõi, kèm nút gửi nhanh clipboard.
+- **v1.7.0 — Tối ưu trải nghiệm hằng ngày:** thanh thao tác nhanh và tìm kiếm trong luồng trò chuyện, xem trước ảnh thu nhỏ, dán ảnh clipboard, trang Web QR riêng không chặn cửa sổ chính, sửa quy tắc theo mẫu chọn nhanh, thanh tiến độ trên thanh tác vụ Windows và bộ cài đa ngôn ngữ.
+- **v1.8.0 – v1.8.1 — Làm mới giao diện tương tác, toàn màn hình F11 & khóa ổn định:** hệ thống âm thanh nhẹ tùy chọn, thông báo tự tắt, thẻ đón người dùng mới trong phút đầu, radar sống động kéo thả trực tiếp, cột thông tin thiết bị bên phải, toàn màn hình `F11`, liên kết ủng hộ tự nguyện và vá tái khám phá thiết bị sau rớt mạng dài.
 
 ---
 

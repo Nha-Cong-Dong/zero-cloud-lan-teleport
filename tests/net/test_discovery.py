@@ -129,6 +129,104 @@ async def test_start_browsing_before_start_raises_runtime_error():
         await d.start_browsing(self_device_id=new_id(), on_event=lambda ev: None)
 
 
+def test_forget_peer_records_clears_peer_srv_txt_and_a_keeps_ptr_and_other_peers():
+    from zeroconf import DNSCache
+
+    target = new_id()
+    other = new_id()
+    target_info = build_service_info(
+        device_id=target, name="Target", os="windows", port=47474, addresses=["192.0.2.10"]
+    )
+    other_info = build_service_info(
+        device_id=other, name="Other", os="linux", port=47474, addresses=["192.0.2.11"]
+    )
+    cache = DNSCache()
+    cache.async_add_records(
+        [
+            target_info.dns_pointer(),
+            target_info.dns_service(),
+            target_info.dns_text(),
+            *target_info.dns_addresses(),
+            other_info.dns_pointer(),
+            other_info.dns_service(),
+            other_info.dns_text(),
+            *other_info.dns_addresses(),
+        ]
+    )
+    fake_zc = types.SimpleNamespace(cache=cache)
+    net_discovery._forget_peer_records(fake_zc, target)  # type: ignore[arg-type]
+
+    assert not cache.async_entries_with_name(service_name(target))
+    assert not cache.async_entries_with_name(f"teleport-{target}.local.")
+    ptr_aliases = {r.alias for r in cache.async_entries_with_name(SERVICE_TYPE) if hasattr(r, "alias")}
+    assert service_name(target) in ptr_aliases
+    assert cache.async_entries_with_name(service_name(other))
+    assert cache.async_entries_with_name(f"teleport-{other}.local.")
+
+
+def test_forget_peer_records_ignores_cache_errors():
+    class _BrokenCache:
+        def async_entries_with_name(self, _name: str):
+            raise RuntimeError("lỗi cache giả lập")
+
+    net_discovery._forget_peer_records(types.SimpleNamespace(cache=_BrokenCache()), new_id())  # type: ignore[arg-type]
+
+
+def test_probe_now_forces_due_probes_for_backed_off_peer(monkeypatch):
+    peer = new_id()
+    self_id = new_id()
+    d = MdnsDiscovery(interfaces=LOOPBACK)
+    tracker = DiscoveryTracker(self_id, probe_interval=15.0)
+    name = service_name(peer)
+    tracker.service_seen(name)
+    tracker.resolve_done(
+        name,
+        net_discovery.ResolvedService(
+            name=name,
+            txt={k.encode(): v.encode() for k, v in build_txt(peer, "Peer", "linux").items()},
+            port=47474,
+            addresses=("192.0.2.20",),
+        ),
+        0.0,
+    )
+    tracker.due_probes(15.0)
+    tracker.resolve_done(name, None, 15.0)
+    tracker.due_probes(30.0)
+    assert isinstance(tracker.resolve_done(name, None, 30.0).events[0], DeviceRemoved)
+
+    d._tracker = tracker
+    d._on_event = lambda _ev: None
+    queued: list[str] = []
+    monkeypatch.setattr(d, "_pump", lambda: queued.extend(d._probe_queue))
+    monkeypatch.setattr(net_discovery.time, "monotonic", lambda: 31.0)
+
+    d.probe_now()
+    assert queued == [name]
+
+
+def test_apply_device_removed_calls_forget_peer_records(monkeypatch):
+    peer = new_id()
+    d = MdnsDiscovery(interfaces=LOOPBACK)
+    fake_zc = object()
+    d._aiozc = types.SimpleNamespace(zeroconf=fake_zc)  # type: ignore[assignment]
+    events: list[DeviceEvent] = []
+    d._on_event = events.append
+    forgotten: list[tuple[object, str]] = []
+    monkeypatch.setattr(net_discovery, "_forget_peer_records", lambda zc, did: forgotten.append((zc, did)))
+
+    dev = DiscoveredDevice(
+        device_id=peer,
+        name="Peer",
+        os="linux",
+        proto=PROTOCOL_VERSION,
+        port=47474,
+        addresses=("192.0.2.20",),
+    )
+    d._apply(TrackerOutput(events=(DeviceRemoved(dev),)))
+    assert forgotten == [(fake_zc, peer)]
+    assert events == [DeviceRemoved(dev)]
+
+
 # --- Tiện ích cho phần integration ---------------------------------------------------------------
 
 
