@@ -23,6 +23,10 @@ phòng thủ: không có thuộc tính hay lỗi thì chỉ ghi DEBUG và đi ti
   đầu (và mọi lần thử sau một lần trùng thật) vẫn kiểm trùng như zeroconf gốc; máy khác trùng
   `device_id` chỉ xuất hiện trong lúc máy này đang ẩn thì không bị phát hiện ở lần hiện lại (trùng
   `device_id` vốn chỉ xảy ra khi chép thư mục cấu hình).
+- Khi tracker báo `DeviceRemoved`: `_forget_peer_records` xóa bản ghi SRV/TXT/A/NSEC cũ của thiết
+  bị đó khỏi `zc.cache` (giữ nguyên PTR) để khi thiết bị quay lại mạng và quảng bá lại,
+  `ServiceBrowser` phát `Updated` ngay thay vì bỏ qua do `old_record` còn trong cache và bắt người
+  dùng chờ chu kỳ probe thưa dần.
 """
 
 from __future__ import annotations
@@ -49,6 +53,7 @@ from teleport.core.discovery import (
     RESOLVE_TIMEOUT,
     SERVICE_TYPE,
     DeviceEvent,
+    DeviceRemoved,
     DiscoveredDevice,
     DiscoveryTracker,
     InterfaceAddress,
@@ -154,6 +159,32 @@ def _forget_own_records(zc: Zeroconf, info: AsyncServiceInfo) -> None:
             cache.async_remove_records(stale)
     except Exception as e:
         log.debug("không xóa được bản ghi cũ của máy này khỏi cache mDNS (%s)", type(e).__name__)
+
+
+def _forget_peer_records(zc: Zeroconf, device_id: str) -> None:
+    """Bỏ SRV/TXT/A/NSEC của thiết bị `device_id` khỏi cache zeroconf khi đã báo `DeviceRemoved`.
+
+    Không xóa PTR của `SERVICE_TYPE` để giữ nguyên vòng đời `AsyncServiceBrowser` và
+    `DiscoveryTracker`.
+    """
+    try:
+        cache = zc.cache
+        svc = service_name(device_id)
+        svc_entries = list(cache.async_entries_with_name(svc))
+        hosts = {f"teleport-{device_id}.local."}
+        for entry in svc_entries:
+            server = getattr(entry, "server", None)
+            if isinstance(server, str) and server:
+                hosts.add(server)
+        stale = svc_entries
+        for host in hosts:
+            stale.extend(cache.async_entries_with_name(host))
+        if stale:
+            cache.async_remove_records(stale)
+    except Exception as e:
+        log.debug(
+            "không xóa được bản ghi cũ của máy %s khỏi cache mDNS (%s)", device_id[:8], type(e).__name__
+        )
 
 
 def _route_source(dest: tuple[str, int]) -> str | None:
@@ -457,10 +488,10 @@ class MdnsDiscovery:
             self._apply(output)
 
     def probe_now(self) -> None:
-        """Kích hoạt thăm dò lại các máy đang thấy trên mDNS ngay lập tức."""
+        """Kích hoạt thăm dò lại các máy đang thấy (hoặc đã mất) trên mDNS ngay lập tức."""
         if self._closed or self._tracker is None:
             return
-        self._apply(self._tracker.due_probes(time.monotonic()))
+        self._apply(self._tracker.due_probes(time.monotonic(), force=True))
 
     def _on_change(
         self, zeroconf: Zeroconf, service_type: str, name: str, state_change: ServiceStateChange
@@ -486,6 +517,8 @@ class MdnsDiscovery:
         for event in output.events:
             if self._closed or self._on_event is None:
                 break
+            if isinstance(event, DeviceRemoved) and self._aiozc is not None:
+                _forget_peer_records(self._aiozc.zeroconf, event.device.device_id)
             try:
                 self._on_event(event)
             except Exception:

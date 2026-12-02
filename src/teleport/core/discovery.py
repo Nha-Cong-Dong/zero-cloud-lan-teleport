@@ -738,11 +738,13 @@ class DiscoveryTracker:
             resolve = (cand.name,)
         return TrackerOutput(events=tuple(events), resolve=resolve, notes=tuple(notes))
 
-    def due_probes(self, now: float) -> TrackerOutput:
+    def due_probes(self, now: float, *, force: bool = False) -> TrackerOutput:
         """Các dịch vụ đến hạn kiểm còn sống.
 
         Hạn là `probe_interval` giây từ lần resolve trước; thiết bị đã biến mất thì
-        theo khoảng thưa dần (tối đa `MAX_PROBE_BACKOFF`).
+        theo khoảng thưa dần (tối đa `MAX_PROBE_BACKOFF`). Khi `force=True`, thăm dò
+        ngay mọi ứng viên đã từng resolve xong mà không đang chờ (`pending`) và đặt
+        lại `probe_delay` về `probe_interval`.
         """
         now = _check_now(now)
         due = []
@@ -750,8 +752,10 @@ class DiscoveryTracker:
             if (
                 not cand.pending
                 and cand.last_attempt is not None
-                and now - cand.last_attempt >= cand.probe_delay
+                and (force or now - cand.last_attempt >= cand.probe_delay)
             ):
+                if force:
+                    cand.probe_delay = self._probe_interval
                 cand.pending = True
                 due.append(cand.name)
         return TrackerOutput(probe=tuple(due)) if due else _EMPTY

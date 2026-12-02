@@ -8,14 +8,39 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 ### Added
 - **Gửi tin nhắn văn bản trực tiếp giữa các máy đã ghép đôi (`core/messages.py`, `app/node.py`, `ui/chat_bubbles.py`, `ui/chat.py`, `ui/app.py`):** bổ sung loại thông điệp điều khiển `chat_text` (`ChatText`, giới hạn 16 KiB UTF-8, `ChatTextReceived`, `Node.send_chat_text`), ô nhập tin nhắn kèm nút **Gửi** ngay trên `ChatComposer` và bong bóng `TextBubble` kèm nút biểu tượng sao chép nhanh trong luồng trò chuyện từng thiết bị mà không cần bật đồng bộ clipboard.
 - **Web LAN Hub & cài đặt giao diện Web độc lập PWA (`net/web_hub.py`, `net/web_hub_assets.py`, `net/web_guest.py`, `net/web_guest_assets.py`):** cho phép chỉ 1 máy chạy ZCL Teleport mở Web LAN Hub để các thiết bị cùng mạng mở trình duyệt, thấy nhau trong danh sách hợp nhất `Thiết bị (n)` trên thanh bên 2 cột (không hiển thị nhãn vai trò thừa), ghép đôi 2 chiều bằng mã đối chiếu 6 số, trao đổi trực tiếp trên cùng một khung chat thống nhất (cả luồng làm việc trực tiếp lẫn tin nhắn riêng giữa hai trình duyệt, chặn `403` nếu chưa ghép đôi) và gửi/nhận tệp trực tiếp qua bộ nhớ RAM không ghi trung gian xuống ổ đĩa (tệp `<= 10 MiB` đệm nhanh với trần `32 MiB`; tệp lớn hơn truyền luồng `256 KiB` qua `asyncio.Queue`, giới hạn `3` luồng đồng thời qua `asyncio.Semaphore(3)` chống nghẽn Wi-Fi); bổ sung `/manifest.webmanifest` cùng biểu tượng PNG `192x192` / `512x512` để cài ra màn hình chính / cửa sổ độc lập.
-- **Chia sẻ qua trình duyệt đa thiết bị cô lập từng thiết bị (`net/web_guest.py`, `net/web_guest_assets.py`, `app/web_guest.py`, `ui/web_guest_dialog.py`, `cli/commands.py`):** bổ sung địa chỉ ngắn (`http://<ip>:<port>`) cùng mã PIN 6 chữ số và `POST /api/auth` (hằng thời gian, khóa IP sau 5 lần sai, cấp cookie phiên) song song mã QR `?token=...`; cô lập hoàn toàn danh sách tệp chia sẻ, tệp nhận và lịch sử văn bản theo từng trình duyệt trên ứng dụng desktop (`WebGuestPage` bố cục 3 cột: danh sách thiết bị | khung chat riêng từng thiết bị | cột QR & mã PIN bên phải); kéo thả toàn cửa sổ và dán ảnh/tệp trực tiếp từ clipboard (`Ctrl+V`) trên Web UI mà vẫn giữ gói HTML dưới 50 KiB.
-- **Tài trợ dự án:** thêm [SPONSORS.md](SPONSORS.md) (cách ủng hộ qua GitHub Sponsors, mục đích sử dụng tiền, cam kết không khóa tính năng), nút Sponsor trong `FUNDING.yml` và `pyproject.toml` (`Funding`, `Homepage`).
+- **Chia sẻ qua trình duyệt đa thiết bị cô lập từng thiết bị (`net/web_guest.py`, `net/web_guest_assets.py`, `app/web_guest.py`, `ui/web_guest_page.py`, `cli/commands.py`):** bổ sung địa chỉ ngắn (`http://<ip>:<port>`) cùng mã PIN 6 chữ số và `POST /api/auth` (hằng thời gian, khóa IP sau 5 lần sai, cấp cookie phiên) song song mã QR `?token=...`; cô lập hoàn toàn danh sách tệp chia sẻ, tệp nhận và lịch sử văn bản theo từng trình duyệt trên ứng dụng desktop (`WebGuestPage` bố cục 3 cột: danh sách thiết bị | khung chat riêng từng thiết bị | cột QR & mã PIN bên phải); kéo thả toàn cửa sổ và dán ảnh/tệp trực tiếp từ clipboard (`Ctrl+V`) trên Web UI mà vẫn giữ gói HTML dưới 50 KiB.
 
 ### Changed
-- **Thu gọn giao diện & bỏ liên kết token dài trên `WebGuestPage` (`ui/chat.py`, `ui/device_panel.py`, `ui/web_guest_dialog.py`):** chuyển các nút chọn tệp/thư mục trên `ChatComposer` và `WebGuestPage`, nút sao chép địa chỉ ngắn và nút sao chép tin nhắn sang dạng chỉ biểu tượng (giữ `accessibleName` và tooltip), ẩn nhãn chữ thừa dưới 3 nút tròn ở `DeviceInfoPanel`, bỏ hẳn khối liên kết trực tiếp `?token=` trên `WebGuestPage` để thống nhất truy cập qua mã QR hoặc địa chỉ ngắn kèm PIN.
+- **Thu gọn giao diện, tách `WebGuestPage` & bỏ liên kết token dài (`ui/chat.py`, `ui/device_panel.py`, `ui/web_guest_page.py`, `ui/web_guest_dialog.py`):** tách `WebGuestPage` ra module riêng, chuyển các nút chọn tệp/thư mục trên `ChatComposer` và `WebGuestPage`, nút sao chép địa chỉ ngắn và nút sao chép tin nhắn sang dạng chỉ biểu tượng (giữ `accessibleName` và tooltip), ẩn nhãn chữ thừa dưới 3 nút tròn ở `DeviceInfoPanel`, bỏ hẳn khối liên kết trực tiếp `?token=` trên `WebGuestPage` để thống nhất truy cập qua mã QR hoặc địa chỉ ngắn kèm PIN.
 - **Cổng ưu tiên dễ nhớ cho Web QR / Web LAN Hub (`app/web_guest.py`, `app/node.py`, `cli/parser.py`):** khi không chỉ định `--port`, máy chủ Web ưu tiên gắn cổng cố định `7777` (`DEFAULT_WEB_GUEST_PORT`) để thuận tiện truy cập lại và giữ cố định phím tắt PWA, tự động chuyển sang cổng ngẫu nhiên nếu cổng `7777` đang bận.
-- **Giao diện tối đen–xám dịu mắt & đồng bộ hệ thiết kế Web Guest (`ui/theme.py`, `net/web_guest_assets.py`, `net/web_guest.py`, `app/web_guest.py`, `ui/web_guest_dialog.py`):** tinh chỉnh bảng màu tối trên ứng dụng desktop sang tông đen và xám trung tính (`#141416` / `#1D1D20` / `#0F0F11`) đạt chuẩn tương phản WCAG AA; nâng cấp toàn bộ giao diện Web Guest và trang PIN đồng bộ hệ màu sáng/tối, 6 bộ màu nhấn (`theme`/`accent` qua `/api/info`), logo chính thức qua `GET /logo.svg`, tab phân đoạn, bong bóng tin nhắn và lớp phủ kéo thả toàn cửa sổ.
-- **README:** `README.md` ở gốc kho chuyển sang tiếng Anh (mặc định) với bộ ảnh giao diện tiếng Anh (`docs/assets/en-*.png`), bổ sung hướng dẫn cài đặt đa nền tảng (Windows / macOS / Linux) và điểm mạnh cốt lõi; bản tiếng Việt đồng bộ tại `docs/product/README.vi.md`.
+- **Giao diện tối đen–xám dịu mắt & đồng bộ hệ thiết kế Web Guest (`ui/theme.py`, `net/web_guest_assets.py`, `net/web_guest.py`, `app/web_guest.py`, `ui/web_guest_page.py`):** tinh chỉnh bảng màu tối trên ứng dụng desktop sang tông đen và xám trung tính (`#141416` / `#1D1D20` / `#0F0F11`) đạt chuẩn tương phản WCAG AA; nâng cấp toàn bộ giao diện Web Guest và trang PIN đồng bộ hệ màu sáng/tối, 6 bộ màu nhấn (`theme`/`accent` qua `/api/info`), logo chính thức qua `GET /logo.svg`, tab phân đoạn, bong bóng tin nhắn và lớp phủ kéo thả toàn cửa sổ.
+
+## [1.8.1] - 2026-12-02
+
+### Added
+- **Chế độ toàn màn hình & phản hồi trực quan (`ui/main_window.py`, `ui/conversations.py`, `ui/chat.py`, `ui/widgets.py`):**
+  - Thêm chế độ toàn màn hình bằng phím `F11` (kèm mục trong bảng phím tắt và tùy chọn khôi phục).
+  - Bổ sung nhãn nổi gợi ý khi kéo thả tệp vào hàng thiết bị (`drop target pill`), hiệu ứng phát sáng khi chép clipboard (`clipboard glow`) và lớp phủ mờ nền hộp thoại (`dialog scrim`).
+- **Tài trợ dự án & liên kết ủng hộ tự nguyện (`SPONSORS.md`, `ui/settings.py`, `cli/`, `packaging/release/release.py`, `docs/product/huong_dan_su_dung.md`):**
+  - Thêm [SPONSORS.md](SPONSORS.md) (cách ủng hộ qua GitHub Sponsors, mục đích sử dụng tiền, cam kết không khóa tính năng), `FUNDING.yml` và liên kết `Funding`/`Homepage` trong `pyproject.toml`.
+  - Bổ sung liên kết ủng hộ tự nguyện tùy chọn trong Cài đặt, dòng lệnh, ghi chú phát hành và hướng dẫn sử dụng.
+- **Tự động hóa manifest phát hành (`packaging/release/release.py`, `.github/workflows/release.yml`):**
+  - Bổ sung lệnh con `update-manifests` đọc `SHA256SUMS.txt` để sinh bộ manifest Winget và Homebrew Cask khớp phiên bản và mã băm trong mỗi đợt phát hành; tích hợp xuất artifact manifest trong `release.yml` và cập nhật trang thông tin ứng dụng Linux `io.github.nhacongdong.teleport.metainfo.xml`.
+
+### Changed
+- **README & trang chủ chính thức (`README.md`, `docs/product/README.vi.md`, `packaging/winget/`, `packaging/homebrew/`):**
+  - Chuyển `README.md` ở gốc kho sang tiếng Anh mặc định với bộ ảnh giao diện tiếng Anh (`docs/assets/en-*.png`), bổ sung hướng dẫn cài đặt đa nền tảng (Windows / macOS / Linux); giữ bản tiếng Việt tại `docs/product/README.vi.md`.
+  - Cập nhật địa chỉ trang chủ chính thức sang `https://tungkernel.github.io/#apps/teleport`.
+- **Thăm dò lại mDNS chủ động (`core/discovery.py`, `net/discovery.py`):**
+  - Bổ sung `due_probes(..., force=True)` và dùng cho `MdnsDiscovery.probe_now()` để thao tác **Quét lại** thăm dò ngay cả thiết bị đã rời mạng đang ở chu kỳ chờ thưa dần.
+
+### Fixed
+- **Tái khám phá mDNS sau rớt mạng dài (`net/discovery.py`):**
+  - Thêm `_forget_peer_records` xóa bản ghi SRV/TXT/A/NSEC cũ của thiết bị vừa báo `DeviceRemoved` khỏi bộ đệm `zeroconf` (giữ nguyên PTR), giúp máy quay lại quảng bá sau lần mất mạng dài được phát hiện lại ngay thay vì bị bỏ qua do bản ghi cũ còn trong cache.
+- **Toàn màn hình trên Windows (`ui/main_window.py`):**
+  - Sửa lỗi thu nhỏ và nhấp nháy cửa sổ khi thoát chế độ toàn màn hình `F11` về trạng thái phóng to trên Windows.
+- **Ổn định kiểm thử tiến độ trên Linux (`tests/app/test_transfer_progress.py`):**
+  - Đo đúng mốc tiến độ lúc chặn và nới `DRAIN_MAX` phù hợp bộ đệm loopback Linux.
 
 ## [1.8.0] - 2026-11-27
 
