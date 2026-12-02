@@ -58,8 +58,8 @@ def test_tray_has_four_items_in_order_with_enabled_state(gui, gui_wait, config_d
 
     run = gui(["--config-dir", str(d)], script)
     assert seen["texts"] == list(ui_helpers.M5)
-    assert seen["enabled"] == [True, False, False, False, False, True], (
-        "Mở/Thoát bật; các mục cần node chạy đều tắt"
+    assert seen["enabled"] == [True, False, False, False, False, True, True], (
+        "Mở/Bong bóng/Thoát bật; các mục cần node chạy đều tắt"
     )
     assert run.code == 0
 

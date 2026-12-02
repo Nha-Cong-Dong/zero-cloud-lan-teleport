@@ -307,6 +307,7 @@ class TransfersController(QObject):
     repair_requested = Signal(object)  # DeviceView: nút “Ghép đôi lại” (máy kia từ chối máy này)
     always_accept_saved = Signal(str)  # device_id: đã lưu “Luôn nhận” (trang Cài đặt đọc lại)
     change_receive_dir_requested = Signal()  # “Đổi…” của hộp hỏi hay panel lời mời
+    progress_changed = Signal(object)  # int | None: % tổng các lượt trong phiên
 
     def __init__(
         self,
@@ -861,6 +862,7 @@ class TransfersController(QObject):
         self._progress = value
         self._window.set_progress(value)
         self._tray.set_progress(value)
+        self.progress_changed.emit(value)
 
     def _reset_background(self) -> None:
         """Host mới / Thoát: bỏ nhóm “Đã nhận…” đang gộp (không hiện), xóa đợt %, tiêu đề về tên app."""

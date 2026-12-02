@@ -6,6 +6,7 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 ## [Unreleased]
 
 ### Added
+- **Bong bóng thả file nổi gắn thiết bị (`ui/floating_bubble.py`, `ui/device_panel.py`, `ui/tray.py`, `ui/app.py`, `app/settings.py`):** thêm nút tròn luôn nổi bám mép màn hình (`56×56` px, không cướp tiêu điểm, không chạy timer nền), bật từ cột thông tin thiết bị (`Bong bóng nổi`) hoặc khay hệ thống; hiển thị ảnh đại diện và trạng thái trực tuyến của máy đã gắn, tự ẩn khi cửa sổ chính đang mở, hiện nhãn tên máy khi rê chuột, thả file gửi ngầm trực tiếp vào máy đã gắn, bấm chuột trái mở nhanh cuộc trò chuyện kèm hiệu ứng lướt mượt, menu chuột phải gọn (`Ẩn bong bóng`) và tự lưu vị trí/trạng thái trong `settings.json`.
 - **Chia sẻ qua trình duyệt đa thiết bị kèm mã PIN 6 số (`net/web_guest.py`, `net/web_guest_assets.py`, `app/web_guest.py`, `ui/web_guest_dialog.py`, `cli/commands.py`):** mở rộng Chế độ khách cho cả máy tính và điện thoại không cần cài ứng dụng; bổ sung địa chỉ ngắn (`http://<ip>:<port>`) cùng mã PIN 6 chữ số và tuyến đường `POST /api/auth` (so sánh hằng thời gian, dùng chung khóa IP sau 5 lần sai, cấp cookie phiên) song song mã QR `?token=...`; nâng cấp giao diện web thích ứng màn hình desktop (`max-width: 860px`), kéo thả toàn cửa sổ và dán ảnh/tệp trực tiếp từ clipboard (`Ctrl+V`) mà vẫn giữ gói HTML dưới 50 KiB.
 
 ### Changed

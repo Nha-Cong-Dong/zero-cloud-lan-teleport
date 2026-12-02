@@ -974,19 +974,20 @@ def test_tray_menu_shows_four_actions_send_and_pause_follow_running(qapp):
     tray = Tray()
     try:
         actions = tray.actions()
-        assert len(actions) == 6
+        assert len(actions) == 7
         texts = [plain(a.text()) for a in actions]
         assert texts[0] == OPEN and texts[-1] == QUIT_YES
-        assert [a.isVisible() for a in actions] == [True] * 6
-        assert [a.isEnabled() for a in actions] == [True, False, False, False, False, True]
+        assert [a.isVisible() for a in actions] == [True] * 7
+        assert [a.isEnabled() for a in actions] == [True, False, False, False, False, True, True]
         assert actions[1] is tray.send_menu.menuAction()
         assert actions[2].isCheckable()
+        assert actions[5].isCheckable()
         tray.set_running(True)
-        assert [a.isEnabled() for a in actions] == [True, True, True, True, False, True]
+        assert [a.isEnabled() for a in actions] == [True, True, True, True, False, True, True]
         tray.set_has_receive_dir(True)
-        assert [a.isEnabled() for a in actions] == [True] * 6
+        assert [a.isEnabled() for a in actions] == [True] * 7
         tray.set_running(False)
-        assert [a.isEnabled() for a in actions] == [True, False, False, False, False, True]
+        assert [a.isEnabled() for a in actions] == [True, False, False, False, False, True, True]
     finally:
         tray.dispose()
 

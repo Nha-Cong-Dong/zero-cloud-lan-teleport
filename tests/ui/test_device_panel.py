@@ -64,6 +64,7 @@ def test_device_info_panel_displays_device_accordion_and_signals(qtbot) -> None:
     panel.unpair_requested.connect(lambda: calls.append("unpair"))
     panel.clipboard_toggled.connect(lambda on: calls.append(("clip", on)))
     panel.auto_accept_toggled.connect(lambda on: calls.append(("auto", on)))
+    panel.floating_bubble_toggled.connect(lambda on: calls.append(("bubble", on)))
 
     panel.quick_search_action.button.click()
     panel.quick_retry_action.button.click()
@@ -73,6 +74,7 @@ def test_device_info_panel_displays_device_accordion_and_signals(qtbot) -> None:
     panel.unpair_row.click()
     panel.clipboard_switch.click()
     panel.auto_accept_switch.click()
+    panel.floating_bubble_switch.click()
 
     assert calls == [
         "search",
@@ -83,6 +85,7 @@ def test_device_info_panel_displays_device_accordion_and_signals(qtbot) -> None:
         "unpair",
         ("clip", True),
         ("auto", True),
+        ("bubble", True),
     ]
 
 

@@ -92,6 +92,9 @@ _FIELDS = (
     "sound_volume",
     "auto_dismiss_notices",
     "tray_notifications",
+    "floating_bubble",
+    "floating_bubble_pos",
+    "floating_bubble_device",
     "onboarding_dismissed",
     "window",
     "last_conversation",
@@ -235,6 +238,21 @@ def _check_last_conversation(value: object) -> str | None:
     return None if value is None else validate_device_id(value)
 
 
+def _check_floating_bubble_pos(value: object) -> tuple[int, int] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list | tuple):
+        raise TypeError("floating_bubble_pos phải là None hoặc cặp tọa độ [x, y]")
+    if len(value) != 2:
+        raise ValueError("floating_bubble_pos phải có đúng 2 phần tử [x, y]")
+    x, y = value
+    if type(x) is not int or type(y) is not int:
+        raise TypeError("tọa độ floating_bubble_pos phải là số nguyên")
+    if abs(x) > MAX_WINDOW_COORD or abs(y) > MAX_WINDOW_COORD:
+        raise ValueError(f"tọa độ floating_bubble_pos vượt quá ±{MAX_WINDOW_COORD}")
+    return (x, y)
+
+
 _CHECKS: dict[str, Any] = {
     "name": _check_name,
     "receive_dir": _check_receive_dir,
@@ -254,6 +272,9 @@ _CHECKS: dict[str, Any] = {
     "sound_volume": _check_sound_volume,
     "auto_dismiss_notices": lambda v: _check_bool("auto_dismiss_notices", v),
     "tray_notifications": lambda v: _check_bool("tray_notifications", v),
+    "floating_bubble": lambda v: _check_bool("floating_bubble", v),
+    "floating_bubble_pos": _check_floating_bubble_pos,
+    "floating_bubble_device": _check_last_conversation,
     "onboarding_dismissed": lambda v: _check_bool("onboarding_dismissed", v),
     "last_conversation": _check_last_conversation,
     "tray_hint_shown": lambda v: _check_bool("tray_hint_shown", v),
@@ -267,6 +288,7 @@ _BOOL_FIELDS = frozenset(
         "first_run_done",
         "auto_dismiss_notices",
         "tray_notifications",
+        "floating_bubble",
         "onboarding_dismissed",
         "tray_hint_shown",
         "create_subfolder",
@@ -432,6 +454,9 @@ class Settings:
     sound_volume: int | None = None  # None = mặc định (70); ngoài ra 0..100
     auto_dismiss_notices: bool = True  # True = tự ẩn thanh thông báo thành công / thông tin sau vài giây
     tray_notifications: bool = True  # True = hiện bóng thoại ở khay hệ thống khi nền
+    floating_bubble: bool = False  # True = hiện bong bóng thả file nổi luôn trên màn hình
+    floating_bubble_pos: tuple[int, int] | None = None  # None = góc dưới phải màn hình chính
+    floating_bubble_device: str | None = None  # `device_id` gắn cho bong bóng (None = chung)
     onboarding_dismissed: bool = False  # True = đã đóng thẻ hướng dẫn khởi đầu
     window: WindowGeometry | None = None  # None = giao diện dùng cỡ mặc định
     last_conversation: str | None = None  # `device_id` của cuộc trò chuyện mở gần nhất
@@ -446,6 +471,11 @@ class Settings:
             raise ValueError("port phải là None hoặc số nguyên 1–65535")
         for name, check in _CHECKS.items():
             check(getattr(self, name))
+        object.__setattr__(
+            self,
+            "floating_bubble_pos",
+            _check_floating_bubble_pos(self.floating_bubble_pos),
+        )
         object.__setattr__(self, "routing_rules", _check_routing_rules(self.routing_rules))
         object.__setattr__(self, "watch_portals", _check_watch_portals(self.watch_portals))
         object.__setattr__(self, "extra", _check_extra(self.extra, _FIELDS))
@@ -478,21 +508,23 @@ class Settings:
         return replace(self, devices=devices)
 
     def pruned(self, trusted_ids: Iterable[str]) -> Settings:
-        """Bản sao bỏ mục `devices`, `last_conversation` và `watch_portals` của thiết bị không còn
-        trong `trusted_ids`.
+        """Bản sao bỏ mục `devices`, `last_conversation`, `floating_bubble_device` và `watch_portals`
+        của thiết bị không còn trong `trusted_ids`.
 
         Không có gì để bỏ: trả `self`.
         """
         keep = set(trusted_ids)
         stale_conversation = self.last_conversation is not None and self.last_conversation not in keep
+        stale_bubble = self.floating_bubble_device is not None and self.floating_bubble_device not in keep
         stale_watch = any(w.device_id not in keep for w in self.watch_portals)
         all_devices_kept = all(device_id in keep for device_id in self.devices)
-        if not stale_conversation and not stale_watch and all_devices_kept:
+        if not stale_conversation and not stale_bubble and not stale_watch and all_devices_kept:
             return self
         return replace(
             self,
             devices={k: v for k, v in self.devices.items() if k in keep},
             last_conversation=None if stale_conversation else self.last_conversation,
+            floating_bubble_device=None if stale_bubble else self.floating_bubble_device,
             watch_portals=tuple(w for w in self.watch_portals if w.device_id in keep),
         )
 
@@ -545,6 +577,7 @@ class Settings:
             "sound_mode",
             "sound_volume",
             "last_conversation",
+            "floating_bubble_device",
         ):
             value = getattr(self, name)
             if value is not None:
@@ -569,6 +602,13 @@ class Settings:
             data["autostart"] = True
         if self.first_run_done:
             data["first_run_done"] = True
+        if self.floating_bubble:
+            data["floating_bubble"] = True
+        if self.floating_bubble_pos is not None:
+            data["floating_bubble_pos"] = [
+                self.floating_bubble_pos[0],
+                self.floating_bubble_pos[1],
+            ]
         if self.onboarding_dismissed:
             data["onboarding_dismissed"] = True
         if self.window is not None:

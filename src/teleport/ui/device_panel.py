@@ -483,6 +483,7 @@ class DeviceInfoPanel(QFrame):
     unpair_requested = Signal()
     clipboard_toggled = Signal(bool)
     auto_accept_toggled = Signal(bool)
+    floating_bubble_toggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -574,6 +575,18 @@ class DeviceInfoPanel(QFrame):
         auto_row.addWidget(self.auto_switch_label, 1)
         auto_row.addWidget(self.auto_accept_switch, 0, Qt.AlignmentFlag.AlignVCenter)
         self.prefs_section.body_layout.addWidget(auto_row_w)
+
+        bubble_row_w = QWidget(self.prefs_section.body)
+        bubble_row = QHBoxLayout(bubble_row_w)
+        bubble_row.setContentsMargins(10, 4, 8, 4)
+        bubble_row.setSpacing(theme.SPACING[1])
+        self.bubble_switch_label = _plain_label("", bubble_row_w)
+        self.floating_bubble_switch = ToggleSwitch(bubble_row_w)
+        self.floating_bubble_switch.setObjectName("panelFloatingBubbleSwitch")
+        self.floating_bubble_switch.toggled.connect(self.floating_bubble_toggled)
+        bubble_row.addWidget(self.bubble_switch_label, 1)
+        bubble_row.addWidget(self.floating_bubble_switch, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.prefs_section.body_layout.addWidget(bubble_row_w)
         col.addWidget(self.prefs_section)
 
         # ---- Nhóm 2: Kết nối và bảo mật --------------------------------------------------------
@@ -651,6 +664,11 @@ class DeviceInfoPanel(QFrame):
         with QSignalBlocker(self.auto_accept_switch):
             self.auto_accept_switch.setChecked(bool(auto_accept))
 
+    def set_floating_bubble(self, active: bool) -> None:
+        """Đồng bộ công tắc bong bóng nổi cho thiết bị đang xem mà không phát signal."""
+        with QSignalBlocker(self.floating_bubble_switch):
+            self.floating_bubble_switch.setChecked(bool(active))
+
     def _update_meta(self) -> None:
         t = QCoreApplication.translate
         parts: list[str] = []
@@ -689,6 +707,17 @@ class DeviceInfoPanel(QFrame):
         self.auto_switch_label.setText(auto_text)
         self.auto_accept_switch.setAccessibleName(auto_text)
         self.auto_accept_switch.retranslate()
+        bubble_text = t("DevicePanel", "Bong bóng nổi")
+        bubble_tip = t(
+            "DevicePanel",
+            "Hiện bong bóng tròn nổi khi thu nhỏ hoặc ẩn cửa sổ để kéo thả file gửi nhanh cho máy này.",
+        )
+        self.bubble_switch_label.setText(bubble_text)
+        self.bubble_switch_label.setToolTip(safe_tooltip(bubble_tip))
+        self.floating_bubble_switch.setAccessibleName(bubble_text)
+        self.floating_bubble_switch.setAccessibleDescription(bubble_tip)
+        self.floating_bubble_switch.setToolTip(safe_tooltip(bubble_tip))
+        self.floating_bubble_switch.retranslate()
 
         self.security_section.set_title(t("DevicePanel", "Kết nối và bảo mật"))
         self._update_meta()
