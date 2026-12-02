@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from teleport.app.web_guest import WebGuestManager, make_wifi_qr
+import teleport.app.web_guest as web_guest_app
+from teleport.app.web_guest import DEFAULT_WEB_GUEST_PORT, WebGuestManager, make_wifi_qr
 from teleport.net.web_guest import GuestScope
 from tests.test_http_client import SimpleHttpClient
 
@@ -25,7 +26,7 @@ async def test_web_guest_manager_lifecycle(temp_receive_dir: Path) -> None:
     assert manager.session_info is None
 
     # Khởi động phiên với preferred_ip là 127.0.0.1 để dễ test
-    info = await manager.start_session(preferred_ip="127.0.0.1")
+    info = await manager.start_session(preferred_ip="127.0.0.1", port=0)
     assert manager.is_running
     assert info.port > 0
     assert info.local_ip == "127.0.0.1"
@@ -55,7 +56,7 @@ async def test_web_guest_manager_shared_files(temp_receive_dir: Path, tmp_path: 
     doc.write_bytes(b"%PDF-1.4 dummy content")
 
     manager = WebGuestManager(receive_dir=temp_receive_dir)
-    info = await manager.start_session(shared_files=[doc], preferred_ip="127.0.0.1")
+    info = await manager.start_session(shared_files=[doc], preferred_ip="127.0.0.1", port=0)
 
     try:
         async with SimpleHttpClient() as client:
@@ -86,7 +87,7 @@ async def test_web_guest_manager_shared_directory(temp_receive_dir: Path, tmp_pa
     (folder / "ghi_chu.txt").write_bytes(b"THU_MUC_CHIA_SE")
 
     manager = WebGuestManager(receive_dir=temp_receive_dir)
-    info = await manager.start_session(shared_files=[folder], preferred_ip="127.0.0.1")
+    info = await manager.start_session(shared_files=[folder], preferred_ip="127.0.0.1", port=0)
 
     try:
         async with SimpleHttpClient() as client:
@@ -118,6 +119,7 @@ async def test_web_guest_manager_scope_one_shot_and_text(temp_receive_dir: Path)
     )
     info = await manager.start_session(
         preferred_ip="127.0.0.1",
+        port=0,
         scope=GuestScope.RECEIVE_ONLY,
         one_shot=True,
     )
@@ -152,3 +154,44 @@ def test_make_wifi_qr() -> None:
     assert len(matrix) > 0
     assert ascii_art
     assert svg.startswith("<svg")
+
+
+@pytest.mark.asyncio
+async def test_web_guest_preferred_port_7777_and_fallback(
+    temp_receive_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mặc định ưu tiên mở cổng 7777; nếu cổng ưu tiên đang bận thì tự fallback sang cổng ngẫu nhiên."""
+    import contextlib
+    import socket
+
+    assert DEFAULT_WEB_GUEST_PORT == 7777
+
+    # Dùng một cổng động riêng cho test để tránh tranh chấp 7777 giữa các worker xdist và TIME_WAIT trên POSIX
+    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        blocker.bind(("0.0.0.0", 0))
+        blocker.listen(1)
+        preferred_port = blocker.getsockname()[1]
+        monkeypatch.setattr(web_guest_app, "DEFAULT_WEB_GUEST_PORT", preferred_port)
+
+        # Khi cổng ưu tiên đang bị chặn bởi blocker -> tự đổi sang cổng khác != preferred_port
+        mgr_fallback = WebGuestManager(receive_dir=temp_receive_dir)
+        info_fb = await mgr_fallback.start_session(preferred_ip="127.0.0.1")
+        try:
+            assert info_fb.port > 0
+            assert info_fb.port != preferred_port
+        finally:
+            await mgr_fallback.stop_session()
+
+        # Nhả blocker -> mặc định ưu tiên gắn đúng cổng ưu tiên
+        blocker.close()
+        mgr_pref = WebGuestManager(receive_dir=temp_receive_dir)
+        info_pref = await mgr_pref.start_session(preferred_ip="127.0.0.1")
+        try:
+            assert info_pref.port == preferred_port
+        finally:
+            await mgr_pref.stop_session()
+    finally:
+        with contextlib.suppress(Exception):
+            blocker.close()

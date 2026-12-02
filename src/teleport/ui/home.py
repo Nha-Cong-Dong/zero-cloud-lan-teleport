@@ -528,7 +528,7 @@ class MachineCard(QFrame):
         if menu is None:
             menu = QMenu(self)
             menu.setObjectName("machineStatusMenu")
-            menu.setProperty(theme.MENU_PROPERTY, True)
+            theme.style_menu(menu)
             pause_act = menu.addAction("")
             pause_act.setCheckable(True)
             pause_act.triggered.connect(lambda checked: self.pause_toggled.emit(bool(checked)))

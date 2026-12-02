@@ -129,7 +129,7 @@ def test_web_guest_page_non_blocking_workflow(qtbot: pytest.FixtureRequest, tmp_
     from PySide6.QtGui import QDropEvent
     from PySide6.QtWidgets import QPushButton
 
-    from teleport.ui.web_guest_dialog import WebGuestPage
+    from teleport.ui.web_guest_page import WebGuestPage
 
     mock_host = MagicMock()
     mock_host.running = True
@@ -176,12 +176,12 @@ def test_web_guest_page_non_blocking_workflow(qtbot: pytest.FixtureRequest, tmp_
         pin="482910",
     )
     page.session_started.emit(info, [("id-txt", f_txt, False), ("id-dir", folder, True)])
-    assert page.url_label.text() == url
+    assert not hasattr(page, "url_label")
+    assert not hasattr(page, "copy_btn")
     assert page.short_url_label.text() == "http://192.168.1.20:51234"
     assert page.pin_label.text() == "482 910"
     assert page.short_access_box.isVisibleTo(page)
     assert page.copy_short_btn.isEnabled()
-    assert page.copy_btn.isEnabled()
 
     # Gỡ 1 tệp đang chia sẻ
     page.remove_shared_path(f_txt)
@@ -231,7 +231,7 @@ def test_web_guest_page_clients_status_sounds_and_drop(
 
     from teleport.ui import sounds
     from teleport.ui.sounds import SoundCue
-    from teleport.ui.web_guest_dialog import WebGuestPage
+    from teleport.ui.web_guest_page import WebGuestPage
 
     played: list[SoundCue] = []
     monkeypatch.setattr(sounds, "play", lambda cue: played.append(cue) or True)
@@ -298,6 +298,165 @@ def test_web_guest_page_clients_status_sounds_and_drop(
     # Tải lên xong phát TRANSFER_DONE
     page.upload_completed.emit("drop.txt", 2, str(f_txt))
     assert SoundCue.TRANSFER_DONE in played
+
+    page.stop_session()
+    page.close_dialogs()
+
+
+def test_web_guest_page_separates_chats_per_peer(qtbot: pytest.FixtureRequest, tmp_path) -> None:
+    """WebGuestPage phải tách riêng khung chat và huy hiệu chưa đọc cho từng thiết bị kết nối."""
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    from teleport.ui.web_guest_page import WebGuestPage
+
+    mock_host = MagicMock()
+    mock_host.running = True
+    page = WebGuestPage()
+    qtbot.addWidget(page)
+    page.attach_host(mock_host)
+    page.show()
+    page.ensure_started()
+
+    page.peers_changed.emit(
+        [
+            {"id": "peer_a", "name": "Edge · Windows", "ip": "192.168.1.10", "online": True},
+            {"id": "peer_b", "name": "Chrome · Android", "ip": "192.168.1.11", "online": True},
+        ]
+    )
+
+    peer_btns = page.peer_list_widget.findChildren(QPushButton, "webGuestPeerItemBtn")
+    assert len(peer_btns) == 2
+    assert page.chat_peer_title.text() == "Edge · Windows"
+
+    # Gửi và nhận tin nhắn ở peer_a (đang mở)
+    page.text_input.setText("Chào Edge")
+    page.send_text_btn.click()
+    page.peer_text_received.emit("peer_a", "Edge · Windows", "Edge đáp")
+
+    # Thiết bị B gửi tin & tệp trong lúc đang xem thiết bị A -> KHÔNG đổ chung vào chat của A
+    f_b = tmp_path / "tu_android.txt"
+    f_b.write_text("android", encoding="utf-8")
+    page.peer_text_received.emit("peer_b", "Chrome · Android", "Tin riêng từ Android")
+    page.peer_upload_completed.emit("peer_b", "Chrome · Android", "tu_android.txt", 7, str(f_b))
+
+    labels_a = [lbl.text() for lbl in page.chat_list_widget.findChildren(QLabel)]
+    assert any("Chào Edge" in txt for txt in labels_a)
+    assert any("Edge đáp" in txt for txt in labels_a)
+    assert not any("Tin riêng từ Android" in txt for txt in labels_a)
+    assert not any("tu_android.txt" in txt for txt in labels_a)
+
+    # Cột trái hiện số tin chưa đọc trên thiết bị B
+    peer_btns = page.peer_list_widget.findChildren(QPushButton, "webGuestPeerItemBtn")
+    assert "(2)" in peer_btns[1].text()
+
+    # Chuyển sang thiết bị B -> hiện đúng luồng chat của B, xóa số chưa đọc và ẩn tin của A
+    peer_btns[1].click()
+    assert page.chat_peer_title.text() == "Chrome · Android"
+    labels_b = [lbl.text() for lbl in page.chat_list_widget.findChildren(QLabel)]
+    assert any("Tin riêng từ Android" in txt for txt in labels_b)
+    assert any("tu_android.txt" in txt for txt in labels_b)
+    assert not any("Chào Edge" in txt for txt in labels_b)
+    peer_btns_after = page.peer_list_widget.findChildren(QPushButton, "webGuestPeerItemBtn")
+    assert "(2)" not in peer_btns_after[1].text()
+
+    page.stop_session()
+    page.close_dialogs()
+
+
+def test_web_guest_page_auto_accept_toggle_and_approval_cards(qtbot: pytest.FixtureRequest, tmp_path) -> None:
+    """Toggle `Tự động nhận file` không khởi động lại phiên và thẻ chờ hỗ trợ Chấp nhận/Từ chối."""
+    from PySide6.QtWidgets import QFrame, QLabel, QPushButton
+
+    from teleport.ui.web_guest_page import WebGuestPage
+
+    mock_host = MagicMock()
+    mock_host.running = True
+    page = WebGuestPage()
+    qtbot.addWidget(page)
+    page.attach_host(mock_host)
+    page.show()
+    page.ensure_started()
+
+    assert page.auto_accept_check.isChecked() is True
+    submits_before = mock_host.submit.call_count
+    calls_before = mock_host.call.call_count
+
+    # Tắt tự động nhận file -> KHÔNG khởi động lại phiên, chỉ gọi host.call cập nhật
+    page.auto_accept_check.setChecked(False)
+    assert page.auto_accept_check.isChecked() is False
+    assert mock_host.submit.call_count == submits_before
+    assert not page.info_bar.is_open
+    assert mock_host.call.call_count == calls_before + 1
+
+    # 1. Yêu cầu đầu tiên -> Từ chối
+    page.upload_requested.emit("up-1", "peer_a", "Edge · Windows", "tu_choi.zip", 2048)
+    accept_btns = page.chat_list_widget.findChildren(QPushButton, "webGuestAcceptUploadBtn")
+    reject_btns = page.chat_list_widget.findChildren(QPushButton, "webGuestRejectUploadBtn")
+    assert len(accept_btns) == 1
+    assert len(reject_btns) == 1
+
+    reject_btns[0].click()
+    assert mock_host.call.call_count == calls_before + 2
+    assert page.chat_list_widget.findChildren(QPushButton, "webGuestAcceptUploadBtn") == []
+    labels1 = [lbl.text() for lbl in page.chat_list_widget.findChildren(QLabel)]
+    assert any("Đã từ chối" in txt for txt in labels1)
+
+    # 2. Yêu cầu thứ hai -> Chấp nhận rồi hoàn tất nhận file (xóa bong bóng chờ, thay bằng file đã nhận)
+    page.upload_requested.emit("up-2", "peer_a", "Edge · Windows", "anh_dep.png", 4096)
+    accept_btns2 = page.chat_list_widget.findChildren(QPushButton, "webGuestAcceptUploadBtn")
+    assert len(accept_btns2) == 1
+    accept_btns2[0].click()
+    assert mock_host.call.call_count == calls_before + 3
+    labels2 = [lbl.text() for lbl in page.chat_list_widget.findChildren(QLabel)]
+    assert any("Đang nhận…" in txt for txt in labels2)
+
+    saved_file = tmp_path / "anh_dep.png"
+    saved_file.write_bytes(b"PNG")
+    page.peer_upload_completed.emit("peer_a", "Edge · Windows", "anh_dep.png", 4096, str(saved_file))
+    pending_rows = page.chat_list_widget.findChildren(QFrame, "webGuestPendingUploadRow")
+    received_rows = page.chat_list_widget.findChildren(QFrame, "webGuestReceivedRow")
+    # Chỉ còn lại bong bóng chờ cũ của up-1 (Đã từ chối), up-2 đã được thay bằng webGuestReceivedRow
+    assert len(pending_rows) == 1
+    assert len(received_rows) == 1
+
+    page.stop_session()
+    page.close_dialogs()
+
+
+def test_web_guest_page_composer_multiline_autogrow(qtbot: pytest.FixtureRequest) -> None:
+    """Ô nhập ở `WebGuestPage` xuống dòng bằng `Shift+Enter`, nở cao lên và thu gọn sau khi gửi."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLabel
+
+    from teleport.ui.web_guest_page import WebGuestPage
+
+    mock_host = MagicMock()
+    mock_host.running = True
+    page = WebGuestPage()
+    qtbot.addWidget(page)
+    page.attach_host(mock_host)
+    page.resize(960, 640)
+    page.show()
+    page.ensure_started()
+    page.peers_changed.emit(
+        [{"id": "peer_a", "name": "Edge · Windows", "ip": "192.168.1.10", "online": True}]
+    )
+
+    inp = page.text_input
+    inp.setFocus()
+    base_h = inp.height()
+
+    QTest.keyClicks(inp, "Hang 1")
+    QTest.keyClick(inp, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    QTest.keyClicks(inp, "Hang 2")
+    assert inp.text() == "Hang 1\nHang 2"
+    assert inp.height() > base_h
+
+    QTest.keyClick(inp, Qt.Key.Key_Return)
+    assert inp.text() == ""
+    assert inp.height() == base_h
+    assert any("Hang 1\nHang 2" in lbl.text() for lbl in page.chat_list_widget.findChildren(QLabel))
 
     page.stop_session()
     page.close_dialogs()

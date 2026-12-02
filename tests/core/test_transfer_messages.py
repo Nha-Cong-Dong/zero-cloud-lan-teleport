@@ -770,10 +770,11 @@ SAMPLE_TRANSFER_MESSAGES = [
 
 
 def test_control_allows_exactly_ping_pong_clipboard_and_transfer_messages():
-    # GĐ5 P5-0 thêm `clipboard`, v1.6.0 thêm `delta_probe`/`delta_match` vào kết nối điều khiển.
+    # GĐ5 P5-0 thêm `clipboard`, v1.6.0 thêm `delta_probe`/`delta_match`, chat trực tiếp thêm `chat_text`.
     assert (
         allowed_types(ConnectionKind.CONTROL)
-        == frozenset({"ping", "pong", "clipboard", "delta_probe", "delta_match"}) | TRANSFER_TYPES
+        == frozenset({"ping", "pong", "clipboard", "delta_probe", "delta_match", "chat_text"})
+        | TRANSFER_TYPES
     )
 
 

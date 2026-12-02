@@ -375,7 +375,7 @@ from teleport.ui.sounds import SoundCue
 from teleport.ui.transfers import TransfersController
 from teleport.ui.tray import ClipNotice, ClipNoticeKind, SendTarget, Tray, TrayBadge, make_icon
 from teleport.ui.wait_pairing import WaitPairingController
-from teleport.ui.web_guest_dialog import WebGuestPage
+from teleport.ui.web_guest_page import WebGuestPage
 from teleport.ui.widgets import AvatarKind, InfoLevel, Presence
 
 EXIT_OK = 0
@@ -883,6 +883,7 @@ class GuiApp(QObject):
         self.transfers.view.change_receive_dir_requested.connect(self._choose_receive_dir)
         self.transfers.view.retry_clipboard_requested.connect(self._on_clipboard_retry)
         self.transfers.view.push_clipboard_requested.connect(self._on_push_clipboard)
+        self.transfers.view.send_text_requested.connect(self._on_send_chat_text)
         self.transfers.view.clipboard_settings_requested.connect(self._open_clipboard_settings)
         self.transfers.view.notice_dismissed.connect(self._on_chat_notice_dismissed)
         self.transfers.view.set_quick_actions_available(True)
@@ -2087,6 +2088,14 @@ class GuiApp(QObject):
 
     def _on_node_event(self, host: NodeHost, event: NodeEvent) -> None:
         if host is self.host and not self._quitting:
+            if isinstance(event, app_node.ChatTextReceived):
+                self.transfers.view.add_text_message(
+                    event.device_id,
+                    event.text,
+                    outgoing=False,
+                    msg_id=event.msg_id,
+                )
+                return
             self.window.devices.apply(event)
             self.transfers.on_node_event(event)
 
@@ -2203,7 +2212,7 @@ class GuiApp(QObject):
         t = QCoreApplication.translate
         menu = QMenu(self.window)
         menu.setObjectName("multiSendMenu")
-        menu.setProperty(theme.MENU_PROPERTY, True)
+        theme.style_menu(menu)
         menu.setAccessibleName(t("GuiApp", "Gửi tới nhiều máy"))
         files_action = QAction(t("GuiApp", "Chọn file…"), menu)
         files_action.triggered.connect(lambda _=False: self._pick_multi_send(folders=False))
@@ -2475,6 +2484,50 @@ class GuiApp(QObject):
                 level=InfoLevel.WARNING,
             )
 
+    def _on_send_chat_text(self, device_id: str, text: str) -> None:
+        """Gửi tin nhắn văn bản trực tiếp tới thiết bị đã ghép đôi `device_id`."""
+        cleaned = text.strip()
+        if not cleaned:
+            return
+        host = self.host
+        if host is None or self._quitting or not host.running:
+            self.transfers.view.show_notice(
+                lambda: texts.fill(
+                    QCoreApplication.translate("GuiApp", "Chưa gửi được tin nhắn vì {name} chưa kết nối."),
+                    name=self._peer_label(device_id),
+                ),
+                level=InfoLevel.WARNING,
+            )
+            return
+        host.submit(
+            functools.partial(_send_chat_text, device_id=device_id, text=cleaned),
+            functools.partial(self._on_send_chat_text_done, host, device_id, cleaned),
+        )
+
+    def _on_send_chat_text_done(self, host: NodeHost, device_id: str, text: str, result: object) -> None:
+        if host is not self.host or self._quitting:
+            return
+        t = QCoreApplication.translate
+        if isinstance(result, BaseException):
+            log.debug("không gửi được tin nhắn: %s", type(result).__name__)
+            self.transfers.view.show_notice(
+                lambda: t("GuiApp", "Không gửi được tin nhắn lúc này."),
+                level=InfoLevel.WARNING,
+            )
+            return
+        if isinstance(result, str):
+            self.transfers.view.add_text_message(device_id, text, outgoing=True, msg_id=result)
+            if self.transfers.view.composer.text_input.text().strip() == text:
+                self.transfers.view.composer.text_input.clear()
+            return
+        self.transfers.view.show_notice(
+            lambda: texts.fill(
+                t("GuiApp", "Chưa gửi được tin nhắn vì {name} chưa kết nối."),
+                name=self._peer_label(device_id),
+            ),
+            level=InfoLevel.WARNING,
+        )
+
     # ---- Khay: Gửi file…, Tạm dừng nhận ---------------------------------------------------------
 
     def _send_targets(self) -> list[SendTarget]:
@@ -2649,6 +2702,11 @@ async def _push_clipboard(node: app_node.Node, *, device_id: str) -> ClipPushRes
     if sync is None:
         return ClipPushResult.FAILED
     return await sync.push_now(device_id)
+
+
+async def _send_chat_text(node: app_node.Node, *, device_id: str, text: str) -> str | None:
+    """Thread node: gửi tin nhắn văn bản trực tiếp tới `device_id`."""
+    return await node.send_chat_text(device_id, text)
 
 
 def _mark_first_run_done(node: app_node.Node) -> bool:

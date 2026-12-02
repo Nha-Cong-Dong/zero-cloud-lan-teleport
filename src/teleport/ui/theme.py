@@ -67,7 +67,7 @@ tên lúc gọi (ngữ cảnh `Theme`); `accent_swatch` là màu ô chọn (= `a
 điểm nhấn `ACCENT_FAMILY` nếu đã nạp (`accent_family()`), không thì font của `base`; BODY là `base`;
 CAPTION −1 pt, font của `base`, màu qua `TONE_PROPERTY`. `base` mặc định `QApplication.font()`; font
 đặt cỡ theo pixel thì cộng TITLE +8 px, SECTION +4 px, CAPTION −1 px. Khi `_ensure_setup` chạy, nếu font
-ứng dụng nhỏ hơn `BASE_MIN_POINT_SIZE` (10,5 pt ≈ 14 px ở 96 DPI), tăng tối thiểu lên mức này mà giữ
+ứng dụng nhỏ hơn `BASE_MIN_POINT_SIZE` (11,5 pt ≈ 15 px ở 96 DPI), tăng tối thiểu lên mức này mà giữ
 nguyên họ font của hệ điều hành (cờ `_FONT_PROPERTY`). Không tải font hay ảnh nào từ mạng.
 
 **Stylesheet ứng dụng** (`stylesheet(dark, button_height, accent)`, `_reapply` đặt): mọi luật (trừ vòng
@@ -130,27 +130,44 @@ khoảng cách (px). `RADIUS_*`: góc bo (px) của control, thẻ, khối, bong
 
 from __future__ import annotations
 
+import contextlib
+import weakref
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, StrEnum
 from typing import cast
 
-from PySide6.QtCore import QCoreApplication, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (
+    QAction,
     QColor,
+    QContextMenuEvent,
+    QFocusEvent,
     QFont,
     QFontDatabase,
     QGuiApplication,
+    QKeySequence,
+    QMouseEvent,
     QPainter,
     QPainterPath,
     QPalette,
     QPen,
 )
 from PySide6.QtWidgets import (
+    QAbstractButton,
+    QAbstractItemView,
+    QAbstractScrollArea,
+    QAbstractSlider,
     QAbstractSpinBox,
     QApplication,
     QComboBox,
+    QLabel,
+    QLineEdit,
+    QMenu,
+    QPlainTextEdit,
     QProxyStyle,
     QPushButton,
+    QScrollBar,
     QStyle,
     QStyleOption,
     QStyleOptionButton,
@@ -158,6 +175,7 @@ from PySide6.QtWidgets import (
     QStyleOptionComplex,
     QStyleOptionSlider,
     QStyleOptionSpinBox,
+    QTextEdit,
     QWidget,
 )
 
@@ -177,12 +195,15 @@ DIALOG_MIN_WIDTH = 460  # px, hộp nhận file và hộp ghép đôi
 SPACING = (4, 8, 12, 16, 24, 32)  # px
 RADIUS_CONTROL, RADIUS_CARD, RADIUS_BLOCK, RADIUS_BUBBLE, RADIUS_BUBBLE_TAIL = 6, 8, 12, 14, 4
 ACCENT_FAMILY = "Bricolage Grotesque"
-BASE_MIN_POINT_SIZE = 10.5  # pt (≈ 14 px ở 96 DPI), cỡ chữ thân tối thiểu
+BASE_MIN_POINT_SIZE = 11.5  # pt (≈ 15 px ở 96 DPI), cỡ chữ thân tối thiểu
 _CONNECTED_PROPERTY = "teleport_theme_connected"  # đã nối `colorSchemeChanged`
 _STYLE_PROPERTY = "teleport_theme_fusion"  # đã đặt style Fusion
 _FONT_PROPERTY = "teleport_theme_font"  # đã áp cỡ font thân tối thiểu
 BACKDROP_PROPERTY = "backdrop"  # QFrame[surface="sidebar"][backdrop="mica"] (ui/backdrop.py)
 MENU_PROPERTY = "teleport_menu"  # QMenu[teleport_menu="true"] cho menu ngữ cảnh nội tuyến
+CHAT_INPUT_PROPERTY = "chatInput"  # QPlainTextEdit[chatInput="true"] (widgets.ChatInputEdit)
+MOUSE_FOCUS_PROPERTY = "mouseFocus"  # tiêu điểm đến từ chuột: ẩn vòng tiêu điểm dày
+_FOCUS_FILTER_PROPERTY = "teleport_theme_focus_filter"
 MICA_TINT_ALPHA = 178  # ≈ 0,70: alpha lớp màu `sidebar` phủ trên Mica
 MICA_RANGE: dict[bool, tuple[int, int]] = {False: (0xE0, 0xFF), True: (0x10, 0x40)}  # mức xám Mica giả định
 
@@ -505,6 +526,223 @@ def focus_ring_color(dark: bool) -> QColor:
     return palette(dark).color(_Role.WindowText)
 
 
+def shows_focus_ring(widget: QWidget) -> bool:
+    """True khi widget đang giữ tiêu điểm bàn phím (ẩn vòng tiêu điểm dày khi bấm chuột)."""
+    return widget.hasFocus() and widget.property(MOUSE_FOCUS_PROPERTY) != "true"
+
+
+def style_menu(menu: QMenu) -> QMenu:
+    """Áp kiểu menu bo tròn không viền vuông nền (tránh góc trắng thừa trên Windows)."""
+    menu.setProperty(MENU_PROPERTY, True)
+    menu.setWindowFlags(
+        menu.windowFlags() | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint
+    )
+    menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+    return menu
+
+
+class _FocusUXFilter(QObject):
+    """Bộ lọc ứng dụng: gắn `mouseFocus` khi bấm chuột để ẩn viền thừa và bỏ chọn khi bấm khoảng trống."""
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._interactive_press: tuple[QPoint, weakref.ref[QWidget]] | None = None
+        self._context_menu: QMenu | None = None
+
+    @staticmethod
+    def _is_interactive_widget(widget: QWidget) -> bool:
+        if isinstance(widget, QAbstractScrollArea):
+            return False
+        if isinstance(
+            widget,
+            QAbstractButton
+            | QLineEdit
+            | QPlainTextEdit
+            | QTextEdit
+            | QComboBox
+            | QAbstractSpinBox
+            | QAbstractSlider
+            | QAbstractItemView
+            | QScrollBar
+            | QMenu,
+        ):
+            return True
+        if bool(widget.focusPolicy() & Qt.FocusPolicy.ClickFocus):
+            return True
+        return isinstance(
+            widget.parentWidget(),
+            QPlainTextEdit | QTextEdit | QAbstractItemView | QComboBox | QAbstractSpinBox | QLineEdit,
+        )
+
+    @classmethod
+    def _is_empty_space_target(cls, widget: QWidget) -> bool:
+        if widget.windowFlags() & (Qt.WindowType.Popup | Qt.WindowType.ToolTip):
+            return False
+        cur: QWidget | None = widget
+        while cur is not None:
+            if cls._is_interactive_widget(cur):
+                return False
+            if cur.isWindow():
+                break
+            cur = cur.parentWidget()
+        return True
+
+    @staticmethod
+    def _set_mouse_focus(widget: QWidget, active: bool) -> None:
+        desired = "true" if active else None
+        if widget.property(MOUSE_FOCUS_PROPERTY) == desired:
+            return
+        widget.setProperty(MOUSE_FOCUS_PROPERTY, desired)
+        st = widget.style()
+        st.unpolish(widget)
+        st.polish(widget)
+        widget.update()
+
+    def _is_propagated_from_interactive(self, watched: QWidget, gpos: QPoint) -> bool:
+        if self._interactive_press is None:
+            return False
+        prev_pos, prev_ref = self._interactive_press
+        prev = prev_ref()
+        return prev is not None and prev_pos == gpos and watched.isAncestorOf(prev)
+
+    def _open_text_context_menu(self, target: QLabel | QLineEdit | QPlainTextEdit, pos: QPoint) -> None:
+        old, self._context_menu = self._context_menu, None
+        if old is not None:
+            with contextlib.suppress(RuntimeError):
+                old.close()
+                old.deleteLater()
+        t = QCoreApplication.translate
+        menu = QMenu(target)
+        menu.setObjectName("textContextMenu")
+        style_menu(menu)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+
+        def _add(
+            label: str, key: QKeySequence.StandardKey, *, enabled: bool, slot: Callable[..., object]
+        ) -> QAction:
+            act = QAction(label, menu)
+            act.setShortcut(QKeySequence(key))
+            act.setShortcutVisibleInContextMenu(True)
+            act.setEnabled(enabled)
+            act.triggered.connect(slot)
+            menu.addAction(act)
+            return act
+
+        if isinstance(target, QLabel):
+            raw = target.text()
+            sel = target.selectedText() if target.hasSelectedText() else ""
+            copy_val = (sel or raw).replace("\u2029", "\n").replace("\u2028", "\n")
+
+            def _copy_lbl(_checked: bool = False, text: str = copy_val) -> None:
+                cb = QApplication.clipboard()
+                if cb is not None:
+                    cb.setText(text)
+
+            _add(
+                t("Theme", "Sao chép"),
+                QKeySequence.StandardKey.Copy,
+                enabled=bool(copy_val),
+                slot=_copy_lbl,
+            )
+            menu.addSeparator()
+            _add(
+                t("Theme", "Chọn tất cả"),
+                QKeySequence.StandardKey.SelectAll,
+                enabled=bool(raw),
+                slot=lambda _=False, lbl=target: lbl.setSelection(0, len(lbl.text())),
+            )
+        else:
+            read_only = target.isReadOnly()
+            is_password = isinstance(target, QLineEdit) and target.echoMode() != QLineEdit.EchoMode.Normal
+            has_sel = (
+                target.hasSelectedText()
+                if isinstance(target, QLineEdit)
+                else target.textCursor().hasSelection()
+            )
+            has_text = bool(target.text() if isinstance(target, QLineEdit) else target.toPlainText())
+            cb = QApplication.clipboard()
+            can_paste = not read_only and cb is not None and bool(cb.text())
+            _add(
+                t("Theme", "Cắt"),
+                QKeySequence.StandardKey.Cut,
+                enabled=not read_only and has_sel and not is_password,
+                slot=target.cut,
+            )
+            _add(
+                t("Theme", "Sao chép"),
+                QKeySequence.StandardKey.Copy,
+                enabled=has_sel and not is_password,
+                slot=target.copy,
+            )
+            _add(
+                t("Theme", "Dán"),
+                QKeySequence.StandardKey.Paste,
+                enabled=can_paste,
+                slot=target.paste,
+            )
+            menu.addSeparator()
+            _add(
+                t("Theme", "Chọn tất cả"),
+                QKeySequence.StandardKey.SelectAll,
+                enabled=has_text,
+                slot=target.selectAll,
+            )
+
+        self._context_menu = menu
+        menu.destroyed.connect(self._on_context_menu_destroyed)
+        menu.popup(pos)
+
+    def _on_context_menu_destroyed(self, *_args: object) -> None:
+        self._context_menu = None
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if isinstance(watched, QWidget):
+            etype = event.type()
+            if etype == QEvent.Type.ContextMenu and isinstance(event, QContextMenuEvent):
+                parent = watched.parentWidget()
+                target: QWidget = parent if isinstance(parent, QPlainTextEdit) else watched
+                if target.contextMenuPolicy() == Qt.ContextMenuPolicy.DefaultContextMenu:
+                    if isinstance(target, QLabel) and bool(
+                        target.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
+                    ):
+                        self._open_text_context_menu(target, event.globalPos())
+                        event.accept()
+                        return True
+                    if isinstance(target, QLineEdit | QPlainTextEdit):
+                        self._open_text_context_menu(target, event.globalPos())
+                        event.accept()
+                        return True
+            elif etype == QEvent.Type.FocusIn and isinstance(event, QFocusEvent):
+                self._set_mouse_focus(watched, event.reason() == Qt.FocusReason.MouseFocusReason)
+            elif etype == QEvent.Type.FocusOut:
+                self._set_mouse_focus(watched, False)
+            elif (
+                etype == QEvent.Type.MouseButtonRelease
+                and isinstance(event, QMouseEvent)
+                and event.button() == Qt.MouseButton.LeftButton
+            ):
+                self._interactive_press = None
+            elif (
+                etype == QEvent.Type.MouseButtonPress
+                and isinstance(event, QMouseEvent)
+                and event.button() == Qt.MouseButton.LeftButton
+            ):
+                gpos = event.globalPosition().toPoint()
+                if not self._is_empty_space_target(watched):
+                    self._interactive_press = (gpos, weakref.ref(watched))
+                elif not self._is_propagated_from_interactive(watched, gpos):
+                    self._interactive_press = None
+                    focused = QApplication.focusWidget()
+                    if focused is not None and focused.window() is watched.window():
+                        focused.clearFocus()
+                        if isinstance(focused, QLabel):
+                            focused.setSelection(0, 0)
+                        win = watched.window()
+                        if win is not None:
+                            win.setAttribute(Qt.WidgetAttribute.WA_KeyboardFocusChange, False)
+        return False
+
+
 def accent_family() -> str | None:
     """`ACCENT_FAMILY` nếu font điểm nhấn đã nạp vào ứng dụng, không thì None."""
     return ACCENT_FAMILY if QFontDatabase.hasFamily(ACCENT_FAMILY) else None
@@ -555,6 +793,7 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
         f"{primary}:pressed {{ background-color: {colors['pressed'][1].name()};"
         f" color: {colors['pressed'][0].name()}; }}",
         f"{primary}:focus {{ border-color: {ring}; text-decoration: underline; }}",
+        f'{primary}[{MOUSE_FOCUS_PROPERTY}="true"]:focus {{ border-color: {edge}; text-decoration: none; }}',
         f"{primary}:disabled {{ background-color: {colors['disabled'][1].name()};"
         f" color: {colors['disabled'][0].name()}; border-color: {pal.color(_Role.Mid).name()}; }}",
     ]
@@ -566,6 +805,7 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
         f"{icon_button}:hover {{ background: {t.selected.name()}; }}",
         f"{icon_button}:pressed {{ background: {t.border.name()}; }}",
         f"{icon_button}:focus {{ border-color: {ring}; }}",
+        f'{icon_button}[{MOUSE_FOCUS_PROPERTY}="true"]:focus {{ border-color: transparent; }}',
         f"{icon_button}:disabled {{ color: {t.text_muted.name()}; }}",
         f"{icon_button}::menu-indicator {{ image: none; width: 0px; }}",
         f"QToolButton#addDeviceButton {{ background: transparent; border: 1px solid {t.border_strong.name()};"
@@ -575,24 +815,26 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
         f"QToolButton#addDeviceButton:hover {{ background: {t.selected.name()}; border-color: {edge}; }}",
         f"QToolButton#addDeviceButton:pressed {{ background: {t.border.name()}; }}",
         f"QToolButton#addDeviceButton:focus {{ border-color: {ring}; }}",
+        (
+            f'QToolButton#addDeviceButton[{MOUSE_FOCUS_PROPERTY}="true"]:focus {{'
+            f" border-color: {t.border_strong.name()}; }}"
+        ),
         f'QPushButton[bubbleAction="true"] {{ background: transparent; border: 1px solid {t.border.name()};'
         f" border-radius: {RADIUS_CONTROL}px; padding: 5px 12px; color: {t.text.name()}; }}",
         f'QPushButton[bubbleAction="true"]:hover {{ background: {t.selected.name()};'
         f" border-color: {t.border_strong.name()}; }}",
         f'QPushButton[bubbleAction="true"]:pressed {{ background: {t.border.name()}; }}',
         f'QPushButton[bubbleAction="true"]:focus {{ border-color: {ring}; }}',
+        (
+            f'QPushButton[bubbleAction="true"][{MOUSE_FOCUS_PROPERTY}="true"]:focus {{'
+            f" border-color: {t.border.name()}; }}"
+        ),
         f"#emptyActionButton {{ background-color: {colors['normal'][1].name()};"
         f" color: {colors['normal'][0].name()}; border: 2px solid {edge}; border-radius: {RADIUS_CARD}px;"
         " padding: 8px 28px; font-weight: 600; }",
         f"#emptyActionButton:hover {{ background-color: {colors['hover'][1].name()};"
         f" border-color: {ring}; }}",
         f"#emptyActionButton:pressed {{ background-color: {colors['pressed'][1].name()}; }}",
-        f"QToolButton#chatSendButton {{ background: {colors['normal'][1].name()};"
-        f" color: {colors['normal'][0].name()}; border: 2px solid {edge};"
-        f" border-radius: {RADIUS_CARD}px; padding: 6px 16px; font-weight: 600; }}",
-        f"QToolButton#chatSendButton:hover {{ background: {colors['hover'][1].name()}; }}",
-        f"QToolButton#chatSendButton:pressed {{ background: {colors['pressed'][1].name()}; }}",
-        f"QToolButton#chatSendButton:focus {{ border-color: {ring}; }}",
     ]
     tones = {
         "muted": t.text_muted,
@@ -631,7 +873,7 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
         f'QFrame[{SEGMENTED_PROPERTY}="true"] {{ background-color: {t.surface_raised.name()};'
         f" border: 1px solid {t.border_strong.name()}; border-radius: {RADIUS_CONTROL}px; }}",
         f"{segment()} {{ background: transparent; color: {t.text.name()}; border: 2px solid transparent;"
-        f" border-radius: {RADIUS_CONTROL - 2}px; padding: 5px 14px; spacing: 0px; }}",
+        f" border-radius: {RADIUS_CONTROL - 2}px; padding: 5px 10px; spacing: 0px; }}",
         f"{segment('::indicator')} {{ width: 0px; height: 0px; border: none; image: none; }}",
         f"{segment(':hover')} {{ background: {t.selected.name()}; }}",
         # Khối chọn (nền `accent`, viền `accent_strong`) do khung tự vẽ để trượt (widgets.SegmentedControl).
@@ -639,6 +881,10 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
         " border-color: transparent; }",
         f"{sliding} {{ color: {t.text.name()}; }}",
         f"{segment(':focus')} {{ border-color: {ring}; text-decoration: underline; }}",
+        (
+            f"{segment('[' + MOUSE_FOCUS_PROPERTY + '="true"]:focus')}"
+            " { border-color: transparent; text-decoration: none; }"
+        ),
         f"{segment(':disabled')} {{ color: {t.text_muted.name()}; }}",
         f"{segment(':checked:disabled')} {{ background: transparent; border-color: transparent; }}",
     ]
@@ -646,16 +892,18 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
     # khi chúng có tiêu điểm. Chỉ ở `:focus`, không ở trạng thái thường: không đổi cỡ hay vị trí chữ.
     lines += [
         f"QLabel:focus {{ border: 2px solid {ring}; border-radius: {RADIUS_CONTROL}px; }}",
+        f'QLabel[{MOUSE_FOCUS_PROPERTY}="true"]:focus {{ border: none; }}',
         f"QAbstractItemView:focus {{ border: 2px solid {ring}; }}",
+        f'QAbstractItemView[{MOUSE_FOCUS_PROPERTY}="true"]:focus {{ border: none; }}',
         "QListView#conversationList:focus { border: none; }",
         (
             f'QMenu[{MENU_PROPERTY}="true"] {{ background-color: {t.surface_raised.name()};'
-            f" color: {t.text.name()}; border: 1px solid {t.border_strong.name()};"
+            f" color: {t.text.name()}; border: 1px solid {blend(t.border, t.border_strong, 0.45).name()};"
             f" border-radius: {RADIUS_CARD}px; padding: 4px; }}"
         ),
         (
             f'QMenu[{MENU_PROPERTY}="true"]::item {{ background: transparent; color: {t.text.name()};'
-            f" border-radius: {RADIUS_CONTROL}px; padding: 6px 14px; margin: 1px 0px; }}"
+            f" border-radius: {RADIUS_CONTROL}px; padding: 6px 18px 6px 14px; margin: 1px 0px; }}"
         ),
         (
             f'QMenu[{MENU_PROPERTY}="true"]::item:selected'
@@ -665,6 +913,25 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
         (
             f'QMenu[{MENU_PROPERTY}="true"]::separator'
             f" {{ height: 1px; background-color: {border}; margin: 4px 10px; }}"
+        ),
+        (
+            f'QPlainTextEdit[{CHAT_INPUT_PROPERTY}="true"] {{'
+            f" background-color: {t.surface_raised.name()}; color: {t.text.name()};"
+            f" border: 1px solid {t.border_strong.name()};"
+            f" border-radius: {RADIUS_CONTROL}px; padding: 3px 8px; }}"
+        ),
+        (
+            f'QPlainTextEdit[{CHAT_INPUT_PROPERTY}="true"]:focus {{'
+            f" border: 2px solid {ring}; padding: 2px 7px; }}"
+        ),
+        (
+            f'QPlainTextEdit[{CHAT_INPUT_PROPERTY}="true"][{MOUSE_FOCUS_PROPERTY}="true"]:focus {{'
+            f" border: 1px solid {edge}; padding: 3px 8px; }}"
+        ),
+        (
+            f'QPlainTextEdit[{CHAT_INPUT_PROPERTY}="true"]:disabled {{'
+            f" background-color: {pal.color(_Group.Disabled, _Role.Base).name()};"
+            f" color: {t.text_muted.name()}; border-color: {border}; }}"
         ),
     ]
     return "\n".join(lines)
@@ -731,9 +998,12 @@ def _reapply(app: QGuiApplication) -> None:
 
 
 def _ensure_setup(app: QGuiApplication) -> None:
-    """Đặt style Fusion, cỡ font thân tối thiểu và nối `colorSchemeChanged` (mỗi việc một lần)."""
+    """Đặt style Fusion, cỡ font thân tối thiểu, lọc tiêu điểm chuột và nối `colorSchemeChanged`."""
     _set_style(app)
     _set_base_font(app)
+    if isinstance(app, QApplication) and not app.property(_FOCUS_FILTER_PROPERTY):
+        app.setProperty(_FOCUS_FILTER_PROPERTY, True)
+        app.installEventFilter(_FocusUXFilter(app))
     if not app.property(_CONNECTED_PROPERTY):
         app.setProperty(_CONNECTED_PROPERTY, True)
         # Không dùng giá trị tín hiệu: khi đang ép sáng/tối, đổi của hệ điều hành không có tác dụng.
@@ -1031,9 +1301,12 @@ class _TeleportStyle(QProxyStyle):
             enabled = bool(option.state & QStyle.StateFlag.State_Enabled)
             hover = enabled and bool(option.state & QStyle.StateFlag.State_MouseOver)
             focused = enabled and bool(option.state & QStyle.StateFlag.State_HasFocus)
+            keyboard_focused = focused and bool(option.state & QStyle.StateFlag.State_KeyboardFocusChange)
             fill = (t.surface if dark else t.surface_raised) if enabled else t.sidebar
-            if focused:
+            if keyboard_focused:
                 border, border_w = focus_ring_color(dark), 2.0
+            elif focused:
+                border, border_w = t.accent_strong, 1.5
             elif hover:
                 border, border_w = t.text_muted, 1.0
             else:
@@ -1086,7 +1359,13 @@ class _TeleportStyle(QProxyStyle):
             enabled = bool(option.state & QStyle.StateFlag.State_Enabled)
             hover = enabled and bool(option.state & QStyle.StateFlag.State_MouseOver)
             opened = enabled and bool(option.state & QStyle.StateFlag.State_On)
-            focused = enabled and (bool(option.state & QStyle.StateFlag.State_HasFocus) or opened)
+            focused = enabled and (
+                (
+                    bool(option.state & QStyle.StateFlag.State_HasFocus)
+                    and bool(option.state & QStyle.StateFlag.State_KeyboardFocusChange)
+                )
+                or opened
+            )
             frame = self.subControlRect(control, option, QStyle.SubControl.SC_ComboBoxFrame, widget)
             if frame.isEmpty():
                 frame = option.rect

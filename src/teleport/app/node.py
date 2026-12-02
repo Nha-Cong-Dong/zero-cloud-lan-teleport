@@ -79,10 +79,11 @@ import socket
 import ssl
 import time
 from collections.abc import Callable, Collection, Coroutine, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any, Final, Self
+from uuid import uuid4
 
 import teleport
 from teleport import paths
@@ -128,7 +129,9 @@ from teleport.core.links import (
     is_saveable,
 )
 from teleport.core.messages import (
+    MAX_CHAT_TEXT_BYTES,
     PROTOCOL_VERSION,
+    ChatText,
     Clipboard,
     ConnectionKind,
     Hello,
@@ -150,6 +153,7 @@ from teleport.net.connection import (
     DEFAULT_PORT,
     ConnectError,
     Connection,
+    ConnectionLostError,
     ControlChannel,
     IdentityMismatch,
     Listener,
@@ -378,8 +382,23 @@ class DeviceRenamed:
     old_name: str
 
 
+@dataclass(frozen=True, slots=True)
+class ChatTextReceived:
+    """Tin nhắn văn bản trực tiếp vừa nhận trên kết nối điều khiển của máy đã ghép đôi."""
+
+    device_id: str
+    msg_id: str
+    text: str = field(repr=False)  # N9: repr/log không lộ nội dung
+
+
 NodeEvent = (
-    DeviceOnline | DeviceOffline | DeviceConnected | DeviceDisconnected | ConnectFailed | DeviceRenamed
+    DeviceOnline
+    | DeviceOffline
+    | DeviceConnected
+    | DeviceDisconnected
+    | ConnectFailed
+    | DeviceRenamed
+    | ChatTextReceived
 )
 
 
@@ -1688,7 +1707,7 @@ class Node:
         self,
         shared_files: Sequence[Path] | None = None,
         preferred_ip: str | None = None,
-        port: int = 0,
+        port: int | None = None,
         inactivity_timeout: float = 600.0,
     ) -> GuestSessionInfo:
         """Bắt đầu một phiên chia sẻ Web khách qua mã QR cho điện thoại."""
@@ -2030,6 +2049,26 @@ class Node:
         links: LinkTracker = self._need(self._links)
         conn_id = links.connected().get(device_id)
         return None if conn_id is None else self._conns.get(conn_id)
+
+    async def send_chat_text(self, device_id: str, text: str) -> str | None:
+        """Gửi một tin nhắn văn bản trực tiếp tới thiết bị đã ghép đôi đang kết nối.
+
+        Trả `msg_id` nếu gửi được qua kênh điều khiển, `None` nếu máy chưa kết nối hoặc
+        mất kết nối khi gửi. Chuỗi rỗng hoặc vượt `MAX_CHAT_TEXT_BYTES` → `ValueError`.
+        """
+        if not isinstance(text, str) or not text:
+            raise ValueError("tin nhắn phải là chuỗi không rỗng")
+        if len(text.encode("utf-8")) > MAX_CHAT_TEXT_BYTES:
+            raise ValueError(f"tin nhắn vượt quá giới hạn {MAX_CHAT_TEXT_BYTES} byte UTF-8")
+        conn = self.control_connection(device_id)
+        if conn is None:
+            return None
+        msg = ChatText(msg_id=uuid4().hex, text=text)
+        try:
+            await conn.send(msg)
+        except ConnectionLostError:
+            return None
+        return msg.msg_id
 
     async def local_addresses(self) -> tuple[str, ...]:
         """Địa chỉ IPv4 của máy này để người dùng nhập ở máy kia; lỗi → `()`."""
@@ -2391,6 +2430,10 @@ class Node:
                     self._clipboard.on_message(device_id, conn_id, msg)
                 except Exception:
                     log.exception("lỗi khi xử lý clipboard từ %s", device_id[:8])
+            return
+        if isinstance(msg, ChatText):
+            if self._links is not None and self._links.connected().get(device_id) == conn_id:
+                self._emit(ChatTextReceived(device_id=device_id, msg_id=msg.msg_id, text=msg.text))
             return
         if self._transfers is None:
             return

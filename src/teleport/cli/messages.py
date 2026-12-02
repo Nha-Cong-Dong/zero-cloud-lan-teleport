@@ -19,6 +19,7 @@ from teleport.app import sources as app_sources  # MAX_FILE_SIZE đọc lúc dù
 from teleport.app import transfers as app_transfers  # MIN_RATE_LIMIT đọc lúc dùng
 from teleport.app.devices import AmbiguousDevice, DeviceNotFound, DeviceView
 from teleport.app.node import (
+    ChatTextReceived,
     ConnectFailed,
     DeviceConnected,
     DeviceDisconnected,
@@ -333,6 +334,8 @@ def connect_failed_message(
 
 def _print_event(output: _Output, event: NodeEvent) -> None:
     """In một `NodeEvent` của `teleport listen`."""
+    if isinstance(event, ChatTextReceived):
+        return
     view = event.device
     who = f"“{_name_label(view.name)}” ({view.device_id[:8]}"
     if isinstance(event, DeviceOnline):

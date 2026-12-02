@@ -119,6 +119,7 @@ from __future__ import annotations
 
 import contextlib
 import html
+import math
 import weakref
 from collections.abc import Callable, Sequence
 from enum import StrEnum
@@ -151,6 +152,7 @@ from PySide6.QtGui import (
     QPalette,
     QPen,
     QResizeEvent,
+    QTextOption,
 )
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -160,6 +162,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QPlainTextEdit,
     QPushButton,
     QRadioButton,
     QSizePolicy,
@@ -1714,7 +1717,7 @@ class ToggleSwitch(QAbstractButton):
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            if self.hasFocus():
+            if theme.shows_focus_ring(self):
                 half = _TOGGLE_RING / 2
                 ring = track.adjusted(-half, -half, half, half)
                 painter.setPen(QPen(theme.focus_ring_color(dark), _TOGGLE_RING))
@@ -2146,3 +2149,86 @@ class SegmentedControl(QFrame):
         super().changeEvent(event)
         if event.type() in (*_PALETTE_EVENTS, QEvent.Type.EnabledChange):
             self.update()
+
+
+class ChatInputEdit(QPlainTextEdit):
+    """Ô nhập tin nhắn tự giãn chiều cao khi xuống dòng (`Shift+Enter` xuống dòng, `Enter` gửi)."""
+
+    returnPressed = Signal()
+    height_changed = Signal(int)
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        min_lines: int = 1,
+        max_lines: int = 5,
+    ) -> None:
+        super().__init__(parent)
+        self._min_lines = max(1, min_lines)
+        self._max_lines = max(self._min_lines, max_lines)
+        self._last_height = 0
+        self.setProperty(theme.CHAT_INPUT_PROPERTY, "true")
+        self.setTabChangesFocus(True)
+        self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.document().setDocumentMargin(2.0)
+        self.textChanged.connect(self._sync_height)
+        self.document().documentLayout().documentSizeChanged.connect(self._sync_height)
+        self._sync_height()
+
+    def text(self) -> str:
+        """Trả về toàn bộ văn bản thuần trong ô nhập (tương thích `QLineEdit.text()`)."""
+        return self.toPlainText()
+
+    def setText(self, value: str) -> None:
+        """Đặt toàn bộ văn bản thuần trong ô nhập (tương thích `QLineEdit.setText()`)."""
+        self.setPlainText(value)
+
+    def _sync_height(self, *_args: object) -> None:
+        doc_h = self.document().documentLayout().documentSize().height()
+        raw_lines = max(self._min_lines, math.ceil(doc_h))
+        clamped = min(raw_lines, self._max_lines)
+        policy = (
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+            if raw_lines > self._max_lines
+            else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        if self.verticalScrollBarPolicy() != policy:
+            self.setVerticalScrollBarPolicy(policy)
+        line_h = max(16, self.fontMetrics().lineSpacing())
+        frame = self.frameWidth() * 2
+        doc_margin = math.ceil(self.document().documentMargin() * 2)
+        cm = self.contentsMargins()
+        pad = frame + doc_margin + cm.top() + cm.bottom() + 8
+        single_h = max(34, line_h + pad)
+        target_h = single_h + (clamped - 1) * line_h
+        if target_h != self._last_height:
+            self._last_height = target_h
+            self.setFixedHeight(target_h)
+            self.updateGeometry()
+            self.height_changed.emit(target_h)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._sync_height()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._sync_height()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            mods = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+            if mods == Qt.KeyboardModifier.NoModifier:
+                event.accept()
+                self.returnPressed.emit()
+                return
+            if mods == Qt.KeyboardModifier.ShiftModifier:
+                self.insertPlainText("\n")
+                event.accept()
+                return
+        super().keyPressEvent(event)

@@ -580,7 +580,7 @@ class _CompactMachine(QAbstractButton):
                 tokens=t,
                 dpr=self.devicePixelRatioF(),
             )
-            if self.hasFocus():
+            if theme.shows_focus_ring(self):
                 dark = theme.is_dark_palette(QApplication.palette())
                 painter.setPen(QPen(theme.focus_ring_color(dark), 2))
                 painter.setBrush(Qt.BrushStyle.NoBrush)

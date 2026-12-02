@@ -18,10 +18,12 @@ from teleport.core.framing import FramingError, decode_body, encode_message
 from teleport.core.messages import (
     MAX_APP_VERSION_LEN,
     MAX_CERT_PEM_LEN,
+    MAX_CHAT_TEXT_BYTES,
     MAX_NAME_LEN,
     MAX_SAFE_INTEGER,
     PROTOCOL_VERSION,
     AbortReason,
+    ChatText,
     ConnectionKind,
     ControlOpen,
     Hello,
@@ -1234,6 +1236,7 @@ CONTROL_TYPES = frozenset(
         "delta_probe",
         "delta_match",
         "clipboard",
+        "chat_text",
     }
 )
 EXPECTED_ALLOWED = {"pairing": PAIRING_TYPES, "control": CONTROL_TYPES, "data": frozenset()}
@@ -1353,3 +1356,35 @@ def test_property_kind_table_is_consistent(msg, kind, has_cert):
         return
     assert opened is not ConnectionKind.DATA
     assert opened in (ConnectionKind.PAIRING, ConnectionKind.CONTROL)
+
+
+def test_chat_text_roundtrip_privacy_and_validation():
+    msg = ChatText(msg_id=DEVICE_ID, text="Xin chào Teleport\ndòng 2")
+    wire = to_dict(msg)
+    assert wire == {"type": "chat_text", "msg_id": DEVICE_ID, "text": "Xin chào Teleport\ndòng 2"}
+    assert parse_message(wire) == msg
+    assert "Xin chào Teleport" not in repr(msg)
+    assert "chat_text" in allowed_types(ConnectionKind.CONTROL)
+    assert "chat_text" not in allowed_types(ConnectionKind.PAIRING)
+    assert "chat_text" not in allowed_types(ConnectionKind.DATA)
+    assert check_message_kind(ConnectionKind.CONTROL, msg) is None
+    with pytest.raises(WrongConnectionKind):
+        check_message_kind(ConnectionKind.PAIRING, msg)
+
+    secret = "bi-mat-khong-duoc-lo"
+    with pytest.raises(MessageError) as exc_info:
+        ChatText(msg_id="bad", text=secret)
+    assert secret not in str(exc_info.value)
+
+    too_long = "a" * (MAX_CHAT_TEXT_BYTES + 1)
+    with pytest.raises(MessageError) as exc_long:
+        ChatText(msg_id=DEVICE_ID, text=too_long)
+    assert "aaa" not in str(exc_long.value)
+
+    for bad_msg in (
+        {"type": "chat_text", "msg_id": DEVICE_ID, "text": ""},
+        {"type": "chat_text", "msg_id": DEVICE_ID, "text": "x\ud800"},
+        {"type": "chat_text", "msg_id": "XYZ", "text": "ok"},
+    ):
+        with pytest.raises(MessageError):
+            parse_message(bad_msg)

@@ -1,0 +1,806 @@
+"""Điều phối mạng nội bộ Web (Web LAN Hub): định danh máy khách, ghép đôi và chuyển tiếp luồng RAM.
+
+Cho phép nhiều máy tính/điện thoại trong cùng mạng nội bộ mở trình duyệt kết nối vào một máy chủ
+ZCL Teleport duy nhất để nhìn thấy nhau, ghép đôi 2 chiều (mã xác nhận 6 chữ số), nhắn tin
+văn bản và gửi/nhận tệp trực tiếp qua bộ nhớ RAM mà không ghi dữ liệu trung gian xuống ổ đĩa.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import secrets
+import time
+import unicodedata
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Literal
+
+from teleport.core.filenames import sanitize_filename
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+log = logging.getLogger("teleport.net.web_hub")
+
+SMALL_FILE_THRESHOLD = 10 * 1024 * 1024  # 10 MiB: tệp nhỏ đệm nhanh trong RAM
+RAM_BUFFER_CAP_BYTES = 32 * 1024 * 1024  # 32 MiB trần bộ đệm RAM toàn máy chủ
+RAM_BUFFER_TTL_SECONDS = 300.0  # 5 phút tự hủy bộ đệm chưa tải
+STREAM_CHUNK_SIZE = 256 * 1024  # 256 KiB mỗi khung luồng
+STREAM_QUEUE_MAXSIZE = 4  # tối đa ~1 MiB RAM đang chờ trên mỗi luồng
+MAX_CONCURRENT_STREAMS = 3  # tối đa 3 luồng tệp lớn đồng thời chống nghẽn Wi-Fi
+STREAM_WAIT_TIMEOUT = 30.0  # chờ bên kia kết nối luồng trước khi hủy
+
+MAX_PEERS = 64
+MAX_PEER_NAME_CHARS = 48
+PEER_TEXT_MAX_BYTES = 64 * 1024  # 64 KiB
+PEER_TEXT_RATE_WINDOW = 10.0
+PEER_TEXT_RATE_MAX = 20
+
+
+def sanitize_peer_name(raw_name: str, fallback: str) -> str:
+    """Làm sạch tên hiển thị của máy khách trình duyệt."""
+    cleaned_chars: list[str] = []
+    for ch in unicodedata.normalize("NFC", raw_name or ""):
+        cat = unicodedata.category(ch)
+        if cat.startswith("C"):
+            continue
+        cleaned_chars.append(" " if ch.isspace() else ch)
+    compact = " ".join("".join(cleaned_chars).split())
+    if not compact:
+        return fallback
+    return compact[:MAX_PEER_NAME_CHARS].strip() or fallback
+
+
+@dataclass
+class WebPeer:
+    """Thông tin một máy khách trình duyệt tham gia Web LAN Hub."""
+
+    peer_id: str
+    name: str
+    client_ip: str
+    connected_at: float
+    writers: set[asyncio.StreamWriter] = field(default_factory=set)
+
+    @property
+    def is_online(self) -> bool:
+        return bool(self.writers)
+
+
+@dataclass
+class PairRequest:
+    """Yêu cầu ghép đôi 2 chiều giữa hai máy khách trình duyệt."""
+
+    request_id: str
+    from_peer: str
+    to_peer: str
+    code: str
+    created_at: float
+
+
+@dataclass
+class RelayEntry:
+    """Trạng thái một lượt chuyển tệp giữa hai máy khách đã ghép đôi."""
+
+    relay_id: str
+    from_peer: str
+    to_peer: str
+    filename: str
+    size: int
+    mode: Literal["buffer", "stream"]
+    created_at: float
+    # Cho chế độ đệm RAM tệp nhỏ
+    data: bytes | None = None
+    ready_event: asyncio.Event = field(default_factory=asyncio.Event)
+    downloaded: bool = False
+    ttl_task: asyncio.Task[None] | None = None
+    # Cho chế độ luồng trực tiếp qua RAM (0 byte ra đĩa)
+    queue: asyncio.Queue[bytes | None] = field(
+        default_factory=lambda: asyncio.Queue(maxsize=STREAM_QUEUE_MAXSIZE)
+    )
+    download_started: asyncio.Event = field(default_factory=asyncio.Event)
+    upload_started: bool = False
+    upload_completed: bool = False
+    download_completed: bool = False
+    cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
+    cancelled: bool = False
+    error: str | None = None
+
+
+class WebHubState:
+    """Bộ điều phối trạng thái máy khách, ghép đôi và chuyển tiếp RAM của Web LAN Hub."""
+
+    def __init__(
+        self,
+        *,
+        small_file_threshold: int | None = None,
+        ram_buffer_cap: int | None = None,
+        ram_buffer_ttl: float | None = None,
+        max_concurrent_streams: int | None = None,
+        max_peers: int = MAX_PEERS,
+    ) -> None:
+        self._threshold_override = small_file_threshold
+        self._ram_cap_override = ram_buffer_cap
+        self._ram_ttl_override = ram_buffer_ttl
+        self._max_peers = max(2, max_peers)
+        self._stream_limit = (
+            max_concurrent_streams if max_concurrent_streams is not None else MAX_CONCURRENT_STREAMS
+        )
+        self._stream_semaphore = asyncio.Semaphore(max(1, self._stream_limit))
+
+        self._peers: dict[str, WebPeer] = {}
+        self._pair_requests: dict[str, PairRequest] = {}
+        self._paired_edges: set[frozenset[str]] = set()
+        self._relays: dict[str, RelayEntry] = {}
+        self._text_rate: dict[str, list[float]] = {}
+        self._text_seq: int = 0
+        self._closed: bool = False
+
+    def _effective_threshold(self) -> int:
+        return self._threshold_override if self._threshold_override is not None else SMALL_FILE_THRESHOLD
+
+    def _effective_ram_cap(self) -> int:
+        return self._ram_cap_override if self._ram_cap_override is not None else RAM_BUFFER_CAP_BYTES
+
+    def _effective_ram_ttl(self) -> float:
+        return self._ram_ttl_override if self._ram_ttl_override is not None else RAM_BUFFER_TTL_SECONDS
+
+    # ------------------------------------------------------------------
+    # Quản lý máy khách & phát sự kiện SSE
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _default_peer_name(peer_id: str, client_ip: str) -> str:
+        suffix = peer_id[:4].upper()
+        if "." in client_ip:
+            tail = client_ip.rsplit(".", 1)[-1]
+            return f"Máy {tail} · {suffix}"
+        return f"Thiết bị · {suffix}"
+
+    def ensure_peer(
+        self,
+        peer_id: str,
+        client_ip: str,
+        name: str | None = None,
+    ) -> WebPeer:
+        """Tạo mới hoặc cập nhật thông tin máy khách trình duyệt."""
+        existing = self._peers.get(peer_id)
+        if existing is not None:
+            existing.client_ip = client_ip
+            if name is not None:
+                existing.name = sanitize_peer_name(name, existing.name)
+            return existing
+
+        online_count = sum(1 for p in self._peers.values() if p.is_online)
+        if online_count >= self._max_peers:
+            # Dọn bớt các máy ngoại tuyến trước khi từ chối
+            offline_ids = [pid for pid, p in self._peers.items() if not p.is_online]
+            for pid in offline_ids:
+                del self._peers[pid]
+            if sum(1 for p in self._peers.values() if p.is_online) >= self._max_peers:
+                raise RuntimeError("Đã đạt giới hạn số thiết bị trực tuyến trên Hub")
+
+        fallback = self._default_peer_name(peer_id, client_ip)
+        clean_name = sanitize_peer_name(name or "", fallback)
+        peer = WebPeer(
+            peer_id=peer_id,
+            name=clean_name,
+            client_ip=client_ip,
+            connected_at=time.monotonic(),
+        )
+        self._peers[peer_id] = peer
+        return peer
+
+    def get_peer(self, peer_id: str) -> WebPeer | None:
+        return self._peers.get(peer_id)
+
+    def rename_peer(self, peer_id: str, client_ip: str, raw_name: str) -> WebPeer:
+        """Đổi tên hiển thị của máy khách và phát cập nhật tới mọi máy khác."""
+        peer = self.ensure_peer(peer_id, client_ip)
+        peer.name = sanitize_peer_name(raw_name, peer.name)
+        self.broadcast_peers()
+        return peer
+
+    def attach_sse(self, peer_id: str, client_ip: str, writer: asyncio.StreamWriter) -> WebPeer:
+        """Gắn một luồng SSE mới vào máy khách và thông báo danh sách thiết bị."""
+        peer = self.ensure_peer(peer_id, client_ip)
+        peer.writers.add(writer)
+        self.broadcast_peers(exclude_writer=writer)
+        return peer
+
+    def detach_sse(self, peer_id: str, writer: asyncio.StreamWriter) -> None:
+        """Gỡ luồng SSE đã đóng; phát cập nhật nếu máy khách vừa ngoại tuyến."""
+        peer = self._peers.get(peer_id)
+        if peer is None:
+            return
+        was_online = peer.is_online
+        peer.writers.discard(writer)
+        if was_online and not peer.is_online:
+            # Hủy yêu cầu ghép đôi đang chờ liên quan tới máy vừa ngắt hết kết nối
+            stale_reqs = [
+                rid
+                for rid, req in self._pair_requests.items()
+                if req.from_peer == peer_id or req.to_peer == peer_id
+            ]
+            for rid in stale_reqs:
+                del self._pair_requests[rid]
+            self.broadcast_peers()
+
+    def is_paired(self, peer_a: str, peer_b: str) -> bool:
+        if not peer_a or not peer_b or peer_a == peer_b:
+            return False
+        return frozenset((peer_a, peer_b)) in self._paired_edges
+
+    def list_online_peers(self) -> list[dict[str, Any]]:
+        """Trả danh sách toàn bộ máy khách trình duyệt đang trực tuyến trên Hub."""
+        peers = [p for p in self._peers.values() if p.is_online]
+        peers.sort(key=lambda p: (p.connected_at, p.name.lower()))
+        return [
+            {
+                "id": p.peer_id,
+                "name": p.name,
+                "ip": p.client_ip,
+                "online": True,
+            }
+            for p in peers
+        ]
+
+    def list_peers_for(self, viewer_id: str) -> list[dict[str, Any]]:
+        """Trả danh sách các máy khách trình duyệt khác đang trực tuyến đối với `viewer_id`."""
+        peers = [p for p in self._peers.values() if p.peer_id != viewer_id and p.is_online]
+        peers.sort(key=lambda p: (p.connected_at, p.name.lower()))
+
+        result: list[dict[str, Any]] = []
+        for p in peers:
+            pending_out: dict[str, str] | None = None
+            pending_in: dict[str, str] | None = None
+            for req in self._pair_requests.values():
+                if req.from_peer == viewer_id and req.to_peer == p.peer_id:
+                    pending_out = {"request_id": req.request_id, "code": req.code}
+                elif req.from_peer == p.peer_id and req.to_peer == viewer_id:
+                    pending_in = {"request_id": req.request_id, "code": req.code}
+            result.append(
+                {
+                    "id": p.peer_id,
+                    "name": p.name,
+                    "ip": p.client_ip,
+                    "online": True,
+                    "paired": self.is_paired(viewer_id, p.peer_id),
+                    "pending_out": pending_out,
+                    "pending_in": pending_in,
+                }
+            )
+        return result
+
+    def send_to_peer(
+        self,
+        peer_id: str,
+        event: str,
+        payload: dict[str, Any],
+        *,
+        exclude_writer: asyncio.StreamWriter | None = None,
+    ) -> None:
+        """Gửi sự kiện SSE tới riêng tất cả tab đang mở của `peer_id`."""
+        peer = self._peers.get(peer_id)
+        if peer is None or not peer.writers:
+            return
+        frame = f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode()
+        dead: list[asyncio.StreamWriter] = []
+        for writer in list(peer.writers):
+            if writer is exclude_writer:
+                continue
+            if writer.is_closing():
+                dead.append(writer)
+                continue
+            try:
+                writer.write(frame)
+            except Exception:
+                dead.append(writer)
+        for writer in dead:
+            peer.writers.discard(writer)
+
+    def broadcast_peers(self, *, exclude_writer: asyncio.StreamWriter | None = None) -> None:
+        """Gửi danh sách thiết bị cập nhật (đã cá nhân hóa trạng thái ghép đôi) cho từng máy."""
+        for pid, peer in list(self._peers.items()):
+            if not peer.writers:
+                continue
+            self.send_to_peer(
+                pid,
+                "peers",
+                {"peers": self.list_peers_for(pid)},
+                exclude_writer=exclude_writer,
+            )
+
+    # ------------------------------------------------------------------
+    # Ghép đôi 2 chiều & nhắn tin văn bản giữa hai máy khách
+    # ------------------------------------------------------------------
+
+    def create_pair_request(self, from_peer: str, to_peer: str) -> PairRequest:
+        """Khởi tạo yêu cầu ghép đôi kèm mã đối chiếu 6 chữ số."""
+        if not from_peer or not to_peer or from_peer == to_peer:
+            raise ValueError("Thiết bị đích không hợp lệ")
+        src = self._peers.get(from_peer)
+        dst = self._peers.get(to_peer)
+        if src is None or dst is None or not dst.is_online:
+            raise KeyError("Thiết bị đích hiện không trực tuyến")
+        if self.is_paired(from_peer, to_peer):
+            raise ValueError("Hai thiết bị đã ghép đôi từ trước")
+
+        for existing in self._pair_requests.values():
+            if existing.from_peer == from_peer and existing.to_peer == to_peer:
+                return existing
+
+        req = PairRequest(
+            request_id=secrets.token_hex(8),
+            from_peer=from_peer,
+            to_peer=to_peer,
+            code=f"{secrets.randbelow(1_000_000):06d}",
+            created_at=time.monotonic(),
+        )
+        self._pair_requests[req.request_id] = req
+        self.send_to_peer(
+            to_peer,
+            "pair_request",
+            {
+                "request_id": req.request_id,
+                "from_id": from_peer,
+                "from_name": src.name,
+                "from_ip": src.client_ip,
+                "code": req.code,
+            },
+        )
+        self.broadcast_peers()
+        return req
+
+    def respond_pair_request(
+        self,
+        responder_peer: str,
+        request_id: str,
+        accept: bool,
+    ) -> dict[str, Any]:
+        """Chấp nhận hoặc từ chối một yêu cầu ghép đôi."""
+        req = self._pair_requests.get(request_id)
+        if req is None:
+            raise KeyError("Yêu cầu ghép đôi không tồn tại hoặc đã hết hạn")
+        if req.to_peer != responder_peer:
+            raise PermissionError("Không có quyền phản hồi yêu cầu này")
+
+        del self._pair_requests[request_id]
+        # Dọn luôn yêu cầu chiều ngược nếu có
+        reverse_ids = [
+            rid
+            for rid, other in self._pair_requests.items()
+            if other.from_peer == req.to_peer and other.to_peer == req.from_peer
+        ]
+        for rid in reverse_ids:
+            del self._pair_requests[rid]
+
+        if accept:
+            self._paired_edges.add(frozenset((req.from_peer, req.to_peer)))
+
+        self.send_to_peer(
+            req.from_peer,
+            "pair_updated",
+            {"peer_id": req.to_peer, "paired": bool(accept), "rejected": not accept},
+        )
+        self.send_to_peer(
+            req.to_peer,
+            "pair_updated",
+            {"peer_id": req.from_peer, "paired": bool(accept), "rejected": not accept},
+        )
+        self.broadcast_peers()
+        return {"ok": True, "paired": bool(accept), "peer_id": req.from_peer}
+
+    def unpair(self, peer_a: str, peer_b: str) -> None:
+        """Hủy ghép đôi giữa hai thiết bị và hủy các lượt truyền đang dở giữa chúng."""
+        self._paired_edges.discard(frozenset((peer_a, peer_b)))
+        for relay_id, entry in list(self._relays.items()):
+            if {entry.from_peer, entry.to_peer} == {peer_a, peer_b}:
+                self.cancel_relay(relay_id, actor_peer=peer_a, reason="Đã hủy ghép đôi")
+        self.send_to_peer(peer_a, "pair_updated", {"peer_id": peer_b, "paired": False})
+        self.send_to_peer(peer_b, "pair_updated", {"peer_id": peer_a, "paired": False})
+        self.broadcast_peers()
+
+    def _check_text_rate(self, peer_id: str) -> bool:
+        now = time.monotonic()
+        cutoff = now - PEER_TEXT_RATE_WINDOW
+        recent = [ts for ts in self._text_rate.get(peer_id, ()) if ts >= cutoff]
+        if len(recent) >= PEER_TEXT_RATE_MAX:
+            self._text_rate[peer_id] = recent
+            return False
+        recent.append(now)
+        self._text_rate[peer_id] = recent
+        return True
+
+    def send_peer_text(self, from_peer: str, to_peer: str, text: str) -> dict[str, Any]:
+        """Gửi tin nhắn văn bản trực tiếp tới một máy khách đã ghép đôi."""
+        if not self.is_paired(from_peer, to_peer):
+            raise PermissionError("Hai thiết bị chưa ghép đôi")
+        if not self._check_text_rate(from_peer):
+            raise RuntimeError("rate_limited")
+        if not text.strip():
+            raise ValueError("Nội dung tin nhắn rỗng")
+        if len(text.encode("utf-8")) > PEER_TEXT_MAX_BYTES:
+            raise OverflowError("Văn bản vượt quá giới hạn 64 KiB")
+
+        src = self._peers.get(from_peer)
+        self._text_seq += 1
+        item: dict[str, Any] = {
+            "id": self._text_seq,
+            "from_id": from_peer,
+            "to_id": to_peer,
+            "from_name": src.name if src else "Thiết bị",
+            "text": text,
+            "ts": time.time(),
+        }
+        self.send_to_peer(from_peer, "peer_text", {"item": item})
+        self.send_to_peer(to_peer, "peer_text", {"item": item})
+        return item
+
+    # ------------------------------------------------------------------
+    # Chuyển tiếp tệp qua RAM (Đệm tệp nhỏ / Luồng trực tiếp 0 byte ra đĩa)
+    # ------------------------------------------------------------------
+
+    def _prune_expired_buffers(self) -> None:
+        now = time.monotonic()
+        ttl = self._effective_ram_ttl()
+        for relay_id, entry in list(self._relays.items()):
+            if entry.mode == "buffer" and (now - entry.created_at) >= ttl:
+                self._discard_relay(relay_id)
+
+    def current_buffered_bytes(self) -> int:
+        """Tổng dung lượng RAM đang giữ hoặc đặt chỗ cho bộ đệm tệp nhỏ."""
+        total = 0
+        for entry in self._relays.values():
+            if entry.mode == "buffer" and not entry.cancelled and not entry.downloaded:
+                total += len(entry.data) if entry.data is not None else entry.size
+        return total
+
+    def create_offer(
+        self,
+        from_peer: str,
+        to_peer: str,
+        filename: str,
+        size: int,
+    ) -> RelayEntry:
+        """Tạo phiên chuyển tiếp tệp sau khi kiểm tra quyền ghép đôi."""
+        if not self.is_paired(from_peer, to_peer):
+            raise PermissionError("Hai thiết bị chưa ghép đôi")
+        dst = self._peers.get(to_peer)
+        if dst is None or not dst.is_online:
+            raise KeyError("Thiết bị nhận hiện không trực tuyến")
+        if size < 0:
+            raise ValueError("Kích thước tệp không hợp lệ")
+
+        self._prune_expired_buffers()
+        clean_name = sanitize_filename(filename or "file.bin")
+        threshold = self._effective_threshold()
+        ram_cap = self._effective_ram_cap()
+
+        use_buffer = size <= threshold and (self.current_buffered_bytes() + size) <= ram_cap
+        mode: Literal["buffer", "stream"] = "buffer" if use_buffer else "stream"
+
+        entry = RelayEntry(
+            relay_id=secrets.token_hex(12),
+            from_peer=from_peer,
+            to_peer=to_peer,
+            filename=clean_name,
+            size=size,
+            mode=mode,
+            created_at=time.monotonic(),
+        )
+        self._relays[entry.relay_id] = entry
+
+        src = self._peers.get(from_peer)
+        offer_payload: dict[str, Any] = {
+            "relay_id": entry.relay_id,
+            "from_id": from_peer,
+            "to_id": to_peer,
+            "from_name": src.name if src else "Thiết bị",
+            "filename": entry.filename,
+            "size": entry.size,
+            "mode": entry.mode,
+        }
+        self.send_to_peer(to_peer, "relay_offer", offer_payload)
+        self.send_to_peer(from_peer, "relay_offer", offer_payload)
+        return entry
+
+    def get_relay(self, relay_id: str) -> RelayEntry | None:
+        return self._relays.get(relay_id)
+
+    def _discard_relay(self, relay_id: str) -> None:
+        entry = self._relays.pop(relay_id, None)
+        if entry is None:
+            return
+        entry.cancelled = True
+        entry.cancel_event.set()
+        entry.data = None
+        if entry.ttl_task is not None and not entry.ttl_task.done():
+            entry.ttl_task.cancel()
+        self._drain_queue_with_sentinel(entry)
+
+    @staticmethod
+    def _drain_queue_with_sentinel(entry: RelayEntry) -> None:
+        while not entry.queue.empty():
+            with contextlib.suppress(asyncio.QueueEmpty):
+                entry.queue.get_nowait()
+        with contextlib.suppress(asyncio.QueueFull):
+            entry.queue.put_nowait(None)
+
+    def cancel_relay(
+        self,
+        relay_id: str,
+        *,
+        actor_peer: str,
+        reason: str = "Đã hủy",
+    ) -> bool:
+        """Hủy một lượt chuyển tệp đang chờ hoặc đang truyền."""
+        entry = self._relays.get(relay_id)
+        if entry is None:
+            return False
+        if actor_peer not in (entry.from_peer, entry.to_peer):
+            raise PermissionError("Không có quyền hủy lượt truyền này")
+        entry.error = reason
+        from_p = entry.from_peer
+        to_p = entry.to_peer
+        self._discard_relay(relay_id)
+        payload = {"relay_id": relay_id, "reason": reason}
+        self.send_to_peer(from_p, "relay_error", payload)
+        self.send_to_peer(to_p, "relay_error", payload)
+        return True
+
+    def store_buffered_upload(self, relay_id: str, from_peer: str, data: bytes) -> RelayEntry:
+        """Lưu dữ liệu tệp nhỏ vào bộ đệm RAM và báo sẵn sàng tải về cho bên nhận."""
+        self._prune_expired_buffers()
+        entry = self._relays.get(relay_id)
+        if entry is None or entry.cancelled:
+            raise KeyError("Phiên chuyển tiếp không tồn tại hoặc đã bị hủy")
+        if entry.from_peer != from_peer:
+            raise PermissionError("Không đúng thiết bị gửi")
+        if entry.mode != "buffer":
+            raise ValueError("Phiên này dùng chế độ truyền luồng trực tiếp")
+
+        other_bytes = sum(
+            (len(e.data) if e.data is not None else e.size)
+            for rid, e in self._relays.items()
+            if rid != relay_id and e.mode == "buffer" and not e.cancelled and not e.downloaded
+        )
+        if (other_bytes + len(data)) > self._effective_ram_cap():
+            self._discard_relay(relay_id)
+            raise MemoryError("Bộ đệm RAM tạm thời trên máy chủ đang đầy")
+
+        entry.data = data
+        entry.size = len(data)
+        entry.ready_event.set()
+        self._schedule_buffer_ttl(entry)
+
+        ready_payload = {
+            "relay_id": entry.relay_id,
+            "mode": "buffer",
+            "size": entry.size,
+            "filename": entry.filename,
+        }
+        self.send_to_peer(entry.to_peer, "relay_ready", ready_payload)
+        self.send_to_peer(entry.from_peer, "relay_ready", ready_payload)
+        return entry
+
+    def _schedule_buffer_ttl(self, entry: RelayEntry) -> None:
+        if entry.ttl_task is not None and not entry.ttl_task.done():
+            entry.ttl_task.cancel()
+        ttl = self._effective_ram_ttl()
+
+        async def _expire() -> None:
+            try:
+                await asyncio.sleep(ttl)
+                if entry.relay_id in self._relays and not entry.downloaded:
+                    self.cancel_relay(
+                        entry.relay_id,
+                        actor_peer=entry.from_peer,
+                        reason="Hết thời gian chờ tải",
+                    )
+            except asyncio.CancelledError:
+                pass
+
+        with contextlib.suppress(RuntimeError):
+            entry.ttl_task = asyncio.create_task(_expire())
+
+    def pop_buffered_download(self, relay_id: str, to_peer: str) -> tuple[str, bytes]:
+        """Lấy dữ liệu tệp nhỏ từ RAM cho bên nhận và giải phóng bộ nhớ ngay."""
+        entry = self._relays.get(relay_id)
+        if entry is None or entry.cancelled:
+            raise KeyError("Phiên chuyển tiếp không tồn tại hoặc đã bị hủy")
+        if entry.to_peer != to_peer:
+            raise PermissionError("Không đúng thiết bị nhận")
+        if entry.mode != "buffer" or entry.data is None:
+            raise ValueError("Tệp chưa sẵn sàng trong bộ đệm")
+
+        filename = entry.filename
+        data = entry.data
+        entry.downloaded = True
+        entry.data = None
+        from_p = entry.from_peer
+        to_p = entry.to_peer
+        self._discard_relay(relay_id)
+
+        done_payload = {"relay_id": relay_id, "bytes": len(data)}
+        self.send_to_peer(from_p, "relay_done", done_payload)
+        self.send_to_peer(to_p, "relay_done", done_payload)
+        return filename, data
+
+    async def _put_queue_or_cancel(self, entry: RelayEntry, item: bytes | None) -> bool:
+        """Đưa mảnh dữ liệu vào hàng đợi có áp lực ngược, trả False nếu luồng bị hủy."""
+        while not entry.cancelled and not self._closed:
+            put_task = asyncio.create_task(entry.queue.put(item))
+            cancel_task = asyncio.create_task(entry.cancel_event.wait())
+            done, pending = await asyncio.wait(
+                {put_task, cancel_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for p in pending:
+                p.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await p
+            if put_task in done:
+                return not entry.cancelled
+            return False
+        return False
+
+    async def _get_queue_or_cancel(
+        self,
+        entry: RelayEntry,
+        timeout: float | None = None,
+    ) -> tuple[bool, bytes | None]:
+        """Đọc mảnh dữ liệu từ hàng đợi, trả `(ok, chunk)` (`ok=False` khi hủy/hết giờ)."""
+        if entry.cancelled or self._closed:
+            return False, None
+        get_task = asyncio.create_task(entry.queue.get())
+        cancel_task = asyncio.create_task(entry.cancel_event.wait())
+        tasks: set[asyncio.Task[Any]] = {get_task, cancel_task}
+        done, pending = await asyncio.wait(
+            tasks,
+            timeout=timeout,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for p in pending:
+            p.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await p
+        if not done:
+            # Hết giờ chờ (timeout)
+            return False, None
+        if cancel_task in done or entry.cancelled:
+            return False, None
+        return True, get_task.result()
+
+    async def pump_stream_upload(
+        self,
+        relay_id: str,
+        from_peer: str,
+        chunk_iter: AsyncIterator[bytes],
+    ) -> int:
+        """Nhận các mảnh dữ liệu từ máy gửi và đẩy thẳng vào hàng đợi của máy nhận."""
+        entry = self._relays.get(relay_id)
+        if entry is None or entry.cancelled:
+            raise KeyError("Phiên chuyển tiếp không tồn tại hoặc đã bị hủy")
+        if entry.from_peer != from_peer:
+            raise PermissionError("Không đúng thiết bị gửi")
+        if entry.mode != "stream":
+            raise ValueError("Phiên này không ở chế độ luồng")
+        if entry.upload_started:
+            raise ValueError("Luồng tải lên đã bắt đầu")
+        entry.upload_started = True
+
+        sent_total = 0
+        try:
+            async for chunk in chunk_iter:
+                if not chunk:
+                    continue
+                if entry.cancelled or self._closed:
+                    raise ConnectionAbortedError("Bên nhận đã hủy hoặc ngắt kết nối")
+                ok = await self._put_queue_or_cancel(entry, chunk)
+                if not ok:
+                    raise ConnectionAbortedError("Bên nhận đã hủy hoặc ngắt kết nối")
+                sent_total += len(chunk)
+
+            if not entry.cancelled and not self._closed:
+                await self._put_queue_or_cancel(entry, None)
+                entry.upload_completed = True
+            return sent_total
+        except Exception as exc:
+            if not entry.cancelled:
+                self.cancel_relay(
+                    relay_id,
+                    actor_peer=from_peer,
+                    reason=f"Ngắt kết nối từ bên gửi: {exc}",
+                )
+            raise
+
+    async def serve_stream_download(
+        self,
+        relay_id: str,
+        to_peer: str,
+        send_headers: Any,
+        writer: asyncio.StreamWriter,
+    ) -> int:
+        """Mở luồng tải về cho máy nhận: giữ slot Semaphore, báo máy gửi và bơm từng chunk RAM."""
+        entry = self._relays.get(relay_id)
+        if entry is None or entry.cancelled:
+            raise KeyError("Phiên chuyển tiếp không tồn tại hoặc đã bị hủy")
+        if entry.to_peer != to_peer:
+            raise PermissionError("Không đúng thiết bị nhận")
+        if entry.mode != "stream":
+            raise ValueError("Phiên này không ở chế độ luồng")
+        if entry.download_started.is_set():
+            raise ValueError("Luồng tải xuống đã được mở")
+        entry.download_started.set()
+
+        acquired = False
+        transferred = 0
+        headers_sent = False
+        try:
+            await self._stream_semaphore.acquire()
+            acquired = True
+            if entry.cancelled or self._closed:
+                raise ConnectionAbortedError("Phiên đã bị hủy trước khi truyền")
+
+            # Báo cho trình duyệt máy gửi bắt đầu bơm dữ liệu qua POST /api/relay/upload/{id}
+            self.send_to_peer(
+                entry.from_peer,
+                "relay_ready",
+                {"relay_id": entry.relay_id, "mode": "stream", "filename": entry.filename},
+            )
+
+            # Chờ mảnh đầu tiên để đảm bảo máy gửi thực sự kết nối trước khi gửi HTTP 200
+            ok, first_chunk = await self._get_queue_or_cancel(entry, timeout=STREAM_WAIT_TIMEOUT)
+            if not ok:
+                raise TimeoutError("Hết thời gian chờ máy gửi đẩy dữ liệu")
+
+            await send_headers(entry.filename, entry.size)
+            headers_sent = True
+
+            chunk = first_chunk
+            while chunk is not None:
+                if entry.cancelled or self._closed:
+                    raise ConnectionAbortedError("Phiên bị hủy giữa chừng")
+                writer.write(chunk)
+                await writer.drain()
+                transferred += len(chunk)
+
+                ok, chunk = await self._get_queue_or_cancel(entry, timeout=STREAM_WAIT_TIMEOUT)
+                if not ok:
+                    raise ConnectionAbortedError("Mất kết nối luồng từ bên gửi")
+
+            entry.download_completed = True
+            from_p = entry.from_peer
+            to_p = entry.to_peer
+            self._relays.pop(relay_id, None)
+            done_payload = {"relay_id": relay_id, "bytes": transferred}
+            self.send_to_peer(from_p, "relay_done", done_payload)
+            self.send_to_peer(to_p, "relay_done", done_payload)
+            return transferred
+        except Exception as exc:
+            if not entry.cancelled and entry.relay_id in self._relays:
+                self.cancel_relay(
+                    relay_id,
+                    actor_peer=to_peer,
+                    reason=str(exc) or "Luồng tải về bị gián đoạn",
+                )
+            if headers_sent:
+                with contextlib.suppress(Exception):
+                    writer.close()
+            raise
+        finally:
+            if acquired:
+                self._stream_semaphore.release()
+
+    def cleanup_all(self) -> None:
+        """Giải phóng toàn bộ bộ đệm RAM, luồng SSE và yêu cầu khi máy chủ dừng."""
+        self._closed = True
+        for relay_id in list(self._relays.keys()):
+            self._discard_relay(relay_id)
+        self._pair_requests.clear()
+        self._paired_edges.clear()
+        for peer in self._peers.values():
+            peer.writers.clear()
+        self._peers.clear()

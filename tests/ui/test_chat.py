@@ -340,7 +340,7 @@ def test_send_button_is_attach_icon_button_with_shortcut_in_tooltip_only(h):
 
     b = h.view.composer.send_button
     assert isinstance(b, IconButton) and b.icon_name == "attach"
-    assert b.label == SEND_FILE and plain(b.text()) == SEND_FILE
+    assert b.label == SEND_FILE and b.text() == ""
     assert "Ctrl+O" not in b.label and "(Ctrl" not in b.text()
     tip = re.sub(r"<[^>]+>", "", b.toolTip())  # safe_tooltip bọc <qt>…</qt>
     assert tip.startswith(SEND_FILE) and "O" in tip.removeprefix(SEND_FILE), tip
@@ -1524,3 +1524,76 @@ def test_ctrl_shift_v_emits_push_clipboard(qtbot):
     )
     settle()
     assert pushed == [PEER_ID]
+
+
+def test_chat_text_composer_and_bubbles(qtbot):
+    from PySide6.QtWidgets import QApplication
+
+    from teleport.ui.chat_bubbles import TextBubble
+
+    h = Harness(qtbot)
+    h.show(qtbot, active=True)
+    v = h.view
+    v.set_device(PEER_ID)
+    settle()
+
+    requested: list[tuple[str, str]] = []
+    v.send_text_requested.connect(lambda dev, txt: requested.append((dev, txt)))
+
+    v.composer.text_input.setText("   ")
+    v.composer.send_text_button.click()
+    assert requested == []
+
+    v.composer.text_input.setText("  Xin chào bạn  ")
+    v.composer.send_text_button.click()
+    assert requested == [(PEER_ID, "Xin chào bạn")]
+
+    out_b = v.add_text_message(PEER_ID, "Xin chào bạn", outgoing=True, msg_id="a" * 32)
+    in_b = v.add_text_message(PEER_ID, "Đã nhận nha", outgoing=False, msg_id="b" * 32)
+    settle()
+
+    assert isinstance(out_b, TextBubble) and out_b.outgoing
+    assert isinstance(in_b, TextBubble) and not in_b.outgoing
+    assert out_b.message_label.text() == "Xin chào bạn"
+    assert in_b.message_label.text() == "Đã nhận nha"
+    assert v.threads.currentWidget() is v._current_thread()
+
+    in_b.copy_button.click()
+    assert QApplication.clipboard().text() == "Đã nhận nha"
+    assert in_b.copy_button.icon_name == "checkmark"
+
+
+def test_chat_composer_multiline_autogrow_and_shift_enter(qtbot) -> None:
+    """`Shift+Enter` chèn xuống dòng làm khung nhập cao lên, `Enter` gửi và thu về 1 dòng."""
+    h = Harness(qtbot)
+    h.show(qtbot, active=True)
+    v = h.view
+    v.set_device(PEER_ID)
+    settle()
+
+    requested: list[tuple[str, str]] = []
+    v.send_text_requested.connect(lambda dev, txt: requested.append((dev, txt)))
+
+    inp = v.composer.text_input
+    inp.setFocus()
+    settle()
+    base_h = inp.height()
+
+    QTest.keyClicks(inp, "Dong 1")
+    QTest.keyClick(inp, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    QTest.keyClicks(inp, "Dong 2")
+    QTest.keyClick(inp, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    QTest.keyClicks(inp, "Dong 3")
+    settle()
+
+    assert inp.text() == "Dong 1\nDong 2\nDong 3"
+    assert inp.height() > base_h
+    assert requested == []
+
+    QTest.keyClick(inp, Qt.Key.Key_Return)
+    settle()
+    assert requested == [(PEER_ID, "Dong 1\nDong 2\nDong 3")]
+
+    inp.clear()
+    settle()
+    assert inp.height() == base_h

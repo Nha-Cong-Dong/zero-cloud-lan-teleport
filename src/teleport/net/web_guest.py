@@ -37,9 +37,17 @@ from typing import TYPE_CHECKING, Any
 
 from teleport.core.filenames import sanitize_filename, sanitize_rel_path
 from teleport.net.web_guest_assets import WEB_GUEST_HTML, WEB_GUEST_LOGO_SVG, WEB_GUEST_PIN_HTML
+from teleport.net.web_hub import STREAM_CHUNK_SIZE, WebHubState
+from teleport.net.web_hub_assets import (
+    WEB_HUB_CSS,
+    WEB_HUB_JS,
+    WEB_ICON_192_PNG,
+    WEB_ICON_512_PNG,
+    WEB_MANIFEST_JSON,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import AsyncIterator, Callable
 
 log = logging.getLogger("teleport.net.web_guest")
 
@@ -55,9 +63,17 @@ MAX_TEXT_HISTORY = 50
 TEXT_RATE_LIMIT_WINDOW = 10.0
 TEXT_RATE_LIMIT_MAX = 20
 ONE_SHOT_STOP_DELAY = 0.2
+UPLOAD_APPROVAL_TIMEOUT = 120.0
 MAX_AUTH_BODY_BYTES = 256
 _ALLOWED_THEMES = frozenset({"system", "light", "dark"})
 _ALLOWED_ACCENTS = frozenset({"mint", "ocean", "violet", "rose", "amber", "graphite"})
+_MAX_HUB_JSON_BYTES = 128 * 1024
+_PUBLIC_STATIC: dict[str, tuple[str, bytes]] = {
+    "/logo.svg": ("image/svg+xml; charset=utf-8", WEB_GUEST_LOGO_SVG),
+    "/manifest.webmanifest": ("application/manifest+json; charset=utf-8", WEB_MANIFEST_JSON),
+    "/icon-192.png": ("image/png", WEB_ICON_192_PNG),
+    "/icon-512.png": ("image/png", WEB_ICON_512_PNG),
+}
 
 
 class GuestScope(StrEnum):
@@ -142,9 +158,14 @@ class WebGuestHttpServer:
         one_shot: bool = False,
         on_text_received: Callable[[str], None] | None = None,
         on_clients_changed: Callable[[int], None] | None = None,
+        on_peers_changed: Callable[[list[dict[str, Any]]], None] | None = None,
+        on_peer_text_received: Callable[[str, str, str], None] | None = None,
+        on_peer_upload_complete: Callable[[str, str, str, int, Path], None] | None = None,
         pin: str | None = None,
         theme: str = "system",
         accent: str = "mint",
+        auto_accept: bool = True,
+        on_upload_request: Callable[[str, str, str, str, int], None] | None = None,
     ) -> None:
         self.token = token
         self.pin: str | None = pin.strip() if isinstance(pin, str) and pin.strip() else None
@@ -168,9 +189,15 @@ class WebGuestHttpServer:
         self.on_session_timeout = on_session_timeout
         self.on_text_received = on_text_received
         self.on_clients_changed = on_clients_changed
+        self.on_peers_changed = on_peers_changed
+        self.on_peer_text_received = on_peer_text_received
+        self.on_peer_upload_complete = on_peer_upload_complete
+        self.auto_accept: bool = bool(auto_accept)
+        self.on_upload_request = on_upload_request
 
         self.shared_files: dict[str, tuple[str, Path, int]] = {}
         self._shared_dirs: set[str] = set()
+        self._shared_targets: dict[str, str | None] = {}
         self._failed_auth: dict[str, tuple[int, float]] = {}
         self._texts: list[dict[str, Any]] = []
         self._text_rate: dict[str, list[float]] = {}
@@ -184,7 +211,22 @@ class WebGuestHttpServer:
         self._active_connections: set[asyncio.StreamWriter] = set()
         self._sse_writers: set[asyncio.StreamWriter] = set()
         self._last_notified_clients: int = 0
+        self._hub = WebHubState()
+        self._pending_uploads: dict[str, asyncio.Future[bool]] = {}
         self._closed = False
+
+    def set_auto_accept(self, enabled: bool) -> None:
+        """Bật hoặc tắt chế độ tự động nhận tệp từ trình duyệt."""
+        self.auto_accept = bool(enabled)
+
+    def resolve_upload_request(self, upload_id: str, accept: bool) -> bool:
+        """Phản hồi yêu cầu gửi tệp đang chờ xác nhận từ người dùng."""
+        fut = self._pending_uploads.pop(upload_id, None)
+        if fut is None or fut.done():
+            return False
+        fut.set_result(bool(accept))
+        self._last_activity = time.monotonic()
+        return True
 
     @property
     def port(self) -> int:
@@ -203,8 +245,39 @@ class WebGuestHttpServer:
             with contextlib.suppress(Exception):
                 self.on_clients_changed(count)
 
-    def add_shared_file(self, path: Path) -> str:
-        """Đưa một tệp hoặc thư mục trên máy tính vào danh sách chia sẻ để điện thoại tải về."""
+    def _notify_peers_changed(self) -> None:
+        if self.on_peers_changed:
+            with contextlib.suppress(Exception):
+                self.on_peers_changed(self._hub.list_online_peers())
+
+    def _notify_files_updated(self, target_peer_id: str | None = None) -> None:
+        if target_peer_id is not None:
+            self._hub.send_to_peer(
+                target_peer_id,
+                "files_updated",
+                {"files": self._get_files_meta(target_peer_id)},
+            )
+            return
+        peer_writers: set[asyncio.StreamWriter] = set()
+        for info in self._hub.list_online_peers():
+            pid = str(info["id"])
+            peer = self._hub.get_peer(pid)
+            if peer is not None:
+                peer_writers.update(peer.writers)
+            self._hub.send_to_peer(pid, "files_updated", {"files": self._get_files_meta(pid)})
+        # Gửi tới các SSE writer ẩn danh chưa gắn vào WebPeer (ví dụ client test thuần)
+        if any(w not in peer_writers for w in self._sse_writers):
+            frame = (
+                "event: files_updated\n"
+                f"data: {json.dumps({'files': self._get_files_meta(None)}, ensure_ascii=False)}\n\n"
+            ).encode()
+            for w in list(self._sse_writers):
+                if w not in peer_writers and not w.is_closing():
+                    with contextlib.suppress(Exception):
+                        w.write(frame)
+
+    def add_shared_file(self, path: Path, *, peer_id: str | None = None) -> str:
+        """Đưa một tệp hoặc thư mục trên máy tính vào danh sách chia sẻ cho điện thoại tải về."""
         if path.is_file():
             is_dir = False
             size = path.stat().st_size
@@ -218,11 +291,12 @@ class WebGuestHttpServer:
             f"{path.name}:{size}:{time.time()}:{secrets.token_hex(4)}".encode()
         ).hexdigest()[:12]
         self.shared_files[file_id] = (path.name, path, size)
+        self._shared_targets[file_id] = peer_id or None
         if is_dir:
             self._shared_dirs.add(file_id)
         else:
             self._shared_dirs.discard(file_id)
-        self._broadcast_event("files_updated", {"files": self._get_files_meta()})
+        self._notify_files_updated(self._shared_targets[file_id])
         return file_id
 
     add_shared_path = add_shared_file
@@ -230,11 +304,12 @@ class WebGuestHttpServer:
     def remove_shared_file(self, file_id: str) -> None:
         """Bỏ một tệp hoặc thư mục khỏi danh sách chia sẻ."""
         if file_id in self.shared_files:
+            target = self._shared_targets.pop(file_id, None)
             del self.shared_files[file_id]
             self._shared_dirs.discard(file_id)
-            self._broadcast_event("files_updated", {"files": self._get_files_meta()})
+            self._notify_files_updated(target)
 
-    def _get_files_meta(self) -> list[dict[str, Any]]:
+    def _get_files_meta(self, peer_id: str | None = None) -> list[dict[str, Any]]:
         if self.scope is GuestScope.RECEIVE_ONLY:
             return []
         return [
@@ -249,6 +324,7 @@ class WebGuestHttpServer:
                 ),
             }
             for fid, (name, _, size) in self.shared_files.items()
+            if self._shared_targets.get(fid) in (None, peer_id)
         ]
 
     async def start(self, host: str = "0.0.0.0", port: int = 0) -> int:
@@ -264,27 +340,34 @@ class WebGuestHttpServer:
         log.info("Máy chủ Web khách đã mở trên %s:%d (token=%s)", host, self._port, self.token)
         return self._port
 
-    def push_text(self, text: str) -> dict[str, Any]:
+    def push_text(self, text: str, *, peer_id: str | None = None) -> dict[str, Any]:
         """Máy tính gửi văn bản hoặc liên kết sang trình duyệt khách theo thời gian thực."""
         if not isinstance(text, str) or not text.strip():
             raise ValueError("văn bản không được rỗng")
         if len(text.encode("utf-8")) > MAX_TEXT_BYTES:
             raise ValueError(f"văn bản vượt quá {MAX_TEXT_BYTES} byte")
-        return self._append_text("host", text)
+        return self._append_text("host", text, peer_id=peer_id)
 
-    def _append_text(self, sender: str, text: str) -> dict[str, Any]:
+    def _get_texts_for(self, peer_id: str | None = None) -> list[dict[str, Any]]:
+        return [m for m in self._texts if m.get("peer_id") in (None, peer_id)]
+
+    def _append_text(self, sender: str, text: str, *, peer_id: str | None = None) -> dict[str, Any]:
         self._text_seq += 1
         item: dict[str, Any] = {
             "id": str(self._text_seq),
             "sender": sender,
             "text": text,
             "created_at": int(time.time()),
+            "peer_id": peer_id,
         }
         self._texts.append(item)
         if len(self._texts) > MAX_TEXT_HISTORY:
             del self._texts[: len(self._texts) - MAX_TEXT_HISTORY]
         self._last_activity = time.monotonic()
-        self._broadcast_event("text_message", {"item": item})
+        if peer_id is not None:
+            self._hub.send_to_peer(peer_id, "text_message", {"item": item})
+        else:
+            self._broadcast_event("text_message", {"item": item})
         return item
 
     def _consume_one_shot(self) -> None:
@@ -327,6 +410,11 @@ class WebGuestHttpServer:
         if self._server:
             self._server.close()
 
+        for fut in list(self._pending_uploads.values()):
+            if not fut.done():
+                fut.set_result(False)
+        self._pending_uploads.clear()
+
         # Đóng toàn bộ socket khách (gồm kết nối SSE giữ mở) trước wait_closed() của Python 3.12+
         for writer in list(self._active_connections):
             with contextlib.suppress(Exception):
@@ -336,6 +424,7 @@ class WebGuestHttpServer:
                 await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
         self._active_connections.clear()
         self._sse_writers.clear()
+        self._hub.cleanup_all()
         self._notify_clients_changed()
 
         if self._server:
@@ -432,19 +521,20 @@ class WebGuestHttpServer:
                     k, v = line.split(":", 1)
                     headers[k.strip().lower()] = v.strip()
 
-            # Tài nguyên logo tĩnh dùng chung cho trang chính và trang PIN (không cần xác thực)
-            if method == "GET" and path == "/logo.svg":
+            # Tài nguyên tĩnh công khai (logo, manifest & biểu tượng PWA)
+            if method == "GET" and path in _PUBLIC_STATIC:
+                mime, payload_bytes = _PUBLIC_STATIC[path]
                 await self._send_response(
                     writer,
                     200,
-                    "image/svg+xml; charset=utf-8",
-                    WEB_GUEST_LOGO_SVG,
+                    mime,
+                    payload_bytes,
                     extra_headers={"Cache-Control": "public, max-age=3600"},
                 )
                 return
 
             # Xác thực qua PIN 6 số (khi có bật `pin`) hoặc kiểm tra token
-            cookie_token = self._extract_cookie_token(headers)
+            cookie_token = self._extract_cookie(headers, "teleport_token")
             if method == "POST" and path == "/api/auth" and self.pin is not None:
                 await self._handle_post_auth(client_ip, headers, reader, writer)
                 return
@@ -518,10 +608,12 @@ class WebGuestHttpServer:
                 )
                 return
 
+            peer_id = self._resolve_peer_id(headers)
+
             if method == "GET":
-                await self._handle_get(path, query, headers, writer)
+                await self._handle_get(client_ip, peer_id, path, query, headers, reader, writer)
             elif method == "POST":
-                await self._handle_post(client_ip, path, query, headers, reader, writer)
+                await self._handle_post(client_ip, peer_id, path, query, headers, reader, writer)
             elif method == "OPTIONS":
                 await self._send_response(
                     writer,
@@ -541,14 +633,30 @@ class WebGuestHttpServer:
                 self._active_connections.discard(writer)
 
     @staticmethod
-    def _extract_cookie_token(headers: dict[str, str]) -> str:
+    def _extract_cookie(headers: dict[str, str], name: str) -> str:
         raw_cookie = headers.get("cookie", "")
         if not raw_cookie:
             return ""
+        prefix = f"{name}="
         for cookie in raw_cookie.split(";"):
-            if "teleport_token=" in cookie:
-                return cookie.split("teleport_token=", 1)[1].strip()
+            part = cookie.strip()
+            if part.startswith(prefix):
+                return part[len(prefix) :].strip()
         return ""
+
+    @staticmethod
+    def _cookie_peer_id(headers: dict[str, str]) -> str | None:
+        raw = WebGuestHttpServer._extract_cookie(headers, "teleport_peer")
+        if 16 <= len(raw) <= 64 and all(ch in "0123456789abcdefABCDEF" for ch in raw):
+            return raw.lower()
+        return None
+
+    @staticmethod
+    def _resolve_peer_id(headers: dict[str, str]) -> str:
+        cookie_pid = WebGuestHttpServer._cookie_peer_id(headers)
+        if cookie_pid is not None:
+            return cookie_pid
+        return secrets.token_hex(16)
 
     def _token_matches(self, req_token: str) -> bool:
         return bool(req_token) and hmac.compare_digest(
@@ -679,13 +787,18 @@ class WebGuestHttpServer:
         )
         if pin_ok:
             self._failed_auth.pop(client_ip, None)
-            cookie_hdr = f"teleport_token={self.token}; Path=/; SameSite=Strict"
+            peer_id = self._resolve_peer_id(headers)
+            self._hub.ensure_peer(peer_id, client_ip)
             await self._send_response(
                 writer,
                 200,
                 "application/json; charset=utf-8",
                 json.dumps({"ok": True}).encode("utf-8"),
-                extra_headers={"Set-Cookie": cookie_hdr, "Cache-Control": "no-store"},
+                extra_headers={"Cache-Control": "no-store"},
+                set_cookies=[
+                    f"teleport_peer={peer_id}; Path=/; HttpOnly; SameSite=Strict",
+                    f"teleport_token={self.token}; Path=/; SameSite=Strict",
+                ],
             )
             return
 
@@ -704,49 +817,84 @@ class WebGuestHttpServer:
 
     async def _handle_get(
         self,
+        client_ip: str,
+        peer_id: str,
         path: str,
         query: dict[str, list[str]],
         headers: dict[str, str],
+        reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
     ) -> None:
         if path in ("/", "/index.html"):
-            # Trả về giao diện web khách
+            # Trả về giao diện web khách và cấp cookie định danh thiết bị
+            self._hub.ensure_peer(peer_id, client_ip)
             body = WEB_GUEST_HTML.encode("utf-8")
-            cookie_hdr = f"teleport_token={self.token}; Path=/; SameSite=Strict"
             await self._send_response(
                 writer,
                 200,
                 "text/html; charset=utf-8",
                 body,
-                extra_headers={"Set-Cookie": cookie_hdr},
+                set_cookies=[
+                    f"teleport_peer={peer_id}; Path=/; HttpOnly; SameSite=Strict",
+                    f"teleport_token={self.token}; Path=/; SameSite=Strict",
+                ],
+            )
+
+        elif path == "/hub.css":
+            await self._send_response(
+                writer,
+                200,
+                "text/css; charset=utf-8",
+                WEB_HUB_CSS.encode("utf-8"),
+                extra_headers={"Cache-Control": "private, max-age=300"},
+            )
+
+        elif path == "/hub.js":
+            await self._send_response(
+                writer,
+                200,
+                "application/javascript; charset=utf-8",
+                WEB_HUB_JS.encode("utf-8"),
+                extra_headers={"Cache-Control": "private, max-age=300"},
             )
 
         elif path == "/api/info":
-            # Thông tin phiên và danh sách tệp
+            # Thông tin phiên và danh sách tệp + thiết bị cùng mạng
+            peer = self._hub.ensure_peer(peer_id, client_ip)
+            cookie_pid = self._cookie_peer_id(headers)
             data = {
                 "device_name": self.device_name,
-                "files": self._get_files_meta(),
+                "files": self._get_files_meta(cookie_pid),
                 "scope": self.scope.value,
                 "one_shot": self.one_shot,
-                "texts": list(self._texts),
+                "texts": self._get_texts_for(cookie_pid),
                 "theme": self.theme,
                 "accent": self.accent,
+                "peer_id": peer_id,
+                "peer_name": peer.name,
+                "peers": self._hub.list_peers_for(peer_id),
             }
             body = json.dumps(data, ensure_ascii=False).encode("utf-8")
             await self._send_response(writer, 200, "application/json; charset=utf-8", body)
 
         elif path == "/api/texts":
-            body = json.dumps({"texts": list(self._texts)}, ensure_ascii=False).encode("utf-8")
+            cookie_pid = self._cookie_peer_id(headers)
+            body = json.dumps({"texts": self._get_texts_for(cookie_pid)}, ensure_ascii=False).encode("utf-8")
             await self._send_response(writer, 200, "application/json; charset=utf-8", body)
 
         elif path == "/api/download-zip":
             if self.scope is GuestScope.RECEIVE_ONLY:
                 await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
                 return
-            if not self.shared_files:
+            cookie_pid = self._cookie_peer_id(headers)
+            items = [
+                (name, p, fid in self._shared_dirs)
+                for fid, (name, p, _) in self.shared_files.items()
+                if self._shared_targets.get(fid) in (None, cookie_pid)
+            ]
+            if not items:
                 await self._send_response(writer, 404, "text/plain", b"No Files Shared\n")
                 return
-            items = [(name, p, fid in self._shared_dirs) for fid, (name, p, _) in self.shared_files.items()]
             entries = _collect_zip_files(items)
             if not entries:
                 await self._send_response(writer, 404, "text/plain", b"No Files Available\n")
@@ -762,6 +910,11 @@ class WebGuestHttpServer:
             file_id = path.split("/api/download/", 1)[1].strip("/")
             if file_id not in self.shared_files:
                 await self._send_response(writer, 404, "text/plain", b"Not Found\n")
+                return
+            target_pid = self._shared_targets.get(file_id)
+            cookie_pid = self._cookie_peer_id(headers)
+            if target_pid is not None and cookie_pid != target_pid:
+                await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
                 return
 
             filename, file_path, file_size = self.shared_files[file_id]
@@ -791,10 +944,14 @@ class WebGuestHttpServer:
             if not is_inline_image:
                 self._consume_one_shot()
 
+        elif path.startswith("/api/relay/download/"):
+            relay_id = path.split("/api/relay/download/", 1)[1].strip("/")
+            await self._handle_relay_download(relay_id, peer_id, writer)
+
         elif path == "/api/events":
-            # Server-Sent Events
-            self._sse_writers.add(writer)
-            self._notify_clients_changed()
+            # Server-Sent Events: gửi HTTP header và `init` trước khi gắn vào Hub để tránh
+            # broadcast_peers ghi khung SSE đè lên trước dòng trạng thái HTTP/1.1 200 OK.
+            peer = self._hub.ensure_peer(peer_id, client_ip)
             header_lines = [
                 "HTTP/1.1 200 OK",
                 "Content-Type: text/event-stream",
@@ -806,19 +963,44 @@ class WebGuestHttpServer:
             writer.write("\r\n".join(header_lines).encode("latin1"))
             await writer.drain()
 
-            # Gửi dữ liệu khởi tạo
+            cookie_pid = self._cookie_peer_id(headers)
+            # Gửi dữ liệu khởi tạo (gồm danh sách các thiết bị khác đang mở)
             init_data = json.dumps(
                 {
                     "device_name": self.device_name,
-                    "files": self._get_files_meta(),
+                    "files": self._get_files_meta(cookie_pid),
                     "scope": self.scope.value,
                     "one_shot": self.one_shot,
-                    "texts": list(self._texts),
+                    "texts": self._get_texts_for(cookie_pid),
+                    "peer_id": peer_id,
+                    "peer_name": peer.name,
+                    "peers": self._hub.list_peers_for(peer_id),
                 },
                 ensure_ascii=False,
             )
             writer.write(f"event: init\ndata: {init_data}\n\n".encode())
             await writer.drain()
+
+            self._sse_writers.add(writer)
+            self._hub.attach_sse(peer_id, client_ip, writer)
+            self._notify_clients_changed()
+            self._notify_peers_changed()
+
+            # Giữ kết nối mở và phát hiện ngay khi trình duyệt đóng tab để cập nhật trạng thái
+            try:
+                while not self._closed:
+                    chunk = await reader.read(1)
+                    if not chunk:
+                        break
+            except (asyncio.CancelledError, OSError):
+                pass
+            finally:
+                self._sse_writers.discard(writer)
+                self._hub.detach_sse(peer_id, writer)
+                self._notify_clients_changed()
+                self._notify_peers_changed()
+                await self._close_writer(writer)
+                self._active_connections.discard(writer)
 
         else:
             await self._send_response(writer, 404, "text/plain", b"Not Found\n")
@@ -1051,6 +1233,7 @@ class WebGuestHttpServer:
     async def _handle_post_text(
         self,
         client_ip: str,
+        peer_id: str,
         headers: dict[str, str],
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
@@ -1124,12 +1307,20 @@ class WebGuestHttpServer:
             )
             return
 
-        item = self._append_text("guest", text)
+        cookie_pid = self._cookie_peer_id(headers)
+        item = self._append_text("guest", text, peer_id=cookie_pid)
         if self.on_text_received:
             try:
                 self.on_text_received(text)
             except Exception as e:
                 log.error("Lỗi callback nhận văn bản từ khách: %s", e)
+        if self.on_peer_text_received:
+            peer_obj = self._hub.get_peer(cookie_pid or peer_id)
+            peer_name = peer_obj.name if peer_obj is not None else client_ip
+            try:
+                self.on_peer_text_received(cookie_pid or peer_id, peer_name, text)
+            except Exception as e:
+                log.error("Lỗi callback nhận văn bản theo thiết bị: %s", e)
 
         body = json.dumps({"ok": True, "item": item}, ensure_ascii=False).encode("utf-8")
         await self._send_response(writer, 200, "application/json; charset=utf-8", body)
@@ -1137,6 +1328,7 @@ class WebGuestHttpServer:
     async def _handle_post(
         self,
         client_ip: str,
+        peer_id: str,
         path: str,
         query: dict[str, list[str]],
         headers: dict[str, str],
@@ -1147,7 +1339,21 @@ class WebGuestHttpServer:
             await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
             return
         if path == "/api/text":
-            await self._handle_post_text(client_ip, headers, reader, writer)
+            await self._handle_post_text(client_ip, peer_id, headers, reader, writer)
+            return
+        if path.startswith("/api/peers/"):
+            await self._handle_hub_post(client_ip, peer_id, path, headers, reader, writer)
+            return
+        if path == "/api/relay/offer":
+            await self._handle_relay_offer(client_ip, peer_id, headers, reader, writer)
+            return
+        if path.startswith("/api/relay/upload/"):
+            relay_id = path.split("/api/relay/upload/", 1)[1].strip("/")
+            await self._handle_relay_upload(relay_id, peer_id, headers, reader, writer)
+            return
+        if path.startswith("/api/relay/cancel/"):
+            relay_id = path.split("/api/relay/cancel/", 1)[1].strip("/")
+            await self._handle_relay_cancel(relay_id, peer_id, writer)
             return
         if path != "/api/upload":
             await self._send_response(writer, 404, "text/plain", b"Not Found\n")
@@ -1192,6 +1398,64 @@ class WebGuestHttpServer:
             )
             return
 
+        if not self.auto_accept:
+            cookie_pid = self._cookie_peer_id(headers) or peer_id
+            peer_obj = self._hub.get_peer(cookie_pid)
+            peer_name = peer_obj.name if peer_obj is not None else client_ip
+            if self.on_upload_request is None:
+                await self._send_response(
+                    writer,
+                    403,
+                    "application/json; charset=utf-8",
+                    json.dumps(
+                        {"ok": False, "error": "Người nhận đã tắt tự động nhận tệp"},
+                        ensure_ascii=False,
+                    ).encode("utf-8"),
+                    extra_headers={"Connection": "close"},
+                )
+                await self._close_writer(writer)
+                return
+
+            upload_id = secrets.token_hex(8)
+            fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+            self._pending_uploads[upload_id] = fut
+            try:
+                self.on_upload_request(upload_id, cookie_pid, peer_name, display_name, content_length)
+            except Exception as e:
+                log.error("Lỗi callback yêu cầu nhận tệp: %s", e)
+
+            try:
+                accepted = await asyncio.wait_for(fut, timeout=UPLOAD_APPROVAL_TIMEOUT)
+            except TimeoutError:
+                await self._send_response(
+                    writer,
+                    408,
+                    "application/json; charset=utf-8",
+                    json.dumps(
+                        {"ok": False, "error": "Quá thời gian chờ xác nhận"},
+                        ensure_ascii=False,
+                    ).encode("utf-8"),
+                    extra_headers={"Connection": "close"},
+                )
+                await self._close_writer(writer)
+                return
+            finally:
+                self._pending_uploads.pop(upload_id, None)
+
+            if not accepted:
+                await self._send_response(
+                    writer,
+                    403,
+                    "application/json; charset=utf-8",
+                    json.dumps(
+                        {"ok": False, "error": "Người nhận đã từ chối tệp"},
+                        ensure_ascii=False,
+                    ).encode("utf-8"),
+                    extra_headers={"Connection": "close"},
+                )
+                await self._close_writer(writer)
+                return
+
         if self.on_upload_start:
             try:
                 self.on_upload_start(display_name, content_length)
@@ -1222,6 +1486,21 @@ class WebGuestHttpServer:
                         with contextlib.suppress(Exception):
                             self.on_upload_progress(display_name, received, content_length)
 
+            if content_length > 0 and received < content_length:
+                if temp_path.exists():
+                    with contextlib.suppress(Exception):
+                        temp_path.unlink()
+                await self._send_response(
+                    writer,
+                    400,
+                    "application/json; charset=utf-8",
+                    json.dumps(
+                        {"ok": False, "error": "Kết nối bị ngắt trước khi nhận đủ dữ liệu"},
+                        ensure_ascii=False,
+                    ).encode("utf-8"),
+                )
+                return
+
             final_path = self._resolve_unique_path(final_path)
             temp_path.replace(final_path)
 
@@ -1237,6 +1516,14 @@ class WebGuestHttpServer:
                     self.on_upload_complete(display_name, received, final_path)
                 except Exception as e:
                     log.error("Lỗi callback hoàn tất tải lên: %s", e)
+            if self.on_peer_upload_complete:
+                cookie_pid = self._cookie_peer_id(headers) or peer_id
+                peer_obj = self._hub.get_peer(cookie_pid)
+                peer_name = peer_obj.name if peer_obj is not None else client_ip
+                try:
+                    self.on_peer_upload_complete(cookie_pid, peer_name, display_name, received, final_path)
+                except Exception as e:
+                    log.error("Lỗi callback hoàn tất tải lên theo thiết bị: %s", e)
 
             # Phản hồi JSON 200
             res = {
@@ -1276,6 +1563,341 @@ class WebGuestHttpServer:
                 return candidate
             counter += 1
 
+    async def _send_json(
+        self,
+        writer: asyncio.StreamWriter,
+        status_code: int,
+        payload: dict[str, Any],
+    ) -> None:
+        await self._send_response(
+            writer,
+            status_code,
+            "application/json; charset=utf-8",
+            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        )
+
+    async def _read_json_body(
+        self,
+        headers: dict[str, str],
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> dict[str, Any] | None:
+        try:
+            content_length = int(headers.get("content-length", "0"))
+        except ValueError:
+            await self._send_json(writer, 400, {"ok": False, "error": "Invalid Content-Length"})
+            return None
+        if content_length < 0 or content_length > _MAX_HUB_JSON_BYTES:
+            await self._send_json(writer, 413, {"ok": False, "error": "Payload Too Large"})
+            return None
+        if content_length == 0:
+            return {}
+        try:
+            raw = await reader.readexactly(content_length)
+            data = json.loads(raw.decode("utf-8"))
+        except (asyncio.IncompleteReadError, UnicodeDecodeError, json.JSONDecodeError):
+            await self._send_json(writer, 400, {"ok": False, "error": "Invalid JSON"})
+            return None
+        if not isinstance(data, dict):
+            await self._send_json(writer, 400, {"ok": False, "error": "JSON object required"})
+            return None
+        return data
+
+    async def _handle_hub_post(
+        self,
+        client_ip: str,
+        peer_id: str,
+        path: str,
+        headers: dict[str, str],
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        body = await self._read_json_body(headers, reader, writer)
+        if body is None:
+            return
+        self._last_activity = time.monotonic()
+
+        if path == "/api/peers/register":
+            raw_name = body.get("name", "")
+            if not isinstance(raw_name, str):
+                await self._send_json(writer, 400, {"ok": False, "error": "name phải là chuỗi"})
+                return
+            try:
+                peer = self._hub.rename_peer(peer_id, client_ip, raw_name)
+            except RuntimeError as e:
+                await self._send_json(writer, 429, {"ok": False, "error": str(e)})
+                return
+            self._notify_peers_changed()
+            await self._send_json(writer, 200, {"ok": True, "peer_id": peer.peer_id, "name": peer.name})
+            return
+
+        if path == "/api/peers/pair-request":
+            target_id = body.get("target_id", "")
+            if not isinstance(target_id, str):
+                await self._send_json(writer, 400, {"ok": False, "error": "Thiếu target_id"})
+                return
+            try:
+                req = self._hub.create_pair_request(peer_id, target_id)
+            except KeyError as e:
+                await self._send_json(writer, 404, {"ok": False, "error": str(e)})
+                return
+            except ValueError as e:
+                await self._send_json(writer, 400, {"ok": False, "error": str(e)})
+                return
+            await self._send_json(writer, 200, {"ok": True, "request_id": req.request_id, "code": req.code})
+            return
+
+        if path == "/api/peers/pair-respond":
+            request_id = body.get("request_id", "")
+            accept = body.get("accept")
+            if not isinstance(request_id, str) or type(accept) is not bool:
+                await self._send_json(writer, 400, {"ok": False, "error": "Tham số không hợp lệ"})
+                return
+            try:
+                res = self._hub.respond_pair_request(peer_id, request_id, accept)
+            except KeyError as e:
+                await self._send_json(writer, 404, {"ok": False, "error": str(e)})
+                return
+            except PermissionError as e:
+                await self._send_json(writer, 403, {"ok": False, "error": str(e)})
+                return
+            await self._send_json(writer, 200, res)
+            return
+
+        if path == "/api/peers/unpair":
+            target_id = body.get("target_id", "")
+            if not isinstance(target_id, str) or not target_id:
+                await self._send_json(writer, 400, {"ok": False, "error": "Thiếu target_id"})
+                return
+            self._hub.unpair(peer_id, target_id)
+            await self._send_json(writer, 200, {"ok": True})
+            return
+
+        if path == "/api/peers/message":
+            target_id = body.get("target_id", "")
+            text = body.get("text", "")
+            if not isinstance(target_id, str) or not isinstance(text, str):
+                await self._send_json(writer, 400, {"ok": False, "error": "Tham số không hợp lệ"})
+                return
+            try:
+                item = self._hub.send_peer_text(peer_id, target_id, text)
+            except PermissionError as e:
+                await self._send_json(writer, 403, {"ok": False, "error": str(e)})
+                return
+            except RuntimeError:
+                await self._send_json(writer, 429, {"ok": False, "error": "Gửi tin nhắn quá nhanh"})
+                return
+            except OverflowError as e:
+                await self._send_json(writer, 413, {"ok": False, "error": str(e)})
+                return
+            except ValueError as e:
+                await self._send_json(writer, 400, {"ok": False, "error": str(e)})
+                return
+            await self._send_json(writer, 200, {"ok": True, "item": item})
+            return
+
+        await self._send_json(writer, 404, {"ok": False, "error": "Not Found"})
+
+    async def _handle_relay_offer(
+        self,
+        client_ip: str,
+        peer_id: str,
+        headers: dict[str, str],
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        self._hub.ensure_peer(peer_id, client_ip)
+        body = await self._read_json_body(headers, reader, writer)
+        if body is None:
+            return
+        self._last_activity = time.monotonic()
+        target_id = body.get("target_id", "")
+        filename = body.get("filename", "")
+        size = body.get("size", 0)
+        if not isinstance(target_id, str) or not isinstance(filename, str) or type(size) is not int:
+            await self._send_json(writer, 400, {"ok": False, "error": "Tham số offer không hợp lệ"})
+            return
+        try:
+            entry = self._hub.create_offer(peer_id, target_id, filename, size)
+        except PermissionError as e:
+            await self._send_json(writer, 403, {"ok": False, "error": str(e)})
+            return
+        except KeyError as e:
+            await self._send_json(writer, 404, {"ok": False, "error": str(e)})
+            return
+        except ValueError as e:
+            await self._send_json(writer, 400, {"ok": False, "error": str(e)})
+            return
+        await self._send_json(
+            writer,
+            200,
+            {"ok": True, "relay_id": entry.relay_id, "mode": entry.mode, "filename": entry.filename},
+        )
+
+    async def _iter_request_body(
+        self,
+        headers: dict[str, str],
+        reader: asyncio.StreamReader,
+    ) -> AsyncIterator[bytes]:
+        te = headers.get("transfer-encoding", "").lower()
+        if "chunked" in te:
+            while True:
+                line = await reader.readline()
+                if not line:
+                    raise asyncio.IncompleteReadError(b"", None)
+                hex_part = line.split(b";", 1)[0].strip()
+                chunk_len = int(hex_part, 16)
+                if chunk_len == 0:
+                    await reader.readexactly(2)
+                    break
+                remaining = chunk_len
+                while remaining > 0:
+                    part = await reader.read(min(STREAM_CHUNK_SIZE, remaining))
+                    if not part:
+                        raise asyncio.IncompleteReadError(b"", remaining)
+                    remaining -= len(part)
+                    self._last_activity = time.monotonic()
+                    yield part
+                await reader.readexactly(2)
+            return
+
+        content_length = int(headers.get("content-length", "0"))
+        if content_length < 0:
+            raise ValueError("Invalid Content-Length")
+        remaining = content_length
+        while remaining > 0:
+            part = await reader.read(min(STREAM_CHUNK_SIZE, remaining))
+            if not part:
+                raise asyncio.IncompleteReadError(b"", remaining)
+            remaining -= len(part)
+            self._last_activity = time.monotonic()
+            yield part
+
+    async def _handle_relay_upload(
+        self,
+        relay_id: str,
+        peer_id: str,
+        headers: dict[str, str],
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        entry = self._hub.get_relay(relay_id)
+        if entry is None or entry.cancelled:
+            await self._send_json(writer, 404, {"ok": False, "error": "Phiên chuyển tiếp không tồn tại"})
+            return
+        if entry.from_peer != peer_id:
+            await self._send_json(writer, 403, {"ok": False, "error": "Không đúng thiết bị gửi"})
+            return
+
+        self._last_activity = time.monotonic()
+        if entry.mode == "buffer":
+            buf = bytearray()
+            cap = self._hub._effective_ram_cap()
+            try:
+                async for chunk in self._iter_request_body(headers, reader):
+                    if len(buf) + len(chunk) > cap:
+                        self._hub.cancel_relay(relay_id, actor_peer=peer_id, reason="Vượt ngưỡng bộ đệm RAM")
+                        await self._send_json(writer, 507, {"ok": False, "error": "Bộ đệm RAM đã đầy"})
+                        return
+                    buf.extend(chunk)
+                self._hub.store_buffered_upload(relay_id, peer_id, bytes(buf))
+            except MemoryError as e:
+                await self._send_json(writer, 507, {"ok": False, "error": str(e)})
+                return
+            except (asyncio.IncompleteReadError, ValueError) as e:
+                await self._send_json(writer, 400, {"ok": False, "error": str(e)})
+                return
+            except KeyError as e:
+                await self._send_json(writer, 404, {"ok": False, "error": str(e)})
+                return
+            await self._send_json(writer, 200, {"ok": True, "size": len(buf), "mode": "buffer"})
+            return
+
+        try:
+            sent = await self._hub.pump_stream_upload(
+                relay_id,
+                peer_id,
+                self._iter_request_body(headers, reader),
+            )
+            await self._send_json(writer, 200, {"ok": True, "size": sent, "mode": "stream"})
+        except ConnectionAbortedError as e:
+            await self._send_json(writer, 410, {"ok": False, "error": str(e)})
+        except (asyncio.IncompleteReadError, ValueError) as e:
+            self._hub.cancel_relay(relay_id, actor_peer=peer_id, reason="Dữ liệu tải lên bị gián đoạn")
+            await self._send_json(writer, 400, {"ok": False, "error": str(e)})
+        except KeyError as e:
+            await self._send_json(writer, 404, {"ok": False, "error": str(e)})
+
+    async def _handle_relay_download(
+        self,
+        relay_id: str,
+        peer_id: str,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        entry = self._hub.get_relay(relay_id)
+        if entry is None or entry.cancelled:
+            await self._send_json(writer, 404, {"ok": False, "error": "Phiên chuyển tiếp không tồn tại"})
+            return
+        if entry.to_peer != peer_id:
+            await self._send_json(writer, 403, {"ok": False, "error": "Không đúng thiết bị nhận"})
+            return
+
+        self._last_activity = time.monotonic()
+        if entry.mode == "buffer":
+            try:
+                filename, data = self._hub.pop_buffered_download(relay_id, peer_id)
+            except ValueError as e:
+                await self._send_json(writer, 409, {"ok": False, "error": str(e)})
+                return
+            ascii_filename = urllib.parse.quote(filename)
+            cd_val = f"attachment; filename=\"{ascii_filename}\"; filename*=UTF-8''{ascii_filename}"
+            await self._send_response(
+                writer,
+                200,
+                "application/octet-stream",
+                data,
+                extra_headers={"Content-Disposition": cd_val, "Cache-Control": "no-store"},
+            )
+            return
+
+        async def _send_stream_headers(filename: str, size: int) -> None:
+            ascii_filename = urllib.parse.quote(filename)
+            cd_val = f"attachment; filename=\"{ascii_filename}\"; filename*=UTF-8''{ascii_filename}"
+            lines = [
+                "HTTP/1.1 200 OK",
+                "Content-Type: application/octet-stream",
+                f"Content-Disposition: {cd_val}",
+                "Cache-Control: no-store",
+                "Connection: close",
+            ]
+            if size >= 0:
+                lines.append(f"Content-Length: {size}")
+            lines.append("\r\n")
+            writer.write("\r\n".join(lines).encode("latin1"))
+            await writer.drain()
+
+        try:
+            await self._hub.serve_stream_download(relay_id, peer_id, _send_stream_headers, writer)
+        except TimeoutError as e:
+            await self._send_json(writer, 504, {"ok": False, "error": str(e)})
+        except ConnectionAbortedError:
+            pass
+        except ValueError as e:
+            await self._send_json(writer, 409, {"ok": False, "error": str(e)})
+
+    async def _handle_relay_cancel(
+        self,
+        relay_id: str,
+        peer_id: str,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        try:
+            cancelled = self._hub.cancel_relay(relay_id, actor_peer=peer_id)
+        except PermissionError as e:
+            await self._send_json(writer, 403, {"ok": False, "error": str(e)})
+            return
+        await self._send_json(writer, 200, {"ok": cancelled})
+
     async def _send_response(
         self,
         writer: asyncio.StreamWriter,
@@ -1283,6 +1905,7 @@ class WebGuestHttpServer:
         content_type: str,
         body: bytes,
         extra_headers: dict[str, str] | None = None,
+        set_cookies: list[str] | None = None,
     ) -> None:
         reasons = {
             200: "OK",
@@ -1291,10 +1914,13 @@ class WebGuestHttpServer:
             403: "Forbidden",
             404: "Not Found",
             405: "Method Not Allowed",
+            408: "Request Timeout",
+            409: "Conflict",
             410: "Gone",
             413: "Payload Too Large",
             429: "Too Many Requests",
             500: "Internal Server Error",
+            504: "Gateway Timeout",
             507: "Insufficient Storage",
         }
         reason = reasons.get(status_code, "Unknown")
@@ -1302,11 +1928,15 @@ class WebGuestHttpServer:
             f"HTTP/1.1 {status_code} {reason}",
             f"Content-Type: {content_type}",
             f"Content-Length: {len(body)}",
-            "Connection: close",
         ]
+        if not extra_headers or not any(k.lower() == "connection" for k in extra_headers):
+            lines.append("Connection: close")
         if extra_headers:
             for k, v in extra_headers.items():
                 lines.append(f"{k}: {v}")
+        if set_cookies:
+            for ck in set_cookies:
+                lines.append(f"Set-Cookie: {ck}")
         lines.append("\r\n")
         writer.write("\r\n".join(lines).encode("latin1") + body)
         await writer.drain()
