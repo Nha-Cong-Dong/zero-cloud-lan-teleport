@@ -717,7 +717,7 @@ class MainWindow(QMainWindow):
         self.brand_label.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.web_guest_button = IconButton(
             "globe",
-            QCoreApplication.translate("MainWindow", "Chuyển tệp với điện thoại"),
+            QCoreApplication.translate("MainWindow", "Chia sẻ qua trình duyệt"),
             self.sidebar_header,
         )
         self.web_guest_button.setObjectName("webGuestButton")
@@ -1256,7 +1256,7 @@ class MainWindow(QMainWindow):
         self.start_button.setText(start)
         self.start_button.setAccessibleName(start)
         self.start_button.setAccessibleDescription(first_run.consent_text())
-        self.web_guest_button.set_label(QCoreApplication.translate("MainWindow", "Chuyển tệp với điện thoại"))
+        self.web_guest_button.set_label(QCoreApplication.translate("MainWindow", "Chia sẻ qua trình duyệt"))
         self.discover_button.set_label(QCoreApplication.translate("MainWindow", "Tìm máy mới"))
         self.settings_button.set_label(QCoreApplication.translate("MainWindow", "Cài đặt"))
         self._update_page_buttons()
@@ -1363,7 +1363,7 @@ class MainWindow(QMainWindow):
         empty = self.empty_state
         empty.set_content("arrow_swap", title, text, action=action)
         secondary = (
-            QCoreApplication.translate("MainWindow", "Mở Web QR điện thoại")
+            QCoreApplication.translate("MainWindow", "Mở chia sẻ trình duyệt (Web QR)")
             if self.pages.has_page(Page.WEB_GUEST)
             else None
         )
@@ -1747,7 +1747,7 @@ class MainWindow(QMainWindow):
                         self._empty_drop_overlay.show_text(
                             QCoreApplication.translate(
                                 "MainWindow",
-                                "Thả để gửi %n file qua điện thoại (Web QR)",
+                                "Thả để chia sẻ %n file qua trình duyệt (Web QR)",
                                 None,
                                 len(paths),
                             )

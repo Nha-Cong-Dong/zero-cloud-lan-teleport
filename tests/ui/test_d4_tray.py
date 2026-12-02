@@ -31,7 +31,7 @@ M5 = (
     "Mở Teleport",
     "Gửi file…",
     "Tạm dừng nhận",
-    "Chuyển tệp với điện thoại (Web QR)…",
+    "Chia sẻ qua trình duyệt (Web QR)…",
     "Mở thư mục nhận",
     "Thoát",
 )

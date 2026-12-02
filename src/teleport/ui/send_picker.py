@@ -198,7 +198,7 @@ def discover_text() -> str:
 
 
 def web_guest_text() -> str:
-    return QCoreApplication.translate("SendPicker", "Gửi qua điện thoại (Web QR)…")
+    return QCoreApplication.translate("SendPicker", "Gửi qua trình duyệt (Web QR)…")
 
 
 def busy_notice() -> str:

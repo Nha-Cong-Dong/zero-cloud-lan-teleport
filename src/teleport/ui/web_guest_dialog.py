@@ -1,6 +1,7 @@
-"""Hộp thoại Chế độ khách qua Web QR (Web Guest Mode Dialog) cho PySide6/Qt (v1.2.0).
+"""Trang và hộp thoại Chế độ khách qua trình duyệt (Web Guest Mode) cho PySide6/Qt.
 
-Hiển thị mã QR trực quan, liên kết kết nối mạng nội bộ và tiến độ tải tệp với điện thoại.
+Hiển thị mã QR, địa chỉ ngắn kèm mã PIN 6 số, liên kết kết nối trực tiếp trong mạng nội bộ
+và tiến độ trao đổi tệp/văn bản với điện thoại hoặc máy tính khác qua trình duyệt.
 """
 
 from __future__ import annotations
@@ -97,8 +98,22 @@ def qr_matrix_to_pixmap(matrix: list[list[bool]], module_size: int = 6, border: 
     return QPixmap.fromImage(img)
 
 
+def _guest_appearance(node: Node) -> tuple[str, str]:
+    settings_obj = getattr(node, "_settings", None)
+    ui_theme = getattr(settings_obj, "theme", None) or theme.current_mode().setting_value or "system"
+    ui_accent = getattr(settings_obj, "accent", None) or theme.current_accent()
+    return ui_theme, ui_accent
+
+
+def _format_pin(pin: str) -> str:
+    clean = pin.strip()
+    if len(clean) == 6 and clean.isdigit():
+        return f"{clean[:3]} {clean[3:]}"
+    return clean
+
+
 class WebGuestDialog(QDialog):
-    """Hộp thoại hiển thị mã QR và điều phối phiên chế độ khách cho điện thoại."""
+    """Hộp thoại hiển thị mã QR, địa chỉ ngắn/PIN và điều phối phiên chế độ khách."""
 
     upload_progress = Signal(str, int, int)  # name, current, total
     upload_completed = Signal(str, int, str)  # name, size, path
@@ -123,7 +138,7 @@ class WebGuestDialog(QDialog):
         self._last_received_text: str = ""
         self._stopped_host = False
 
-        self.setWindowTitle(QCoreApplication.translate("WebGuest", "Chuyển tệp với điện thoại"))
+        self.setWindowTitle(QCoreApplication.translate("WebGuest", "Chia sẻ qua trình duyệt"))
         self.setMinimumWidth(520)
         self.setModal(True)
 
@@ -147,7 +162,7 @@ class WebGuestDialog(QDialog):
 
         # Tiêu đề & hướng dẫn
         title = QLabel(
-            QCoreApplication.translate("WebGuest", "Quét mã QR để chuyển tệp"),
+            QCoreApplication.translate("WebGuest", "Chia sẻ qua trình duyệt (Web QR)"),
             self,
         )
         title.setFont(theme.font_for(theme.TextStyle.TITLE, title.font()))
@@ -157,7 +172,7 @@ class WebGuestDialog(QDialog):
         self.subtitle = QLabel(
             QCoreApplication.translate(
                 "WebGuest",
-                "Mở máy ảnh điện thoại quét mã bên dưới hoặc truy cập liên kết trong trình duyệt.",
+                "Quét mã QR trên điện thoại hoặc mở địa chỉ ngắn kèm mã PIN trên máy tính khác.",
             ),
             self,
         )
@@ -176,11 +191,11 @@ class WebGuestDialog(QDialog):
         self.scope_combo.setAccessibleName(QCoreApplication.translate("WebGuest", "Quyền phiên khách"))
         self.scope_combo.addItem(QCoreApplication.translate("WebGuest", "Hai chiều"), GuestScope.BOTH)
         self.scope_combo.addItem(
-            QCoreApplication.translate("WebGuest", "Chỉ nhận từ điện thoại"),
+            QCoreApplication.translate("WebGuest", "Chỉ nhận từ trình duyệt"),
             GuestScope.RECEIVE_ONLY,
         )
         self.scope_combo.addItem(
-            QCoreApplication.translate("WebGuest", "Chỉ gửi sang điện thoại"),
+            QCoreApplication.translate("WebGuest", "Chỉ gửi sang trình duyệt"),
             GuestScope.SEND_ONLY,
         )
         self.scope_combo.currentIndexChanged.connect(self._on_options_changed)
@@ -222,14 +237,21 @@ class WebGuestDialog(QDialog):
         url_layout.addWidget(self.copy_btn)
         layout.addLayout(url_layout)
 
+        self.short_pin_label = QLabel(self)
+        self.short_pin_label.setObjectName("webGuestDialogShortPin")
+        self.short_pin_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.short_pin_label.setFont(url_font)
+        self.short_pin_label.setVisible(False)
+        layout.addWidget(self.short_pin_label)
+
         # Gửi / nhận nhanh văn bản hai chiều
         text_layout = QHBoxLayout()
         self.text_input = QLineEdit(self)
         self.text_input.setAccessibleName(
-            QCoreApplication.translate("WebGuest", "Văn bản gửi sang điện thoại")
+            QCoreApplication.translate("WebGuest", "Văn bản gửi sang trình duyệt")
         )
         self.text_input.setPlaceholderText(
-            QCoreApplication.translate("WebGuest", "Nhập ghi chú hoặc liên kết để gửi sang điện thoại...")
+            QCoreApplication.translate("WebGuest", "Nhập ghi chú hoặc liên kết để gửi sang trình duyệt...")
         )
         self.text_input.returnPressed.connect(self._send_text)
         text_layout.addWidget(self.text_input, 1)
@@ -378,9 +400,10 @@ class WebGuestDialog(QDialog):
             if getattr(node, "create_subfolder", True):
                 from teleport.app.transfers import make_transfer_subfolder_name
 
-                sub_name = make_transfer_subfolder_name(QCoreApplication.translate("WebGuest", "Điện thoại"))
+                sub_name = make_transfer_subfolder_name(QCoreApplication.translate("WebGuest", "Trình duyệt"))
                 recv_dir = recv_dir / sub_name
                 recv_dir.mkdir(parents=True, exist_ok=True)
+            ui_theme, ui_accent = _guest_appearance(node)
             node._guest_manager = WebGuestManager(
                 receive_dir=recv_dir,
                 device_name=node.name,
@@ -389,6 +412,8 @@ class WebGuestDialog(QDialog):
                 on_upload_complete=on_comp,
                 on_session_timeout=on_timeout,
                 on_text_received=on_text,
+                theme=ui_theme,
+                accent=ui_accent,
             )
             return await node._guest_manager.start_session(
                 shared_files=self.initial_files,
@@ -420,11 +445,22 @@ class WebGuestDialog(QDialog):
         pixmap = qr_matrix_to_pixmap(info.qr_matrix, module_size=6, border=3)
         self.qr_label.setPixmap(pixmap)
         self.url_label.setText(info.url)
+        if info.short_url and info.pin:
+            self.short_pin_label.setText(
+                QCoreApplication.translate("WebGuest", "Địa chỉ ngắn: {url}  ·  Mã PIN: {pin}").format(
+                    url=info.short_url,
+                    pin=_format_pin(info.pin),
+                )
+            )
+            self.short_pin_label.setVisible(True)
+        else:
+            self.short_pin_label.setText("")
+            self.short_pin_label.setVisible(False)
         self.copy_btn.setText(QCoreApplication.translate("WebGuest", "Sao chép"))
         self.subtitle.setText(
             QCoreApplication.translate(
                 "WebGuest",
-                "Mở máy ảnh điện thoại quét mã bên dưới hoặc truy cập liên kết trong trình duyệt.",
+                "Quét mã QR trên điện thoại hoặc mở địa chỉ ngắn kèm mã PIN trên máy tính khác.",
             )
         )
         self.subtitle.setProperty("tone", "muted")
@@ -450,11 +486,13 @@ class WebGuestDialog(QDialog):
         count = len(self.initial_files)
         if count == 0:
             self.shared_info_label.setText(
-                QCoreApplication.translate("WebGuest", "Chưa có tệp nào chia sẻ sẵn cho điện thoại.")
+                QCoreApplication.translate("WebGuest", "Chưa có tệp nào chia sẻ sẵn qua trình duyệt.")
             )
         else:
             self.shared_info_label.setText(
-                QCoreApplication.translate("WebGuest", "Đang chia sẻ sẵn %n tệp cho điện thoại.", None, count)
+                QCoreApplication.translate(
+                    "WebGuest", "Đang chia sẻ sẵn %n tệp qua trình duyệt.", None, count
+                )
             )
 
     def _copy_url(self) -> None:
@@ -483,7 +521,7 @@ class WebGuestDialog(QDialog):
     def _on_text_received(self, text: str) -> None:
         self._last_received_text = text
         self.received_text_label.setText(
-            QCoreApplication.translate("WebGuest", "Từ điện thoại: {text}").format(text=text)
+            QCoreApplication.translate("WebGuest", "Từ trình duyệt: {text}").format(text=text)
         )
         self.copy_text_btn.setText(QCoreApplication.translate("WebGuest", "Chép chữ"))
         self.received_text_container.setVisible(True)
@@ -523,7 +561,7 @@ class WebGuestDialog(QDialog):
     def _choose_and_add_file(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
             self,
-            QCoreApplication.translate("WebGuest", "Chọn tệp chia sẻ cho điện thoại"),
+            QCoreApplication.translate("WebGuest", "Chọn tệp chia sẻ qua trình duyệt"),
         )
         for p_str in paths:
             p = Path(p_str)
@@ -702,10 +740,61 @@ class WebGuestPage(QWidget):
 
         qr_right = QVBoxLayout()
         qr_right.setSpacing(theme.SPACING[2])
+
+        url_font = self.font()
+        url_font.setFamilies(["monospace", "Consolas", "Courier New"])
+
+        self.short_access_box = QFrame(self.session_card)
+        self.short_access_box.setObjectName("webGuestShortAccessBox")
+        self.short_access_box.setProperty(theme.SURFACE_PROPERTY, "raised")
+        short_box_layout = QVBoxLayout(self.short_access_box)
+        short_box_layout.setContentsMargins(
+            theme.SPACING[2], theme.SPACING[2], theme.SPACING[2], theme.SPACING[2]
+        )
+        short_box_layout.setSpacing(theme.SPACING[1])
+
+        self.short_url_heading = _plain_label("", self.short_access_box)
+        self.short_url_heading.setProperty(theme.TONE_PROPERTY, "muted")
+        short_box_layout.addWidget(self.short_url_heading)
+
+        short_row = QHBoxLayout()
+        short_row.setSpacing(theme.SPACING[1])
+        self.short_url_label = _plain_label("", self.short_access_box, object_name="webGuestShortUrlLabel")
+        self.short_url_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.short_url_label.setFont(url_font)
+        short_row.addWidget(self.short_url_label, 1)
+
+        self.copy_short_btn = AnimatedButton("", self.short_access_box)
+        self.copy_short_btn.setObjectName("webGuestCopyShortBtn")
+        self.copy_short_btn.clicked.connect(self._copy_short_url)
+        self.copy_short_feedback = CopiedFeedback(self.copy_short_btn)
+        self.copy_short_feedback.active_changed.connect(self._render_copy_short_button)
+        short_row.addWidget(self.copy_short_btn)
+        short_box_layout.addLayout(short_row)
+
+        pin_row = QHBoxLayout()
+        pin_row.setSpacing(theme.SPACING[1])
+        self.pin_heading = _plain_label("", self.short_access_box)
+        self.pin_heading.setProperty(theme.TONE_PROPERTY, "muted")
+        pin_row.addWidget(self.pin_heading)
+        self.pin_label = _plain_label("", self.short_access_box, object_name="webGuestPinLabel")
+        self.pin_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        pin_font = theme.font_for(theme.TextStyle.SECTION, self.pin_label.font())
+        pin_font.setFamilies(["monospace", "Consolas", "Courier New"])
+        pin_font.setBold(True)
+        self.pin_label.setFont(pin_font)
+        pin_row.addWidget(self.pin_label)
+        pin_row.addStretch(1)
+        short_box_layout.addLayout(pin_row)
+        self.short_access_box.setVisible(False)
+        qr_right.addWidget(self.short_access_box)
+
+        self.url_heading = _plain_label("", self.session_card)
+        self.url_heading.setProperty(theme.TONE_PROPERTY, "muted")
+        qr_right.addWidget(self.url_heading)
+
         self.url_label = _plain_label("", self.session_card, object_name="webGuestUrlLabel")
         self.url_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        url_font = self.url_label.font()
-        url_font.setFamilies(["monospace", "Consolas", "Courier New"])
         self.url_label.setFont(url_font)
         qr_right.addWidget(self.url_label)
 
@@ -925,6 +1014,9 @@ class WebGuestPage(QWidget):
         self._connected_clients = 0
         self._shared_ids.clear()
         self.qr_label.setPixmap(QPixmap())
+        self.short_url_label.setText("")
+        self.pin_label.setText("")
+        self.short_access_box.setVisible(False)
         self.url_label.setText("")
         self._sync_session_controls()
 
@@ -993,6 +1085,9 @@ class WebGuestPage(QWidget):
         self._connected_clients = 0
         self._shared_ids.clear()
         self.qr_label.setPixmap(QPixmap())
+        self.short_url_label.setText("")
+        self.pin_label.setText("")
+        self.short_access_box.setVisible(False)
         self.url_label.setText("")
         self._sync_session_controls()
         host = self._host
@@ -1104,9 +1199,10 @@ class WebGuestPage(QWidget):
             if getattr(node, "create_subfolder", True):
                 from teleport.app.transfers import make_transfer_subfolder_name
 
-                sub_name = make_transfer_subfolder_name(QCoreApplication.translate("WebGuest", "Điện thoại"))
+                sub_name = make_transfer_subfolder_name(QCoreApplication.translate("WebGuest", "Trình duyệt"))
                 recv_dir = recv_dir / sub_name
                 recv_dir.mkdir(parents=True, exist_ok=True)
+            ui_theme, ui_accent = _guest_appearance(node)
             node._guest_manager = WebGuestManager(
                 receive_dir=recv_dir,
                 device_name=node.name,
@@ -1116,6 +1212,8 @@ class WebGuestPage(QWidget):
                 on_session_timeout=on_timeout,
                 on_text_received=on_text,
                 on_clients_changed=on_clients,
+                theme=ui_theme,
+                accent=ui_accent,
             )
             info = await node._guest_manager.start_session(
                 shared_files=shared_snapshot,
@@ -1168,6 +1266,16 @@ class WebGuestPage(QWidget):
                     if isinstance(fid, str) and isinstance(p, Path):
                         self._shared_ids[p] = fid
         self.qr_label.setPixmap(qr_matrix_to_pixmap(info_obj.qr_matrix, module_size=5, border=2))
+        has_short = bool(info_obj.short_url and info_obj.pin)
+        if has_short:
+            self.short_url_label.setText(info_obj.short_url)
+            self.pin_label.setText(_format_pin(info_obj.pin))
+            self.short_access_box.setVisible(True)
+        else:
+            self.short_url_label.setText("")
+            self.pin_label.setText("")
+            self.short_access_box.setVisible(False)
+        self.copy_short_feedback.cancel()
         self.url_label.setText(info_obj.url)
         self.copy_feedback.cancel()
         self._sync_session_controls()
@@ -1187,8 +1295,27 @@ class WebGuestPage(QWidget):
         self._session_info = None
         self._connected_clients = 0
         self.qr_label.setPixmap(QPixmap())
+        self.short_url_label.setText("")
+        self.pin_label.setText("")
+        self.short_access_box.setVisible(False)
         self.url_label.setText("")
         self._sync_session_controls()
+
+    def _copy_short_url(self) -> None:
+        if not self._session_info or not self._session_info.short_url:
+            return
+        cb = QGuiApplication.clipboard()
+        if cb is not None:
+            cb.setText(self._session_info.short_url)
+        self.copy_short_feedback.trigger()
+
+    def _render_copy_short_button(self, *_args: object) -> None:
+        t = QCoreApplication.translate
+        label = (
+            t("WebGuest", "Đã chép") if self.copy_short_feedback.active else t("WebGuest", "Sao chép địa chỉ")
+        )
+        self.copy_short_btn.setText(label)
+        self.copy_short_btn.setAccessibleName(label)
 
     def _copy_url(self) -> None:
         if not self._session_info:
@@ -1237,7 +1364,7 @@ class WebGuestPage(QWidget):
         dialog.setObjectName("webGuestPickFilesDialog")
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
         dialog.setFileMode(QFileDialog.FileMode.ExistingFiles)
-        dialog.setWindowTitle(t("WebGuest", "Chọn tệp chia sẻ cho điện thoại"))
+        dialog.setWindowTitle(t("WebGuest", "Chọn tệp chia sẻ qua trình duyệt"))
         dialog.filesSelected.connect(lambda paths: self.add_shared_paths([Path(p) for p in paths]))
         dialog.finished.connect(functools.partial(self._on_dialog_finished, dialog))
         self._dialogs.append(dialog)
@@ -1250,7 +1377,7 @@ class WebGuestPage(QWidget):
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
         dialog.setFileMode(QFileDialog.FileMode.Directory)
         dialog.setOption(QFileDialog.Option.ShowDirsOnly, True)
-        dialog.setWindowTitle(t("WebGuest", "Chọn thư mục chia sẻ cho điện thoại"))
+        dialog.setWindowTitle(t("WebGuest", "Chọn thư mục chia sẻ qua trình duyệt"))
         dialog.fileSelected.connect(lambda p: self.add_shared_paths([Path(p)]) if p else None)
         dialog.finished.connect(functools.partial(self._on_dialog_finished, dialog))
         self._dialogs.append(dialog)
@@ -1366,11 +1493,11 @@ class WebGuestPage(QWidget):
         count = len(self._shared_paths)
         if count == 0:
             self.shared_hint_label.setText(
-                t("WebGuest", "Kéo thả tệp hoặc thư mục vào đây để chia sẻ ngay cho điện thoại.")
+                t("WebGuest", "Kéo thả tệp hoặc thư mục vào đây để chia sẻ ngay qua trình duyệt.")
             )
             self.shared_list_widget.setVisible(False)
             return
-        self.shared_hint_label.setText(t("WebGuest", "Đang chia sẻ sẵn %n tệp cho điện thoại.", None, count))
+        self.shared_hint_label.setText(t("WebGuest", "Đang chia sẻ sẵn %n tệp qua trình duyệt.", None, count))
         self.shared_list_widget.setVisible(True)
         for p in self._shared_paths:
             row = QFrame(self.shared_list_widget)
@@ -1453,7 +1580,7 @@ class WebGuestPage(QWidget):
             box = QHBoxLayout(row)
             box.setContentsMargins(theme.SPACING[2], theme.SPACING[1], theme.SPACING[2], theme.SPACING[1])
             box.setSpacing(theme.SPACING[2])
-            prefix = t("WebGuest", "Máy tính") if is_host else t("WebGuest", "Điện thoại")
+            prefix = t("WebGuest", "Máy tính") if is_host else t("WebGuest", "Trình duyệt")
             label = _plain_label(f"{prefix}: {text}", row)
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             box.addWidget(label, 1)
@@ -1486,45 +1613,51 @@ class WebGuestPage(QWidget):
             self.subtitle.setText(
                 t(
                     "WebGuest",
-                    "Phiên vẫn giữ chạy ngay cả khi bạn quay lại trang chính. Đưa điện thoại quét mã "
-                    "QR hoặc mở liên kết bên dưới.",
+                    "Phiên vẫn chạy khi bạn quay lại trang chính. Quét mã QR trên điện thoại hoặc mở "
+                    "địa chỉ ngắn kèm mã PIN trên máy tính khác (không cần cài ứng dụng).",
                 )
             )
             if self._connected_clients > 0:
                 self.status_badge.set_status(
                     BadgeTone.SUCCESS,
-                    t("WebGuest", "Đã kết nối %n điện thoại", None, self._connected_clients),
+                    t("WebGuest", "Đã kết nối %n thiết bị", None, self._connected_clients),
                 )
             else:
                 self.status_badge.set_status(
                     BadgeTone.MUTED,
-                    t("WebGuest", "Đang chờ điện thoại quét mã"),
+                    t("WebGuest", "Đang chờ thiết bị kết nối"),
                 )
         else:
             self.session_toggle_btn.setText(t("WebGuest", "Bắt đầu phiên mới"))
-            self.subtitle.setText(t("WebGuest", "Phiên đã dừng. Bấm Bắt đầu phiên mới để tạo mã QR mới."))
+            self.subtitle.setText(t("WebGuest", "Phiên đã dừng. Bấm Bắt đầu phiên mới để tạo mã mới."))
             self.status_badge.set_status(BadgeTone.MUTED, "")
+        self.url_heading.setVisible(has_qr)
+        self.copy_short_btn.setEnabled(bool(self._session_info and self._session_info.short_url))
         self.copy_btn.setEnabled(has_qr)
         self.send_text_btn.setEnabled(self._session_active)
 
     def retranslate(self) -> None:
         t = QCoreApplication.translate
         self.header.retranslate()
-        self.header.set_title(t("WebGuest", "Chuyển tệp với điện thoại"))
+        self.header.set_title(t("WebGuest", "Chia sẻ qua trình duyệt"))
         self.scope_label.setText(t("WebGuest", "Quyền phiên:"))
         self.scope_combo.setAccessibleName(t("WebGuest", "Quyền phiên khách"))
         with contextlib.ExitStack():
             self.scope_combo.blockSignals(True)
             try:
                 self.scope_combo.setItemText(0, t("WebGuest", "Hai chiều"))
-                self.scope_combo.setItemText(1, t("WebGuest", "Chỉ nhận từ điện thoại"))
-                self.scope_combo.setItemText(2, t("WebGuest", "Chỉ gửi sang điện thoại"))
+                self.scope_combo.setItemText(1, t("WebGuest", "Chỉ nhận từ trình duyệt"))
+                self.scope_combo.setItemText(2, t("WebGuest", "Chỉ gửi sang trình duyệt"))
             finally:
                 self.scope_combo.blockSignals(False)
         one_shot_text = t("WebGuest", "Chỉ dùng 1 lượt")
         self.one_shot_label.setText(one_shot_text)
         self.one_shot_check.setAccessibleName(one_shot_text)
         self.one_shot_check.retranslate()
+        self.short_url_heading.setText(t("WebGuest", "Mở trên máy tính hoặc trình duyệt:"))
+        self.pin_heading.setText(t("WebGuest", "Mã PIN 6 số:"))
+        self.url_heading.setText(t("WebGuest", "Hoặc mở liên kết trực tiếp:"))
+        self._render_copy_short_button()
         self._render_copy_button()
         self.wifi_qr_btn.setText(t("WebGuest", "QR Wi-Fi…"))
         self.wifi_ssid_input.setAccessibleName(t("WebGuest", "Tên mạng Wi-Fi"))
@@ -1532,15 +1665,15 @@ class WebGuestPage(QWidget):
         self.wifi_password_input.setAccessibleName(t("WebGuest", "Mật khẩu Wi-Fi"))
         self.wifi_password_input.setPlaceholderText(t("WebGuest", "Mật khẩu Wi-Fi"))
         self.wifi_generate_btn.setText(t("WebGuest", "Tạo QR"))
-        self.shared_title_label.setText(t("WebGuest", "Tệp chia sẻ cho điện thoại"))
+        self.shared_title_label.setText(t("WebGuest", "Tệp chia sẻ qua trình duyệt"))
         self.add_file_btn.setText(t("WebGuest", "+ Thêm tệp…"))
         self.add_folder_btn.setText(t("WebGuest", "+ Thêm thư mục…"))
-        self.received_title_label.setText(t("WebGuest", "Tệp nhận từ điện thoại"))
+        self.received_title_label.setText(t("WebGuest", "Tệp nhận từ trình duyệt"))
         self.received_empty_label.setText(t("WebGuest", "Chưa nhận tệp nào trong phiên này."))
         self.text_title_label.setText(t("WebGuest", "Văn bản và liên kết"))
-        self.text_input.setAccessibleName(t("WebGuest", "Văn bản gửi sang điện thoại"))
+        self.text_input.setAccessibleName(t("WebGuest", "Văn bản gửi sang trình duyệt"))
         self.text_input.setPlaceholderText(
-            t("WebGuest", "Nhập ghi chú hoặc liên kết để gửi sang điện thoại…")
+            t("WebGuest", "Nhập ghi chú hoặc liên kết để gửi sang trình duyệt…")
         )
         self.send_text_btn.setText(t("WebGuest", "Gửi chữ"))
         self.text_empty_label.setText(t("WebGuest", "Chưa có tin nhắn văn bản nào trong phiên này."))

@@ -223,23 +223,23 @@ class Tokens:
 # (sáng, tối) cho từng token trung tính; cùng `_ACCENTS[mã]`, thiếu hay thừa tên so với `Tokens` thì
 # `tokens()` ném TypeError.
 _TOKENS: dict[str, tuple[str, str]] = {
-    "surface": ("#FAF7F2", "#1E1F2C"),
-    "surface_raised": ("#FFFFFF", "#27293A"),
-    "sidebar": ("#F4EFEA", "#181924"),
-    "selected": ("#E8E0D5", "#35384D"),
-    "border": ("#E6DFD5", "#3A3D54"),
-    "border_strong": ("#786958", "#7E84A8"),
-    "text": ("#241E1A", "#F5ECE0"),
-    "text_muted": ("#665B4E", "#B2B8CE"),
-    "bubble_in": ("#FFFFFF", "#27293A"),
-    "track": ("#E8E0D5", "#3A3D54"),
-    "offline": ("#75685B", "#8E96B0"),
+    "surface": ("#FAF7F2", "#141416"),
+    "surface_raised": ("#FFFFFF", "#1D1D20"),
+    "sidebar": ("#F4EFEA", "#0F0F11"),
+    "selected": ("#E8E0D5", "#2B2B2F"),
+    "border": ("#E6DFD5", "#2D2D32"),
+    "border_strong": ("#786958", "#7A7A82"),
+    "text": ("#241E1A", "#F0F0F2"),
+    "text_muted": ("#665B4E", "#B0B0B8"),
+    "bubble_in": ("#FFFFFF", "#1D1D20"),
+    "track": ("#E8E0D5", "#2B2B2F"),
+    "offline": ("#75685B", "#8E8E96"),
     "success": ("#1B6E4E", "#85EDCA"),
-    "success_bg": ("#E5F8F0", "#1B3B2E"),
+    "success_bg": ("#E5F8F0", "#172E25"),
     "warning": ("#8A5A00", "#F3C77C"),
-    "warning_bg": ("#FBEFD5", "#3D3019"),
+    "warning_bg": ("#FBEFD5", "#332815"),
     "danger": ("#B5384D", "#FDAAB3"),
-    "danger_bg": ("#FDECEE", "#422329"),
+    "danger_bg": ("#FDECEE", "#381E23"),
 }
 
 # Bảy token nhấn (sáng, tối) của từng bộ màu nhấn, theo bảng spec D6 mục 2.3; `bubble_out` =

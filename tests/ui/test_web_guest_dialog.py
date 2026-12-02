@@ -172,9 +172,15 @@ def test_web_guest_page_non_blocking_workflow(qtbot: pytest.FixtureRequest, tmp_
         qr_matrix=matrix,
         qr_ascii=render_ascii(matrix),
         qr_svg=render_svg(matrix),
+        short_url="http://192.168.1.20:51234",
+        pin="482910",
     )
     page.session_started.emit(info, [("id-txt", f_txt, False), ("id-dir", folder, True)])
     assert page.url_label.text() == url
+    assert page.short_url_label.text() == "http://192.168.1.20:51234"
+    assert page.pin_label.text() == "482 910"
+    assert page.short_access_box.isVisibleTo(page)
+    assert page.copy_short_btn.isEnabled()
     assert page.copy_btn.isEnabled()
 
     # Gỡ 1 tệp đang chia sẻ

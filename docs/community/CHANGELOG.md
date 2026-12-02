@@ -6,9 +6,11 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 ## [Unreleased]
 
 ### Added
+- **Chia sẻ qua trình duyệt đa thiết bị kèm mã PIN 6 số (`net/web_guest.py`, `net/web_guest_assets.py`, `app/web_guest.py`, `ui/web_guest_dialog.py`, `cli/commands.py`):** mở rộng Chế độ khách cho cả máy tính và điện thoại không cần cài ứng dụng; bổ sung địa chỉ ngắn (`http://<ip>:<port>`) cùng mã PIN 6 chữ số và tuyến đường `POST /api/auth` (so sánh hằng thời gian, dùng chung khóa IP sau 5 lần sai, cấp cookie phiên) song song mã QR `?token=...`; nâng cấp giao diện web thích ứng màn hình desktop (`max-width: 860px`), kéo thả toàn cửa sổ và dán ảnh/tệp trực tiếp từ clipboard (`Ctrl+V`) mà vẫn giữ gói HTML dưới 50 KiB.
 - **Tài trợ dự án:** thêm [SPONSORS.md](SPONSORS.md) (cách ủng hộ qua GitHub Sponsors, mục đích sử dụng tiền, cam kết không khóa tính năng), nút Sponsor trong `FUNDING.yml` và `pyproject.toml` (`Funding`, `Homepage`).
 
 ### Changed
+- **Giao diện tối đen–xám dịu mắt & đồng bộ hệ thiết kế Web Guest (`ui/theme.py`, `net/web_guest_assets.py`, `net/web_guest.py`, `app/web_guest.py`, `ui/web_guest_dialog.py`):** tinh chỉnh bảng màu tối trên ứng dụng desktop sang tông đen và xám trung tính (`#141416` / `#1D1D20` / `#0F0F11`) đạt chuẩn tương phản WCAG AA; nâng cấp toàn bộ giao diện Web Guest và trang PIN đồng bộ hệ màu sáng/tối, 6 bộ màu nhấn (`theme`/`accent` qua `/api/info`), logo chính thức qua `GET /logo.svg`, tab phân đoạn, bong bóng tin nhắn và lớp phủ kéo thả toàn cửa sổ.
 - **README:** `README.md` ở gốc kho chuyển sang tiếng Anh (mặc định) với bộ ảnh giao diện tiếng Anh (`docs/assets/en-*.png`), bổ sung hướng dẫn cài đặt đa nền tảng (Windows / macOS / Linux) và điểm mạnh cốt lõi; bản tiếng Việt đồng bộ tại `docs/product/README.vi.md`.
 
 ## [1.8.0] - 2026-11-27
