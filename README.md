@@ -100,19 +100,19 @@ Acceptance criteria for every feature: [mvp.md](docs/product/mvp.md).
 
 <table>
 <tr>
-<td width="50%"><img src="docs/assets/en-device-discovery.png" alt="Device discovery screen listing machines running the app on the local network"></td>
-<td width="50%"><img src="docs/assets/en-receive-prompt.png" alt="Transfer chat screen with progress indicator and the incoming file confirmation prompt"></td>
+<td width="50%"><img src="docs/assets/en-device-discovery.png" alt="Device discovery radar listing paired and nearby machines on the local network"></td>
+<td width="50%"><img src="docs/assets/en-receive-prompt.png" alt="Device conversation showing direct chat, received image preview, incoming 3-file confirmation, and multi-line message composer"></td>
 </tr>
 <tr>
 <td align="center"><b>Finding devices on the network</b></td>
-<td align="center"><b>Sending files and confirming incoming transfers</b></td>
+<td align="center"><b>Direct chat, image preview &amp; incoming confirmation</b></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/assets/en-web-guest.png" alt="Guest mode screen with a QR code, link sharing and file picker for phones"></td>
-<td width="50%"><img src="docs/assets/en-transfer-settings.png" alt="Transfer settings screen showing smart delta transfer, smart receive routing and auto-push watch folders"></td>
+<td width="50%"><img src="docs/assets/en-web-guest.png" alt="3-column Web LAN Hub showing connected browser devices, per-browser chat and file stream, QR code, short URL with 6-digit PIN, and auto-receive toggle"></td>
+<td width="50%"><img src="docs/assets/en-transfer-settings.png" alt="File transfer settings showing smart delta transfer, smart receive routing rules, and auto-push watch folders"></td>
 </tr>
 <tr>
-<td align="center"><b>Guest mode via QR code for phones</b></td>
+<td align="center"><b>Web LAN Hub (3-column QR, PIN &amp; browser chat)</b></td>
 <td align="center"><b>Smart delta, auto-sorting and watch folders</b></td>
 </tr>
 </table>

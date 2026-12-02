@@ -97,19 +97,19 @@ Tiêu chí chi tiết cho từng tính năng: [docs/product/mvp.md](mvp.md).
 
 <table>
 <tr>
-<td width="50%"><img src="../assets/tim-may-moi.png" alt="Màn hình tìm máy: hiển thị các máy đang mở ứng dụng trong mạng nội bộ"></td>
-<td width="50%"><img src="../assets/hoi-nhan-file.png" alt="Màn hình trò chuyện truyền tệp: xem trước ảnh thu nhỏ, nút mở nhanh và hộp xác nhận nhận file"></td>
+<td width="50%"><img src="../assets/tim-may-moi.png" alt="Màn hình tìm máy dạng radar hiển thị các máy đang mở ứng dụng trong mạng nội bộ"></td>
+<td width="50%"><img src="../assets/hoi-nhan-file.png" alt="Màn hình trò chuyện hiển thị nhắn tin trực tiếp, xem trước ảnh đã nhận, hộp xác nhận 3 tệp và khung nhập nhiều dòng"></td>
 </tr>
 <tr>
 <td align="center"><b>Tìm máy trong mạng</b></td>
-<td align="center"><b>Gửi file, xem trước ảnh &amp; xác nhận nhận</b></td>
+<td align="center"><b>Nhắn tin trực tiếp, xem trước ảnh &amp; xác nhận nhận</b></td>
 </tr>
 <tr>
-<td width="50%"><img src="../assets/web-qr-khach.png" alt="Trang Chế độ khách qua Web QR trên điện thoại với mã QR, chia sẻ tệp và nhắn văn bản hai chiều"></td>
+<td width="50%"><img src="../assets/web-qr-khach.png" alt="Trang Chia sẻ qua trình duyệt 3 cột với danh sách từng trình duyệt, khung chat và tệp tách riêng, mã QR, địa chỉ ngắn kèm mã PIN 6 số và công tắc tự động nhận"></td>
 <td width="50%"><img src="../assets/tu-dong-hoa-cai-dat.png" alt="Trang Cài đặt truyền file hiển thị truyền thông minh phần thay đổi, quy tắc tự phân loại và cổng đẩy tự động"></td>
 </tr>
 <tr>
-<td align="center"><b>Chế độ khách qua Web QR trên điện thoại</b></td>
+<td align="center"><b>Web LAN Hub 3 cột (QR, mã PIN &amp; chat trình duyệt)</b></td>
 <td align="center"><b>Tự phân loại tệp nhận &amp; cổng đẩy tự động</b></td>
 </tr>
 </table>
