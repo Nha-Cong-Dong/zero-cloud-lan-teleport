@@ -60,6 +60,8 @@ class GuestSessionInfo:
     qr_svg: str = field(repr=False)
     scope: GuestScope = GuestScope.BOTH
     one_shot: bool = False
+    short_url: str = ""
+    pin: str = ""
 
 
 class WebGuestManager:
@@ -76,10 +78,14 @@ class WebGuestManager:
         on_session_timeout: Callable[[], None] | None = None,
         on_text_received: Callable[[str], None] | None = None,
         on_clients_changed: Callable[[int], None] | None = None,
+        theme: str = "system",
+        accent: str = "mint",
     ) -> None:
         self.receive_dir = receive_dir
         self.device_name = device_name
         self.inactivity_timeout = inactivity_timeout
+        self.theme = theme
+        self.accent = accent
 
         self.on_upload_start = on_upload_start
         self.on_upload_progress = on_upload_progress
@@ -114,6 +120,7 @@ class WebGuestManager:
 
         scope = GuestScope(scope)
         token = secrets.token_hex(16)
+        pin = f"{secrets.randbelow(1_000_000):06d}"
         self.receive_dir.mkdir(parents=True, exist_ok=True)
 
         self._server = WebGuestHttpServer(
@@ -129,6 +136,9 @@ class WebGuestManager:
             one_shot=one_shot,
             on_text_received=self.on_text_received,
             on_clients_changed=self.on_clients_changed,
+            pin=pin,
+            theme=self.theme,
+            accent=self.accent,
         )
 
         if shared_files:
@@ -140,7 +150,8 @@ class WebGuestManager:
 
         # Chọn địa chỉ IP mạng nội bộ tốt nhất
         local_ip = self._select_local_ip(preferred_ip)
-        url = f"http://{local_ip}:{bound_port}/?token={token}"
+        short_url = f"http://{local_ip}:{bound_port}"
+        url = f"{short_url}/?token={token}"
 
         qr_matrix = encode_qr(url, level="L")
         qr_ascii = render_ascii(qr_matrix, border=2)
@@ -156,6 +167,8 @@ class WebGuestManager:
             qr_svg=qr_svg,
             scope=scope,
             one_shot=one_shot,
+            short_url=short_url,
+            pin=pin,
         )
 
         log.info("Khởi tạo thành công phiên khách: %s", url)

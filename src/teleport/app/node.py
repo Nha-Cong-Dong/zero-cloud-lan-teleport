@@ -1697,11 +1697,17 @@ class Node:
             recv_dir = self.transfers.receive_dir
             if recv_dir is None:
                 recv_dir = paths.default_receive_dir()
+            settings_obj = self._settings
             self._guest_manager = WebGuestManager(
                 receive_dir=recv_dir,
                 device_name=self.name,
                 inactivity_timeout=inactivity_timeout,
+                theme=(settings_obj.theme if settings_obj and settings_obj.theme else "system"),
+                accent=(settings_obj.accent if settings_obj and settings_obj.accent else "mint"),
             )
+        elif self._settings is not None:
+            self._guest_manager.theme = self._settings.theme or "system"
+            self._guest_manager.accent = self._settings.accent or "mint"
         return await self._guest_manager.start_session(
             shared_files=shared_files,
             preferred_ip=preferred_ip,

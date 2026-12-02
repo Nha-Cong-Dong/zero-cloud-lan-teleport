@@ -549,54 +549,65 @@ Phần này tả hành vi hiện có ✅, trừ chỗ đánh 📝.
 
 ---
 
-## 10. Chế độ khách qua Web QR (v1.2.0 – v1.3.0)
+## 10. Chế độ khách qua trình duyệt (Web QR + Mã PIN 6 số)
 
-Chế độ khách cho phép chuyển tệp tức thì với điện thoại di động mà **không cần cài đặt thêm bất kỳ phần mềm nào trên điện thoại**.
+Chế độ khách cho phép trao đổi tệp, thư mục và văn bản tức thì với **mọi thiết bị có trình duyệt web (máy tính để bàn, laptop hoặc điện thoại)** trong cùng mạng nội bộ mà không cần cài đặt ứng dụng.
 
 ### 10.1. Kiểm soát kết nối và bảo mật
 
-- **Cổng ngẫu nhiên:** Khi người dùng mở tính năng (qua lệnh `teleport guest` hoặc hộp thoại giao diện), máy chủ HTTP/1.1 bất đồng bộ mở trên cổng ngẫu nhiên do hệ điều hành cấp phát (`port 0`), nghe trên mọi địa chỉ cục bộ (`0.0.0.0`).
+- **Cổng ngẫu nhiên:** Khi người dùng mở tính năng (qua lệnh `teleport guest` hoặc trang `WebGuestPage`), máy chủ HTTP/1.1 bất đồng bộ mở trên cổng ngẫu nhiên do hệ điều hành cấp phát (`port 0`), nghe trên mọi địa chỉ cục bộ (`0.0.0.0`).
 - **Giới hạn mạng nội bộ:** Kiểm tra địa chỉ IP bên gọi (`peername[0]`). Chỉ chấp nhận các dải địa chỉ riêng tư (Private IP: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, link-local `169.254.0.0/16`) hoặc loopback (`127.0.0.0/8`). Mọi yêu cầu từ địa chỉ Internet công cộng bị trả về `403 Forbidden` và ngắt kết nối ngay lập tức.
-- **Mã thông báo một lần (One-Time Token) & chống dò mã (v1.3.0):** Khi mở phiên, máy tính sinh một mã thông báo bí mật 32 ký tự hex (`secrets.token_hex(16)`). Mọi yêu cầu HTTP phải chứa tham số truy vấn `?token=<token>` hoặc Cookie `teleport_token=<token>` do yêu cầu đầu tiên thiết lập, được kiểm tra bằng so sánh hằng thời gian (`hmac.compare_digest`). Thiếu hoặc sai token bị trả về `403 Forbidden`; nếu một IP nhập sai quá 5 lần liên tiếp (`MAX_FAILED_AUTH_ATTEMPTS`), IP đó bị tạm khóa trong 5 phút và mọi yêu cầu kế tiếp từ IP đó nhận `429 Too Many Requests`.
+- **Mã thông báo một lần (One-Time Token), mã PIN 6 số & chống dò mã:** Khi mở phiên qua `WebGuestManager`, máy tính đồng thời sinh một mã thông báo bí mật 32 ký tự hex (`secrets.token_hex(16)`) và một mã PIN 6 chữ số (`pin`).
+  - Mọi yêu cầu API hoặc URL trực tiếp `?token=<token>` được kiểm tra token qua tham số truy vấn hoặc Cookie `teleport_token=<token>` bằng so sánh hằng thời gian (`hmac.compare_digest`).
+  - Khi `pin` được bật và trình duyệt truy cập địa chỉ ngắn (`GET /` hoặc `GET /index.html` không kèm `?token=`, chưa có Cookie hợp lệ), máy chủ trả `200 OK` trang nhập PIN tối giản (`WEB_GUEST_PIN_HTML`) mà không tính là lần thử sai; gửi đúng PIN tới `POST /api/auth` (`{"pin": "..."}`, bỏ khoảng trắng/`-` và so sánh hằng thời gian) sẽ được cấp Cookie `teleport_token=<token>; Path=/; SameSite=Strict` để mở giao diện chính.
+  - Cả hai luồng kiểm tra `token` và `pin` dùng chung bộ đếm lỗi theo IP: nếu một IP nhập sai quá 5 lần liên tiếp (`MAX_FAILED_AUTH_ATTEMPTS`), IP đó bị tạm khóa 5 phút và mọi yêu cầu kế tiếp nhận `429 Too Many Requests`. Khi `pin=None`, `GET /` không có token vẫn trả `403 Forbidden`.
 - **Hết hạn do không hoạt động:** Phiên tự động đóng cổng và giải phóng tài nguyên sau 10 phút liên tục không nhận được yêu cầu nào (đồng hồ hoạt động được làm mới trong suốt quá trình truyền tải).
 - **Quyền phiên (`scope`) và chế độ 1 lượt (`one_shot`, v1.5.0):**
-  - `scope`: `"both"` (mặc định, gửi và nhận hai chiều), `"receive_only"` (chỉ cho điện thoại tải tệp/văn bản lên; các đường dẫn tải về `/api/download/*` và `/api/download-zip` trả `403`, `/api/info` trả danh sách `files` rỗng), hoặc `"send_only"` (chỉ cho điện thoại tải về; `/api/upload` và `POST /api/text` trả `403`).
+  - `scope`: `"both"` (mặc định, gửi và nhận hai chiều), `"receive_only"` (chỉ cho trình duyệt tải tệp/văn bản lên; các đường dẫn tải về `/api/download/*` và `/api/download-zip` trả `403`, `/api/info` trả danh sách `files` rỗng), hoặc `"send_only"` (chỉ cho trình duyệt tải về; `/api/upload` và `POST /api/text` trả `403`).
   - `one_shot`: khi bật (`true`), ngay sau khi 1 lượt tải lên hoặc 1 lượt tải về hoàn tất thành công, máy chủ đánh dấu phiên đã dùng (`410 Gone` cho các yêu cầu truyền/gửi tiếp theo), phát sự kiện SSE `session_expired` (`{"reason": "one_shot"}`), thông báo `on_session_timeout` và tự tắt sau một khoảng trễ ngắn để phản hồi kịp tới khách.
 
-### 10.2. Mã QR và URL
+### 10.2. Mã QR, địa chỉ ngắn và URL
 
-- URL kết nối có dạng: `http://<ip_noi_bo>:<port>/?token=<token>`.
+- **Địa chỉ ngắn (kèm PIN 6 số):** `http://<ip_noi_bo>:<port>` — thuận tiện gõ tay trên trình duyệt máy tính khác.
+- **URL đầy đủ (kèm token trong mã QR):** `http://<ip_noi_bo>:<port>/?token=<token>` — mở thẳng không cần nhập PIN khi quét mã QR trên điện thoại hoặc dán liên kết trực tiếp.
 - Mã QR được tạo theo tiêu chuẩn **QR Code Model 2 (ISO/IEC 18004)** ở mức sửa lỗi L (7%) hoặc M (15%) bằng thuật toán thuần túy (`teleport.core.qr`), xuất ra dạng khối Unicode terminal cho CLI hoặc ảnh vector SVG / QPixmap cho giao diện đồ họa.
 - **Mã QR Wi-Fi (v1.5.0):** `format_wifi_qr` tạo chuỗi chuẩn `WIFI:T:<security>;S:<ssid>;[P:<password>;][H:true;];;` với ký tự đặc biệt `\`, `;`, `,`, `:`, `"` được escape theo quy tắc Wi-Fi QR (`\x`).
 
 ### 10.3. Các tuyến đường HTTP (Endpoints)
 
 1. `GET /` hoặc `GET /index.html`:
-   - Trả về giao diện web khách đóng gói hoàn chỉnh trong 1 file HTML duy nhất (< 50 KB), nhúng sẵn CSS và JavaScript thuần, tự động nhận diện chế độ sáng/tối theo hệ điều hành điện thoại và hỗ trợ song ngữ (tiếng Việt / tiếng Anh). Từ `v1.3.0`, giao diện hỗ trợ chọn/kéo thả cả thư mục và nút tải tất cả dạng gói nén `.zip`. Từ `v1.5.0`, trang gồm 3 thẻ (Nhận / Gửi / Văn bản), nút chụp ảnh trực tiếp (`<input type="file" accept="image/*" capture="environment">`), khung trao đổi văn bản thời gian thực và huy hiệu trạng thái `scope`/`one_shot`.
-2. `GET /api/info`:
-   - Trả về dữ liệu JSON mô tả tên máy tính, phạm vi quyền (`scope`, `one_shot`) và danh sách các tệp hoặc thư mục máy tính đang chuẩn bị sẵn để chia sẻ cho điện thoại (`is_dir` cho biết mục đó là thư mục; rỗng nếu `scope == "receive_only"`):
+   - Nếu `pin` được bật và chưa có Cookie hợp lệ (không kèm `?token=`): trả trang nhập PIN (`WEB_GUEST_PIN_HTML`, `< 10 KB`, `Cache-Control: no-store`).
+   - Khi đã xác thực (qua `?token=` hoặc Cookie): trả về giao diện web khách đóng gói hoàn chỉnh trong 1 file HTML duy nhất (`WEB_GUEST_HTML`, `< 50 KB`), đồng bộ hệ thiết kế của ứng dụng desktop (chế độ sáng kem ấm, chế độ tối đen-xám trung tính, 6 bộ màu nhấn `data-accent`, tab phân đoạn, bong bóng chat và lớp phủ kéo thả), đáp ứng màn hình rộng trên máy tính (`max-width: 860px`) lẫn điện thoại, hỗ trợ song ngữ (tiếng Việt / tiếng Anh). Giao diện gồm 3 thẻ (Gửi / Nhận / Văn bản), chọn/kéo thả tệp & thư mục trên toàn cửa sổ trình duyệt, **dán ảnh hoặc tệp trực tiếp từ clipboard (`Ctrl+V`)**, nút chụp ảnh trực tiếp (`<input type="file" accept="image/*" capture="environment">`), tải gói `.zip`, khung trao đổi văn bản thời gian thực và huy hiệu `scope`/`one_shot`.
+2. `GET /logo.svg`:
+   - Tài nguyên logo SVG tĩnh dùng chung cho trang chính, trang PIN và biểu tượng tab trình duyệt (không yêu cầu xác thực token/PIN, trả `200 OK` với `Content-Type: image/svg+xml; charset=utf-8` và `Cache-Control: public, max-age=3600`).
+3. `POST /api/auth`:
+   - Nhận `{"pin": "..."}` (`application/json`, tối đa `256` byte, chuẩn hóa bỏ khoảng trắng và `-`) hoặc chuỗi `text/plain` khi `pin` được cấu hình. Trả `200 OK` JSON `{"ok": true}` kèm `Set-Cookie: teleport_token=<token>; Path=/; SameSite=Strict` nếu khớp; `403` JSON nếu sai PIN; `429` nếu IP đang bị khóa tạm thời; `410 Gone` nếu phiên `one_shot` đã kết thúc.
+4. `GET /api/info`:
+   - Trả về dữ liệu JSON mô tả tên máy tính, phạm vi quyền (`scope`, `one_shot`), cấu hình giao diện đang dùng ở máy chủ (`theme`, `accent`) và danh sách các tệp hoặc thư mục máy tính đang chuẩn bị sẵn để chia sẻ (`is_dir` cho biết mục đó là thư mục; rỗng nếu `scope == "receive_only"`):
      ```json
      {
        "device_name": "PC-Nha",
        "scope": "both",
        "one_shot": false,
+       "theme": "system",
+       "accent": "mint",
        "files": [
          {"id": "a1b2c3d4", "name": "bao_cao.pdf", "size": 1048576, "is_dir": false}
        ]
      }
      ```
-3. `GET /api/download/<file_id>`:
+5. `GET /api/download/<file_id>`:
    - Với tệp lẻ: tải tệp từ máy tính về điện thoại theo dòng byte trực tiếp (khối 64 KiB), gửi kèm `Content-Disposition: attachment; filename="..."`; hỗ trợ tải ngắt quãng qua tiêu đề `Range: bytes=start-end` (`HTTP/1.1 206 Partial Content`). Trả `403` khi `scope == "receive_only"` hoặc `410 Gone` khi phiên `one_shot` đã dùng xong.
    - Với thư mục chia sẻ (`is_dir = true`, từ `v1.3.0`): đóng gói trực tiếp các tệp bên trong thành luồng ZIP chuẩn (`PK\x03\x04`, `PK\x07\x08`, `PK\x01\x02`, `PK\x05\x06`) và truyền phát ngay ra socket với bộ nhớ $O(1)$, không tạo tệp tạm trên đĩa.
-4. `GET /api/download-zip` (v1.3.0):
+6. `GET /api/download-zip` (v1.3.0):
    - Đóng gói và truyền phát toàn bộ danh sách tệp/thư mục đang chia sẻ thành một tệp `teleport-files.zip` duy nhất theo luồng trực tiếp với bộ nhớ $O(1)$. Trả `403` khi `scope == "receive_only"` hoặc `410` nếu `one_shot` đã hết lượt.
-5. `POST /api/upload`:
-   - Nhận tệp tải lên từ điện thoại theo luồng byte nhị phân trực tiếp (`Content-Type: application/octet-stream`). Trả `403` khi `scope == "send_only"`, `410` khi phiên `one_shot` đã hết lượt, và kiểm tra dung lượng trống trên ổ đĩa trước khi ghi (`507 Insufficient Storage`).
+7. `POST /api/upload`:
+   - Nhận tệp tải lên từ trình duyệt theo luồng byte nhị phân trực tiếp (`Content-Type: application/octet-stream`). Trả `403` khi `scope == "send_only"`, `410` khi phiên `one_shot` đã hết lượt, và kiểm tra dung lượng trống trên ổ đĩa trước khi ghi (`507 Insufficient Storage`).
    - Tên tệp được truyền qua `?name=...` hoặc `X-Filename`; từ `v1.3.0` hỗ trợ thêm đường dẫn tương đối `?rel_path=...` hoặc `X-Rel-Path` để giữ nguyên cấu trúc thư mục con khi kéo thả/chọn thư mục từ trình duyệt. Mọi tên và đường dẫn đều được làm sạch bằng `sanitize_filename` / `sanitize_rel_path` và kiểm tra `is_relative_to(upload_dir)` để chặn tuyệt đối tấn công thoát thư mục.
    - Ghi vào tệp tạm `.part` trước khi đổi tên hoàn tất, tự động thêm số thứ tự ` (1)`, ` (2)` nếu trùng tên để không ghi đè dữ liệu có sẵn.
-6. `GET /api/texts` và `POST /api/text` (v1.5.0):
+8. `GET /api/texts` và `POST /api/text` (v1.5.0):
    - `GET /api/texts`: trả lịch sử văn bản gần nhất (`MAX_TEXT_HISTORY = 50`).
-   - `POST /api/text`: nhận văn bản hoặc liên kết từ điện thoại (`application/json` `{"text": "..."}` hoặc `text/plain`), tối đa `MAX_TEXT_BYTES = 64 KiB` (vượt trần trả `413 Payload Too Large`), giới hạn tần suất `TEXT_RATE_LIMIT_MAX = 20` tin mỗi IP trong cửa sổ `10` giây (vượt trần trả `429 Too Many Requests`), chặn `403` khi `scope == "send_only"` và `410` khi `one_shot` đã dùng.
-7. `GET /api/events`:
-   - Kênh thông báo Server-Sent Events (`text/event-stream`) gửi trạng thái ban đầu (`init`), cập nhật tệp chia sẻ, tin nhắn văn bản hai chiều (`text_message`) và thông báo hết lượt (`session_expired`) tới trình duyệt điện thoại theo thời gian thực.
+   - `POST /api/text`: nhận văn bản hoặc liên kết từ trình duyệt (`application/json` `{"text": "..."}` hoặc `text/plain`), tối đa `MAX_TEXT_BYTES = 64 KiB` (vượt trần trả `413 Payload Too Large`), giới hạn tần suất `TEXT_RATE_LIMIT_MAX = 20` tin mỗi IP trong cửa sổ `10` giây (vượt trần trả `429 Too Many Requests`), chặn `403` khi `scope == "send_only"` và `410` khi `one_shot` đã dùng.
+9. `GET /api/events`:
+   - Kênh thông báo Server-Sent Events (`text/event-stream`) gửi trạng thái ban đầu (`init`), cập nhật tệp chia sẻ, tin nhắn văn bản hai chiều (`text_message`) và thông báo hết lượt (`session_expired`) tới trình duyệt theo thời gian thực.
 

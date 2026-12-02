@@ -17,7 +17,7 @@ from teleport.net.web_guest import (
     GuestScope,
     WebGuestHttpServer,
 )
-from teleport.net.web_guest_assets import WEB_GUEST_HTML
+from teleport.net.web_guest_assets import WEB_GUEST_HTML, WEB_GUEST_PIN_HTML
 from tests.test_http_client import SimpleHttpClient
 
 
@@ -612,3 +612,116 @@ async def test_web_guest_active_clients_sse_tracking(temp_dirs: tuple[Path, Path
         await server.stop()
     assert server.active_clients == 0
     assert counts[-1] == 0
+
+
+def test_web_guest_universal_desktop_and_pin_assets() -> None:
+    """HTML chính vẫn < 50 KiB kèm paste Ctrl+V & desktop responsive; trang PIN < 10 KiB."""
+    assert len(WEB_GUEST_HTML.encode("utf-8")) < 50 * 1024
+    assert "max-width: 860px" in WEB_GUEST_HTML
+    assert "document.addEventListener('paste'" in WEB_GUEST_HTML
+    assert len(WEB_GUEST_PIN_HTML.encode("utf-8")) < 10 * 1024
+    assert "/api/auth" in WEB_GUEST_PIN_HTML
+
+
+@pytest.mark.asyncio
+async def test_web_guest_pin_auth_and_shared_lockout(temp_dirs: tuple[Path, Path]) -> None:
+    """Địa chỉ ngắn + PIN 6 số mở trang nhập PIN, cấp cookie qua POST /api/auth và khóa sau 5 lần sai."""
+    upload_dir, _ = temp_dirs
+    server = WebGuestHttpServer(
+        token="secret_tok",
+        pin="482910",
+        upload_dir=upload_dir,
+        max_failed_attempts=5,
+        auth_lockout_seconds=60.0,
+    )
+    port = await server.start(host="127.0.0.1", port=0)
+
+    try:
+        async with SimpleHttpClient(base_url=f"http://127.0.0.1:{port}") as client:
+            # 1. GET / không ?token trả trang nhập PIN (không tính lỗi)
+            pin_page = await client.get("/")
+            assert pin_page.status_code == 200
+            assert "/api/auth" in pin_page.text
+
+            # 2. GET /?token=wrong vẫn bị 403 ngay
+            bad_tok = await client.get("/?token=wrong")
+            assert bad_tok.status_code == 403
+
+            # 3. POST /api/auth với PIN đúng (cho phép khoảng trắng phân tách 3 số) -> 200 + Set-Cookie
+            json_hdr = {"Content-Type": "application/json"}
+            ok_auth = await client.post(
+                "/api/auth",
+                content=json.dumps({"pin": "482 910"}).encode("utf-8"),
+                headers=json_hdr,
+            )
+            assert ok_auth.status_code == 200
+            assert ok_auth.json() == {"ok": True}
+            assert "teleport_token=secret_tok" in ok_auth.headers.get("Set-Cookie", "")
+
+            # 4. Dùng cookie truy cập GET / và /api/info -> nhận giao diện chính
+            async with SimpleHttpClient(
+                base_url=f"http://127.0.0.1:{port}",
+                cookies={"teleport_token": "secret_tok"},
+            ) as authed:
+                home = await authed.get("/")
+                assert home.status_code == 200
+                assert "tabUploadBtn" in home.text
+                info = await authed.get("/api/info")
+                assert info.status_code == 200
+
+            # 5. Nhập sai PIN 5 lần liên tiếp -> 5 lần trả 403, lần thứ 6 bị khóa 429 cho cả PIN & token đúng
+            for _ in range(5):
+                r_bad = await client.post(
+                    "/api/auth",
+                    content=json.dumps({"pin": "000000"}).encode("utf-8"),
+                    headers=json_hdr,
+                )
+                assert r_bad.status_code == 403
+
+            r_locked_pin = await client.post(
+                "/api/auth",
+                content=json.dumps({"pin": "482910"}).encode("utf-8"),
+                headers=json_hdr,
+            )
+            assert r_locked_pin.status_code == 429
+            r_locked_tok = await client.get("/api/info", params={"token": "secret_tok"})
+            assert r_locked_tok.status_code == 429
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_web_guest_logo_route_and_theme_sync(temp_dirs: tuple[Path, Path]) -> None:
+    """`GET /logo.svg` công khai không cần token và `/api/info` trả `theme` / `accent` an toàn."""
+    upload_dir, _ = temp_dirs
+    server = WebGuestHttpServer(
+        token="theme_tok",
+        pin="123456",
+        upload_dir=upload_dir,
+        theme="dark",
+        accent="ocean",
+    )
+    server_fallback = WebGuestHttpServer(
+        token="fb_tok",
+        upload_dir=upload_dir,
+        theme="invalid-mode",
+        accent="neon-pink",
+    )
+    assert server_fallback.theme == "system"
+    assert server_fallback.accent == "mint"
+
+    port = await server.start(host="127.0.0.1", port=0)
+    try:
+        async with SimpleHttpClient(base_url=f"http://127.0.0.1:{port}") as client:
+            logo = await client.get("/logo.svg")
+            assert logo.status_code == 200
+            assert "image/svg+xml" in logo.headers.get("Content-Type", "")
+            assert "<svg" in logo.text
+
+            info = await client.get("/api/info", params={"token": "theme_tok"})
+            assert info.status_code == 200
+            data = info.json()
+            assert data["theme"] == "dark"
+            assert data["accent"] == "ocean"
+    finally:
+        await server.stop()

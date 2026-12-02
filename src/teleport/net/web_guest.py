@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from teleport.core.filenames import sanitize_filename, sanitize_rel_path
-from teleport.net.web_guest_assets import WEB_GUEST_HTML
+from teleport.net.web_guest_assets import WEB_GUEST_HTML, WEB_GUEST_LOGO_SVG, WEB_GUEST_PIN_HTML
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -55,6 +55,9 @@ MAX_TEXT_HISTORY = 50
 TEXT_RATE_LIMIT_WINDOW = 10.0
 TEXT_RATE_LIMIT_MAX = 20
 ONE_SHOT_STOP_DELAY = 0.2
+MAX_AUTH_BODY_BYTES = 256
+_ALLOWED_THEMES = frozenset({"system", "light", "dark"})
+_ALLOWED_ACCENTS = frozenset({"mint", "ocean", "violet", "rose", "amber", "graphite"})
 
 
 class GuestScope(StrEnum):
@@ -139,8 +142,16 @@ class WebGuestHttpServer:
         one_shot: bool = False,
         on_text_received: Callable[[str], None] | None = None,
         on_clients_changed: Callable[[int], None] | None = None,
+        pin: str | None = None,
+        theme: str = "system",
+        accent: str = "mint",
     ) -> None:
         self.token = token
+        self.pin: str | None = pin.strip() if isinstance(pin, str) and pin.strip() else None
+        raw_theme = theme.strip().lower() if isinstance(theme, str) else "system"
+        self.theme: str = raw_theme if raw_theme in _ALLOWED_THEMES else "system"
+        raw_accent = accent.strip().lower() if isinstance(accent, str) else "mint"
+        self.accent: str = raw_accent if raw_accent in _ALLOWED_ACCENTS else "mint"
         self.upload_dir = upload_dir
         self.device_name = device_name
         self.inactivity_timeout = inactivity_timeout
@@ -421,12 +432,61 @@ class WebGuestHttpServer:
                     k, v = line.split(":", 1)
                     headers[k.strip().lower()] = v.strip()
 
-            # Kiểm tra giới hạn sai token & xác thực mã thông báo 1 lần (token)
-            req_token = query.get("token", [""])[0]
-            if not req_token and "cookie" in headers:
-                for cookie in headers["cookie"].split(";"):
-                    if "teleport_token=" in cookie:
-                        req_token = cookie.split("teleport_token=", 1)[1].strip()
+            # Tài nguyên logo tĩnh dùng chung cho trang chính và trang PIN (không cần xác thực)
+            if method == "GET" and path == "/logo.svg":
+                await self._send_response(
+                    writer,
+                    200,
+                    "image/svg+xml; charset=utf-8",
+                    WEB_GUEST_LOGO_SVG,
+                    extra_headers={"Cache-Control": "public, max-age=3600"},
+                )
+                return
+
+            # Xác thực qua PIN 6 số (khi có bật `pin`) hoặc kiểm tra token
+            cookie_token = self._extract_cookie_token(headers)
+            if method == "POST" and path == "/api/auth" and self.pin is not None:
+                await self._handle_post_auth(client_ip, headers, reader, writer)
+                return
+
+            if (
+                method == "GET"
+                and path in ("/", "/index.html")
+                and self.pin is not None
+                and "token" not in query
+            ):
+                if self._is_ip_locked(client_ip):
+                    log.warning("IP %s bị tạm khóa do nhập sai mã kết nối nhiều lần", client_ip)
+                    await self._send_response(
+                        writer,
+                        429,
+                        "text/plain; charset=utf-8",
+                        b"Tu choi: Nhap sai ma ket noi qua nhieu lan. Vui long thu lai sau.\n",
+                    )
+                    return
+                if not self._token_matches(cookie_token):
+                    if self._consumed:
+                        await self._send_response(
+                            writer,
+                            410,
+                            "application/json; charset=utf-8",
+                            json.dumps(
+                                {"ok": False, "error": "Phiên chỉ dùng một lần đã kết thúc"},
+                                ensure_ascii=False,
+                            ).encode("utf-8"),
+                        )
+                        return
+                    await self._send_response(
+                        writer,
+                        200,
+                        "text/html; charset=utf-8",
+                        WEB_GUEST_PIN_HTML.encode("utf-8"),
+                        extra_headers={"Cache-Control": "no-store"},
+                    )
+                    return
+                req_token = cookie_token
+            else:
+                req_token = query.get("token", [""])[0] or cookie_token
 
             auth_error = self._verify_client_auth(client_ip, req_token)
             if auth_error is not None:
@@ -480,25 +540,36 @@ class WebGuestHttpServer:
                 await self._close_writer(writer)
                 self._active_connections.discard(writer)
 
-    def _verify_client_auth(self, client_ip: str, req_token: str) -> int | None:
-        """Kiểm tra khóa IP và so sánh token theo thời gian hằng. Trả mã lỗi HTTP hoặc None nếu đạt."""
-        now = time.monotonic()
-        entry = self._failed_auth.get(client_ip)
-        if entry is not None:
-            fails, unlock_at = entry
-            if fails >= self.max_failed_attempts:
-                if now < unlock_at:
-                    return 429
-                del self._failed_auth[client_ip]
+    @staticmethod
+    def _extract_cookie_token(headers: dict[str, str]) -> str:
+        raw_cookie = headers.get("cookie", "")
+        if not raw_cookie:
+            return ""
+        for cookie in raw_cookie.split(";"):
+            if "teleport_token=" in cookie:
+                return cookie.split("teleport_token=", 1)[1].strip()
+        return ""
 
-        token_ok = bool(req_token) and hmac.compare_digest(
+    def _token_matches(self, req_token: str) -> bool:
+        return bool(req_token) and hmac.compare_digest(
             req_token.encode("utf-8", errors="replace"),
             self.token.encode("utf-8"),
         )
-        if token_ok:
-            self._failed_auth.pop(client_ip, None)
-            return None
 
+    def _is_ip_locked(self, client_ip: str) -> bool:
+        now = time.monotonic()
+        entry = self._failed_auth.get(client_ip)
+        if entry is None:
+            return False
+        fails, unlock_at = entry
+        if fails >= self.max_failed_attempts:
+            if now < unlock_at:
+                return True
+            del self._failed_auth[client_ip]
+        return False
+
+    def _record_auth_failure(self, client_ip: str) -> int:
+        now = time.monotonic()
         prev_fails = self._failed_auth.get(client_ip, (0, 0.0))[0]
         fails = prev_fails + 1
         unlock_at = now + self.auth_lockout_seconds if fails >= self.max_failed_attempts else 0.0
@@ -513,6 +584,123 @@ class WebGuestHttpServer:
                 del self._failed_auth[oldest]
         self._failed_auth[client_ip] = (fails, unlock_at)
         return 429 if fails > self.max_failed_attempts else 403
+
+    def _verify_client_auth(self, client_ip: str, req_token: str) -> int | None:
+        """Kiểm tra khóa IP và so sánh token theo thời gian hằng. Trả mã lỗi HTTP hoặc None nếu đạt."""
+        if self._is_ip_locked(client_ip):
+            return 429
+        if self._token_matches(req_token):
+            self._failed_auth.pop(client_ip, None)
+            return None
+        return self._record_auth_failure(client_ip)
+
+    async def _handle_post_auth(
+        self,
+        client_ip: str,
+        headers: dict[str, str],
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        """Xác thực mã PIN 6 số và cấp cookie `teleport_token` cho trình duyệt khách."""
+        if self._consumed:
+            await self._send_response(
+                writer,
+                410,
+                "application/json; charset=utf-8",
+                json.dumps(
+                    {"ok": False, "error": "Phiên chỉ dùng một lần đã kết thúc"},
+                    ensure_ascii=False,
+                ).encode("utf-8"),
+            )
+            return
+        if self._is_ip_locked(client_ip):
+            await self._send_response(
+                writer,
+                429,
+                "application/json; charset=utf-8",
+                json.dumps(
+                    {"ok": False, "error": "Nhập sai mã quá nhiều lần. Vui lòng thử lại sau."},
+                    ensure_ascii=False,
+                ).encode("utf-8"),
+            )
+            return
+
+        try:
+            content_length = int(headers.get("content-length", "0"))
+        except ValueError:
+            await self._send_response(writer, 400, "text/plain", b"Invalid Content-Length\n")
+            return
+        if content_length <= 0:
+            await self._send_response(writer, 400, "text/plain", b"Empty body\n")
+            return
+        if content_length > MAX_AUTH_BODY_BYTES:
+            await self._send_response(
+                writer,
+                413,
+                "application/json; charset=utf-8",
+                json.dumps({"ok": False, "error": "Yêu cầu xác thực quá lớn"}, ensure_ascii=False).encode(
+                    "utf-8"
+                ),
+            )
+            return
+
+        try:
+            raw_body = await reader.readexactly(content_length)
+        except asyncio.IncompleteReadError:
+            await self._send_response(writer, 400, "text/plain", b"Incomplete body\n")
+            return
+
+        content_type = headers.get("content-type", "").lower()
+        if "application/json" in content_type:
+            try:
+                payload = json.loads(raw_body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                await self._send_response(writer, 400, "text/plain", b"Invalid JSON\n")
+                return
+            if not isinstance(payload, dict) or not isinstance(payload.get("pin"), str):
+                await self._send_response(writer, 400, "text/plain", b"Missing pin field\n")
+                return
+            raw_pin = payload["pin"]
+        else:
+            try:
+                raw_pin = raw_body.decode("utf-8")
+            except UnicodeDecodeError:
+                await self._send_response(writer, 400, "text/plain", b"Invalid UTF-8\n")
+                return
+
+        normalized = "".join(ch for ch in raw_pin.strip() if ch not in " -")
+        pin_ok = (
+            self.pin is not None
+            and bool(normalized)
+            and hmac.compare_digest(
+                normalized.encode("utf-8", errors="replace"),
+                self.pin.encode("utf-8"),
+            )
+        )
+        if pin_ok:
+            self._failed_auth.pop(client_ip, None)
+            cookie_hdr = f"teleport_token={self.token}; Path=/; SameSite=Strict"
+            await self._send_response(
+                writer,
+                200,
+                "application/json; charset=utf-8",
+                json.dumps({"ok": True}).encode("utf-8"),
+                extra_headers={"Set-Cookie": cookie_hdr, "Cache-Control": "no-store"},
+            )
+            return
+
+        err_code = self._record_auth_failure(client_ip)
+        msg = (
+            "Nhập sai mã quá nhiều lần. Vui lòng thử lại sau."
+            if err_code == 429
+            else "Mã PIN không chính xác."
+        )
+        await self._send_response(
+            writer,
+            err_code,
+            "application/json; charset=utf-8",
+            json.dumps({"ok": False, "error": msg}, ensure_ascii=False).encode("utf-8"),
+        )
 
     async def _handle_get(
         self,
@@ -541,6 +729,8 @@ class WebGuestHttpServer:
                 "scope": self.scope.value,
                 "one_shot": self.one_shot,
                 "texts": list(self._texts),
+                "theme": self.theme,
+                "accent": self.accent,
             }
             body = json.dumps(data, ensure_ascii=False).encode("utf-8")
             await self._send_response(writer, 200, "application/json; charset=utf-8", body)

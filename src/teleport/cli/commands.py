@@ -397,6 +397,8 @@ async def run_guest(args: argparse.Namespace, stdout: Any = sys.stdout, stderr: 
         data: dict[str, Any] = {
             "event": "guest_started",
             "url": info.url,
+            "short_url": info.short_url,
+            "pin": info.pin,
             "token": info.token,
             "ip": info.local_ip,
             "port": info.port,
@@ -410,19 +412,22 @@ async def run_guest(args: argparse.Namespace, stdout: Any = sys.stdout, stderr: 
         print(json.dumps(data, ensure_ascii=False), file=stdout, flush=True)
     else:
         print("=" * 64, file=stdout)
-        print(f"ZCL Teleport - Chế độ khách qua Web QR (v{__version__})", file=stdout)
+        print(f"ZCL Teleport - Chế độ khách qua trình duyệt (v{__version__})", file=stdout)
         print("=" * 64, file=stdout)
         if wifi_ascii is not None and wifi_ssid:
             print(f"\n1. Quét mã QR sau để nối Wi-Fi ({wifi_ssid}):", file=stdout)
             print(wifi_ascii, file=stdout)
             print("2. Sau đó quét mã QR dưới để mở trang truyền tệp:", file=stdout)
         print(info.qr_ascii, file=stdout)
-        print(f"\nLiên kết kết nối: {info.url}", file=stdout)
+        pin_fmt = f"{info.pin[:3]} {info.pin[3:]}" if len(info.pin) == 6 else info.pin
+        print(f"\nĐịa chỉ ngắn: {info.short_url}", file=stdout)
+        print(f"Mã PIN 6 số: {pin_fmt}", file=stdout)
+        print(f"Liên kết trực tiếp: {info.url}", file=stdout)
         print(f"Thư mục lưu tệp nhận: {recv_dir}", file=stdout)
         scope_text = {
             GuestScope.BOTH: "Gửi và nhận hai chiều",
-            GuestScope.RECEIVE_ONLY: "Chỉ nhận tệp từ điện thoại",
-            GuestScope.SEND_ONLY: "Chỉ gửi tệp sang điện thoại",
+            GuestScope.RECEIVE_ONLY: "Chỉ nhận tệp từ trình duyệt",
+            GuestScope.SEND_ONLY: "Chỉ gửi tệp sang trình duyệt",
         }[info.scope]
         mode_suffix = " · Chỉ dùng 1 lượt" if info.one_shot else ""
         print(f"Quyền phiên: {scope_text}{mode_suffix}", file=stdout)
@@ -432,8 +437,11 @@ async def run_guest(args: argparse.Namespace, stdout: Any = sys.stdout, stderr: 
                 size_val = p.stat().st_size if p.is_file() else 0
                 label = f"{p.name}/" if p.is_dir() else f"{p.name} ({format_size(size_val)})"
                 print(f"  - {label}", file=stdout)
-        print("\nDùng camera điện thoại quét mã QR hoặc truy cập liên kết trên.", file=stdout)
-        print("Không cần cài đặt thêm phần mềm trên điện thoại.", file=stdout)
+        print(
+            "\nQuét mã QR trên điện thoại hoặc mở địa chỉ ngắn kèm mã PIN trên trình duyệt máy tính.",
+            file=stdout,
+        )
+        print("Thiết bị nhận/gửi không cần cài đặt thêm ZCL Teleport.", file=stdout)
         print("(Nhấn Ctrl+C để kết thúc phiên)", file=stdout)
         print("=" * 64, file=stdout, flush=True)
 

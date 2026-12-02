@@ -30,6 +30,8 @@ async def test_web_guest_manager_lifecycle(temp_receive_dir: Path) -> None:
     assert info.port > 0
     assert info.local_ip == "127.0.0.1"
     assert info.token
+    assert len(info.pin) == 6 and info.pin.isdigit()
+    assert info.short_url == f"http://127.0.0.1:{info.port}"
     assert f":{info.port}/?token={info.token}" in info.url
     assert len(info.qr_matrix) > 0
     assert len(info.qr_ascii) > 0

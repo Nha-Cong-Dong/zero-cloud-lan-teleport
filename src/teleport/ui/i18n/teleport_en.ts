@@ -1534,8 +1534,8 @@
     </message>
     <message>
         <location filename="../main_window.py"/>
-        <source>Chuyển tệp với điện thoại</source>
-        <translation>Transfer files with phone</translation>
+        <source>Chia sẻ qua trình duyệt</source>
+        <translation>Share via browser</translation>
     </message>
     <message>
         <location filename="../main_window.py"/>
@@ -1594,8 +1594,8 @@
     </message>
     <message>
         <location filename="../main_window.py"/>
-        <source>Mở Web QR điện thoại</source>
-        <translation>Open Phone Web QR</translation>
+        <source>Mở chia sẻ trình duyệt (Web QR)</source>
+        <translation>Open browser share (Web QR)</translation>
     </message>
     <message>
         <location filename="../main_window.py"/>
@@ -1604,10 +1604,10 @@
     </message>
     <message numerus="yes">
         <location filename="../main_window.py"/>
-        <source>Thả để gửi %n file qua điện thoại (Web QR)</source>
+        <source>Thả để chia sẻ %n file qua trình duyệt (Web QR)</source>
         <translation>
-            <numerusform>Drop to send %n file to phone (Web QR)</numerusform>
-            <numerusform>Drop to send %n files to phone (Web QR)</numerusform>
+            <numerusform>Drop to share %n file via browser (Web QR)</numerusform>
+            <numerusform>Drop to share %n files via browser (Web QR)</numerusform>
         </translation>
     </message>
     <message>
@@ -2194,8 +2194,8 @@
     </message>
     <message>
         <location filename="../send_picker.py"/>
-        <source>Gửi qua điện thoại (Web QR)…</source>
-        <translation>Send to Phone (Web QR)…</translation>
+        <source>Gửi qua trình duyệt (Web QR)…</source>
+        <translation>Send via browser (Web QR)…</translation>
     </message>
     <message>
         <location filename="../send_picker.py"/>
@@ -3332,8 +3332,8 @@
     </message>
     <message>
         <location filename="../texts.py"/>
-        <source>Chuyển tệp với điện thoại (Web QR)…</source>
-        <translation>Transfer with phone (Web QR)…</translation>
+        <source>Chia sẻ qua trình duyệt (Web QR)…</source>
+        <translation>Share via browser (Web QR)…</translation>
     </message>
     <message>
         <location filename="../texts.py"/>
@@ -4070,8 +4070,13 @@
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Chuyển tệp với điện thoại</source>
-        <translation>Transfer files with phone</translation>
+        <source>Chia sẻ qua trình duyệt</source>
+        <translation>Share via browser</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_dialog.py"/>
+        <source>Chia sẻ qua trình duyệt (Web QR)</source>
+        <translation>Share via browser (Web QR)</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4085,8 +4090,8 @@
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Chưa có tệp nào chia sẻ sẵn cho điện thoại.</source>
-        <translation>No files currently shared with phone.</translation>
+        <source>Chưa có tệp nào chia sẻ sẵn qua trình duyệt.</source>
+        <translation>No files shared for browser download yet.</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4100,23 +4105,23 @@
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Chỉ gửi sang điện thoại</source>
-        <translation>Send to phone only</translation>
+        <source>Chỉ gửi sang trình duyệt</source>
+        <translation>Send to browser only</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Chỉ nhận từ điện thoại</source>
-        <translation>Receive from phone only</translation>
+        <source>Chỉ nhận từ trình duyệt</source>
+        <translation>Receive from browser only</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Chọn thư mục chia sẻ cho điện thoại</source>
-        <translation>Choose folder to share with phone</translation>
+        <source>Chọn thư mục chia sẻ qua trình duyệt</source>
+        <translation>Choose folder to share via browser</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Chọn tệp chia sẻ cho điện thoại</source>
-        <translation>Select files to share with phone</translation>
+        <source>Chọn tệp chia sẻ qua trình duyệt</source>
+        <translation>Choose files to share via browser</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4140,18 +4145,28 @@
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
+        <source>Hoặc mở liên kết trực tiếp:</source>
+        <translation>Or open direct link:</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_dialog.py"/>
         <source>Không thể khởi động phiên khách: </source>
         <translation>Failed to start guest session: </translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Kéo thả tệp hoặc thư mục vào đây để chia sẻ ngay cho điện thoại.</source>
-        <translation>Drag and drop files or folders here to share with your phone.</translation>
+        <source>Kéo thả tệp hoặc thư mục vào đây để chia sẻ ngay qua trình duyệt.</source>
+        <translation>Drop files or folders here to share via browser right away.</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
         <source>Máy tính</source>
         <translation>Computer</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_dialog.py"/>
+        <source>Mã PIN 6 số:</source>
+        <translation>6-digit PIN:</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4165,18 +4180,18 @@
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Mở máy ảnh điện thoại quét mã bên dưới hoặc truy cập liên kết trong trình duyệt.</source>
-        <translation>Open phone camera to scan QR code below or visit the link in a browser.</translation>
+        <source>Mở trên máy tính hoặc trình duyệt:</source>
+        <translation>Open on another computer or browser:</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Nhập ghi chú hoặc liên kết để gửi sang điện thoại...</source>
-        <translation>Enter note or link to send to phone...</translation>
+        <source>Nhập ghi chú hoặc liên kết để gửi sang trình duyệt...</source>
+        <translation>Enter note or link to send to browser...</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Nhập ghi chú hoặc liên kết để gửi sang điện thoại…</source>
-        <translation>Enter a note or link to send to your phone…</translation>
+        <source>Nhập ghi chú hoặc liên kết để gửi sang trình duyệt…</source>
+        <translation>Enter note or link to send to browser…</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4185,13 +4200,13 @@
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Phiên vẫn giữ chạy ngay cả khi bạn quay lại trang chính. Đưa điện thoại quét mã QR hoặc mở liên kết bên dưới.</source>
-        <translation>The session keeps running even if you go back home. Scan the QR code or open the link below on your phone.</translation>
+        <source>Phiên vẫn chạy khi bạn quay lại trang chính. Quét mã QR trên điện thoại hoặc mở địa chỉ ngắn kèm mã PIN trên máy tính khác (không cần cài ứng dụng).</source>
+        <translation>The session stays active when you return home. Scan the QR code on a phone or open the short address with PIN on another computer (no app install needed).</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Phiên đã dừng. Bấm Bắt đầu phiên mới để tạo mã QR mới.</source>
-        <translation>Session stopped. Click Start new session to generate a new QR code.</translation>
+        <source>Phiên đã dừng. Bấm Bắt đầu phiên mới để tạo mã mới.</source>
+        <translation>Session stopped. Click Start new session to generate a new code.</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4215,13 +4230,18 @@
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Quét mã QR để chuyển tệp</source>
-        <translation>Scan QR code to transfer files</translation>
+        <source>Quét mã QR trên điện thoại hoặc mở địa chỉ ngắn kèm mã PIN trên máy tính khác.</source>
+        <translation>Scan the QR code on a phone or open the short address with the PIN on another computer.</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
         <source>Sao chép</source>
         <translation>Copy</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_dialog.py"/>
+        <source>Sao chép địa chỉ</source>
+        <translation>Copy address</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4232,6 +4252,11 @@
         <location filename="../web_guest_dialog.py"/>
         <source>Thả tệp hoặc thư mục để chia sẻ cho điện thoại</source>
         <translation>Drop files or folders to share with your phone</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_dialog.py"/>
+        <source>Trình duyệt</source>
+        <translation>Browser</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4255,23 +4280,23 @@
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Tệp chia sẻ cho điện thoại</source>
-        <translation>Files shared to phone</translation>
+        <source>Tệp chia sẻ qua trình duyệt</source>
+        <translation>Files shared via browser</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Tệp nhận từ điện thoại</source>
-        <translation>Files received from phone</translation>
+        <source>Tệp nhận từ trình duyệt</source>
+        <translation>Files received from browser</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Từ điện thoại: {text}</source>
-        <translation>From phone: {text}</translation>
+        <source>Từ trình duyệt: {text}</source>
+        <translation>From browser: {text}</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Văn bản gửi sang điện thoại</source>
-        <translation>Text to send to phone</translation>
+        <source>Văn bản gửi sang trình duyệt</source>
+        <translation>Text sent to browser</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4280,16 +4305,16 @@
     </message>
     <message numerus="yes">
         <location filename="../web_guest_dialog.py"/>
-        <source>Đang chia sẻ sẵn %n tệp cho điện thoại.</source>
+        <source>Đang chia sẻ sẵn %n tệp qua trình duyệt.</source>
         <translation>
-            <numerusform>Sharing %n file with phone.</numerusform>
-            <numerusform>Sharing %n files with phone.</numerusform>
+            <numerusform>Sharing %n file via browser.</numerusform>
+            <numerusform>Sharing %n files via browser.</numerusform>
         </translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Đang chờ điện thoại quét mã</source>
-        <translation>Waiting for phone to scan QR</translation>
+        <source>Đang chờ thiết bị kết nối</source>
+        <translation>Waiting for device to connect</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4298,20 +4323,15 @@
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Điện thoại</source>
-        <translation>Phone</translation>
-    </message>
-    <message>
-        <location filename="../web_guest_dialog.py"/>
         <source>Đã chép</source>
         <translation>Copied</translation>
     </message>
     <message numerus="yes">
         <location filename="../web_guest_dialog.py"/>
-        <source>Đã kết nối %n điện thoại</source>
+        <source>Đã kết nối %n thiết bị</source>
         <translation>
-            <numerusform>%n phone connected</numerusform>
-            <numerusform>%n phones connected</numerusform>
+            <numerusform>%n device connected</numerusform>
+            <numerusform>%n devices connected</numerusform>
         </translation>
     </message>
     <message>
@@ -4328,6 +4348,11 @@
         <location filename="../web_guest_dialog.py"/>
         <source>Đóng</source>
         <translation>Close</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_dialog.py"/>
+        <source>Địa chỉ ngắn: {url}  ·  Mã PIN: {pin}</source>
+        <translation>Short URL: {url}  ·  PIN: {pin}</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>

@@ -199,18 +199,18 @@ def build_parser() -> argparse.ArgumentParser:
     transfers_cancel.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
     transfers_cancel.set_defaults(handler=_cli.cmd_transfers_cancel, _parser=transfers_cancel)
 
-    guest = sub.add_parser("guest", help="mở chế độ khách chia sẻ tệp qua Web QR với điện thoại")
+    guest = sub.add_parser("guest", help="mở chế độ khách chia sẻ tệp qua trình duyệt (Web QR)")
     guest.add_argument(
         "files",
         nargs="*",
         metavar="<file>",
-        help="các file trên máy tính muốn chia sẻ cho điện thoại",
+        help="các file trên máy tính muốn chia sẻ qua trình duyệt",
     )
     guest.add_argument(
         "--dir",
         dest="receive_dir",
         metavar="<thư mục>",
-        help="thư mục lưu tệp nhận từ điện thoại",
+        help="thư mục lưu tệp nhận từ trình duyệt",
     )
     guest.add_argument("--ip", metavar="<ip>", help="chỉ định địa chỉ IP card mạng hiển thị trong mã QR")
     guest.add_argument("--port", type=int, default=0, help="cổng TCP (mặc định ngẫu nhiên)")

@@ -267,7 +267,7 @@ def menu_pause() -> str:
 
 
 def menu_web_guest() -> str:
-    return QCoreApplication.translate("Texts", "Chuyển tệp với điện thoại (Web QR)…")
+    return QCoreApplication.translate("Texts", "Chia sẻ qua trình duyệt (Web QR)…")
 
 
 def menu_open_receive_dir() -> str:
