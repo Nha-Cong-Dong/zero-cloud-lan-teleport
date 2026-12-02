@@ -29,6 +29,11 @@
   </provides>
 
   <releases>
+    <release version="1.8.5" date="2026-12-02">
+      <description>
+        <p>Mở rộng Chế độ khách thành Web LAN Hub &amp; PWA đa thiết bị kèm mã PIN 6 số, nhắn tin trực tiếp giữa các máy và trình duyệt, khung nhập nhiều dòng tự giãn, bong bóng thả file nổi luôn trên màn hình, công tắc duyệt nhận tệp theo yêu cầu và menu ngữ cảnh bo tròn đồng bộ.</p>
+      </description>
+    </release>
     <release version="1.8.1" date="2026-12-02">
       <description>
         <p>Chế độ toàn màn hình F11, cập nhật liên kết ủng hộ tự nguyện và trang chủ mới, vá lỗi tìm lại máy trong mạng sau khi rớt Wi-Fi lâu và tự động tạo manifest phát hành cho trình quản lý gói.</p>

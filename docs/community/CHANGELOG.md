@@ -5,6 +5,8 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [1.8.5] - 2026-12-02
+
 ### Added
 - **Bong bóng thả file nổi gắn thiết bị (`ui/floating_bubble.py`, `ui/device_panel.py`, `ui/tray.py`, `ui/app.py`, `app/settings.py`):** thêm nút tròn luôn nổi bám mép màn hình (`56×56` px, không cướp tiêu điểm, không chạy timer nền), bật từ cột thông tin thiết bị (`Bong bóng nổi`) hoặc khay hệ thống; hiển thị ảnh đại diện và trạng thái trực tuyến của máy đã gắn, tự ẩn khi cửa sổ chính đang mở, hiện nhãn tên máy khi rê chuột, thả file gửi ngầm trực tiếp vào máy đã gắn, bấm chuột trái mở nhanh cuộc trò chuyện kèm hiệu ứng lướt mượt, menu chuột phải gọn (`Ẩn bong bóng`) và tự lưu vị trí/trạng thái trong `settings.json`.
 - **Gửi tin nhắn văn bản trực tiếp giữa các máy đã ghép đôi (`core/messages.py`, `app/node.py`, `ui/chat_bubbles.py`, `ui/chat.py`, `ui/app.py`):** bổ sung loại thông điệp điều khiển `chat_text` (`ChatText`, giới hạn 16 KiB UTF-8, `ChatTextReceived`, `Node.send_chat_text`), ô nhập tin nhắn kèm nút **Gửi** ngay trên `ChatComposer` và bong bóng `TextBubble` kèm nút biểu tượng sao chép nhanh trong luồng trò chuyện từng thiết bị mà không cần bật đồng bộ clipboard.

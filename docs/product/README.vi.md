@@ -6,8 +6,8 @@
 
 # ZCL Teleport
 
-**Chuyển file dung lượng lớn và đồng bộ văn bản giữa các máy tính trong cùng mạng nội bộ.**  
-**Windows · macOS · Linux · Không trung gian · Không tài khoản · Tự động tiếp tục.**
+**Chuyển file dung lượng lớn, nhắn tin trực tiếp và chia sẻ qua trình duyệt giữa máy tính và điện thoại trong cùng mạng nội bộ.**<br>
+**Windows · macOS · Linux · Chế độ Web (PWA) · Không trung gian · Không tài khoản · Tự động tiếp tục.**
 
 [![CI](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/actions/workflows/ci.yml/badge.svg)](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/actions/workflows/ci.yml)
 [![Bản phát hành](https://img.shields.io/github/v/release/Nha-Cong-Dong/zero-cloud-lan-teleport?include_prereleases&label=b%E1%BA%A3n%20ph%C3%A1t%20h%C3%A0nh)](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases)
@@ -23,7 +23,7 @@
 > **Giới thiệu:** ZCL Teleport giúp bạn chuyển các file dung lượng rất lớn và đồng bộ nội dung sao chép giữa các máy tính trong cùng một mạng nội bộ nhanh chóng, bảo mật trực tiếp giữa hai máy mà không đi qua máy chủ bên ngoài hay thu thập thông tin người dùng. Khi đường truyền bị ngắt giữa chừng, ứng dụng tự động gửi tiếp phần còn lại ngay khi kết nối trở lại.
 
 > [!NOTE]
-> **Phiên bản `v1.8.1` đã sẵn sàng.** Nội dung chi tiết các thay đổi: [docs/community/CHANGELOG.md](../community/CHANGELOG.md). Lộ trình và tiến độ: [docs/product/ke_hoach.md](ke_hoach.md). Kết quả kiểm tra tốc độ thực tế: [docs/technical/benchmark.md](../technical/benchmark.md).
+> **Phiên bản `v1.8.5` đã sẵn sàng.** Nội dung chi tiết các thay đổi: [docs/community/CHANGELOG.md](../community/CHANGELOG.md). Lộ trình và tiến độ: [docs/product/ke_hoach.md](ke_hoach.md). Kết quả kiểm tra tốc độ thực tế: [docs/technical/benchmark.md](../technical/benchmark.md).
 
 ---
 
@@ -81,9 +81,10 @@ Tiêu chí chi tiết cho từng tính năng: [docs/product/mvp.md](mvp.md).
 |---|---|:---:|
 | **Tự tìm máy trong mạng** | Mở ứng dụng là nhìn thấy ngay các máy khác đang mở Teleport gần bạn. Nếu mạng chặn tìm tự động, có thể nhập địa chỉ máy để kết nối. | Hoàn thành |
 | **Ghép đôi một lần duy nhất** | Lần đầu kết nối, hai máy hiển thị cùng một mã 6 chữ số để xác nhận. Sau đó hai máy sẽ tự nhận ra nhau. | Hoàn thành |
-| **Gửi file dung lượng cực lớn** | Kéo thả một hoặc nhiều file để gửi. Bên nhận luôn được hỏi ý kiến trước khi nhận; hiển thị rõ tốc độ và tiến độ truyền. | Hoàn thành |
+| **Gửi file dung lượng cực lớn & bong bóng nổi** | Kéo thả một hoặc nhiều file, hoặc ghim bong bóng tròn luôn nổi cho từng máy để kéo thả gửi nhanh khi cửa sổ chính thu gọn. Bên nhận luôn được hỏi ý kiến trước khi nhận; hiển thị rõ tốc độ và tiến độ truyền. | Hoàn thành |
 | **Gửi cả thư mục & nhiều máy** | Hỗ trợ gửi toàn bộ cây thư mục con giữ nguyên cấu trúc; gửi cùng lúc tới nhiều thiết bị trong mạng nội bộ. | Hoàn thành |
-| **Chế độ khách qua Web QR** | Trang thao tác riêng không chặn cửa sổ chính; quét mã QR trên điện thoại để gửi/nhận tệp và thư mục qua trình duyệt, xem trước ảnh trực tiếp, nhắn văn bản hai chiều và tải gói nén `.zip` không cần cài ứng dụng. | Hoàn thành |
+| **Nhắn tin trực tiếp & khung nhập nhiều dòng** | Trao đổi văn bản trực tiếp trong khung chat của từng máy đã ghép đôi mà không cần bật đồng bộ clipboard, hỗ trợ khung nhập tự giãn nhiều dòng (`Shift+Enter` xuống dòng), nút sao chép nhanh và dán ảnh/tệp (`Ctrl+V`). | Hoàn thành |
+| **Web LAN Hub & chia sẻ qua trình duyệt (QR / PIN / PWA)** | Trang chia sẻ 3 cột tách riêng từng cuộc trò chuyện theo mỗi trình duyệt. Điện thoại hoặc máy tính khác chỉ cần quét mã QR hoặc nhập địa chỉ ngắn kèm mã PIN 6 số, có thể cài thành Web App độc lập, ghép đôi trực tiếp giữa các trình duyệt bằng mã 6 số, dán ảnh/video (`Ctrl+V`), truyền tệp qua RAM không tạo file tạm và bật/tắt công tắc **Tự động nhận file** để duyệt trước khi nhận. | Hoàn thành |
 | **Tự phân loại & cổng đẩy tự động** | Tự động sắp xếp tệp nhận vào thư mục đích theo loại tệp hoặc máy gửi; tự gửi tệp mới đặt vào thư mục theo dõi kèm nút sửa quy tắc, mẫu chọn nhanh và tạm dừng toàn bộ. | Hoàn thành |
 | **Tự động nhận tiếp** | Đang gửi mà mất kết nối, khi kết nối lại ứng dụng sẽ gửi tiếp từ vị trí tạm dừng, không gửi lại từ đầu. | Hoàn thành |
 | **Kiểm tra tính nguyên vẹn** | Từng phần nhỏ và toàn bộ file đều được kiểm tra khớp hoàn toàn với bản gốc trước khi hoàn tất. | Hoàn thành |
@@ -151,10 +152,11 @@ AppImage cần FUSE (`libfuse2`, hoặc `libfuse2t64` trên Ubuntu 24.04). Nếu
 1. **Lần đầu khởi động:** Ứng dụng hiển thị tên đại diện của máy bạn. Nhấn **Bắt đầu**.
 2. **Tìm máy:** Bấm vào biểu tượng tìm kiếm hoặc nút **Ghép đôi máy mới**. Các máy đang mở ứng dụng sẽ tự động hiện lên trên màn hình.
 3. **Ghép đôi (chỉ làm lần đầu):** Bấm vào máy bạn muốn kết nối. Cả hai máy sẽ hiện cùng một mã 6 chữ số: nếu trùng khớp, bấm **Trùng khớp** ở cả hai máy.
-4. **Gửi file:** Kéo thả file vào tên máy ở danh sách bên trái hoặc bấm **Gửi file** (phím tắt `Ctrl + O`, hoặc `Cmd + O` trên macOS).
+4. **Gửi file hoặc nhắn tin:** Kéo thả file vào tên máy ở danh sách bên trái (hoặc thả thẳng lên **bong bóng nổi** của máy đó khi đang thu gọn), dùng nút chọn file/thư mục (`Ctrl + O`, hoặc `Cmd + O` trên macOS), dán tệp/ảnh từ clipboard (`Ctrl + V`), hoặc nhập tin nhắn nhiều dòng (`Shift + Enter` xuống dòng, `Enter` để gửi).
 5. **Nhận file:** Bên nhận sẽ nhận được thông báo gồm tên người gửi, tên file và dung lượng. Bấm **Nhận** để đồng ý hoặc **Từ chối**. Mặc định file được lưu vào thư mục `Teleport` trong mục Tải về.
-6. **Theo dõi tiến độ:** Tốc độ truyền tải và thời gian dự kiến hiển thị trực quan. Nếu mạng bị gián đoạn, ứng dụng chuyển sang trạng thái chờ và tự động gửi tiếp khi có mạng.
-7. **Đóng ứng dụng:** Đóng cửa sổ ứng dụng sẽ thu nhỏ xuống thanh tác vụ để tiếp tục nhận file khi cần. Để tắt hẳn, nhấn chuột phải vào biểu tượng dưới thanh tác vụ và chọn **Thoát**.
+6. **Chia sẻ với điện thoại hoặc trình duyệt:** Mở **Chia sẻ qua trình duyệt** để thiết bị khác tham gia qua mã QR hoặc địa chỉ ngắn (`:7777`) kèm mã PIN 6 số, ghép đôi trực tiếp giữa các trình duyệt và trao đổi tệp/tin nhắn không cần cài app. Khi cần hỏi trước mỗi tệp gửi từ trình duyệt, tắt công tắc **Tự động nhận file** ở cột phải.
+7. **Theo dõi tiến độ:** Tốc độ truyền tải và thời gian dự kiến hiển thị trực quan. Nếu mạng bị gián đoạn, ứng dụng chuyển sang trạng thái chờ và tự động gửi tiếp khi có mạng.
+8. **Đóng ứng dụng:** Đóng cửa sổ ứng dụng sẽ thu nhỏ xuống thanh tác vụ (và hiện bong bóng nổi nếu đang bật) để tiếp tục nhận file khi cần. Để tắt hẳn, nhấn chuột phải vào biểu tượng dưới thanh tác vụ và chọn **Thoát**.
 
 ---
 
@@ -269,6 +271,7 @@ Tiến độ chi tiết từng giai đoạn được cập nhật tại [docs/pr
 - **Bản nâng cấp `v1.4.0`:** Chọn gửi cả thư mục và gửi đồng thời nhiều máy trực tiếp trên giao diện, chế độ ẩn danh hoàn toàn, quản lý/hủy lượt nhận dở và kiểm tra cập nhật thủ công từ Cài đặt (Đã hoàn thành).
 - **Lộ trình `v1.5.0` – `v1.7.0`:** Nối lại bền qua mất điện hai chiều, biên lai truyền nhận xác thực hai bên, truyền thông minh phần thay đổi, tự phân loại thư mục nhận, cổng đẩy tự động, Web QR 2.0 (trang riêng, xem trước ảnh trực tiếp, nhắn văn bản hai chiều) và tối ưu thao tác nhanh trên khay hệ thống, thẻ máy và thanh tác vụ (Đã hoàn thành).
 - **Bản nâng cấp `v1.8.0 – v1.8.1`:** Làm mới giao diện có chuyển động mượt, đón người dùng mới trong phút đầu tiên, radar tìm máy sống động, cột thông tin thiết bị bên phải, hiệu ứng âm thanh tùy chọn, thông báo tự tắt, toàn màn hình `F11`, vá tìm lại máy sau rớt mạng dài và tự động xuất manifest gói phát hành (Đã hoàn thành).
+- **Bản nâng cấp `v1.8.5`:** Mở rộng Chế độ khách thành Web LAN Hub & PWA kèm mã PIN 6 số, ghép đôi và truyền tệp qua RAM giữa các trình duyệt, tách riêng cuộc trò chuyện theo từng trình duyệt kèm công tắc **Tự động nhận file**, nhắn tin trực tiếp nhiều dòng tự giãn kèm dán ảnh/video từ clipboard trên Web và App, bong bóng thả file nổi gắn thiết bị, tinh chỉnh ẩn viền bấm chuột và menu ngữ cảnh bo tròn đồng bộ (Đã hoàn thành).
 - **Hướng tiếp theo (`v1.9.0` & `v2.0.0`):** Bộ vector kiểm thử giao thức chuẩn và hoàn thiện đa nền tảng desktop (`v1.9.0`), tiếp theo là ứng dụng điện thoại Android (`v2.0.0`).
 
 ---

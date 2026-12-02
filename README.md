@@ -6,8 +6,8 @@
 
 # ZCL Teleport
 
-**Send large files and sync clipboard text between computers on the same local network.**  
-**Windows · macOS · Linux · No middleman · No accounts · Resumes automatically.**
+**Send large files, chat directly, and share via browser across computers and phones on the same local network.**<br>
+**Windows · macOS · Linux · Browser Guest Mode (PWA) · No middleman · No accounts · Resumes automatically.**
 
 [![CI](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/actions/workflows/ci.yml/badge.svg)](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Nha-Cong-Dong/zero-cloud-lan-teleport?include_prereleases)](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases)
@@ -23,7 +23,7 @@
 > **About:** ZCL Teleport moves very large files and shared clipboard content between computers on the same local network. Data goes straight from one machine to the other, encrypted, without passing through any outside server and without collecting any user information. If the connection drops halfway, the app picks up where it stopped as soon as the link is back.
 
 > [!NOTE]
-> **Version `v1.8.1` is ready** with packages for Windows, macOS and Linux. See what changed in [CHANGELOG.md](docs/community/CHANGELOG.md). Roadmap and progress: [ke_hoach.md](docs/product/ke_hoach.md). Measured speeds: [benchmark.md](docs/technical/benchmark.md). Most internal project documents are written in Vietnamese.
+> **Version `v1.8.5` is ready** with packages for Windows, macOS and Linux. See what changed in [CHANGELOG.md](docs/community/CHANGELOG.md). Roadmap and progress: [ke_hoach.md](docs/product/ke_hoach.md). Measured speeds: [benchmark.md](docs/technical/benchmark.md). Most internal project documents are written in Vietnamese.
 
 ---
 
@@ -84,9 +84,10 @@ Acceptance criteria for every feature: [mvp.md](docs/product/mvp.md).
 |---|---|:---:|
 | **Automatic device discovery** | Open the app and see other machines running Teleport nearby. If the network blocks discovery, enter the machine's address by hand. | Done |
 | **One-time pairing** | On first contact both machines show the same 6-digit code to confirm. After that they recognize each other. | Done |
-| **Very large files** | Drag and drop one or many files. The receiver is always asked first, and speed and progress are shown. | Done |
+| **Very large files & floating drop bubble** | Drag and drop one or many files, or pin a compact always-on-top floating bubble to any paired device for one-step drag-and-drop sending. The receiver is always asked first, and speed and progress are shown. | Done |
 | **Folders and multiple devices** | Send whole folder trees with their structure intact, to several devices at once. | Done |
-| **Guest mode via QR code** | A separate page that does not block the main window. Scan a QR code with a phone to send or receive files and folders in the browser, preview photos live, chat text both ways and download `.zip` bundles. Nothing to install on the phone. | Done |
+| **Direct chat & multi-line input** | Send encrypted text messages directly inside any device conversation without enabling clipboard sync, with an auto-expanding multi-line input box (`Shift+Enter` for a new line), one-click copy, and paste support (`Ctrl+V`) for images and files. | Done |
+| **Web LAN Hub & Browser Guest mode (QR / PIN / PWA)** | A non-blocking 3-column page that keeps chats isolated per browser. Any phone or computer can scan the QR code or open the short address with a 6-digit PIN, install as a standalone web app, pair directly with other browsers via a 6-digit code, paste images/videos (`Ctrl+V`), relay files in memory with zero temp disk writes, and control incoming uploads via the **Auto-accept files** toggle. | Done |
 | **Auto-sorting and automatic push** | Received files are sorted into folders by file type or by sender. New files dropped into a watched folder are sent automatically, with an editable rule list, quick-pick templates and a pause-all switch. | Done |
 | **Automatic resume** | If the connection drops, sending continues from where it paused instead of starting over. | Done |
 | **Integrity checks** | Every small piece and the whole file are verified against the original before a transfer completes. | Done |
@@ -154,10 +155,11 @@ AppImages require FUSE (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04). If FUSE i
 1. **First launch:** the app shows the name of your computer. Click **Get started**.
 2. **Find devices:** click the search icon or **Pair a new device**. Machines running the app appear automatically.
 3. **Pair (first time only):** click the device. Both screens show the same 6-digit code. If they match, confirm on both machines.
-4. **Send:** drag files onto a device name in the left list, or use the send button (`Ctrl + O`, or `Cmd + O` on macOS).
+4. **Send files or chat:** drag files onto a device in the left list (or onto its pinned **floating drop bubble** when minimized), use the attach/folder buttons (`Ctrl + O` / `Cmd + O` on macOS), paste copied files or screenshots (`Ctrl + V`), or type a multi-line message (`Shift + Enter` for a new line, `Enter` to send).
 5. **Receive:** the receiver sees the sender's name, the file name and its size, then accepts or declines. Files are saved to a `Teleport` folder inside your Downloads folder by default.
-6. **Track progress:** speed and estimated time are shown. If the network breaks, the transfer waits and resumes on its own.
-7. **Closing:** closing the window minimizes the app to the tray so it can keep receiving. To quit completely, right-click the tray icon and choose **Quit**.
+6. **Share with phones or browsers:** open **Guest mode** to let browsers join via QR code or the short address (`:7777`) and 6-digit PIN, pair with each other, and exchange files or text without installing the desktop app. Toggle **Auto-accept files** off on the right panel whenever you want to approve incoming browser uploads one by one.
+7. **Track progress:** speed and estimated time are shown. If the network breaks, the transfer waits and resumes on its own.
+8. **Closing:** closing the window minimizes the app to the tray (and reveals the floating bubble if enabled) so it can keep receiving. To quit completely, right-click the tray icon and choose **Quit**.
 
 ---
 
@@ -278,6 +280,7 @@ Detailed progress per phase lives in [ke_hoach.md](docs/product/ke_hoach.md).
 - **Upgrade `v1.4.0`:** pick folders and send to several devices right from the interface, fully hidden mode, managing and cancelling unfinished receives, and a manual update check in Settings (done).
 - **`v1.5.0` – `v1.7.0`:** two-way resume that survives power loss, signed receipts verified by both sides, smart transfer of only the changed parts, auto-sorting of received files, automatic push from watched folders, Web QR 2.0 (separate page, live photo preview, two-way text chat), and quick actions on the tray, device cards and taskbar (done).
 - **Upgrade `v1.8.0 – v1.8.1`:** interface refresh with motion, a first-minute welcome for new users, a live radar for discovery, a device info side panel, optional sound effects, auto-dismissing notices, `F11` fullscreen, faster network rediscovery and automated package manifest generation (done).
+- **Upgrade `v1.8.5`:** Web LAN Hub & installable PWA with 6-digit PIN access, browser-to-browser pairing and direct memory relay, per-browser isolated chats with an **Auto-accept files** approval toggle, direct peer text messaging, auto-expanding multi-line chat composer with clipboard media paste on Web and desktop, always-on-top device floating drop bubble, and cleaner mouse focus & rounded context menus (done).
 - **Next (`v1.9.0` & `v2.0.0`):** protocol golden test vectors and desktop parity (`v1.9.0`), followed by the Android app (`v2.0.0`).
 
 ---
