@@ -7,11 +7,36 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ### Added
 - **Chia sẻ qua trình duyệt đa thiết bị kèm mã PIN 6 số (`net/web_guest.py`, `net/web_guest_assets.py`, `app/web_guest.py`, `ui/web_guest_dialog.py`, `cli/commands.py`):** mở rộng Chế độ khách cho cả máy tính và điện thoại không cần cài ứng dụng; bổ sung địa chỉ ngắn (`http://<ip>:<port>`) cùng mã PIN 6 chữ số và tuyến đường `POST /api/auth` (so sánh hằng thời gian, dùng chung khóa IP sau 5 lần sai, cấp cookie phiên) song song mã QR `?token=...`; nâng cấp giao diện web thích ứng màn hình desktop (`max-width: 860px`), kéo thả toàn cửa sổ và dán ảnh/tệp trực tiếp từ clipboard (`Ctrl+V`) mà vẫn giữ gói HTML dưới 50 KiB.
-- **Tài trợ dự án:** thêm [SPONSORS.md](SPONSORS.md) (cách ủng hộ qua GitHub Sponsors, mục đích sử dụng tiền, cam kết không khóa tính năng), nút Sponsor trong `FUNDING.yml` và `pyproject.toml` (`Funding`, `Homepage`).
 
 ### Changed
 - **Giao diện tối đen–xám dịu mắt & đồng bộ hệ thiết kế Web Guest (`ui/theme.py`, `net/web_guest_assets.py`, `net/web_guest.py`, `app/web_guest.py`, `ui/web_guest_dialog.py`):** tinh chỉnh bảng màu tối trên ứng dụng desktop sang tông đen và xám trung tính (`#141416` / `#1D1D20` / `#0F0F11`) đạt chuẩn tương phản WCAG AA; nâng cấp toàn bộ giao diện Web Guest và trang PIN đồng bộ hệ màu sáng/tối, 6 bộ màu nhấn (`theme`/`accent` qua `/api/info`), logo chính thức qua `GET /logo.svg`, tab phân đoạn, bong bóng tin nhắn và lớp phủ kéo thả toàn cửa sổ.
-- **README:** `README.md` ở gốc kho chuyển sang tiếng Anh (mặc định) với bộ ảnh giao diện tiếng Anh (`docs/assets/en-*.png`), bổ sung hướng dẫn cài đặt đa nền tảng (Windows / macOS / Linux) và điểm mạnh cốt lõi; bản tiếng Việt đồng bộ tại `docs/product/README.vi.md`.
+
+## [1.8.1] - 2026-12-02
+
+### Added
+- **Chế độ toàn màn hình & phản hồi trực quan (`ui/main_window.py`, `ui/conversations.py`, `ui/chat.py`, `ui/widgets.py`):**
+  - Thêm chế độ toàn màn hình bằng phím `F11` (kèm mục trong bảng phím tắt và tùy chọn khôi phục).
+  - Bổ sung nhãn nổi gợi ý khi kéo thả tệp vào hàng thiết bị (`drop target pill`), hiệu ứng phát sáng khi chép clipboard (`clipboard glow`) và lớp phủ mờ nền hộp thoại (`dialog scrim`).
+- **Tài trợ dự án & liên kết ủng hộ tự nguyện (`SPONSORS.md`, `ui/settings.py`, `cli/`, `packaging/release/release.py`, `docs/product/huong_dan_su_dung.md`):**
+  - Thêm [SPONSORS.md](SPONSORS.md) (cách ủng hộ qua GitHub Sponsors, mục đích sử dụng tiền, cam kết không khóa tính năng), `FUNDING.yml` và liên kết `Funding`/`Homepage` trong `pyproject.toml`.
+  - Bổ sung liên kết ủng hộ tự nguyện tùy chọn trong Cài đặt, dòng lệnh, ghi chú phát hành và hướng dẫn sử dụng.
+- **Tự động hóa manifest phát hành (`packaging/release/release.py`, `.github/workflows/release.yml`):**
+  - Bổ sung lệnh con `update-manifests` đọc `SHA256SUMS.txt` để sinh bộ manifest Winget và Homebrew Cask khớp phiên bản và mã băm trong mỗi đợt phát hành; tích hợp xuất artifact manifest trong `release.yml` và cập nhật trang thông tin ứng dụng Linux `io.github.nhacongdong.teleport.metainfo.xml`.
+
+### Changed
+- **README & trang chủ chính thức (`README.md`, `docs/product/README.vi.md`, `packaging/winget/`, `packaging/homebrew/`):**
+  - Chuyển `README.md` ở gốc kho sang tiếng Anh mặc định với bộ ảnh giao diện tiếng Anh (`docs/assets/en-*.png`), bổ sung hướng dẫn cài đặt đa nền tảng (Windows / macOS / Linux); giữ bản tiếng Việt tại `docs/product/README.vi.md`.
+  - Cập nhật địa chỉ trang chủ chính thức sang `https://tungkernel.github.io/#apps/teleport`.
+- **Thăm dò lại mDNS chủ động (`core/discovery.py`, `net/discovery.py`):**
+  - Bổ sung `due_probes(..., force=True)` và dùng cho `MdnsDiscovery.probe_now()` để thao tác **Quét lại** thăm dò ngay cả thiết bị đã rời mạng đang ở chu kỳ chờ thưa dần.
+
+### Fixed
+- **Tái khám phá mDNS sau rớt mạng dài (`net/discovery.py`):**
+  - Thêm `_forget_peer_records` xóa bản ghi SRV/TXT/A/NSEC cũ của thiết bị vừa báo `DeviceRemoved` khỏi bộ đệm `zeroconf` (giữ nguyên PTR), giúp máy quay lại quảng bá sau lần mất mạng dài được phát hiện lại ngay thay vì bị bỏ qua do bản ghi cũ còn trong cache.
+- **Toàn màn hình trên Windows (`ui/main_window.py`):**
+  - Sửa lỗi thu nhỏ và nhấp nháy cửa sổ khi thoát chế độ toàn màn hình `F11` về trạng thái phóng to trên Windows.
+- **Ổn định kiểm thử tiến độ trên Linux (`tests/app/test_transfer_progress.py`):**
+  - Đo đúng mốc tiến độ lúc chặn và nới `DRAIN_MAX` phù hợp bộ đệm loopback Linux.
 
 ## [1.8.0] - 2026-11-27
 

@@ -6,6 +6,7 @@ Chạy từ gốc repo, chỉ cần thư viện chuẩn của Python (không cà
     python packaging/release/release.py check-tag v0.1.0-alpha   # dừng nếu tag không khớp __version__
     python packaging/release/release.py notes v0.1.0-alpha --out notes.md [--allow-missing]
     python packaging/release/release.py fetch-sources --out sources/
+    python packaging/release/release.py update-manifests v1.8.1 --checksums SHA256SUMS.txt --out manifests/
 
 - Phiên bản chỉ lấy từ `__version__` trong `src/teleport/__init__.py` (đọc bằng `ast`). Luật hai dạng số
   (tag SemVer `v0.1.0-alpha` ↔ PEP 440 `0.1.0a0`, beta `-beta` ↔ `b0`, bản thường bằng nhau) ở
@@ -28,6 +29,7 @@ import os
 import re
 import sys
 import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -38,6 +40,12 @@ INIT = REPO / "src" / "teleport" / "__init__.py"
 _CHANGELOG_COMMUNITY = REPO / "docs" / "community" / "CHANGELOG.md"
 CHANGELOG = _CHANGELOG_COMMUNITY if _CHANGELOG_COMMUNITY.exists() else (REPO / "docs" / "CHANGELOG.md")
 CONSTRAINTS = REPO / "packaging" / "pyinstaller" / "constraints.txt"
+WINGET_DIR = REPO / "packaging" / "winget"
+HOMEBREW_CASK = REPO / "packaging" / "homebrew" / "zcl-teleport.rb"
+_REPO_SLUG = "Nha-Cong-Dong/zero-cloud-lan-teleport"
+_SHA256_RE = re.compile(r"[0-9A-Fa-f]{64}")
+_CHECKSUM_LINE_RE = re.compile(r"^([0-9A-Fa-f]{64}) [ *](.+)$")
+_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 _PEP440 = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:(a|b)0)?")
 _PRE_TAG = {"a": "-alpha", "b": "-beta"}
@@ -218,6 +226,176 @@ def fetch_sources(out: Path) -> list[Path]:
     return written
 
 
+def _check_sha256(value: str, label: str) -> str:
+    if not _SHA256_RE.fullmatch(value):
+        raise ReleaseError(f"{label} phải gồm đúng 64 ký tự hex (nhận được {value!r})")
+    return value
+
+
+def _check_date(value: str) -> str:
+    if not _DATE_RE.fullmatch(value):
+        raise ReleaseError(f"ngày phát hành phải có dạng YYYY-MM-DD (nhận được {value!r})")
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ReleaseError(f"ngày phát hành không hợp lệ: {value!r}") from exc
+    return value
+
+
+def _replace_once(text: str, pattern: str, repl_fn, label: str) -> str:
+    updated, count = re.subn(pattern, repl_fn, text, flags=re.MULTILINE)
+    if count != 1:
+        raise ReleaseError(f"cần khớp đúng 1 dòng cho {label}, tìm thấy {count}")
+    return updated
+
+
+def parse_checksums(text: str) -> dict[str, str]:
+    """Đọc nội dung `SHA256SUMS.txt` chuẩn `sha256sum` → `{tên_file: sha256_thường}`."""
+    checksums: dict[str, str] = {}
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        line = raw.rstrip("\r\n")
+        if not line.strip():
+            continue
+        match = _CHECKSUM_LINE_RE.fullmatch(line)
+        if match is None:
+            raise ReleaseError(f"SHA256SUMS.txt dòng {lineno} sai định dạng: {line!r}")
+        digest, name = match.group(1).lower(), match.group(2)
+        if not name or name.strip() != name:
+            raise ReleaseError(f"SHA256SUMS.txt dòng {lineno} có tên file không hợp lệ: {name!r}")
+        if name in checksums:
+            raise ReleaseError(f"SHA256SUMS.txt trùng tên file: {name!r}")
+        checksums[name] = digest
+    if not checksums:
+        raise ReleaseError("SHA256SUMS.txt rỗng")
+    return checksums
+
+
+def render_winget_manifests(
+    version: str,
+    tag: str,
+    setup_sha256: str,
+    release_date: str,
+    *,
+    winget_dir: Path | None = None,
+) -> dict[str, str]:
+    """Tạo nội dung 3 file manifest Winget cho `version` / `tag` từ mẫu hiện có."""
+    check_tag(tag, version)
+    sha_upper = _check_sha256(setup_sha256, "setup_sha256").upper()
+    date_str = _check_date(release_date)
+    src_dir = winget_dir or WINGET_DIR
+    installer_url = (
+        f"https://github.com/{_REPO_SLUG}/releases/download/{tag}/teleport-setup-{version}-x64.exe"
+    )
+    notes_url = f"https://github.com/{_REPO_SLUG}/releases/tag/{tag}"
+
+    ver_name = "NhaCongDong.ZCLTeleport.yaml"
+    inst_name = "NhaCongDong.ZCLTeleport.installer.yaml"
+    loc_name = "NhaCongDong.ZCLTeleport.locale.en-US.yaml"
+
+    ver_text = (src_dir / ver_name).read_text(encoding="utf-8")
+    ver_text = _replace_once(
+        ver_text,
+        r"^PackageVersion:\s*.+$",
+        lambda _m: f"PackageVersion: {version}",
+        f"{ver_name} PackageVersion",
+    )
+
+    inst_text = (src_dir / inst_name).read_text(encoding="utf-8")
+    inst_text = _replace_once(
+        inst_text,
+        r"^PackageVersion:\s*.+$",
+        lambda _m: f"PackageVersion: {version}",
+        f"{inst_name} PackageVersion",
+    )
+    inst_text = _replace_once(
+        inst_text, r"^ReleaseDate:\s*.+$", lambda _m: f"ReleaseDate: {date_str}", f"{inst_name} ReleaseDate"
+    )
+    inst_text = _replace_once(
+        inst_text,
+        r"^(\s*InstallerUrl:\s*).+$",
+        lambda m: f"{m.group(1)}{installer_url}",
+        f"{inst_name} InstallerUrl",
+    )
+    inst_text = _replace_once(
+        inst_text,
+        r"^(\s*InstallerSha256:\s*).+$",
+        lambda m: f"{m.group(1)}{sha_upper}",
+        f"{inst_name} InstallerSha256",
+    )
+
+    loc_text = (src_dir / loc_name).read_text(encoding="utf-8")
+    loc_text = _replace_once(
+        loc_text,
+        r"^PackageVersion:\s*.+$",
+        lambda _m: f"PackageVersion: {version}",
+        f"{loc_name} PackageVersion",
+    )
+    loc_text = _replace_once(
+        loc_text,
+        r"^ReleaseNotesUrl:\s*.+$",
+        lambda _m: f"ReleaseNotesUrl: {notes_url}",
+        f"{loc_name} ReleaseNotesUrl",
+    )
+
+    return {ver_name: ver_text, inst_name: inst_text, loc_name: loc_text}
+
+
+def render_homebrew_cask(version: str, dmg_sha256: str, *, cask_path: Path | None = None) -> str:
+    """Tạo nội dung Homebrew Cask `zcl-teleport.rb` cho `version` từ mẫu hiện có."""
+    tag_for_version(version)
+    sha_lower = _check_sha256(dmg_sha256, "dmg_sha256").lower()
+    src_path = cask_path or HOMEBREW_CASK
+    text = src_path.read_text(encoding="utf-8")
+    text = _replace_once(
+        text, r'^(\s*version\s+)"[^"]+"', lambda m: f'{m.group(1)}"{version}"', "zcl-teleport.rb version"
+    )
+    text = _replace_once(
+        text, r'^(\s*sha256\s+)"[^"]+"', lambda m: f'{m.group(1)}"{sha_lower}"', "zcl-teleport.rb sha256"
+    )
+    return text
+
+
+def update_manifests(
+    tag: str,
+    version: str,
+    checksums_path: Path,
+    out_dir: Path,
+    *,
+    release_date: str | None = None,
+    winget_dir: Path | None = None,
+    cask_path: Path | None = None,
+) -> list[Path]:
+    """Đọc `SHA256SUMS.txt` và ghi manifest Winget + Homebrew đã đồng bộ vào `out_dir`."""
+    check_tag(tag, version)
+    checksums = parse_checksums(checksums_path.read_text(encoding="utf-8"))
+    setup_name = f"teleport-setup-{version}-x64.exe"
+    dmg_name = f"Teleport-{version}-macOS.dmg"
+    if setup_name not in checksums:
+        raise ReleaseError(f"SHA256SUMS.txt thiếu bộ cài Windows {setup_name!r}")
+    if dmg_name not in checksums:
+        raise ReleaseError(f"SHA256SUMS.txt thiếu gói macOS {dmg_name!r}")
+
+    date_str = datetime.now(UTC).strftime("%Y-%m-%d") if release_date is None else _check_date(release_date)
+    winget_files = render_winget_manifests(
+        version, tag, checksums[setup_name], date_str, winget_dir=winget_dir
+    )
+    cask_text = render_homebrew_cask(version, checksums[dmg_name], cask_path=cask_path)
+
+    written: list[Path] = []
+    out_winget = out_dir / "winget"
+    out_homebrew = out_dir / "homebrew"
+    out_winget.mkdir(parents=True, exist_ok=True)
+    out_homebrew.mkdir(parents=True, exist_ok=True)
+    for name, content in winget_files.items():
+        path = out_winget / name
+        path.write_text(content, encoding="utf-8", newline="\n")
+        written.append(path)
+    cask_out = out_homebrew / (cask_path.name if cask_path is not None else HOMEBREW_CASK.name)
+    cask_out.write_text(cask_text, encoding="utf-8", newline="\n")
+    written.append(cask_out)
+    return written
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):  # console Windows có thể không phải UTF-8
         if hasattr(stream, "reconfigure"):
@@ -234,6 +412,11 @@ def main(argv: list[str] | None = None) -> int:
     p_notes.add_argument("--signed", action="store_true", help="ghi chú bản phát hành đã ký mã số")
     p_fetch = sub.add_parser("fetch-sources", help="tải sdist của thư viện LGPL và kiểm hash")
     p_fetch.add_argument("--out", type=Path, required=True)
+    p_manifests = sub.add_parser("update-manifests", help="tạo manifest Winget và Homebrew từ SHA256SUMS.txt")
+    p_manifests.add_argument("tag")
+    p_manifests.add_argument("--checksums", type=Path, required=True)
+    p_manifests.add_argument("--out", type=Path, required=True)
+    p_manifests.add_argument("--date", default=None, help="ngày phát hành YYYY-MM-DD (mặc định UTC hôm nay)")
     args = parser.parse_args(argv)
     try:
         version = app_version()
@@ -256,6 +439,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{args.out}: {len(notes)} ký tự")
         elif args.cmd == "fetch-sources":
             fetch_sources(args.out)
+        elif args.cmd == "update-manifests":
+            written = update_manifests(
+                args.tag,
+                version,
+                args.checksums,
+                args.out,
+                release_date=args.date,
+            )
+            for path in written:
+                print(path)
     except (ReleaseError, third_party.LicenseAuditError, OSError) as exc:
         print(f"lỗi: {exc}", file=sys.stderr)
         return 1

@@ -163,6 +163,13 @@ jobs:
         with:
           name: ${{ needs.macos.outputs.artifact }}
           path: in/macos
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            packaging
+            src/teleport/__init__.py
+          path: repo
       - name: Đóng file phát hành và SHA256SUMS.txt
         run: |
           set -euo pipefail
@@ -195,6 +202,18 @@ jobs:
           retention-days: 14
           if-no-files-found: error
           overwrite: true  # chạy lại job trong cùng lần chạy
+      - name: Tạo manifest Winget và Homebrew từ SHA256SUMS.txt
+        run: |
+          python3 repo/packaging/release/release.py update-manifests "$TAG" \
+            --checksums out/SHA256SUMS.txt \
+            --out manifests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-manifests-${{ needs.prepare.outputs.version }}
+          path: manifests/
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
       - name: Tạo GitHub Release
         if: needs.prepare.outputs.publish == 'true'
         env:
