@@ -428,7 +428,7 @@ class AppearanceSection(QWidget):
         self._sync_sound_enabled()
 
     def focus_widgets(self) -> list[QWidget]:
-        """Mọi control theo thứ tự Tab (chế độ, màu, ngôn ngữ, âm thanh, thông báo); Tab dừng ở nút chọn."""
+        """Mọi control theo thứ tự Tab (chế độ, màu, ngôn ngữ, âm thanh, thông báo)."""
         return [
             *self.theme_control.buttons(),
             *self.accent_picker.swatches(),

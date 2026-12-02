@@ -1223,6 +1223,7 @@ class ChatView(QWidget):
     header_send_clipboard_image_requested = Signal(str)
     header_device_settings_requested = Signal(str)
     header_clear_history_requested = Signal(str)
+    header_floating_bubble_toggled = Signal(str, bool)
     unpair_requested = Signal(str)
     export_receipt_requested = Signal(object)  # TransferKey
 
@@ -1259,6 +1260,7 @@ class ChatView(QWidget):
         self._receipt_export_available = False
         self._device_clip_enabled: dict[str, bool] = {}
         self._device_auto_accept: dict[str, bool] = {}
+        self._floating_bubble_device: str | None = None
         self._thumbs = ThumbnailLoader(self)
         self._preview_dialog: QuickPreviewDialog | None = None
 
@@ -1322,6 +1324,7 @@ class ChatView(QWidget):
         self.info_panel.unpair_requested.connect(self._on_panel_unpair)
         self.info_panel.clipboard_toggled.connect(self._on_header_clipboard_toggled)
         self.info_panel.auto_accept_toggled.connect(self._on_header_auto_accept_toggled)
+        self.info_panel.floating_bubble_toggled.connect(self._on_header_floating_bubble_toggled)
 
         info_wrap = QVBoxLayout()
         info_wrap.setContentsMargins(_MARGIN, theme.SPACING[2], _MARGIN, 0)
@@ -1449,6 +1452,10 @@ class ChatView(QWidget):
         if device_id == self._device_id:
             self.header.set_quick_state(clipboard=bool(clipboard), auto_accept=bool(auto_accept))
             self.info_panel.set_quick_state(clipboard=bool(clipboard), auto_accept=bool(auto_accept))
+
+    def set_floating_bubble_device(self, device_id: str | None) -> None:
+        self._floating_bubble_device = device_id
+        self.info_panel.set_floating_bubble(device_id is not None and device_id == self._device_id)
 
     def open_search(self) -> None:
         if self._device_id is None:
@@ -2357,6 +2364,10 @@ class ChatView(QWidget):
         if self._device_id is not None:
             self.header_clear_history_requested.emit(self._device_id)
 
+    def _on_header_floating_bubble_toggled(self, checked: bool) -> None:
+        if self._device_id is not None:
+            self.header_floating_bubble_toggled.emit(self._device_id, bool(checked))
+
     def _on_search_query(self, query: str) -> None:
         thread = self._current_thread()
         if thread is None:
@@ -2471,6 +2482,9 @@ class ChatView(QWidget):
         name = self._peer(device_id, None)
         status, presence = self._header_status(view)
         self.header.set_device(name, status, presence, key=device_id)
+        self.info_panel.set_floating_bubble(
+            self._floating_bubble_device is not None and device_id == self._floating_bubble_device
+        )
         self.info_panel.set_device(
             name,
             status,

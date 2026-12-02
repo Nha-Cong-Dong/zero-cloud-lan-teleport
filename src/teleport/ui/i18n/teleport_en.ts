@@ -738,6 +738,11 @@
     <name>DevicePanel</name>
     <message>
         <location filename="../device_panel.py"/>
+        <source>Bong bóng nổi</source>
+        <translation>Floating bubble</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
         <source>Cài đặt</source>
         <translation>Settings</translation>
     </message>
@@ -745,6 +750,11 @@
         <location filename="../device_panel.py"/>
         <source>Cài đặt cho thiết bị này</source>
         <translation>Settings for this device</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>Hiện bong bóng tròn nổi khi thu nhỏ hoặc ẩn cửa sổ để kéo thả file gửi nhanh cho máy này.</source>
+        <translation>Show a floating round bubble when the window is minimized or hidden to drag and drop files quickly to this device.</translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>
@@ -1221,6 +1231,29 @@
         <location filename="../first_run.py"/>
         <source>Đổi…</source>
         <translation>Change…</translation>
+    </message>
+</context>
+<context>
+    <name>FloatingBubble</name>
+    <message>
+        <location filename="../floating_bubble.py"/>
+        <source>Kéo thả file vào đây để gửi nhanh qua mạng nội bộ</source>
+        <translation>Drop files here to quickly send over your local network</translation>
+    </message>
+    <message>
+        <location filename="../floating_bubble.py"/>
+        <source>{app} — Kéo thả file để gửi</source>
+        <translation>{app} — Drop files to send</translation>
+    </message>
+    <message>
+        <location filename="../floating_bubble.py"/>
+        <source>{app} — Đang truyền {pct}%</source>
+        <translation>{app} — Transferring {pct}%</translation>
+    </message>
+    <message>
+        <location filename="../floating_bubble.py"/>
+        <source>Ẩn bong bóng</source>
+        <translation>Hide bubble</translation>
     </message>
 </context>
 <context>
@@ -3341,6 +3374,11 @@
             <numerusform>%n min</numerusform>
             <numerusform>%n min</numerusform>
         </translation>
+    </message>
+    <message>
+        <location filename="../texts.py"/>
+        <source>Bong bóng thả file nổi</source>
+        <translation>Floating drop bubble</translation>
     </message>
     <message>
         <location filename="../texts.py"/>
