@@ -1876,6 +1876,37 @@ def test_never_valid_candidate_is_not_backed_off():
     assert t.due_probes(15.0).probe == (name,)
 
 
+def test_due_probes_force_probes_backed_off_dead_device_and_resets_delay():
+    t = DiscoveryTracker(SELF)
+    name = known(t, 0.0)
+    now = kill_by_probes(t, name, 0.0)
+    # Đưa probe_delay lên 120 s (qua các mốc 15, 30, 60).
+    now = expect_gaps(t, name, now, [15.0, 30.0, 60.0])
+    # Chưa tới hạn 120 s: due_probes thường không probe, force=True probe ngay và đặt lại probe_interval.
+    assert no_requests(t.due_probes(now + 1.0))
+    out = t.due_probes(now + 1.0, force=True)
+    assert out.probe == (name,)
+    # Đang pending thì force=True lần nữa cũng không được xếp trùng.
+    assert no_requests(t.due_probes(now + 2.0, force=True))
+    assert t.resolve_done(name, None, now + 2.0).events == ()
+    # probe_delay đã được đặt lại về 15 s (cộng 1 lần thất bại vừa rồi → 30 s, không phải 240 s).
+    assert no_requests(t.due_probes(now + 2.0 + 29.9))
+    assert t.due_probes(now + 2.0 + 30.0).probe == (name,)
+
+
+def test_due_probes_force_skips_unresolved_and_pending_candidates():
+    t = DiscoveryTracker(SELF)
+    pending_id = make_id("p")
+    pending_name = service_name(pending_id)
+    assert t.service_seen(pending_name).resolve == (pending_name,)
+    # Chưa từng có last_attempt và đang pending: force=True phải bỏ qua.
+    assert no_requests(t.due_probes(100.0, force=True))
+    # Xong lần resolve đầu rồi đang pending tiếp (từ service_seen): vẫn bỏ qua khi pending.
+    t.resolve_done(pending_name, resolved(pending_id), 10.0)
+    assert t.service_seen(pending_name).resolve == (pending_name,)
+    assert no_requests(t.due_probes(11.0, force=True))
+
+
 # --- DiscoveryTracker: hypothesis chuỗi thao tác ngẫu nhiên --------------------------------------
 
 POOL = [make_id(f"h{i}") for i in range(6)]
