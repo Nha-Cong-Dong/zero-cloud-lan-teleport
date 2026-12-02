@@ -50,7 +50,9 @@ INTERVAL = 0.2  # `PROGRESS_INTERVAL` vá trong test đứng yên
 WINDOW = 0.6  # `SPEED_WINDOW` vá trong test đứng yên
 STALL = 2.6  # giây đứng yên (dưới `IDLE_TIMEOUT` 5 s của `fast`, để lượt chưa sang RECONNECTING)
 STALL_MAX = 4.0  # chờ đuôi đứng yên đủ dài tới tối đa chừng này giây sau khi chặn (< `IDLE_TIMEOUT`)
-DRAIN_MAX = 3 * MiB  # byte `shown_bytes` còn được tăng sau khi chặn (bộ đệm socket, khối đang ghi/đọc trước)
+# Byte `shown_bytes` còn được tăng sau khi chặn: bộ đệm gửi kernel loopback (trên Linux `tcp_wmem`
+# tự mở rộng tới ~4 MiB) + bộ đệm proxy (~256 KiB) + 1 khối 1 MiB bên gửi đếm trước khi `write_block`.
+DRAIN_MAX = 6 * MiB
 
 
 def make_file(directory: Path, name: str, size: int) -> Path:
@@ -230,7 +232,16 @@ async def test_stalled_transferring_keeps_reporting_with_zero_speed(T, via_proxy
     )
     p.proxy.block()
     t_block = time.monotonic()
-    shown_at_block = max((u.shown_bytes for t, u in progress_of(node, tid) if t <= t_block), default=0)
+    info_at_block = next((t for t in node.transfers.transfers() if t.key.transfer_id == tid), None)
+    raw_at_block = (
+        0
+        if info_at_block is None
+        else min(info_at_block.total_bytes, info_at_block.done_bytes + info_at_block.unsynced_bytes)
+    )
+    shown_at_block = max(
+        raw_at_block,
+        max((u.shown_bytes for t, u in progress_of(node, tid) if t <= t_block), default=0),
+    )
 
     def tail() -> list[tuple[float, object]]:
         # Quá `SPEED_WINDOW` (thêm nửa nhịp cho độ trễ của nhịp) kể từ lần cuối `shown_bytes` đổi.
