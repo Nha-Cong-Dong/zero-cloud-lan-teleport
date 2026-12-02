@@ -219,9 +219,10 @@ class _CircleAction(QWidget):
             align=Qt.AlignmentFlag.AlignCenter,
             wrap=True,
         )
+        self.label.setVisible(False)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 0, 2, 0)
-        layout.setSpacing(5)
+        layout.setSpacing(0)
         layout.addWidget(self.button, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(self.label)
 

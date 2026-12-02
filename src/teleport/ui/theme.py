@@ -587,12 +587,6 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
         f"#emptyActionButton:hover {{ background-color: {colors['hover'][1].name()};"
         f" border-color: {ring}; }}",
         f"#emptyActionButton:pressed {{ background-color: {colors['pressed'][1].name()}; }}",
-        f"QToolButton#chatSendButton {{ background: {colors['normal'][1].name()};"
-        f" color: {colors['normal'][0].name()}; border: 2px solid {edge};"
-        f" border-radius: {RADIUS_CARD}px; padding: 6px 16px; font-weight: 600; }}",
-        f"QToolButton#chatSendButton:hover {{ background: {colors['hover'][1].name()}; }}",
-        f"QToolButton#chatSendButton:pressed {{ background: {colors['pressed'][1].name()}; }}",
-        f"QToolButton#chatSendButton:focus {{ border-color: {ring}; }}",
     ]
     tones = {
         "muted": t.text_muted,

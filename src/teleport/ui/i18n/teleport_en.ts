@@ -197,6 +197,11 @@
     </message>
     <message>
         <location filename="../chat.py"/>
+        <source>Gửi</source>
+        <translation>Send</translation>
+    </message>
+    <message>
+        <location filename="../chat.py"/>
         <source>Gửi clipboard</source>
         <translation>Send clipboard</translation>
     </message>
@@ -214,6 +219,11 @@
         <location filename="../chat.py"/>
         <source>Gửi thư mục</source>
         <translation>Send folder</translation>
+    </message>
+    <message>
+        <location filename="../chat.py"/>
+        <source>Gửi tin nhắn</source>
+        <translation>Send message</translation>
     </message>
     <message>
         <location filename="../chat.py"/>
@@ -328,6 +338,21 @@
     </message>
     <message>
         <location filename="../chat.py"/>
+        <source>Nhập tin nhắn</source>
+        <translation>Message input</translation>
+    </message>
+    <message>
+        <location filename="../chat.py"/>
+        <source>Nhập tin nhắn…</source>
+        <translation>Type a message…</translation>
+    </message>
+    <message>
+        <location filename="../chat_bubbles.py"/>
+        <source>Sao chép</source>
+        <translation>Copy</translation>
+    </message>
+    <message>
+        <location filename="../chat.py"/>
         <source>Thao tác khác</source>
         <translation>More actions</translation>
     </message>
@@ -359,6 +384,16 @@
         <location filename="../chat.py"/>
         <source>Thử kết nối lại</source>
         <translation>Retry connection</translation>
+    </message>
+    <message>
+        <location filename="../chat_bubbles.py"/>
+        <source>Tin nhắn tới {name}</source>
+        <translation>Message to {name}</translation>
+    </message>
+    <message>
+        <location filename="../chat_bubbles.py"/>
+        <source>Tin nhắn từ {name}</source>
+        <translation>Message from {name}</translation>
     </message>
     <message>
         <location filename="../chat_bubbles.py"/>
@@ -427,6 +462,11 @@
         <location filename="../chat_bubbles.py"/>
         <source>Đang chuẩn bị…</source>
         <translation>Preparing…</translation>
+    </message>
+    <message>
+        <location filename="../chat_bubbles.py"/>
+        <source>Đã chép</source>
+        <translation>Copied</translation>
     </message>
     <message>
         <location filename="../chat_bubbles.py"/>
@@ -1202,6 +1242,11 @@
     </message>
     <message>
         <location filename="../app.py"/>
+        <source>Chưa gửi được tin nhắn vì {name} chưa kết nối.</source>
+        <translation>Could not send message because {name} is not connected.</translation>
+    </message>
+    <message>
+        <location filename="../app.py"/>
         <source>Chỉ hỗ trợ gửi nhanh văn bản hoặc ảnh từ clipboard.</source>
         <translation>Only clipboard text and images can be sent directly.</translation>
     </message>
@@ -1259,6 +1304,11 @@
         <location filename="../app.py"/>
         <source>Không</source>
         <translation>No</translation>
+    </message>
+    <message>
+        <location filename="../app.py"/>
+        <source>Không gửi được tin nhắn lúc này.</source>
+        <translation>Could not send message right now.</translation>
     </message>
     <message>
         <location filename="../app.py"/>
@@ -4002,36 +4052,27 @@
     <name>WebGuest</name>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>+ Thêm thư mục…</source>
-        <translation>+ Add folder…</translation>
-    </message>
-    <message>
-        <location filename="../web_guest_dialog.py"/>
         <source>+ Thêm tệp chia sẻ...</source>
         <translation>+ Add files to share...</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
-        <source>+ Thêm tệp…</source>
-        <translation>+ Add files…</translation>
-    </message>
-    <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Bắt đầu phiên mới</source>
         <translation>Start new session</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Bỏ</source>
         <translation>Remove</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Bỏ {name} khỏi danh sách chia sẻ</source>
         <translation>Remove {name} from shared list</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Chia sẻ qua trình duyệt</source>
         <translation>Share via browser</translation>
     </message>
@@ -4046,9 +4087,14 @@
         <translation>Copy text</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
-        <source>Chưa có tin nhắn văn bản nào trong phiên này.</source>
-        <translation>No text messages in this session yet.</translation>
+        <location filename="../web_guest_page.py"/>
+        <source>Chưa chọn thiết bị</source>
+        <translation>No device selected</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Chưa có thiết bị</source>
+        <translation>No devices</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4057,38 +4103,42 @@
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Chưa nhận tệp nào trong phiên này.</source>
-        <translation>No files received in this session yet.</translation>
-    </message>
-    <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Chỉ dùng 1 lượt</source>
         <translation>One-shot session</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Chỉ gửi sang trình duyệt</source>
         <translation>Send to browser only</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Chỉ nhận từ trình duyệt</source>
         <translation>Receive from browser only</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Chọn thư mục chia sẻ qua trình duyệt</source>
         <translation>Choose folder to share via browser</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Chọn tệp chia sẻ qua trình duyệt</source>
         <translation>Choose files to share via browser</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Dừng phiên</source>
         <translation>Stop session</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Gửi</source>
+        <translation>Send</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4097,53 +4147,36 @@
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Hai chiều</source>
         <translation>Two-way</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Hiện trong thư mục</source>
         <translation>Show in folder</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Hoặc mở liên kết trực tiếp:</source>
-        <translation>Or open direct link:</translation>
-    </message>
-    <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Không thể khởi động phiên khách: </source>
         <translation>Failed to start guest session: </translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
-        <source>Kéo thả tệp hoặc thư mục vào đây để chia sẻ ngay qua trình duyệt.</source>
-        <translation>Drop files or folders here to share via browser right away.</translation>
-    </message>
-    <message>
-        <location filename="../web_guest_dialog.py"/>
-        <source>Máy tính</source>
-        <translation>Computer</translation>
-    </message>
-    <message>
-        <location filename="../web_guest_dialog.py"/>
-        <source>Mã PIN 6 số:</source>
-        <translation>6-digit PIN:</translation>
-    </message>
-    <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Mật khẩu Wi-Fi</source>
         <translation>Wi-Fi password</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Mở file</source>
         <translation>Open file</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
-        <source>Mở trên máy tính hoặc trình duyệt:</source>
-        <translation>Open on another computer or browser:</translation>
+        <location filename="../web_guest_page.py"/>
+        <source>Ngoại tuyến</source>
+        <translation>Offline</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4151,9 +4184,14 @@
         <translation>Enter note or link to send to browser...</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
-        <source>Nhập ghi chú hoặc liên kết để gửi sang trình duyệt…</source>
-        <translation>Enter note or link to send to browser…</translation>
+        <location filename="../web_guest_page.py"/>
+        <source>Nhập tin nhắn…</source>
+        <translation>Type a message…</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>PIN:</source>
+        <translation>PIN:</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4161,12 +4199,7 @@
         <translation>Guest session ended or expired.</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
-        <source>Phiên vẫn chạy khi bạn quay lại trang chính. Quét mã QR trên điện thoại hoặc mở địa chỉ ngắn kèm mã PIN trên máy tính khác (không cần cài ứng dụng).</source>
-        <translation>The session stays active when you return home. Scan the QR code on a phone or open the short address with PIN on another computer (no app install needed).</translation>
-    </message>
-    <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Phiên đã dừng. Bấm Bắt đầu phiên mới để tạo mã mới.</source>
         <translation>Session stopped. Click Start new session to generate a new code.</translation>
     </message>
@@ -4176,17 +4209,19 @@
         <translation>Wi-Fi QR...</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>QR Wi-Fi…</source>
         <translation>Wi-Fi QR…</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Quyền phiên khách</source>
         <translation>Guest session permission</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Quyền phiên:</source>
         <translation>Session scope:</translation>
     </message>
@@ -4197,58 +4232,72 @@
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Sao chép</source>
         <translation>Copy</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Sao chép địa chỉ</source>
         <translation>Copy address</translation>
     </message>
+    <message numerus="yes">
+        <location filename="../web_guest_page.py"/>
+        <source>Thiết bị (%n)</source>
+        <translation>
+            <numerusform>Device (%n)</numerusform>
+            <numerusform>Devices (%n)</numerusform>
+        </translation>
+    </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Thư mục</source>
         <translation>Folder</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
-        <source>Thả tệp hoặc thư mục để chia sẻ cho điện thoại</source>
-        <translation>Drop files or folders to share with your phone</translation>
+        <location filename="../web_guest_page.py"/>
+        <source>Thả tệp hoặc nhập tin nhắn bên dưới</source>
+        <translation>Drop files or type a message below</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Thả tệp hoặc thư mục để chia sẻ ngay</source>
+        <translation>Drop files or folders to share immediately</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Trình duyệt</source>
         <translation>Browser</translation>
     </message>
     <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Trực tuyến</source>
+        <translation>Online</translation>
+    </message>
+    <message>
         <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Tên mạng Wi-Fi</source>
         <translation>Wi-Fi network name</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Tên mạng Wi-Fi (SSID)</source>
         <translation>Wi-Fi network name (SSID)</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Tên mạng hoặc mật khẩu Wi-Fi không hợp lệ.</source>
         <translation>Invalid Wi-Fi network name or password.</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Tạo QR</source>
         <translation>Generate QR</translation>
-    </message>
-    <message>
-        <location filename="../web_guest_dialog.py"/>
-        <source>Tệp chia sẻ qua trình duyệt</source>
-        <translation>Files shared via browser</translation>
-    </message>
-    <message>
-        <location filename="../web_guest_dialog.py"/>
-        <source>Tệp nhận từ trình duyệt</source>
-        <translation>Files received from browser</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4257,13 +4306,9 @@
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Văn bản gửi sang trình duyệt</source>
         <translation>Text sent to browser</translation>
-    </message>
-    <message>
-        <location filename="../web_guest_dialog.py"/>
-        <source>Văn bản và liên kết</source>
-        <translation>Text and links</translation>
     </message>
     <message numerus="yes">
         <location filename="../web_guest_dialog.py"/>
@@ -4274,22 +4319,23 @@
         </translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Đang chờ thiết bị kết nối</source>
         <translation>Waiting for device to connect</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Đang nhận {filename}: {percent}% {size_info}</source>
         <translation>Receiving {filename}: {percent}% {size_info}</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Đã chép</source>
         <translation>Copied</translation>
     </message>
     <message numerus="yes">
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Đã kết nối %n thiết bị</source>
         <translation>
             <numerusform>%n device connected</numerusform>
@@ -4297,12 +4343,12 @@
         </translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Đã nhận xong: {filename} ({size_str})</source>
         <translation>Received: {filename} ({size_str})</translation>
     </message>
     <message>
-        <location filename="../web_guest_dialog.py"/>
+        <location filename="../web_guest_page.py"/>
         <source>Đã đổi quyền phiên — mã QR mới đã được tạo, mã cũ không còn hiệu lực.</source>
         <translation>Session permissions changed — a new QR code has been created and the old one is no longer valid.</translation>
     </message>

@@ -129,7 +129,7 @@ def test_web_guest_page_non_blocking_workflow(qtbot: pytest.FixtureRequest, tmp_
     from PySide6.QtGui import QDropEvent
     from PySide6.QtWidgets import QPushButton
 
-    from teleport.ui.web_guest_dialog import WebGuestPage
+    from teleport.ui.web_guest_page import WebGuestPage
 
     mock_host = MagicMock()
     mock_host.running = True
@@ -176,12 +176,12 @@ def test_web_guest_page_non_blocking_workflow(qtbot: pytest.FixtureRequest, tmp_
         pin="482910",
     )
     page.session_started.emit(info, [("id-txt", f_txt, False), ("id-dir", folder, True)])
-    assert page.url_label.text() == url
+    assert not hasattr(page, "url_label")
+    assert not hasattr(page, "copy_btn")
     assert page.short_url_label.text() == "http://192.168.1.20:51234"
     assert page.pin_label.text() == "482 910"
     assert page.short_access_box.isVisibleTo(page)
     assert page.copy_short_btn.isEnabled()
-    assert page.copy_btn.isEnabled()
 
     # Gỡ 1 tệp đang chia sẻ
     page.remove_shared_path(f_txt)
@@ -231,7 +231,7 @@ def test_web_guest_page_clients_status_sounds_and_drop(
 
     from teleport.ui import sounds
     from teleport.ui.sounds import SoundCue
-    from teleport.ui.web_guest_dialog import WebGuestPage
+    from teleport.ui.web_guest_page import WebGuestPage
 
     played: list[SoundCue] = []
     monkeypatch.setattr(sounds, "play", lambda cue: played.append(cue) or True)
@@ -298,6 +298,66 @@ def test_web_guest_page_clients_status_sounds_and_drop(
     # Tải lên xong phát TRANSFER_DONE
     page.upload_completed.emit("drop.txt", 2, str(f_txt))
     assert SoundCue.TRANSFER_DONE in played
+
+    page.stop_session()
+    page.close_dialogs()
+
+
+def test_web_guest_page_separates_chats_per_peer(qtbot: pytest.FixtureRequest, tmp_path) -> None:
+    """WebGuestPage phải tách riêng khung chat và huy hiệu chưa đọc cho từng thiết bị kết nối."""
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    from teleport.ui.web_guest_page import WebGuestPage
+
+    mock_host = MagicMock()
+    mock_host.running = True
+    page = WebGuestPage()
+    qtbot.addWidget(page)
+    page.attach_host(mock_host)
+    page.show()
+    page.ensure_started()
+
+    page.peers_changed.emit(
+        [
+            {"id": "peer_a", "name": "Edge · Windows", "ip": "192.168.1.10", "online": True},
+            {"id": "peer_b", "name": "Chrome · Android", "ip": "192.168.1.11", "online": True},
+        ]
+    )
+
+    peer_btns = page.peer_list_widget.findChildren(QPushButton, "webGuestPeerItemBtn")
+    assert len(peer_btns) == 2
+    assert page.chat_peer_title.text() == "Edge · Windows"
+
+    # Gửi và nhận tin nhắn ở peer_a (đang mở)
+    page.text_input.setText("Chào Edge")
+    page.send_text_btn.click()
+    page.peer_text_received.emit("peer_a", "Edge · Windows", "Edge đáp")
+
+    # Thiết bị B gửi tin & tệp trong lúc đang xem thiết bị A -> KHÔNG đổ chung vào chat của A
+    f_b = tmp_path / "tu_android.txt"
+    f_b.write_text("android", encoding="utf-8")
+    page.peer_text_received.emit("peer_b", "Chrome · Android", "Tin riêng từ Android")
+    page.peer_upload_completed.emit("peer_b", "Chrome · Android", "tu_android.txt", 7, str(f_b))
+
+    labels_a = [lbl.text() for lbl in page.chat_list_widget.findChildren(QLabel)]
+    assert any("Chào Edge" in txt for txt in labels_a)
+    assert any("Edge đáp" in txt for txt in labels_a)
+    assert not any("Tin riêng từ Android" in txt for txt in labels_a)
+    assert not any("tu_android.txt" in txt for txt in labels_a)
+
+    # Cột trái hiện số tin chưa đọc trên thiết bị B
+    peer_btns = page.peer_list_widget.findChildren(QPushButton, "webGuestPeerItemBtn")
+    assert "(2)" in peer_btns[1].text()
+
+    # Chuyển sang thiết bị B -> hiện đúng luồng chat của B, xóa số chưa đọc và ẩn tin của A
+    peer_btns[1].click()
+    assert page.chat_peer_title.text() == "Chrome · Android"
+    labels_b = [lbl.text() for lbl in page.chat_list_widget.findChildren(QLabel)]
+    assert any("Tin riêng từ Android" in txt for txt in labels_b)
+    assert any("tu_android.txt" in txt for txt in labels_b)
+    assert not any("Chào Edge" in txt for txt in labels_b)
+    peer_btns_after = page.peer_list_widget.findChildren(QPushButton, "webGuestPeerItemBtn")
+    assert "(2)" not in peer_btns_after[1].text()
 
     page.stop_session()
     page.close_dialogs()

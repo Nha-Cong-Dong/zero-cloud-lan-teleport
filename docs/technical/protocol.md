@@ -145,6 +145,7 @@ Mọi message trong bảng đã có kiểu và kiểm tra hợp lệ (`teleport.
 | `verified` | nhận → gửi | điều khiển | `transfer_id`, `file_index`; gửi lại được (mục 6.3) |
 | `cancel` | ↔ | điều khiển | `transfer_id`, `reason`: `user` · `source_changed` · `unknown_transfer` · `error` · `expired` |
 | `clipboard` | ↔ | điều khiển | Một mảnh của một clip: `clip_id` (32 hex thường), `kind` (`text` · `image/png`; giá trị lạ đúng dạng vẫn hợp lệ), `sha256` (64 hex, của cả clip), `total` (byte cả clip), `index`, `count` (mảnh thứ `index` trong `count` mảnh), `data` (đoạn văn bản, hoặc base64 của một đoạn byte). Luật, cách chia, trần và cách ráp: mục 3.3 |
+| `chat_text` | ↔ | điều khiển | Tin nhắn văn bản trực tiếp giữa hai máy đã ghép đôi: `msg_id` (32 hex thường), `text` (chuỗi UTF-8 không rỗng, ≤ 16 KiB) |
 | `ping` / `pong` | ↔ | điều khiển | `t` (số nguyên, mili giây, 0 … 2⁵³ − 1) |
 
 Hai bên gửi `hello` ngay sau khi bắt tay TLS, trên mọi loại kết nối (ngoại lệ: mục 2.3). Khác `protocol` thì đóng kết nối và báo người dùng cập nhật app.
@@ -202,6 +203,7 @@ Mọi message đến từ máy khác đều không được tin: sai một trư�
   - **Hai loại lỗi.** Lỗi thấy được từ **riêng một message** (các luật ở trên) → đóng kết nối điều khiển, như mọi message sai (gạch “Trên kết nối điều khiển” ở trên). Lỗi chỉ thấy khi so với **clip đang ráp** → bỏ clip, giữ kết nối, không báo gì cho máy kia. Mỗi thiết bị có tối đa 1 clip đang ráp; bên nhận bỏ clip khi: mảnh `index` 0 lặp lại `clip_id` của clip đang ráp; mảnh `index` 0 của clip khác tới (clip đang ráp bị thay); `kind` không phải `text` hay `image/png`; `total` vượt trần của kind; `count` > `total`; mảnh sau có `kind`, `sha256`, `total` hay `count` khác mảnh đầu; mảnh tới sai thứ tự (thiếu hoặc trùng `index`); tổng byte đã ráp vượt `total`, hay khác `total` ở mảnh cuối; `sha256` sai; `image/png` không mở đầu bằng chữ ký PNG; quá **15 s** kể từ mảnh `index` 0 mà chưa đủ mảnh. Mảnh `index` > 0 không thuộc clip đang ráp bị bỏ riêng nó, clip đang ráp giữ nguyên. Mỗi thiết bị mở tối đa **5 clip mới mỗi giây** (token bucket, burst 5): mảnh `index` 0 vượt mức bị bỏ (clip đang ráp giữ nguyên); clip sai cũng tính; mảnh `index` > 0 không tính.
   - Kết nối điều khiển đóng hay bị kết nối mới thay (mục 6.1) → bên nhận bỏ clip đang ráp của thiết bị đó, và bỏ mảnh còn tới trên kết nối cũ; clip không được gửi lại.
   - **Không tăng số phiên bản** (mục 9): hàng `clipboard` ở mục 3.2 trước đây để ngỏ cách chia và trần dung lượng, ghi rõ là Giai đoạn 5 mới chốt, và lúc chốt chưa bản nào gửi `clipboard`, nên thêm các trường bắt buộc `clip_id`, `total`, `index`, `count` không mâu thuẫn với việc phiên bản 1 cố định cả phần 📝. Node chưa cài `clipboard` vẫn bỏ qua được message này (`type` chưa biết, hoặc đã biết mà chưa xử lý).
+- **Message `chat_text`** ✅ (`teleport.core.messages`, `teleport.app.node`, `teleport.ui.chat`): gửi trực tiếp một đoạn văn bản giữa hai máy đã ghép đôi qua kênh `CONTROL` đang mở mà không cần bật “Đồng bộ clipboard”. `msg_id` là đúng 32 ký tự hex thường; `text` là chuỗi không rỗng, không chứa surrogate lẻ (`U+D800`–`U+DFFF`) và dài tối đa `16 384` byte UTF-8 (`MAX_CHAT_TEXT_BYTES`). `text` bị ẩn khỏi `repr` và thông điệp lỗi theo `mvp N9`. Máy dùng bản cũ chưa biết `chat_text` tự bỏ qua qua cơ chế `UnknownMessageType`.
 
 ## 4. Kênh dữ liệu ✅ (trừ chỗ đánh 📝)
 
@@ -555,7 +557,7 @@ Chế độ khách cho phép trao đổi tệp, thư mục và văn bản tức 
 
 ### 10.1. Kiểm soát kết nối và bảo mật
 
-- **Cổng ngẫu nhiên:** Khi người dùng mở tính năng (qua lệnh `teleport guest` hoặc trang `WebGuestPage`), máy chủ HTTP/1.1 bất đồng bộ mở trên cổng ngẫu nhiên do hệ điều hành cấp phát (`port 0`), nghe trên mọi địa chỉ cục bộ (`0.0.0.0`).
+- **Cổng ưu tiên và dự phòng tự động:** Khi người dùng mở tính năng (qua lệnh `teleport guest` hoặc trang `WebGuestPage`) mà không chỉ định `--port`, `WebGuestManager` thử gắn cổng cố định ưu tiên `7777` (`DEFAULT_WEB_GUEST_PORT`) để thuận tiện truy cập lại và mở phím tắt PWA trên màn hình chính; nếu cổng `7777` đang bận, tự động rơi về cổng ngẫu nhiên do hệ điều hành cấp phát (`port 0`), nghe trên mọi địa chỉ cục bộ (`0.0.0.0`).
 - **Giới hạn mạng nội bộ:** Kiểm tra địa chỉ IP bên gọi (`peername[0]`). Chỉ chấp nhận các dải địa chỉ riêng tư (Private IP: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, link-local `169.254.0.0/16`) hoặc loopback (`127.0.0.0/8`). Mọi yêu cầu từ địa chỉ Internet công cộng bị trả về `403 Forbidden` và ngắt kết nối ngay lập tức.
 - **Mã thông báo một lần (One-Time Token), mã PIN 6 số & chống dò mã:** Khi mở phiên qua `WebGuestManager`, máy tính đồng thời sinh một mã thông báo bí mật 32 ký tự hex (`secrets.token_hex(16)`) và một mã PIN 6 chữ số (`pin`).
   - Mọi yêu cầu API hoặc URL trực tiếp `?token=<token>` được kiểm tra token qua tham số truy vấn hoặc Cookie `teleport_token=<token>` bằng so sánh hằng thời gian (`hmac.compare_digest`).
@@ -583,7 +585,7 @@ Chế độ khách cho phép trao đổi tệp, thư mục và văn bản tức 
 3. `POST /api/auth`:
    - Nhận `{"pin": "..."}` (`application/json`, tối đa `256` byte, chuẩn hóa bỏ khoảng trắng và `-`) hoặc chuỗi `text/plain` khi `pin` được cấu hình. Trả `200 OK` JSON `{"ok": true}` kèm `Set-Cookie: teleport_token=<token>; Path=/; SameSite=Strict` nếu khớp; `403` JSON nếu sai PIN; `429` nếu IP đang bị khóa tạm thời; `410 Gone` nếu phiên `one_shot` đã kết thúc.
 4. `GET /api/info`:
-   - Trả về dữ liệu JSON mô tả tên máy tính, phạm vi quyền (`scope`, `one_shot`), cấu hình giao diện đang dùng ở máy chủ (`theme`, `accent`) và danh sách các tệp hoặc thư mục máy tính đang chuẩn bị sẵn để chia sẻ (`is_dir` cho biết mục đó là thư mục; rỗng nếu `scope == "receive_only"`):
+   - Trả về dữ liệu JSON mô tả tên thiết bị, phạm vi quyền (`scope`, `one_shot`), cấu hình giao diện đang dùng (`theme`, `accent`) và danh sách các tệp hoặc thư mục được chia sẻ cho trình duyệt đang gọi (lọc theo Cookie `teleport_peer` nếu có: gồm tệp chia sẻ chung và tệp gửi riêng cho thiết bị đó; rỗng nếu `scope == "receive_only"`):
      ```json
      {
        "device_name": "PC-Nha",
@@ -597,17 +599,34 @@ Chế độ khách cho phép trao đổi tệp, thư mục và văn bản tức 
      }
      ```
 5. `GET /api/download/<file_id>`:
-   - Với tệp lẻ: tải tệp từ máy tính về điện thoại theo dòng byte trực tiếp (khối 64 KiB), gửi kèm `Content-Disposition: attachment; filename="..."`; hỗ trợ tải ngắt quãng qua tiêu đề `Range: bytes=start-end` (`HTTP/1.1 206 Partial Content`). Trả `403` khi `scope == "receive_only"` hoặc `410 Gone` khi phiên `one_shot` đã dùng xong.
+   - Với tệp lẻ: tải tệp về trình duyệt theo dòng byte trực tiếp (khối 64 KiB), gửi kèm `Content-Disposition: attachment; filename="..."`; hỗ trợ tải ngắt quãng qua tiêu đề `Range: bytes=start-end` (`HTTP/1.1 206 Partial Content`). Trả `403` khi `scope == "receive_only"` hoặc khi trình duyệt yêu cầu tải tệp được gắn riêng cho một `peer_id` khác; `410 Gone` khi phiên `one_shot` đã dùng xong.
    - Với thư mục chia sẻ (`is_dir = true`, từ `v1.3.0`): đóng gói trực tiếp các tệp bên trong thành luồng ZIP chuẩn (`PK\x03\x04`, `PK\x07\x08`, `PK\x01\x02`, `PK\x05\x06`) và truyền phát ngay ra socket với bộ nhớ $O(1)$, không tạo tệp tạm trên đĩa.
 6. `GET /api/download-zip` (v1.3.0):
-   - Đóng gói và truyền phát toàn bộ danh sách tệp/thư mục đang chia sẻ thành một tệp `teleport-files.zip` duy nhất theo luồng trực tiếp với bộ nhớ $O(1)$. Trả `403` khi `scope == "receive_only"` hoặc `410` nếu `one_shot` đã hết lượt.
+   - Đóng gói và truyền phát danh sách tệp/thư mục hợp lệ của trình duyệt đang gọi (đã lọc theo Cookie `teleport_peer`) thành một tệp `teleport-files.zip` duy nhất theo luồng trực tiếp với bộ nhớ $O(1)$. Trả `403` khi `scope == "receive_only"` hoặc `410` nếu `one_shot` đã hết lượt.
 7. `POST /api/upload`:
    - Nhận tệp tải lên từ trình duyệt theo luồng byte nhị phân trực tiếp (`Content-Type: application/octet-stream`). Trả `403` khi `scope == "send_only"`, `410` khi phiên `one_shot` đã hết lượt, và kiểm tra dung lượng trống trên ổ đĩa trước khi ghi (`507 Insufficient Storage`).
    - Tên tệp được truyền qua `?name=...` hoặc `X-Filename`; từ `v1.3.0` hỗ trợ thêm đường dẫn tương đối `?rel_path=...` hoặc `X-Rel-Path` để giữ nguyên cấu trúc thư mục con khi kéo thả/chọn thư mục từ trình duyệt. Mọi tên và đường dẫn đều được làm sạch bằng `sanitize_filename` / `sanitize_rel_path` và kiểm tra `is_relative_to(upload_dir)` để chặn tuyệt đối tấn công thoát thư mục.
    - Ghi vào tệp tạm `.part` trước khi đổi tên hoàn tất, tự động thêm số thứ tự ` (1)`, ` (2)` nếu trùng tên để không ghi đè dữ liệu có sẵn.
 8. `GET /api/texts` và `POST /api/text` (v1.5.0):
-   - `GET /api/texts`: trả lịch sử văn bản gần nhất (`MAX_TEXT_HISTORY = 50`).
-   - `POST /api/text`: nhận văn bản hoặc liên kết từ trình duyệt (`application/json` `{"text": "..."}` hoặc `text/plain`), tối đa `MAX_TEXT_BYTES = 64 KiB` (vượt trần trả `413 Payload Too Large`), giới hạn tần suất `TEXT_RATE_LIMIT_MAX = 20` tin mỗi IP trong cửa sổ `10` giây (vượt trần trả `429 Too Many Requests`), chặn `403` khi `scope == "send_only"` và `410` khi `one_shot` đã dùng.
+   - `GET /api/texts`: trả lịch sử văn bản gần nhất của trình duyệt đang gọi (lọc theo Cookie `teleport_peer`, tối đa `MAX_TEXT_HISTORY = 50`).
+   - `POST /api/text`: nhận văn bản hoặc liên kết từ trình duyệt (`application/json` `{"text": "..."}` hoặc `text/plain`), gắn vào đúng luồng `peer_id` tương ứng; tối đa `MAX_TEXT_BYTES = 64 KiB` (vượt trần trả `413 Payload Too Large`), giới hạn tần suất `TEXT_RATE_LIMIT_MAX = 20` tin mỗi IP trong cửa sổ `10` giây (vượt trần trả `429 Too Many Requests`), chặn `403` khi `scope == "send_only"` và `410` khi `one_shot` đã dùng.
 9. `GET /api/events`:
-   - Kênh thông báo Server-Sent Events (`text/event-stream`) gửi trạng thái ban đầu (`init`), cập nhật tệp chia sẻ, tin nhắn văn bản hai chiều (`text_message`) và thông báo hết lượt (`session_expired`) tới trình duyệt theo thời gian thực.
+   - Kênh thông báo Server-Sent Events (`text/event-stream`) giữ kết nối mở tới khi trình duyệt đóng tab (phát hiện EOF để gỡ trạng thái trực tuyến ngay); gửi trạng thái ban đầu (`init` kèm `peer_id`, `peer_name`, `peers`), cập nhật tệp chia sẻ (`files_updated` lọc theo `peer_id`), tin nhắn gửi tới đúng thiết bị (`text_message` lọc theo `peer_id`), thông báo hết lượt (`session_expired`) và các sự kiện Web LAN Hub theo thời gian thực.
+10. Tài nguyên PWA & giao diện 2 cột (`/manifest.webmanifest`, `/icon-192.png`, `/icon-512.png`, `/hub.css`, `/hub.js`):
+   - `/manifest.webmanifest`, `/icon-192.png`, `/icon-512.png`: phục vụ công khai (không cần token/PIN) để trình duyệt cài ứng dụng Web độc lập (`display: "standalone"`, `start_url: "/"`) lên màn hình chính / thanh tác vụ.
+   - `/hub.css` và `/hub.js`: yêu cầu xác thực token/Cookie; cung cấp bố cục 2 cột (thanh bên `Thiết bị (n)` hiển thị đồng nhất máy chạy ZCL Teleport cùng các thiết bị khác trong mạng không kèm nhãn vai trò thừa + khung chat/gửi tệp hợp nhất cho từng thiết bị).
+
+### 10.4. Web LAN Hub: kết nối đa thiết bị trình duyệt, ghép đôi & chuyển tiếp qua RAM ✅ (`teleport.net.web_hub`)
+
+Khi một máy cài ZCL Teleport mở máy chủ Web, mọi trình duyệt trong cùng mạng nội bộ mở địa chỉ ngắn (kèm PIN) hoặc liên kết mã QR sẽ tự động tham gia cùng không gian điều phối trên máy chủ đó:
+
+- **Định danh phiên thiết bị (`teleport_peer`):** Khi vượt qua xác thực (`GET /` hoặc `POST /api/auth`), máy chủ cấp Cookie `teleport_peer=<32 hex>` (`HttpOnly; SameSite=Strict`). Mỗi kết nối `/api/events` gắn vào hồ sơ `WebPeer` (`MAX_PEERS = 64`); tên hiển thị mặc định theo đuôi IP và có thể đổi qua `POST /api/peers/register` (`{"name": "..."}`, tối đa 48 ký tự, làm sạch ký tự điều khiển) rồi phát sự kiện SSE `peers` tới toàn bộ thiết bị đang mở.
+- **Ghép đôi 2 chiều (`POST /api/peers/pair-request`, `POST /api/peers/pair-respond`, `POST /api/peers/unpair`):**
+  - `POST /api/peers/pair-request` (`{"target_id": "..."}`) sinh mã đối chiếu 6 chữ số và đẩy SSE `pair_request` tới máy đích.
+  - `POST /api/peers/pair-respond` (`{"request_id": "...", "accept": true|false}`) ghi nhận cạnh ghép đôi hai chiều khi chấp nhận và đẩy SSE `pair_updated` tới cả hai bên; `POST /api/peers/unpair` gỡ trạng thái ghép đôi và hủy mọi lượt chuyển tệp đang dở giữa hai bên.
+- **Nhắn tin riêng giữa hai trình duyệt (`POST /api/peers/message`):** Yêu cầu đã ghép đôi (chưa ghép trả `403 Forbidden`), tối đa `64 KiB`, giới hạn `20` tin mỗi `10` giây (`429`), đẩy SSE `peer_text` **chỉ** tới người gửi và người nhận (không rò rỉ sang máy thứ ba).
+- **Chuyển tiếp tệp 0 byte ra đĩa (`POST /api/relay/offer`, `POST /api/relay/upload/<id>`, `GET /api/relay/download/<id>`, `POST /api/relay/cancel/<id>`):**
+  - Kiểm tra ghép đôi trước khi nhận offer (`403` nếu chưa ghép), làm sạch tên tệp qua `teleport.core.filenames.sanitize_filename`.
+  - **Tệp nhỏ (`<= 10 MiB`, `SMALL_FILE_THRESHOLD`):** Nếu tổng bộ đệm RAM hiện tại chưa vượt `32 MiB` (`RAM_BUFFER_CAP_BYTES`), dùng chế độ `"buffer"`: bên gửi tải lên xong ngay vào RAM máy chủ (`relay_ready`), bên nhận tải về thì giải phóng bộ nhớ ngay lập tức (hoặc tự hủy sau `300 s`, `RAM_BUFFER_TTL_SECONDS`). Nếu trần RAM `32 MiB` đang đầy, offer mới tự chuyển sang chế độ `"stream"`.
+  - **Tệp lớn (`> 10 MiB`):** Dùng chế độ `"stream"` qua `asyncio.Queue(maxsize=4)` theo từng mảnh `256 KiB` (`STREAM_CHUNK_SIZE`) mà **không ghi ra đĩa**. Giới hạn tối đa `3` luồng tải lớn đồng thời qua `asyncio.Semaphore(3)` (`MAX_CONCURRENT_STREAMS`) để tránh nghẽn mạng Wi-Fi (luồng thứ 4 tự xếp hàng sạch sẽ, không chặn kênh tin nhắn/điều khiển SSE). Khi bên nhận mở `GET /api/relay/download/<id>`, máy chủ phát SSE `relay_ready` để bên gửi bắt đầu đẩy dữ liệu tới `POST /api/relay/upload/<id>` (hỗ trợ cả `Content-Length` và `Transfer-Encoding: chunked`). Nếu một đầu ngắt kết nối hoặc bấm hủy (`cancel`), cờ `cancel_event` giải phóng ngay đầu kia và đẩy SSE `relay_error`.
 
