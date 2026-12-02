@@ -2190,17 +2190,16 @@ class TextBubble(_Bubble):
         if self.body().count() > 0:
             self.body().takeAt(0)
 
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(theme.SPACING[2])
+
         self.message_label = _label(wrap=True)
         self.message_label.setObjectName("textBubbleBody")
         self.message_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.message_label.setText(text)
-        self.body().addWidget(self.message_label)
+        top_row.addWidget(self.message_label, 1, Qt.AlignmentFlag.AlignVCenter)
 
-        footer = QHBoxLayout()
-        footer.setContentsMargins(0, 0, 0, 0)
-        footer.setSpacing(theme.SPACING[1])
-        self.time_label = _label(caption=True, tone="muted")
-        self.time_label.setObjectName("textBubbleTime")
         self.copy_button = IconButton(
             "copy",
             QCoreApplication.translate("Chat", "Sao chép"),
@@ -2212,11 +2211,12 @@ class TextBubble(_Bubble):
         self._copy_feedback = CopiedFeedback(self.copy_button)
         self._copy_feedback.active_changed.connect(self._on_copy_feedback)
         self.copy_button.clicked.connect(self._on_copy_clicked)
+        top_row.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignTop)
+        self.body().addLayout(top_row)
 
-        footer.addWidget(self.time_label, 0, Qt.AlignmentFlag.AlignVCenter)
-        footer.addStretch(1)
-        footer.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.body().addLayout(footer)
+        self.time_label = _label(caption=True, tone="muted")
+        self.time_label.setObjectName("textBubbleTime")
+        self.body().addWidget(self.time_label)
         self._render()
 
     @property

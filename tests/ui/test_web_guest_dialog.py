@@ -361,3 +361,63 @@ def test_web_guest_page_separates_chats_per_peer(qtbot: pytest.FixtureRequest, t
 
     page.stop_session()
     page.close_dialogs()
+
+
+def test_web_guest_page_auto_accept_toggle_and_approval_cards(qtbot: pytest.FixtureRequest, tmp_path) -> None:
+    """Toggle `Tự động nhận file` không khởi động lại phiên và thẻ chờ hỗ trợ Chấp nhận/Từ chối."""
+    from PySide6.QtWidgets import QFrame, QLabel, QPushButton
+
+    from teleport.ui.web_guest_page import WebGuestPage
+
+    mock_host = MagicMock()
+    mock_host.running = True
+    page = WebGuestPage()
+    qtbot.addWidget(page)
+    page.attach_host(mock_host)
+    page.show()
+    page.ensure_started()
+
+    assert page.auto_accept_check.isChecked() is True
+    submits_before = mock_host.submit.call_count
+    calls_before = mock_host.call.call_count
+
+    # Tắt tự động nhận file -> KHÔNG khởi động lại phiên, chỉ gọi host.call cập nhật
+    page.auto_accept_check.setChecked(False)
+    assert page.auto_accept_check.isChecked() is False
+    assert mock_host.submit.call_count == submits_before
+    assert not page.info_bar.is_open
+    assert mock_host.call.call_count == calls_before + 1
+
+    # 1. Yêu cầu đầu tiên -> Từ chối
+    page.upload_requested.emit("up-1", "peer_a", "Edge · Windows", "tu_choi.zip", 2048)
+    accept_btns = page.chat_list_widget.findChildren(QPushButton, "webGuestAcceptUploadBtn")
+    reject_btns = page.chat_list_widget.findChildren(QPushButton, "webGuestRejectUploadBtn")
+    assert len(accept_btns) == 1
+    assert len(reject_btns) == 1
+
+    reject_btns[0].click()
+    assert mock_host.call.call_count == calls_before + 2
+    assert page.chat_list_widget.findChildren(QPushButton, "webGuestAcceptUploadBtn") == []
+    labels1 = [lbl.text() for lbl in page.chat_list_widget.findChildren(QLabel)]
+    assert any("Đã từ chối" in txt for txt in labels1)
+
+    # 2. Yêu cầu thứ hai -> Chấp nhận rồi hoàn tất nhận file (xóa bong bóng chờ, thay bằng file đã nhận)
+    page.upload_requested.emit("up-2", "peer_a", "Edge · Windows", "anh_dep.png", 4096)
+    accept_btns2 = page.chat_list_widget.findChildren(QPushButton, "webGuestAcceptUploadBtn")
+    assert len(accept_btns2) == 1
+    accept_btns2[0].click()
+    assert mock_host.call.call_count == calls_before + 3
+    labels2 = [lbl.text() for lbl in page.chat_list_widget.findChildren(QLabel)]
+    assert any("Đang nhận…" in txt for txt in labels2)
+
+    saved_file = tmp_path / "anh_dep.png"
+    saved_file.write_bytes(b"PNG")
+    page.peer_upload_completed.emit("peer_a", "Edge · Windows", "anh_dep.png", 4096, str(saved_file))
+    pending_rows = page.chat_list_widget.findChildren(QFrame, "webGuestPendingUploadRow")
+    received_rows = page.chat_list_widget.findChildren(QFrame, "webGuestReceivedRow")
+    # Chỉ còn lại bong bóng chờ cũ của up-1 (Đã từ chối), up-2 đã được thay bằng webGuestReceivedRow
+    assert len(pending_rows) == 1
+    assert len(received_rows) == 1
+
+    page.stop_session()
+    page.close_dialogs()

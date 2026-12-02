@@ -63,6 +63,7 @@ MAX_TEXT_HISTORY = 50
 TEXT_RATE_LIMIT_WINDOW = 10.0
 TEXT_RATE_LIMIT_MAX = 20
 ONE_SHOT_STOP_DELAY = 0.2
+UPLOAD_APPROVAL_TIMEOUT = 120.0
 MAX_AUTH_BODY_BYTES = 256
 _ALLOWED_THEMES = frozenset({"system", "light", "dark"})
 _ALLOWED_ACCENTS = frozenset({"mint", "ocean", "violet", "rose", "amber", "graphite"})
@@ -163,6 +164,8 @@ class WebGuestHttpServer:
         pin: str | None = None,
         theme: str = "system",
         accent: str = "mint",
+        auto_accept: bool = True,
+        on_upload_request: Callable[[str, str, str, str, int], None] | None = None,
     ) -> None:
         self.token = token
         self.pin: str | None = pin.strip() if isinstance(pin, str) and pin.strip() else None
@@ -189,6 +192,8 @@ class WebGuestHttpServer:
         self.on_peers_changed = on_peers_changed
         self.on_peer_text_received = on_peer_text_received
         self.on_peer_upload_complete = on_peer_upload_complete
+        self.auto_accept: bool = bool(auto_accept)
+        self.on_upload_request = on_upload_request
 
         self.shared_files: dict[str, tuple[str, Path, int]] = {}
         self._shared_dirs: set[str] = set()
@@ -207,7 +212,21 @@ class WebGuestHttpServer:
         self._sse_writers: set[asyncio.StreamWriter] = set()
         self._last_notified_clients: int = 0
         self._hub = WebHubState()
+        self._pending_uploads: dict[str, asyncio.Future[bool]] = {}
         self._closed = False
+
+    def set_auto_accept(self, enabled: bool) -> None:
+        """Bật hoặc tắt chế độ tự động nhận tệp từ trình duyệt."""
+        self.auto_accept = bool(enabled)
+
+    def resolve_upload_request(self, upload_id: str, accept: bool) -> bool:
+        """Phản hồi yêu cầu gửi tệp đang chờ xác nhận từ người dùng."""
+        fut = self._pending_uploads.pop(upload_id, None)
+        if fut is None or fut.done():
+            return False
+        fut.set_result(bool(accept))
+        self._last_activity = time.monotonic()
+        return True
 
     @property
     def port(self) -> int:
@@ -390,6 +409,11 @@ class WebGuestHttpServer:
 
         if self._server:
             self._server.close()
+
+        for fut in list(self._pending_uploads.values()):
+            if not fut.done():
+                fut.set_result(False)
+        self._pending_uploads.clear()
 
         # Đóng toàn bộ socket khách (gồm kết nối SSE giữ mở) trước wait_closed() của Python 3.12+
         for writer in list(self._active_connections):
@@ -1374,6 +1398,64 @@ class WebGuestHttpServer:
             )
             return
 
+        if not self.auto_accept:
+            cookie_pid = self._cookie_peer_id(headers) or peer_id
+            peer_obj = self._hub.get_peer(cookie_pid)
+            peer_name = peer_obj.name if peer_obj is not None else client_ip
+            if self.on_upload_request is None:
+                await self._send_response(
+                    writer,
+                    403,
+                    "application/json; charset=utf-8",
+                    json.dumps(
+                        {"ok": False, "error": "Người nhận đã tắt tự động nhận tệp"},
+                        ensure_ascii=False,
+                    ).encode("utf-8"),
+                    extra_headers={"Connection": "close"},
+                )
+                await self._close_writer(writer)
+                return
+
+            upload_id = secrets.token_hex(8)
+            fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+            self._pending_uploads[upload_id] = fut
+            try:
+                self.on_upload_request(upload_id, cookie_pid, peer_name, display_name, content_length)
+            except Exception as e:
+                log.error("Lỗi callback yêu cầu nhận tệp: %s", e)
+
+            try:
+                accepted = await asyncio.wait_for(fut, timeout=UPLOAD_APPROVAL_TIMEOUT)
+            except TimeoutError:
+                await self._send_response(
+                    writer,
+                    408,
+                    "application/json; charset=utf-8",
+                    json.dumps(
+                        {"ok": False, "error": "Quá thời gian chờ xác nhận"},
+                        ensure_ascii=False,
+                    ).encode("utf-8"),
+                    extra_headers={"Connection": "close"},
+                )
+                await self._close_writer(writer)
+                return
+            finally:
+                self._pending_uploads.pop(upload_id, None)
+
+            if not accepted:
+                await self._send_response(
+                    writer,
+                    403,
+                    "application/json; charset=utf-8",
+                    json.dumps(
+                        {"ok": False, "error": "Người nhận đã từ chối tệp"},
+                        ensure_ascii=False,
+                    ).encode("utf-8"),
+                    extra_headers={"Connection": "close"},
+                )
+                await self._close_writer(writer)
+                return
+
         if self.on_upload_start:
             try:
                 self.on_upload_start(display_name, content_length)
@@ -1403,6 +1485,21 @@ class WebGuestHttpServer:
                     if self.on_upload_progress and content_length > 0:
                         with contextlib.suppress(Exception):
                             self.on_upload_progress(display_name, received, content_length)
+
+            if content_length > 0 and received < content_length:
+                if temp_path.exists():
+                    with contextlib.suppress(Exception):
+                        temp_path.unlink()
+                await self._send_response(
+                    writer,
+                    400,
+                    "application/json; charset=utf-8",
+                    json.dumps(
+                        {"ok": False, "error": "Kết nối bị ngắt trước khi nhận đủ dữ liệu"},
+                        ensure_ascii=False,
+                    ).encode("utf-8"),
+                )
+                return
 
             final_path = self._resolve_unique_path(final_path)
             temp_path.replace(final_path)
@@ -1817,6 +1914,7 @@ class WebGuestHttpServer:
             403: "Forbidden",
             404: "Not Found",
             405: "Method Not Allowed",
+            408: "Request Timeout",
             409: "Conflict",
             410: "Gone",
             413: "Payload Too Large",
@@ -1830,8 +1928,9 @@ class WebGuestHttpServer:
             f"HTTP/1.1 {status_code} {reason}",
             f"Content-Type: {content_type}",
             f"Content-Length: {len(body)}",
-            "Connection: close",
         ]
+        if not extra_headers or not any(k.lower() == "connection" for k in extra_headers):
+            lines.append("Connection: close")
         if extra_headers:
             for k, v in extra_headers.items():
                 lines.append(f"{k}: {v}")

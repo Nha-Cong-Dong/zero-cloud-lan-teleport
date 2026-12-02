@@ -142,6 +142,9 @@ from __future__ import annotations
 
 import bisect
 import contextlib
+import datetime
+import secrets
+import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -173,6 +176,7 @@ from PySide6.QtGui import (
     QDropEvent,
     QFocusEvent,
     QGuiApplication,
+    QImage,
     QKeyEvent,
     QKeySequence,
     QPainter,
@@ -260,6 +264,26 @@ _wall_now: Callable[[], float] = time.time
 def _system_clipboard_mime() -> QMimeData | None:
     clipboard = QGuiApplication.clipboard()
     return None if clipboard is None else clipboard.mimeData()
+
+
+def save_clipboard_image(mime: QMimeData) -> Path | None:
+    """Lưu ảnh bitmap trong clipboard sang tệp PNG tạm để gửi qua luồng truyền file."""
+    if not mime.hasImage():
+        return None
+    raw = mime.imageData()
+    if isinstance(raw, QImage):
+        img = raw
+    elif isinstance(raw, QPixmap):
+        img = raw.toImage()
+    else:
+        return None
+    if img.isNull():
+        return None
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    out = Path(tempfile.gettempdir()) / f"clipboard-{stamp}-{secrets.token_hex(3)}.png"
+    if not img.save(str(out), b"PNG"):
+        return None
+    return out
 
 
 # Seam: nội dung clipboard khi dán file (test thay bằng hàm trả `QMimeData` tự dựng); đọc lúc gọi.
@@ -1346,6 +1370,7 @@ class ChatView(QWidget):
 
         self._pick_action = shortcuts.make_action(self, Shortcut.PICK_FILES, self._on_pick_shortcut)
         self._paste_action = shortcuts.make_action(self, Shortcut.PASTE_FILES, self._on_paste_shortcut)
+        self.composer.text_input.installEventFilter(self)
         self._find_shortcut = QShortcut(QKeySequence.StandardKey.Find, self)
         self._find_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self._find_shortcut.setAutoRepeat(False)
@@ -2540,7 +2565,40 @@ class ChatView(QWidget):
         if self._device_id is not None and self.isVisible():
             self.pick_files_requested.emit(self._device_id)
 
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if (
+            watched is self.composer.text_input
+            and event.type() == QEvent.Type.KeyPress
+            and isinstance(event, QKeyEvent)
+            and event.matches(QKeySequence.StandardKey.Paste)
+        ):
+            return self._paste_media_or_files()
+        return super().eventFilter(watched, event)
+
+    def _paste_media_or_files(self) -> bool:
+        mime = _clipboard_mime()
+        if mime is None:
+            return False
+        paths = send.clipboard_paths(mime)
+        if paths:
+            if self._device_id is None:
+                self.drop_hint_requested.emit(paste_no_device_text())
+                return True
+            self.drop_paths(paths)
+            return True
+        if mime.hasImage():
+            img_path = save_clipboard_image(mime)
+            if img_path is not None:
+                if self._device_id is None:
+                    self.drop_hint_requested.emit(paste_no_device_text())
+                    return True
+                self.drop_paths([img_path])
+                return True
+        return False
+
     def _on_paste_shortcut(self) -> None:
+        if self.isVisible() and self._paste_media_or_files():
+            return
         self.paste_from_clipboard()
 
     def _focus_after_thread(self) -> QWidget | None:

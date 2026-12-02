@@ -4102,6 +4102,11 @@
         <translation>No files shared for browser download yet.</translation>
     </message>
     <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Chấp nhận</source>
+        <translation>Accept</translation>
+    </message>
+    <message>
         <location filename="../web_guest_dialog.py"/>
         <location filename="../web_guest_page.py"/>
         <source>Chỉ dùng 1 lượt</source>
@@ -4129,6 +4134,11 @@
         <location filename="../web_guest_page.py"/>
         <source>Chọn tệp chia sẻ qua trình duyệt</source>
         <translation>Choose files to share via browser</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Chờ xác nhận</source>
+        <translation>Waiting for approval</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -4300,9 +4310,19 @@
         <translation>Generate QR</translation>
     </message>
     <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Từ chối</source>
+        <translation>Decline</translation>
+    </message>
+    <message>
         <location filename="../web_guest_dialog.py"/>
         <source>Từ trình duyệt: {text}</source>
         <translation>From browser: {text}</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Tự động nhận file</source>
+        <translation>Auto-receive files</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4331,8 +4351,18 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Đang nhận…</source>
+        <translation>Receiving…</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Đã chép</source>
         <translation>Copied</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Đã hủy</source>
+        <translation>Canceled</translation>
     </message>
     <message numerus="yes">
         <location filename="../web_guest_page.py"/>
@@ -4344,8 +4374,8 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
-        <source>Đã nhận xong: {filename} ({size_str})</source>
-        <translation>Received: {filename} ({size_str})</translation>
+        <source>Đã từ chối</source>
+        <translation>Declined</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>

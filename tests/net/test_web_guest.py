@@ -725,3 +725,81 @@ async def test_web_guest_logo_route_and_theme_sync(temp_dirs: tuple[Path, Path])
             assert data["accent"] == "ocean"
     finally:
         await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_web_guest_auto_accept_toggle_and_approval(temp_dirs: tuple[Path, Path]) -> None:
+    """Khi tắt `auto_accept`, upload phải chờ xác nhận và có thể chấp nhận, từ chối hoặc bật lại."""
+    upload_dir, _ = temp_dirs
+    requests: list[tuple[str, str, str, str, int]] = []
+    loop = asyncio.get_running_loop()
+    req_event = asyncio.Event()
+
+    def on_req(uid: str, pid: str, pname: str, fname: str, size: int) -> None:
+        requests.append((uid, pid, pname, fname, size))
+        loop.call_soon_threadsafe(req_event.set)
+
+    server = WebGuestHttpServer(
+        token="gate_tok",
+        upload_dir=upload_dir,
+        auto_accept=False,
+        on_upload_request=on_req,
+    )
+    port = await server.start(host="127.0.0.1", port=0)
+
+    try:
+        async with SimpleHttpClient(base_url=f"http://127.0.0.1:{port}") as client:
+            # 1. Chấp nhận yêu cầu upload -> HTTP 200 và lưu file
+            req_event.clear()
+            task_ok = asyncio.create_task(
+                client.post(
+                    "/api/upload",
+                    params={"name": "approved.txt", "token": "gate_tok"},
+                    content=b"APPROVED_CONTENT",
+                    headers={"Content-Type": "application/octet-stream"},
+                )
+            )
+            await asyncio.wait_for(req_event.wait(), timeout=2.0)
+            uid1, _, _, fname1, size1 = requests[-1]
+            assert fname1 == "approved.txt"
+            assert size1 == len(b"APPROVED_CONTENT")
+            assert server.resolve_upload_request(uid1, True) is True
+
+            resp1 = await asyncio.wait_for(task_ok, timeout=2.0)
+            assert resp1.status_code == 200
+            saved1 = upload_dir / "approved.txt"
+            assert saved1.is_file()
+            assert saved1.read_bytes() == b"APPROVED_CONTENT"
+
+            # 2. Từ chối yêu cầu upload -> HTTP 403 và không tạo file trong upload_dir
+            req_event.clear()
+            task_rej = asyncio.create_task(
+                client.post(
+                    "/api/upload",
+                    params={"name": "blocked.txt", "token": "gate_tok"},
+                    content=b"BLOCKED_CONTENT",
+                    headers={"Content-Type": "application/octet-stream"},
+                )
+            )
+            await asyncio.wait_for(req_event.wait(), timeout=2.0)
+            uid2 = requests[-1][0]
+            assert server.resolve_upload_request(uid2, False) is True
+
+            resp2 = await asyncio.wait_for(task_rej, timeout=2.0)
+            assert resp2.status_code == 403
+            assert not (upload_dir / "blocked.txt").exists()
+
+            # 3. Bật lại auto_accept giữa phiên -> upload tiếp theo tự động nhận HTTP 200
+            count_before = len(requests)
+            server.set_auto_accept(True)
+            resp3 = await client.post(
+                "/api/upload",
+                params={"name": "auto.txt", "token": "gate_tok"},
+                content=b"AUTO_CONTENT",
+                headers={"Content-Type": "application/octet-stream"},
+            )
+            assert resp3.status_code == 200
+            assert len(requests) == count_before
+            assert (upload_dir / "auto.txt").read_bytes() == b"AUTO_CONTENT"
+    finally:
+        await server.stop()

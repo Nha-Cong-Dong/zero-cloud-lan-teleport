@@ -85,12 +85,15 @@ class WebGuestManager:
         on_peer_upload_complete: Callable[[str, str, str, int, Path], None] | None = None,
         theme: str = "system",
         accent: str = "mint",
+        auto_accept: bool = True,
+        on_upload_request: Callable[[str, str, str, str, int], None] | None = None,
     ) -> None:
         self.receive_dir = receive_dir
         self.device_name = device_name
         self.inactivity_timeout = inactivity_timeout
         self.theme = theme
         self.accent = accent
+        self.auto_accept = bool(auto_accept)
 
         self.on_upload_start = on_upload_start
         self.on_upload_progress = on_upload_progress
@@ -101,6 +104,7 @@ class WebGuestManager:
         self.on_peers_changed = on_peers_changed
         self.on_peer_text_received = on_peer_text_received
         self.on_peer_upload_complete = on_peer_upload_complete
+        self.on_upload_request = on_upload_request
 
         self._server: WebGuestHttpServer | None = None
         self._session_info: GuestSessionInfo | None = None
@@ -150,6 +154,8 @@ class WebGuestManager:
             pin=pin,
             theme=self.theme,
             accent=self.accent,
+            auto_accept=self.auto_accept,
+            on_upload_request=self.on_upload_request,
         )
 
         if shared_files:
@@ -236,6 +242,18 @@ class WebGuestManager:
         if not self._server:
             raise RuntimeError("Phiên chế độ khách chưa được khởi động")
         return self._server.push_text(text, peer_id=peer_id)
+
+    def set_auto_accept(self, enabled: bool) -> None:
+        """Cập nhật chế độ tự động nhận tệp cho phiên khách hiện tại."""
+        self.auto_accept = bool(enabled)
+        if self._server is not None:
+            self._server.set_auto_accept(self.auto_accept)
+
+    def resolve_upload_request(self, upload_id: str, accept: bool) -> bool:
+        """Phản hồi yêu cầu gửi tệp từ trình duyệt khi tắt tự động nhận tệp."""
+        if self._server is None:
+            return False
+        return self._server.resolve_upload_request(upload_id, accept)
 
     def _select_local_ip(self, preferred_ip: str | None = None) -> str:
         """Lựa chọn địa chỉ IPv4 nội bộ phù hợp để điện thoại kết nối."""

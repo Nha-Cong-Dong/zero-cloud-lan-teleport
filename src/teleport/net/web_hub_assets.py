@@ -566,6 +566,7 @@ WEB_ICON_192_PNG = base64.b64decode(_ICON_192_B64)
 WEB_ICON_512_PNG = base64.b64decode(_ICON_512_B64)
 
 WEB_HUB_CSS = """
+html{font-size:17px;}
 html,body{overflow-x:clip;}
 .app-shell{width:100%;max-width:540px;display:flex;flex-direction:column;gap:14px;}
 header{min-width:0;max-width:100%;}
@@ -575,33 +576,33 @@ header .brand h1{flex-wrap:nowrap;min-width:0;}
 #hdrTitle{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;}
 #scopeBadge{flex-shrink:0;}
 #peerInfo{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
-#hdrUnpairBtn{gap:5px;}
+#hdrUnpairBtn{width:32px;height:32px;padding:0;justify-content:center;}
 #hdrUnpairBtn:hover{color:var(--danger);border-color:var(--danger);}
-.hub-sidebar{background:var(--sidebar);border:1px solid var(--border);border-radius:12px;padding:12px 10px;display:flex;flex-direction:column;gap:8px;}
-.hub-brand-bar{display:flex;align-items:center;gap:10px;padding:4px 8px 10px;border-bottom:1px solid var(--border);font-weight:700;font-size:0.98rem;letter-spacing:-0.015em;}
-.hub-brand-bar img{width:26px;height:26px;border-radius:7px;display:block;flex-shrink:0;}
-.hub-sec-label{font-size:0.74rem;font-weight:600;color:var(--muted);padding:6px 8px 0;}
-.hub-peer-list{display:flex;flex-direction:column;gap:4px;overflow-y:auto;flex:1;min-height:0;}
-.hub-peer-card{width:100%;text-align:left;background:transparent;border:1px solid transparent;border-radius:9px;padding:8px 10px;cursor:pointer;display:flex;align-items:center;gap:10px;color:var(--text);transition:background-color 0.12s,border-color 0.12s;}
+.hub-sidebar{background:var(--sidebar);border:1px solid var(--border);border-radius:12px;padding:0;display:flex;flex-direction:column;gap:0;overflow:hidden;}
+.hub-brand-bar{display:flex;align-items:center;gap:10px;padding:16px 16px 12px;font-weight:700;font-size:1.05rem;letter-spacing:-0.015em;}
+.hub-brand-bar img{width:32px;height:32px;border-radius:8px;display:block;flex-shrink:0;}
+.hub-sec-label{font-size:0.8rem;font-weight:600;color:var(--muted);padding:4px 4px 2px;}
+.hub-peer-list{display:flex;flex-direction:column;gap:6px;overflow-y:auto;flex:1;min-height:0;padding:0 12px 12px;}
+.hub-peer-card{width:100%;text-align:left;background:transparent;border:1px solid transparent;border-radius:10px;padding:10px 12px;cursor:pointer;display:flex;align-items:center;gap:12px;color:var(--text);transition:background-color 0.12s,border-color 0.12s;}
 .hub-peer-card:hover{background:var(--selected);}
 .hub-peer-card.active{background:var(--accent);color:var(--accent-text);border-color:var(--accent-strong);}
-.hub-av-wrap{position:relative;width:34px;height:34px;flex-shrink:0;}
-.hub-av{width:34px;height:34px;border-radius:50%;background:var(--accent-subtle);color:var(--accent-text);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.86rem;border:1px solid var(--border);}
+.hub-av-wrap{position:relative;width:36px;height:36px;flex-shrink:0;}
+.hub-av{width:36px;height:36px;border-radius:50%;background:var(--accent-subtle);color:var(--accent-text);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.88rem;border:1px solid var(--border);}
 .hub-peer-card.active .hub-av{background:var(--raised);color:var(--accent-text);border-color:var(--accent-strong);}
 .hub-av-lg{width:56px;height:56px;border-radius:50%;background:var(--accent-subtle);color:var(--accent-text);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:1.35rem;border:1px solid var(--border);}
-.hdr-avatar{width:32px;height:32px;border-radius:50%;background:var(--accent-subtle);color:var(--accent-text);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.86rem;border:1px solid var(--border);flex-shrink:0;}
+.hdr-avatar{width:36px;height:36px;border-radius:50%;background:var(--accent-subtle);color:var(--accent-text);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.88rem;border:1px solid var(--border);flex-shrink:0;}
 .hub-dot{position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:50%;background:var(--success);border:2px solid var(--sidebar);}
 .hub-dot-inline{width:8px;height:8px;border-radius:50%;background:var(--success);flex-shrink:0;}
 .hub-peer-info{min-width:0;flex:1;}
-.hub-peer-name{font-weight:600;font-size:0.88rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.hub-peer-sub{font-size:0.74rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.hub-peer-name{font-weight:600;font-size:0.94rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.hub-peer-sub{font-size:0.8rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .hub-peer-card.active .hub-peer-sub{color:var(--accent-text);opacity:0.85;}
 .hub-pill{font-size:0.7rem;font-weight:700;padding:2px 7px;border-radius:9px;background:var(--raised);border:1px solid var(--border);color:var(--text);flex-shrink:0;}
 .hub-pill.paired{background:var(--success-bg);color:var(--success);border-color:transparent;}
 .hub-pill.unread{background:var(--danger);color:#fff;border-color:transparent;}
 .hub-empty{font-size:0.8rem;color:var(--muted);padding:10px 8px;line-height:1.45;}
-.hub-my-box{margin-top:auto;padding:10px 8px 2px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:6px;}
-.hub-my-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.82rem;}
+.hub-my-box{margin-top:auto;min-height:60px;padding:10px 16px;border-top:1px solid var(--border);display:flex;flex-direction:column;justify-content:center;gap:6px;}
+.hub-my-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.88rem;}
 .hub-my-left{display:flex;align-items:center;gap:8px;min-width:0;flex:1;}
 .hub-my-name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .hub-icon-mini{width:26px;height:26px;padding:0;border-radius:6px;background:transparent;border:1px solid transparent;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}
@@ -617,6 +618,15 @@ header .brand h1{flex-wrap:nowrap;min-width:0;}
 .hub-pair-desc{font-size:0.85rem;color:var(--muted);line-height:1.45;}
 .hub-code{font-family:ui-monospace,Consolas,monospace;font-size:1.7rem;font-weight:700;letter-spacing:0.18em;padding:10px 20px;border-radius:10px;background:var(--surface);border:1px solid var(--border-strong);color:var(--accent-strong);}
 .hub-feed{flex:1;min-height:0;overflow-y:auto;padding:18px 24px;display:flex;flex-direction:column;gap:10px;}
+.hub-feed>:first-child{margin-top:auto;}
+.hub-feed .empty-state{margin:auto;}
+.hub-text-bubble{max-width:480px;display:flex;align-items:flex-start;gap:8px;padding:8px 12px;border-radius:12px;border:1px solid var(--border);word-break:break-word;}
+.hub-text-bubble.mine{align-self:flex-end;background:var(--accent-subtle);}
+.hub-text-bubble.theirs{align-self:flex-start;background:var(--raised);}
+.hub-text-bubble .text-body{flex:1;min-width:0;line-height:1.4;padding:2px 0;font-size:0.98rem;}
+.hub-copy-ico{width:24px;height:24px;padding:0;border-radius:6px;background:transparent;border:1px solid transparent;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:background-color 0.12s,color 0.12s;}
+.hub-copy-ico:hover{background:var(--selected);color:var(--text);}
+.hub-copy-ico.copied{color:var(--accent-strong);}
 .hub-bubble-file{max-width:420px;width:100%;background:var(--raised);border:1px solid var(--border);border-radius:12px;padding:11px 13px;display:flex;align-items:center;gap:11px;}
 .hub-bubble-file.mine{align-self:flex-end;background:var(--accent-subtle);}
 .hub-bubble-file.theirs{align-self:flex-start;}
@@ -625,9 +635,9 @@ header .brand h1{flex-wrap:nowrap;min-width:0;}
 .hub-file-ico{width:34px;height:34px;border-radius:8px;background:var(--surface);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--accent-text);}
 .file-thumb-ico{width:40px;height:40px;border-radius:6px;background:var(--sidebar);border:1px solid var(--border);margin-right:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--accent-text);}
 .text-item.from-guest .text-item-head{color:var(--text);opacity:0.78;}
-.hub-composer{border-top:1px solid var(--border);background:var(--raised);padding:11px 18px;display:flex;align-items:center;gap:8px;flex-shrink:0;}
-.hub-composer input{flex:1;min-width:0;padding:9px 12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--text);font-size:0.9rem;}
-.hub-attach-btn{width:38px;height:38px;border-radius:8px;background:var(--sidebar);border:1px solid var(--border-strong);color:var(--text);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}
+.hub-composer{min-height:60px;border-top:1px solid var(--border);background:var(--surface);padding:11px 20px;display:flex;align-items:center;gap:10px;flex-shrink:0;}
+.hub-composer input{flex:1;min-width:0;padding:9px 12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--raised);color:var(--text);font-size:0.96rem;}
+.hub-attach-btn{width:32px;height:32px;border-radius:8px;background:transparent;border:1px solid transparent;color:var(--text);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:background-color 0.12s;}
 .hub-attach-btn:hover{background:var(--selected);}
 .hub-host-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 22px;border-bottom:1px solid var(--border);background:var(--surface);font-size:0.84rem;color:var(--muted);flex-shrink:0;}
 .hub-host-bar.expired{background:var(--danger-bg);color:var(--danger);font-weight:600;justify-content:center;}
@@ -637,24 +647,29 @@ header .brand h1{flex-wrap:nowrap;min-width:0;}
 @media (max-width: 560px){
   header{padding:10px 12px;gap:8px;}
   .hdr-actions{gap:5px;}
-  .hub-unpair-label{display:none;}
-  #hdrUnpairBtn{width:32px;padding:0;}
 }
 @media (max-width: 767px){
   .hub-sidebar{position:fixed;top:0;bottom:0;left:0;width:276px;z-index:120;border-radius:0 14px 14px 0;transform:translateX(-108%);transition:transform 0.2s ease;}
   .hub-sidebar.open{transform:translateX(0);}
-  .hub-peer-pane{min-height:66vh;background:var(--raised);border:1px solid var(--border);border-radius:12px;overflow:hidden;}
+  .hub-peer-pane{min-height:66vh;background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;}
   .hub-feed{padding:14px;}
+  #btnHostFolder{display:none!important;}
+  .hub-composer{padding:8px 10px;gap:6px;min-height:54px;}
+  .hub-composer .btn-action{padding:8px 12px;}
 }
 @media (min-width: 768px){
   body{padding:0!important;overflow:hidden;align-items:stretch!important;}
-  .app-shell{max-width:none;width:100%;height:100vh;display:grid;grid-template-columns:276px 1fr;gap:0;align-items:stretch;}
-  .hub-sidebar{height:100vh;border:none;border-right:1px solid var(--border);border-radius:0;padding:14px 10px;}
-  .container{max-width:none!important;width:100%;height:100vh;display:flex;flex-direction:column;padding:0;gap:0;overflow:hidden;}
-  header{border:none;border-bottom:1px solid var(--border);border-radius:0;padding:10px 22px;min-height:58px;flex-shrink:0;}
+  .app-shell{max-width:none;width:100%;height:100vh;display:grid;grid-template-columns:260px 1fr;gap:0;align-items:stretch;}
+  .hub-sidebar{height:100vh;border:none;border-right:1px solid var(--border);border-radius:0;padding:0;}
+  .container{max-width:none!important;width:100%;height:100vh;display:flex;flex-direction:column;padding:0;gap:0;overflow:hidden;background:var(--surface);}
+  header{background:var(--surface);border:none;border-bottom:1px solid var(--border);border-radius:0;padding:12px 20px;min-height:64px;flex-shrink:0;}
   .work-body{flex:1;overflow-y:auto;padding:20px 24px;max-width:920px;width:100%;margin:0 auto;}
   .mobile-only{display:none!important;}
-  .hub-backdrop,.hub-hide-desktop{display:none!important;}
+  .hub-hide-desktop{display:none!important;}
+  .hub-backdrop{display:none!important;}
+}
+@media (min-width: 960px){
+  .app-shell{grid-template-columns:340px 1fr;}
 }
 """
 
@@ -662,7 +677,7 @@ WEB_HUB_JS = r"""(function(){
   const L = {
     vi: {
       devicesSec: 'Thiết bị ({n})',
-      noPeers: 'Chưa có thiết bị khác mở trang này.',
+      noPeers: 'Chưa có thiết bị khác',
       save: 'Lưu',
       cancel: 'Hủy',
       renameTip: 'Đổi tên thiết bị',
@@ -671,7 +686,7 @@ WEB_HUB_JS = r"""(function(){
       statusOnline: 'Trực tuyến',
       statusPaired: 'Đã ghép đôi',
       pairTitle: '{name}',
-      pairDesc: 'Ghép đôi hai chiều để nhắn tin và gửi tệp với thiết bị này.',
+      pairDesc: 'Ghép đôi để nhắn tin và gửi tệp.',
       pairBtn: 'Ghép đôi',
       waitingCode: 'Chờ {name} xác nhận mã ghép đôi:',
       incomingPair: '{name} muốn ghép đôi. Đối chiếu mã:',
@@ -681,7 +696,7 @@ WEB_HUB_JS = r"""(function(){
       attachTip: 'Chọn tệp để gửi',
       folderTip: 'Chọn thư mục để gửi',
       cameraTip: 'Chụp ảnh gửi ngay',
-      msgPh: 'Nhập tin nhắn hoặc dán ảnh (Ctrl+V)...',
+      msgPh: 'Nhập tin nhắn...',
       sendMsg: 'Gửi',
       waitRecv: 'Chờ người nhận',
       waitSender: 'Đang tải lên...',
@@ -695,13 +710,14 @@ WEB_HUB_JS = r"""(function(){
       errDenied: 'Thiết bị chưa ghép đôi',
       errBusy: 'Máy bận, vui lòng thử lại',
       errLimit: 'Vượt giới hạn bộ nhớ tạm',
-      emptyFeed: 'Kéo thả tệp vào cửa sổ hoặc nhập tin nhắn bên dưới.',
-      emptyHostFeed: 'Kéo thả tệp, thư mục vào đây hoặc nhập tin nhắn bên dưới.',
+      emptyFeed: 'Thả tệp hoặc nhập tin nhắn bên dưới',
+      emptyHostFeed: 'Thả tệp hoặc nhập tin nhắn bên dưới',
       copy: 'Sao chép',
+      copied: 'Đã chép',
     },
     en: {
       devicesSec: 'Devices ({n})',
-      noPeers: 'No other devices on this page yet.',
+      noPeers: 'No other devices',
       save: 'Save',
       cancel: 'Cancel',
       renameTip: 'Rename device',
@@ -710,7 +726,7 @@ WEB_HUB_JS = r"""(function(){
       statusOnline: 'Online',
       statusPaired: 'Paired',
       pairTitle: '{name}',
-      pairDesc: 'Pair with this device to exchange messages and files.',
+      pairDesc: 'Pair to exchange messages and files.',
       pairBtn: 'Pair',
       waitingCode: 'Waiting for {name} to confirm code:',
       incomingPair: '{name} wants to pair. Confirm matching code:',
@@ -720,7 +736,7 @@ WEB_HUB_JS = r"""(function(){
       attachTip: 'Choose files to send',
       folderTip: 'Choose folder to send',
       cameraTip: 'Take photo & send',
-      msgPh: 'Type a message or paste image (Ctrl+V)...',
+      msgPh: 'Type a message...',
       sendMsg: 'Send',
       waitRecv: 'Waiting for receiver',
       waitSender: 'Uploading...',
@@ -734,9 +750,10 @@ WEB_HUB_JS = r"""(function(){
       errDenied: 'Devices are not paired',
       errBusy: 'Busy, try again',
       errLimit: 'Temporary buffer limit reached',
-      emptyFeed: 'Drop files anywhere or type a message below.',
-      emptyHostFeed: 'Drop files, folders here or type a message below.',
+      emptyFeed: 'Drop files or type a message below',
+      emptyHostFeed: 'Drop files or type a message below',
       copy: 'Copy',
+      copied: 'Copied',
     }
   };
 
@@ -757,6 +774,8 @@ WEB_HUB_JS = r"""(function(){
     renderedPaired: null,
     renderedHostScope: null,
     _hostFeedSig: '',
+    _hostOrder: {},
+    _hostSeq: 0,
     editingName: false,
     feeds: {},
     relays: {},
@@ -794,6 +813,57 @@ WEB_HUB_JS = r"""(function(){
     });
   }
 
+  const ICO_COPY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+  const ICO_CHECK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+
+  function copyIconValue(val, btn, t){
+    const done = () => {
+      btn.innerHTML = ICO_CHECK;
+      btn.classList.add('copied');
+      btn.title = t.copied;
+      btn.setAttribute('aria-label', t.copied);
+      clearTimeout(btn._cpTimer);
+      btn._cpTimer = setTimeout(() => {
+        btn.innerHTML = ICO_COPY;
+        btn.classList.remove('copied');
+        btn.title = t.copy;
+        btn.setAttribute('aria-label', t.copy);
+      }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(val).then(done).catch(() => {});
+      return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = val;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); done(); } catch (_) {}
+    document.body.removeChild(ta);
+  }
+
+  function buildTextBubble(text, isMine, t){
+    const card = document.createElement('div');
+    card.className = 'hub-text-bubble ' + (isMine ? 'mine' : 'theirs');
+    const bd = document.createElement('div');
+    bd.className = 'text-body';
+    const g = window.ZclGuest;
+    if (g && g.appendLinkSafeText) g.appendLinkSafeText(bd, text || '');
+    else bd.innerText = text || '';
+    const cp = document.createElement('button');
+    cp.type = 'button';
+    cp.className = 'hub-copy-ico';
+    cp.title = t.copy;
+    cp.setAttribute('aria-label', t.copy);
+    cp.innerHTML = ICO_COPY;
+    cp.onclick = () => copyIconValue(text || '', cp, t);
+    card.appendChild(bd);
+    card.appendChild(cp);
+    return card;
+  }
+
   function syncHeader(){
     const t = tr();
     const logo = document.getElementById('hdrLogo');
@@ -816,14 +886,12 @@ WEB_HUB_JS = r"""(function(){
     if (logo) logo.classList.add('hidden');
     if (av) { av.innerText = initials(peer.name); av.classList.remove('hidden'); }
     if (title) title.innerText = peer.name;
-    if (info) info.innerText = (peer.ip ? (peer.ip + ' · ') : '') + (peer.paired ? t.statusPaired : t.statusOnline);
+    if (info) info.innerText = peer.ip || t.statusOnline;
     if (scope) scope.classList.add('hidden');
     if (unp) {
       unp.title = t.unpair;
       unp.setAttribute('aria-label', t.unpair);
-      unp.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><line x1="8" y1="2" x2="8" y2="5"/><line x1="2" y1="8" x2="5" y2="8"/><line x1="16" y1="19" x2="16" y2="22"/><line x1="19" y1="16" x2="22" y2="16"/></svg><span class="hub-unpair-label"></span>';
-      const lbl = unp.querySelector('.hub-unpair-label');
-      if (lbl) lbl.innerText = t.unpair;
+      unp.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><line x1="8" y1="2" x2="8" y2="5"/><line x1="2" y1="8" x2="5" y2="8"/><line x1="16" y1="19" x2="16" y2="22"/><line x1="19" y1="16" x2="22" y2="16"/></svg>';
       unp.classList.toggle('hidden', !peer.paired);
     }
   }
@@ -852,8 +920,8 @@ WEB_HUB_JS = r"""(function(){
   function toggleDrawer(){
     const sb = document.getElementById('hubSidebar');
     const bd = document.getElementById('hubBackdrop');
-    const open = sb.classList.toggle('open');
-    bd.classList.toggle('hidden', !open);
+    const open = sb ? sb.classList.toggle('open') : false;
+    if (bd) bd.classList.toggle('hidden', !open);
   }
 
   function closeDrawer(){
@@ -938,11 +1006,6 @@ WEB_HUB_JS = r"""(function(){
           const b = document.createElement('span');
           b.className = 'hub-pill unread';
           b.innerText = unc > 9 ? '9+' : String(unc);
-          card.appendChild(b);
-        } else if (p.paired) {
-          const b = document.createElement('span');
-          b.className = 'hub-pill paired';
-          b.innerText = t.pairedBadge;
           card.appendChild(b);
         } else if (p.pending_in || p.pending_out) {
           const b = document.createElement('span');
@@ -1032,7 +1095,7 @@ WEB_HUB_JS = r"""(function(){
       sb.innerHTML = '';
       const brand = document.createElement('div');
       brand.className = 'hub-brand-bar';
-      brand.innerHTML = '<img src="/logo.svg" alt="" width="26" height="26"><span>ZCL Teleport</span>';
+      brand.innerHTML = '<img src="/logo.svg" alt="" width="32" height="32"><span>ZCL Teleport</span>';
       sb.appendChild(brand);
 
       list = document.createElement('div');
@@ -1159,24 +1222,7 @@ WEB_HUB_JS = r"""(function(){
     }
     items.forEach((it) => {
       if (it.kind === 'text') {
-        const card = document.createElement('div');
-        card.className = 'text-item ' + (it.from_id === st.myId ? 'from-guest' : 'from-host');
-        const bd = document.createElement('div');
-        bd.className = 'text-body';
-        if (window.ZclGuest && window.ZclGuest.appendLinkSafeText) window.ZclGuest.appendLinkSafeText(bd, it.text);
-        else bd.innerText = it.text;
-        const hd = document.createElement('div');
-        hd.className = 'text-item-head';
-        const cp = document.createElement('button');
-        cp.type = 'button';
-        cp.className = 'btn-mini';
-        cp.innerText = t.copy;
-        cp.onclick = () => window.ZclGuest && window.ZclGuest.copyTextValue(it.text, cp);
-        hd.appendChild(document.createElement('span'));
-        hd.appendChild(cp);
-        card.appendChild(bd);
-        card.appendChild(hd);
-        feed.appendChild(card);
+        feed.appendChild(buildTextBubble(it.text || '', it.from_id === st.myId, t));
       } else if (it.kind === 'relay') {
         const r = st.relays[it.relay_id] || it;
         feed.appendChild(buildRelayCard(r));
@@ -1258,115 +1304,109 @@ WEB_HUB_JS = r"""(function(){
       return;
     }
 
-    files.forEach((f) => {
-      const row = document.createElement('div');
-      row.className = 'hub-bubble-file theirs';
-      if (f.is_image && !f.is_dir) {
-        const thumb = document.createElement('img');
-        thumb.className = 'file-thumb';
-        thumb.loading = 'lazy';
-        thumb.alt = '';
-        thumb.src = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()) + '&inline=1';
-        thumb.onerror = () => thumb.classList.add('hidden');
-        row.appendChild(thumb);
+    function hostOrderOf(key){
+      if (!st._hostOrder[key]) st._hostOrder[key] = ++st._hostSeq;
+      return st._hostOrder[key];
+    }
+    const timeline = [];
+    files.forEach((f) => timeline.push({ kind: 'file', item: f, seq: hostOrderOf('f:' + f.id) }));
+    texts.forEach((m) => timeline.push({ kind: 'text', item: m, seq: hostOrderOf('t:' + m.id) }));
+    uploads.forEach((u) => timeline.push({ kind: 'upload', item: u, seq: hostOrderOf('u:' + u.uid) }));
+    timeline.sort((a, b) => a.seq - b.seq);
+
+    timeline.forEach((entry) => {
+      if (entry.kind === 'file') {
+        const f = entry.item;
+        const row = document.createElement('div');
+        row.className = 'hub-bubble-file theirs';
+        if (f.is_image && !f.is_dir) {
+          const thumb = document.createElement('img');
+          thumb.className = 'file-thumb';
+          thumb.loading = 'lazy';
+          thumb.alt = '';
+          thumb.src = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()) + '&inline=1';
+          thumb.onerror = () => thumb.classList.add('hidden');
+          row.appendChild(thumb);
+        } else {
+          const ico = document.createElement('div');
+          ico.className = 'hub-file-ico';
+          ico.innerHTML = fileIcon(f.is_dir);
+          row.appendChild(ico);
+        }
+        const det = document.createElement('div');
+        det.className = 'file-details';
+        const fn = document.createElement('div');
+        fn.className = 'file-name';
+        fn.title = f.name;
+        fn.innerText = f.name;
+        const meta = document.createElement('div');
+        meta.className = 'file-meta';
+        meta.innerText = f.is_dir ? ((gt.folderTag || 'Folder') + ' · ' + fmtB(f.size)) : fmtB(f.size);
+        det.appendChild(fn);
+        det.appendChild(meta);
+        const act = document.createElement('div');
+        act.className = 'file-actions';
+        const dl = document.createElement('a');
+        dl.className = 'btn-action';
+        dl.href = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok());
+        dl.setAttribute('download', f.is_dir ? (f.name + '.zip') : f.name);
+        dl.innerText = f.is_dir ? (t.dlBtn + ' (.zip)') : t.dlBtn;
+        act.appendChild(dl);
+        row.appendChild(det);
+        row.appendChild(act);
+        feed.appendChild(row);
+      } else if (entry.kind === 'text') {
+        const m = entry.item;
+        feed.appendChild(buildTextBubble(m.text || '', m.sender !== 'host', t));
       } else {
+        const u = entry.item;
+        const row = document.createElement('div');
+        row.className = 'hub-bubble-file mine';
+        row.dataset.uploadUid = String(u.uid);
         const ico = document.createElement('div');
         ico.className = 'hub-file-ico';
-        ico.innerHTML = fileIcon(f.is_dir);
+        ico.innerHTML = fileIcon(false);
+        const det = document.createElement('div');
+        det.className = 'file-details';
+        const fn = document.createElement('div');
+        fn.className = 'file-name';
+        fn.innerText = u.relPath || (u.file && u.file.name) || '';
+        const meta = document.createElement('div');
+        meta.className = 'file-meta';
+        meta.dataset.role = 'meta';
+        const pbg = document.createElement('div');
+        pbg.className = 'progress-bar-bg hidden';
+        pbg.dataset.role = 'barwrap';
+        const pf = document.createElement('div');
+        pf.className = 'progress-bar-fill';
+        pf.dataset.role = 'bar';
+        pbg.appendChild(pf);
+        det.appendChild(fn);
+        det.appendChild(meta);
+        det.appendChild(pbg);
+        const act = document.createElement('div');
+        act.className = 'file-actions';
+        if (u.status === 'queued' || u.status === 'uploading') {
+          const cb = document.createElement('button');
+          cb.type = 'button';
+          cb.className = 'btn-mini';
+          cb.innerText = t.cancel;
+          cb.onclick = () => g.cancelUpload && g.cancelUpload(u);
+          act.appendChild(cb);
+        } else if (u.status === 'canceled' || u.status === 'error') {
+          const rb = document.createElement('button');
+          rb.type = 'button';
+          rb.className = 'btn-mini';
+          rb.innerText = gt.retryBtn || 'Retry';
+          rb.onclick = () => g.retryUpload && g.retryUpload(u);
+          act.appendChild(rb);
+        }
         row.appendChild(ico);
+        row.appendChild(det);
+        row.appendChild(act);
+        syncHostUploadRow(row, u, gt);
+        feed.appendChild(row);
       }
-      const det = document.createElement('div');
-      det.className = 'file-details';
-      const fn = document.createElement('div');
-      fn.className = 'file-name';
-      fn.title = f.name;
-      fn.innerText = f.name;
-      const meta = document.createElement('div');
-      meta.className = 'file-meta';
-      meta.innerText = f.is_dir ? ((gt.folderTag || 'Folder') + ' · ' + fmtB(f.size)) : fmtB(f.size);
-      det.appendChild(fn);
-      det.appendChild(meta);
-      const act = document.createElement('div');
-      act.className = 'file-actions';
-      const dl = document.createElement('a');
-      dl.className = 'btn-action';
-      dl.href = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok());
-      dl.setAttribute('download', f.is_dir ? (f.name + '.zip') : f.name);
-      dl.innerText = f.is_dir ? (t.dlBtn + ' (.zip)') : t.dlBtn;
-      act.appendChild(dl);
-      row.appendChild(det);
-      row.appendChild(act);
-      feed.appendChild(row);
-    });
-
-    texts.forEach((m) => {
-      const card = document.createElement('div');
-      card.className = 'text-item ' + (m.sender === 'host' ? 'from-host' : 'from-guest');
-      const bd = document.createElement('div');
-      bd.className = 'text-body';
-      if (g.appendLinkSafeText) g.appendLinkSafeText(bd, m.text || '');
-      else bd.innerText = m.text || '';
-      const hd = document.createElement('div');
-      hd.className = 'text-item-head';
-      const cp = document.createElement('button');
-      cp.type = 'button';
-      cp.className = 'btn-mini';
-      cp.innerText = t.copy;
-      cp.onclick = () => g.copyTextValue && g.copyTextValue(m.text || '', cp);
-      hd.appendChild(document.createElement('span'));
-      hd.appendChild(cp);
-      card.appendChild(bd);
-      card.appendChild(hd);
-      feed.appendChild(card);
-    });
-
-    uploads.forEach((u) => {
-      const row = document.createElement('div');
-      row.className = 'hub-bubble-file mine';
-      row.dataset.uploadUid = String(u.uid);
-      const ico = document.createElement('div');
-      ico.className = 'hub-file-ico';
-      ico.innerHTML = fileIcon(false);
-      const det = document.createElement('div');
-      det.className = 'file-details';
-      const fn = document.createElement('div');
-      fn.className = 'file-name';
-      fn.innerText = u.relPath || (u.file && u.file.name) || '';
-      const meta = document.createElement('div');
-      meta.className = 'file-meta';
-      meta.dataset.role = 'meta';
-      const pbg = document.createElement('div');
-      pbg.className = 'progress-bar-bg hidden';
-      pbg.dataset.role = 'barwrap';
-      const pf = document.createElement('div');
-      pf.className = 'progress-bar-fill';
-      pf.dataset.role = 'bar';
-      pbg.appendChild(pf);
-      det.appendChild(fn);
-      det.appendChild(meta);
-      det.appendChild(pbg);
-      const act = document.createElement('div');
-      act.className = 'file-actions';
-      if (u.status === 'queued' || u.status === 'uploading') {
-        const cb = document.createElement('button');
-        cb.type = 'button';
-        cb.className = 'btn-mini';
-        cb.innerText = t.cancel;
-        cb.onclick = () => g.cancelUpload && g.cancelUpload(u);
-        act.appendChild(cb);
-      } else if (u.status === 'canceled' || u.status === 'error') {
-        const rb = document.createElement('button');
-        rb.type = 'button';
-        rb.className = 'btn-mini';
-        rb.innerText = gt.retryBtn || 'Retry';
-        rb.onclick = () => g.retryUpload && g.retryUpload(u);
-        act.appendChild(rb);
-      }
-      row.appendChild(ico);
-      row.appendChild(det);
-      row.appendChild(act);
-      syncHostUploadRow(row, u, gt);
-      feed.appendChild(row);
     });
     feed.scrollTop = feed.scrollHeight;
   }
@@ -1420,6 +1460,7 @@ WEB_HUB_JS = r"""(function(){
 
         const attDir = document.createElement('button');
         attDir.type = 'button';
+        attDir.id = 'btnHostFolder';
         attDir.className = 'hub-attach-btn';
         attDir.title = t.folderTip;
         attDir.setAttribute('aria-label', t.folderTip);

@@ -67,7 +67,7 @@ tên lúc gọi (ngữ cảnh `Theme`); `accent_swatch` là màu ô chọn (= `a
 điểm nhấn `ACCENT_FAMILY` nếu đã nạp (`accent_family()`), không thì font của `base`; BODY là `base`;
 CAPTION −1 pt, font của `base`, màu qua `TONE_PROPERTY`. `base` mặc định `QApplication.font()`; font
 đặt cỡ theo pixel thì cộng TITLE +8 px, SECTION +4 px, CAPTION −1 px. Khi `_ensure_setup` chạy, nếu font
-ứng dụng nhỏ hơn `BASE_MIN_POINT_SIZE` (10,5 pt ≈ 14 px ở 96 DPI), tăng tối thiểu lên mức này mà giữ
+ứng dụng nhỏ hơn `BASE_MIN_POINT_SIZE` (11,5 pt ≈ 15 px ở 96 DPI), tăng tối thiểu lên mức này mà giữ
 nguyên họ font của hệ điều hành (cờ `_FONT_PROPERTY`). Không tải font hay ảnh nào từ mạng.
 
 **Stylesheet ứng dụng** (`stylesheet(dark, button_height, accent)`, `_reapply` đặt): mọi luật (trừ vòng
@@ -177,7 +177,7 @@ DIALOG_MIN_WIDTH = 460  # px, hộp nhận file và hộp ghép đôi
 SPACING = (4, 8, 12, 16, 24, 32)  # px
 RADIUS_CONTROL, RADIUS_CARD, RADIUS_BLOCK, RADIUS_BUBBLE, RADIUS_BUBBLE_TAIL = 6, 8, 12, 14, 4
 ACCENT_FAMILY = "Bricolage Grotesque"
-BASE_MIN_POINT_SIZE = 10.5  # pt (≈ 14 px ở 96 DPI), cỡ chữ thân tối thiểu
+BASE_MIN_POINT_SIZE = 11.5  # pt (≈ 15 px ở 96 DPI), cỡ chữ thân tối thiểu
 _CONNECTED_PROPERTY = "teleport_theme_connected"  # đã nối `colorSchemeChanged`
 _STYLE_PROPERTY = "teleport_theme_fusion"  # đã đặt style Fusion
 _FONT_PROPERTY = "teleport_theme_font"  # đã áp cỡ font thân tối thiểu
