@@ -44,8 +44,14 @@ WEB_GUEST_HTML = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#141416">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ZCL Teleport">
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
-<title>ZCL Teleport - Chuyển tệp nội bộ</title>
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>ZCL Teleport</title>
 <style>
 :root{--surface:#FAF7F2;--raised:#FFFFFF;--sidebar:#F4EFEA;--selected:#E8E0D5;--border:#E6DFD5;--border-strong:#786958;--text:#241E1A;--muted:#665B4E;--track:#E8E0D5;--success:#1B6E4E;--success-bg:#E5F8F0;--warning:#8A5A00;--warning-bg:#FBEFD5;--danger:#B5384D;--danger-bg:#FDECEE;--accent:#BFEBD9;--accent-hover:#AEE3CD;--accent-pressed:#9DDBC1;--accent-text:#0B5E47;--accent-strong:#1E7F61;--accent-subtle:#D9F2E6;}
 :root[data-accent="ocean"]{--accent:#C7DFF7;--accent-hover:#B5D3F2;--accent-pressed:#A3C7ED;--accent-text:#0B4F86;--accent-strong:#1F6FB2;--accent-subtle:#DDEBF9;}
@@ -136,59 +142,68 @@ footer{text-align:center;font-size:0.75rem;color:var(--muted);margin-top:auto;pa
 .win-drop-pill{background:var(--raised);color:var(--accent-text);border:2px solid var(--accent-strong);padding:14px 24px;border-radius:12px;font-weight:700;font-size:1rem;}
 .hidden{display:none!important;}
 @media (min-width: 860px){.container{max-width: 860px;}.dropzone{padding:36px 24px;}}
-@media (hover:hover) and (pointer:fine){#btnCameraText{opacity:0.84;}}
+@media (hover:hover) and (pointer:fine){#btnCameraText{display:none;}}
 </style>
+<link rel="stylesheet" href="/hub.css">
+<script src="/hub.js" defer></script>
 </head>
 <body>
-<div class="win-drop hidden" id="windowDropOverlay"><div class="win-drop-pill" id="winDropLabel">Thả tệp hoặc thư mục để gửi ngay</div></div>
-<div class="container">
+<div class="win-drop hidden" id="windowDropOverlay"><div class="win-drop-pill" id="winDropLabel"></div></div>
+<div class="app-shell">
+<aside class="hub-sidebar" id="hubSidebar"></aside>
+<div class="hub-backdrop hidden" id="hubBackdrop" onclick="window.ZclHub&&window.ZclHub.closeDrawer()"></div>
+<main class="container">
 <header>
 <div class="brand">
-<img src="/logo.svg" alt="ZCL Teleport" class="brand-logo" width="32" height="32">
-<div>
-<h1><span>ZCL Teleport</span> <span class="badge badge-scope hidden" id="scopeBadge"></span></h1>
-<div class="peer-row"><span class="status-dot"></span><span id="peerInfo">Kết nối nội bộ trực tiếp</span></div>
+<button type="button" class="lang-btn icon-btn mobile-only" id="drawerBtn" onclick="window.ZclHub&&window.ZclHub.toggleDrawer()" aria-label="Thiết bị"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+<img src="/logo.svg" alt="ZCL Teleport" class="brand-logo" id="hdrLogo" width="32" height="32">
+<div class="hdr-avatar hidden" id="hdrAvatar"></div>
+<div class="hdr-meta">
+<h1><span id="hdrTitle">ZCL Teleport</span> <span class="badge badge-scope hidden" id="scopeBadge"></span></h1>
+<div class="peer-row"><span class="status-dot"></span><span id="peerInfo"></span></div>
 </div>
 </div>
 <div class="hdr-actions">
+<button type="button" class="lang-btn hidden" id="hdrUnpairBtn" onclick="window.ZclHub&&window.ZclHub.unpairSelected()"></button>
 <button type="button" class="lang-btn icon-btn" id="themeBtn" onclick="toggleTheme()" aria-label="Giao diện"></button>
 <button type="button" class="lang-btn icon-btn" id="soundBtn" onclick="toggleSound()" aria-label="Âm thanh"></button>
 <button type="button" class="lang-btn" id="langBtn" onclick="toggleLang()">EN</button>
 </div>
 </header>
+<div class="work-body" id="workBody">
 <div class="card banner-expired hidden" id="expiredBanner"></div>
 <div class="tabs">
 <button class="tab-btn active" id="tabUploadBtn" onclick="switchTab('upload')">
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-<span id="tabUploadText">Gửi tệp lên</span>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+<span id="tabUploadText"></span>
 </button>
 <button class="tab-btn" id="tabDownloadBtn" onclick="switchTab('download')">
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-<span id="tabDownloadText">Nhận tệp về</span>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+<span id="tabDownloadText"></span>
 <span class="tab-badge hidden" id="badgeDownload">0</span>
 </button>
 <button class="tab-btn" id="tabTextBtn" onclick="switchTab('text')">
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
-<span id="tabTextLabel">Văn bản</span>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+<span id="tabTextLabel"></span>
 <span class="tab-badge hidden" id="badgeText">0</span>
 </button>
 </div>
 <div class="card" id="uploadSection">
-<input type="file" id="filePicker" multiple style="display:none;" onchange="handleFilesSelected(this.files)">
-<input type="file" id="folderPicker" webkitdirectory directory multiple style="display:none;" onchange="handleFilesSelected(this.files)">
-<input type="file" id="cameraInput" accept="image/*" capture="environment" style="display:none;" onchange="handleFilesSelected(this.files)">
+<input type="file" id="filePicker" multiple class="hidden" onchange="handleFilesSelected(this.files);this.value=''">
+<input type="file" id="folderPicker" webkitdirectory directory multiple class="hidden" onchange="handleFilesSelected(this.files);this.value=''">
+<input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" onchange="handleFilesSelected(this.files);this.value=''">
 <div class="dropzone" id="dropZone" onclick="document.getElementById('filePicker').click()">
 <div class="drop-badge">
 <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"></path><path d="m7 9 5-5 5 5"></path><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path></svg>
 </div>
 <div>
-<strong id="dropzoneTitle">Chọn hoặc kéo thả tệp, thư mục</strong>
-<div class="drop-sub" id="dropzoneSub">Chọn tệp, thư mục, kéo thả hoặc dán ảnh (Ctrl+V)</div>
+<strong id="dropzoneTitle"></strong>
+<div class="drop-sub" id="dropzoneSub"></div>
 </div>
 <div class="btn-row">
-<button type="button" class="btn-select" id="btnSelectText" onclick="event.stopPropagation(); document.getElementById('filePicker').click()">Chọn tệp</button>
-<button type="button" class="btn-select-secondary" id="btnSelectFolderText" onclick="event.stopPropagation(); document.getElementById('folderPicker').click()">Chọn thư mục</button>
-<button type="button" class="btn-select-secondary" id="btnCameraText" onclick="event.stopPropagation(); document.getElementById('cameraInput').click()">Chụp ảnh gửi ngay</button>
+<button type="button" class="btn-select" id="btnSelectText" onclick="event.stopPropagation(); document.getElementById('filePicker').click()"></button>
+<button type="button" class="btn-select-secondary" id="btnSelectFolderText" onclick="event.stopPropagation(); document.getElementById('folderPicker').click()"></button>
+<button type="button" class="btn-select-secondary" id="btnCameraText" onclick="event.stopPropagation(); document.getElementById('cameraInput').click()"></button>
 </div>
 </div>
 <div class="batch-box hidden" id="batchBox">
@@ -204,24 +219,26 @@ footer{text-align:center;font-size:0.75rem;color:var(--muted);margin-top:auto;pa
 <span id="downloadAllText">Tải tất cả (.zip)</span>
 </a>
 </div>
-<div class="file-list" id="downloadList"><div class="empty-state" id="downloadEmpty">Chưa có tệp nào đang chia sẻ từ máy kia.</div></div>
+<div class="file-list" id="downloadList"><div class="empty-state" id="downloadEmpty"></div></div>
 </div>
 <div class="card hidden" id="textSection">
 <div class="text-form" id="textForm">
-<textarea class="text-input" id="textInput" rows="3" placeholder="Nhập văn bản hoặc dán liên kết để gửi..."></textarea>
-<div class="text-form-actions"><button type="button" class="btn-action" id="sendTextBtn" onclick="sendText()">Gửi văn bản</button></div>
+<textarea class="text-input" id="textInput" rows="3" placeholder=""></textarea>
+<div class="text-form-actions"><button type="button" class="btn-action" id="sendTextBtn" onclick="sendText()"></button></div>
 </div>
-<div class="file-list" id="textList"><div class="empty-state" id="textEmpty">Chưa có tin nhắn văn bản nào trong phiên này.</div></div>
+<div class="file-list" id="textList"><div class="empty-state" id="textEmpty"></div></div>
 </div>
-<footer>
-<div>ZCL Teleport · Kết nối nội bộ trực tiếp · Không qua trung gian</div>
-<div style="margin-top:4px;">Copyright (C) 2026 Nguyễn Hoàng Tùng</div>
+</div>
+<section class="hub-peer-pane hidden" id="peerSection"></section>
+<footer class="hub-hide-desktop">
+<div>ZCL Teleport</div>
 </footer>
+</main>
 </div>
 <script>
 const urlParams = new URLSearchParams(window.location.search);
 const token = urlParams.get('token') || '';
-let currentLang = (navigator.language || '').toLowerCase().startsWith('vi') ? 'vi' : 'en';
+let currentLang = (() => { try { const s = localStorage.getItem('zcl_lang'); if (s === 'vi' || s === 'en') return s; } catch (_) {} return (navigator.language || '').toLowerCase().startsWith('vi') ? 'vi' : 'en'; })();
 let lastFiles = [];
 let lastTexts = [];
 let seenFileIds = null;
@@ -328,12 +345,12 @@ document.addEventListener('keydown', unlockSfx, { once: true });
 
 const I18N = {
 vi: {
-peer: 'Đang kết nối: {name}',
-tabUpload: 'Gửi tệp lên',
-tabDownload: 'Nhận tệp về',
-tabText: 'Văn bản',
-dropTitle: 'Chọn hoặc kéo thả tệp, thư mục',
-dropSub: 'Chọn tệp, thư mục, kéo thả hoặc dán ảnh (Ctrl+V)',
+peer: 'Trực tuyến',
+tabUpload: 'Gửi tệp',
+tabDownload: 'Nhận tệp',
+tabText: 'Tin nhắn',
+dropTitle: 'Kéo thả hoặc chọn tệp',
+dropSub: 'Hỗ trợ dán ảnh (Ctrl+V)',
 winDrop: 'Thả tệp hoặc thư mục để gửi ngay',
 btnSelect: 'Chọn tệp',
 btnSelectFolder: 'Chọn thư mục',
@@ -364,12 +381,12 @@ oneShotBadge: '1 lần',
 expiredOneShot: 'Phiên chỉ dùng 1 lượt đã hoàn tất và tự động đóng.',
 },
 en: {
-peer: 'Connected: {name}',
+peer: 'Online',
 tabUpload: 'Send Files',
 tabDownload: 'Receive Files',
-tabText: 'Text',
-dropTitle: 'Select or drop files & folders',
-dropSub: 'Choose files, folders, drag & drop, or paste image (Ctrl+V)',
+tabText: 'Messages',
+dropTitle: 'Drop or choose files',
+dropSub: 'Paste image supported (Ctrl+V)',
 winDrop: 'Drop files or folders to send now',
 btnSelect: 'Choose Files',
 btnSelectFolder: 'Choose Folder',
@@ -403,14 +420,21 @@ expiredOneShot: 'This one-shot session has finished and closed.',
 
 function toggleLang() {
 currentLang = currentLang === 'vi' ? 'en' : 'vi';
+try { localStorage.setItem('zcl_lang', currentLang); } catch (_) {}
 updateTexts();
+if (window.ZclHub && window.ZclHub.onLangChange) window.ZclHub.onLangChange(currentLang);
 }
 
 function updateTexts() {
 const t = I18N[currentLang];
 document.documentElement.lang = currentLang;
 document.getElementById('langBtn').innerText = currentLang === 'vi' ? 'EN' : 'VI';
-if (peerDeviceName) { document.getElementById('peerInfo').innerText = t.peer.replace('{name}', peerDeviceName); }
+if (peerDeviceName) {
+document.getElementById('hdrTitle').innerText = peerDeviceName;
+if (!window.ZclHub || !window.ZclHub.isPeerSelected()) {
+document.getElementById('peerInfo').innerText = t.peer;
+}
+}
 document.getElementById('tabUploadText').innerText = t.tabUpload;
 document.getElementById('tabDownloadText').innerText = t.tabDownload;
 document.getElementById('tabTextLabel').innerText = t.tabText;
@@ -507,6 +531,7 @@ textForm.classList.toggle('hidden', currentScope === 'send_only');
 if (currentScope === 'send_only' && activeTab === 'upload') switchTab('download');
 else if (currentScope === 'receive_only' && activeTab === 'download') switchTab('upload');
 updateScopeBadge();
+hubNotify();
 }
 
 function applyHostAppearance(themeVal, accentVal) {
@@ -521,16 +546,20 @@ delete document.documentElement.dataset.theme;
 updateThemeBtn();
 }
 
+function hubNotify() { if (window.ZclHub && window.ZclHub.onHostUpdate) window.ZclHub.onHostUpdate(); }
+
 function markExpired() {
 sessionExpired = true;
 const banner = document.getElementById('expiredBanner');
 banner.innerText = I18N[currentLang].expiredOneShot;
 banner.classList.remove('hidden');
 document.getElementById('sendTextBtn').disabled = true;
+hubNotify();
 }
 
 function switchTab(tab) {
 activeTab = tab;
+window._zclActiveTab = tab;
 document.getElementById('uploadSection').classList.toggle('hidden', tab !== 'upload');
 document.getElementById('downloadSection').classList.toggle('hidden', tab !== 'download');
 document.getElementById('textSection').classList.toggle('hidden', tab !== 'text');
@@ -559,12 +588,17 @@ const data = await resp.json();
 if (data.device_name) {
 peerDeviceName = data.device_name;
 const t = I18N[currentLang];
-document.getElementById('peerInfo').innerText = t.peer.replace('{name}', data.device_name);
+if (!window.ZclHub || !window.ZclHub.isPeerSelected()) {
+document.getElementById('hdrTitle').innerText = data.device_name;
+document.getElementById('peerInfo').innerText = t.peer;
+}
 }
 applyHostAppearance(data.theme, data.accent);
 applyScope(data.scope, data.one_shot);
 syncFilesAndUnread(data.files || []);
 if (Array.isArray(data.texts)) { syncTextsAndUnread(data.texts); }
+window._zclLastInfo = data;
+if (window.ZclHub && window.ZclHub.initFromInfo) { window.ZclHub.initFromInfo(data); }
 } catch (e) { console.error('Lỗi lấy thông tin phiên:', e); }
 }
 
@@ -638,6 +672,7 @@ card.appendChild(head);
 card.appendChild(body);
 box.appendChild(card);
 });
+hubNotify();
 }
 
 async function sendText() {
@@ -693,6 +728,11 @@ thumb.alt = '';
 thumb.src = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(token) + '&inline=1';
 thumb.onerror = () => thumb.classList.add('hidden');
 item.appendChild(thumb);
+} else if (window.ZclHub && window.ZclHub.fileIcon) {
+const ico = document.createElement('div');
+ico.className = 'file-thumb-ico';
+ico.innerHTML = window.ZclHub.fileIcon(f.is_dir);
+item.appendChild(ico);
 }
 const details = document.createElement('div');
 details.className = 'file-details';
@@ -717,9 +757,11 @@ item.appendChild(details);
 item.appendChild(link);
 container.appendChild(item);
 });
+hubNotify();
 }
 
 const uploadQueue = [];
+let uploadSeq = 0;
 let isUploading = false;
 let batchStartTime = 0;
 
@@ -782,7 +824,7 @@ statusEl.className = 'file-actions';
 item.appendChild(details);
 item.appendChild(statusEl);
 list.prepend(item);
-const entry = { file, relPath, status: 'queued', loaded: 0, total: file.size || 0, xhr: null, itemEl: item, metaEl, fillEl: progressFill, statusEl, lastErr: '' };
+const entry = { uid: ++uploadSeq, file, relPath, status: 'queued', loaded: 0, total: file.size || 0, xhr: null, itemEl: item, metaEl, fillEl: progressFill, statusEl, lastErr: '' };
 renderEntryState(entry);
 return entry;
 }
@@ -826,6 +868,7 @@ retryBtn.onclick = () => retryUploadEntry(entry);
 entry.statusEl.appendChild(retryBtn);
 }
 updateBatchProgress();
+hubNotify();
 }
 
 function refreshUploadTexts() {
@@ -885,7 +928,12 @@ return [];
 }
 
 async function handleDroppedDataTransfer(dt) {
-if (!dt || currentScope === 'send_only' || sessionExpired) return;
+if (!dt || sessionExpired) return;
+if (window.ZclHub && window.ZclHub.isPeerSelected && window.ZclHub.isPeerSelected()) {
+if (dt.files && dt.files.length > 0) window.ZclHub.sendFiles(dt.files);
+return;
+}
+if (currentScope === 'send_only') return;
 if (activeTab !== 'upload') switchTab('upload');
 const items = dt.items;
 if (items && items.length > 0 && items[0].webkitGetAsEntry) {
@@ -921,7 +969,8 @@ await handleDroppedDataTransfer(e.dataTransfer);
 });
 
 window.addEventListener('dragover', (e) => {
-if (currentScope === 'send_only' || sessionExpired) return;
+const canPeer = !(window.ZclHub && window.ZclHub.canSendFiles && !window.ZclHub.canSendFiles());
+if (currentScope === 'send_only' || sessionExpired || !canPeer) return;
 if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.includes('Files')) {
 e.preventDefault();
 dropZone.classList.add('dragover');
@@ -969,6 +1018,10 @@ for (let i = 0; i < cd.files.length; i++) files.push(pasteFilename(cd.files[i]))
 }
 if (files.length === 0) return;
 e.preventDefault();
+if (window.ZclHub && window.ZclHub.isPeerSelected && window.ZclHub.isPeerSelected()) {
+if (!window.ZclHub.canSendFiles || window.ZclHub.canSendFiles()) window.ZclHub.sendFiles(files);
+return;
+}
 if (activeTab !== 'upload') switchTab('upload');
 handleFilesSelected(files);
 });
@@ -1002,6 +1055,7 @@ const elapsedSec = (Date.now() - startTime) / 1000;
 const speed = elapsedSec > 0 ? formatBytes(e.loaded / elapsedSec) + '/s' : '';
 entry.metaEl.innerText = formatBytes(entry.total) + ' · ' + I18N[currentLang].uploading.replace('{percent}', percent).replace('{speed}', speed);
 updateBatchProgress();
+hubNotify();
 }
 };
 xhr.onload = function() {
@@ -1049,12 +1103,16 @@ const payload = JSON.parse(ev.data);
 if (payload.item && !lastTexts.some((x) => x.id === payload.item.id)) syncTextsAndUnread([...lastTexts, payload.item]);
 } catch (_) {}
 };
-es.addEventListener('init', onInit);
+es.addEventListener('init', (ev) => { onInit(ev); try { if (window.ZclHub) window.ZclHub.onEvent('init', JSON.parse(ev.data)); } catch (_) {} });
 es.addEventListener('files_updated', onFiles);
 es.addEventListener('text_message', onText);
 es.addEventListener('session_expired', () => markExpired());
+['peers','pair_request','pair_updated','peer_text','relay_offer','relay_ready','relay_done','relay_error'].forEach((t) => {
+es.addEventListener(t, (ev) => { try { if (window.ZclHub) window.ZclHub.onEvent(t, JSON.parse(ev.data)); } catch (_) {} });
+});
 }
 
+window.ZclGuest = { getToken: () => token, getLang: () => currentLang, formatBytes, appendLinkSafeText, copyTextValue, playSfx, getHostState: () => ({ files: lastFiles, texts: lastTexts, uploads: uploadQueue, scope: currentScope, expired: sessionExpired }), sendHostText: (v) => { document.getElementById('textInput').value = v; return sendText(); }, cancelUpload: cancelUploadEntry, retryUpload: retryUploadEntry, i18n: () => I18N[currentLang] };
 updateTexts();
 fetchInfo();
 connectEvents();
@@ -1068,7 +1126,13 @@ WEB_GUEST_PIN_HTML = """<!DOCTYPE html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#141416">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="ZCL Teleport">
   <link rel="icon" type="image/svg+xml" href="/logo.svg">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="manifest" href="/manifest.webmanifest">
   <title>ZCL Teleport</title>
   <style>
     :root{--surface:#FAF7F2;--raised:#FFFFFF;--sidebar:#F4EFEA;--selected:#E8E0D5;--border:#E6DFD5;--border-strong:#786958;--text:#241E1A;--muted:#665B4E;--danger:#B5384D;--danger-bg:#FDECEE;--accent:#BFEBD9;--accent-hover:#AEE3CD;--accent-pressed:#9DDBC1;--accent-text:#0B5E47;--accent-strong:#1E7F61;}
@@ -1116,7 +1180,7 @@ WEB_GUEST_PIN_HTML = """<!DOCTYPE html>
   </div>
   <script>
     try{const t=localStorage.getItem('zcl_theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch(_){}
-    let lang = (navigator.language || '').toLowerCase().startsWith('vi') ? 'vi' : 'en';
+    let lang = (() => { try { const s = localStorage.getItem('zcl_lang'); if (s === 'vi' || s === 'en') return s; } catch (_) {} return (navigator.language || '').toLowerCase().startsWith('vi') ? 'vi' : 'en'; })();
     const T = {
       vi: { btn:'EN', title:'Nhập mã PIN 6 số', sub:'Xem mã PIN trên cửa sổ ZCL Teleport ở máy đang chia sẻ để kết nối an toàn trong mạng nội bộ.', go:'Kết nối', empty:'Vui lòng nhập đủ 6 chữ số PIN.', wrong:'Mã PIN không đúng.', locked:'Nhập sai quá nhiều lần. Vui lòng thử lại sau.', net:'Không kết nối được tới máy chia sẻ.' },
       en: { btn:'VI', title:'Enter 6-digit PIN', sub:'Check the PIN shown in ZCL Teleport on the sharing computer to connect over your local network.', go:'Connect', empty:'Please enter the 6-digit PIN.', wrong:'Incorrect PIN.', locked:'Too many failed attempts. Please try again later.', net:'Cannot reach the host computer.' }
@@ -1134,12 +1198,13 @@ WEB_GUEST_PIN_HTML = """<!DOCTYPE html>
       document.getElementById('subText').innerText = t.sub;
       document.getElementById('submitBtn').innerText = t.go;
     }
-    function toggleLang() { lang = lang === 'vi' ? 'en' : 'vi'; renderTexts(); }
+    function toggleLang() { lang = lang === 'vi' ? 'en' : 'vi'; try { localStorage.setItem('zcl_lang', lang); } catch (_) {} renderTexts(); }
     async function submitPin(ev) {
       ev.preventDefault();
+      const btn = document.getElementById('submitBtn');
+      if (btn.disabled) return false;
       const t = T[lang];
       const err = document.getElementById('errText');
-      const btn = document.getElementById('submitBtn');
       const raw = (pinEl.value || '').replace(/[\\s-]/g, '');
       if (raw.length < 6) { err.innerText = t.empty; return false; }
       err.innerText = '';

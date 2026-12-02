@@ -213,7 +213,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="thư mục lưu tệp nhận từ trình duyệt",
     )
     guest.add_argument("--ip", metavar="<ip>", help="chỉ định địa chỉ IP card mạng hiển thị trong mã QR")
-    guest.add_argument("--port", type=int, default=0, help="cổng TCP (mặc định ngẫu nhiên)")
+    guest.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="cổng TCP (mặc định ưu tiên 7777, tự đổi nếu bận)",
+    )
     guest.add_argument(
         "--timeout",
         type=float,

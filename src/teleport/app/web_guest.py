@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("teleport.app.web_guest")
 
+DEFAULT_WEB_GUEST_PORT = 7777
+
 
 def make_wifi_qr(
     ssid: str,
@@ -78,6 +80,9 @@ class WebGuestManager:
         on_session_timeout: Callable[[], None] | None = None,
         on_text_received: Callable[[str], None] | None = None,
         on_clients_changed: Callable[[int], None] | None = None,
+        on_peers_changed: Callable[[list[dict[str, Any]]], None] | None = None,
+        on_peer_text_received: Callable[[str, str, str], None] | None = None,
+        on_peer_upload_complete: Callable[[str, str, str, int, Path], None] | None = None,
         theme: str = "system",
         accent: str = "mint",
     ) -> None:
@@ -93,6 +98,9 @@ class WebGuestManager:
         self.on_session_timeout = on_session_timeout
         self.on_text_received = on_text_received
         self.on_clients_changed = on_clients_changed
+        self.on_peers_changed = on_peers_changed
+        self.on_peer_text_received = on_peer_text_received
+        self.on_peer_upload_complete = on_peer_upload_complete
 
         self._server: WebGuestHttpServer | None = None
         self._session_info: GuestSessionInfo | None = None
@@ -109,7 +117,7 @@ class WebGuestManager:
         self,
         shared_files: Sequence[Path] | None = None,
         preferred_ip: str | None = None,
-        port: int = 0,
+        port: int | None = None,
         *,
         scope: GuestScope = GuestScope.BOTH,
         one_shot: bool = False,
@@ -136,6 +144,9 @@ class WebGuestManager:
             one_shot=one_shot,
             on_text_received=self.on_text_received,
             on_clients_changed=self.on_clients_changed,
+            on_peers_changed=self.on_peers_changed,
+            on_peer_text_received=self.on_peer_text_received,
+            on_peer_upload_complete=self.on_peer_upload_complete,
             pin=pin,
             theme=self.theme,
             accent=self.accent,
@@ -146,7 +157,17 @@ class WebGuestManager:
                 if p.is_file() or p.is_dir():
                     self._server.add_shared_file(p)
 
-        bound_port = await self._server.start(host="0.0.0.0", port=port)
+        if port is None:
+            try:
+                bound_port = await self._server.start(host="0.0.0.0", port=DEFAULT_WEB_GUEST_PORT)
+            except OSError:
+                log.info(
+                    "Cổng ưu tiên %d đang bận, chuyển sang chọn cổng ngẫu nhiên",
+                    DEFAULT_WEB_GUEST_PORT,
+                )
+                bound_port = await self._server.start(host="0.0.0.0", port=0)
+        else:
+            bound_port = await self._server.start(host="0.0.0.0", port=port)
 
         # Chọn địa chỉ IP mạng nội bộ tốt nhất
         local_ip = self._select_local_ip(preferred_ip)
@@ -183,11 +204,11 @@ class WebGuestManager:
             await srv.stop()
             log.info("Đã đóng phiên khách")
 
-    def add_file_to_share(self, path: Path) -> str:
+    def add_file_to_share(self, path: Path, *, peer_id: str | None = None) -> str:
         """Thêm tệp vào danh sách chia sẻ khi phiên đang chạy."""
         if not self._server:
             raise RuntimeError("Phiên chế độ khách chưa được khởi động")
-        return self._server.add_shared_file(path)
+        return self._server.add_shared_file(path, peer_id=peer_id)
 
     def remove_shared_file(self, file_id: str) -> None:
         """Bỏ tệp khỏi danh sách chia sẻ."""
@@ -204,11 +225,17 @@ class WebGuestManager:
             for fid, (name, path, size) in self._server.shared_files.items()
         ]
 
-    def send_text(self, text: str) -> dict[str, Any]:
-        """Gửi một tin nhắn văn bản tới các trình duyệt khách đang mở."""
+    def online_peers_snapshot(self) -> list[dict[str, Any]]:
+        """Trả danh sách máy khách trình duyệt đang trực tuyến."""
+        if not self._server:
+            return []
+        return self._server._hub.list_online_peers()
+
+    def send_text(self, text: str, *, peer_id: str | None = None) -> dict[str, Any]:
+        """Gửi một tin nhắn văn bản tới trình duyệt khách (riêng một thiết bị hoặc chung)."""
         if not self._server:
             raise RuntimeError("Phiên chế độ khách chưa được khởi động")
-        return self._server.push_text(text)
+        return self._server.push_text(text, peer_id=peer_id)
 
     def _select_local_ip(self, preferred_ip: str | None = None) -> str:
         """Lựa chọn địa chỉ IPv4 nội bộ phù hợp để điện thoại kết nối."""

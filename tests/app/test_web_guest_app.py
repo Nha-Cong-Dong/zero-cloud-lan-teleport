@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from teleport.app.web_guest import WebGuestManager, make_wifi_qr
+from teleport.app.web_guest import DEFAULT_WEB_GUEST_PORT, WebGuestManager, make_wifi_qr
 from teleport.net.web_guest import GuestScope
 from tests.test_http_client import SimpleHttpClient
 
@@ -152,3 +152,54 @@ def test_make_wifi_qr() -> None:
     assert len(matrix) > 0
     assert ascii_art
     assert svg.startswith("<svg")
+
+
+@pytest.mark.asyncio
+async def test_web_guest_preferred_port_7777_and_fallback(temp_receive_dir: Path) -> None:
+    """Mặc định ưu tiên mở cổng 7777; nếu cổng 7777 đang bận thì tự fallback sang cổng ngẫu nhiên."""
+    import contextlib
+    import socket
+
+    assert DEFAULT_WEB_GUEST_PORT == 7777
+
+    # Chiếm trước cổng 7777 trên 0.0.0.0 để kiểm chứng fallback luôn hoạt động cả khi bận
+    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        blocker.bind(("0.0.0.0", DEFAULT_WEB_GUEST_PORT))
+        blocker.listen(1)
+        blocker_bound = True
+    except OSError:
+        blocker_bound = False
+
+    try:
+        if not blocker_bound:
+            # Cổng 7777 đã có sẵn tiến trình dùng -> vẫn phải khởi động thành công qua fallback
+            mgr = WebGuestManager(receive_dir=temp_receive_dir)
+            info = await mgr.start_session(preferred_ip="127.0.0.1")
+            try:
+                assert info.port > 0
+                assert info.port != DEFAULT_WEB_GUEST_PORT
+            finally:
+                await mgr.stop_session()
+            return
+
+        # Khi 7777 đang bị chặn bởi blocker -> tự đổi sang cổng khác != 7777
+        mgr_fallback = WebGuestManager(receive_dir=temp_receive_dir)
+        info_fb = await mgr_fallback.start_session(preferred_ip="127.0.0.1")
+        try:
+            assert info_fb.port > 0
+            assert info_fb.port != DEFAULT_WEB_GUEST_PORT
+        finally:
+            await mgr_fallback.stop_session()
+
+        # Nhả blocker -> mặc định ưu tiên gắn đúng cổng 7777
+        blocker.close()
+        mgr_pref = WebGuestManager(receive_dir=temp_receive_dir)
+        info_pref = await mgr_pref.start_session(preferred_ip="127.0.0.1")
+        try:
+            assert info_pref.port == DEFAULT_WEB_GUEST_PORT
+        finally:
+            await mgr_pref.stop_session()
+    finally:
+        with contextlib.suppress(Exception):
+            blocker.close()
