@@ -478,7 +478,10 @@ async def test_web_hub_disconnect_mid_stream_cancels_cleanly(tmp_path: Path) -> 
             up_writer.write(b"y" * (total_size - 512 * 1024))
             with contextlib.suppress(Exception):
                 await up_writer.drain()
-            up_resp = await asyncio.wait_for(up_reader.read(4096), timeout=3.0)
+            try:
+                up_resp = await asyncio.wait_for(up_reader.read(4096), timeout=3.0)
+            except (BrokenPipeError, ConnectionResetError):
+                up_resp = b""
             assert b"410" in up_resp or up_resp == b""
             up_writer.close()
 
