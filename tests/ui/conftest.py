@@ -91,6 +91,7 @@ M5 = (
     "Tạm dừng nhận",
     "Chuyển tệp với điện thoại (Web QR)…",
     "Mở thư mục nhận",
+    "Bong bóng thả file nổi",
     "Thoát",
 )
 M6_ACCEPT = "Nhận"

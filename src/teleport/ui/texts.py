@@ -274,6 +274,10 @@ def menu_open_receive_dir() -> str:
     return QCoreApplication.translate("Texts", "Mở thư mục nhận")
 
 
+def menu_floating_bubble() -> str:
+    return QCoreApplication.translate("Texts", "Bong bóng thả file nổi")
+
+
 def menu_quit() -> str:
     return QCoreApplication.translate("Texts", "Thoát")
 

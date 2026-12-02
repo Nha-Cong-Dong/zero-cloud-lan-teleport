@@ -307,7 +307,18 @@ from pathlib import Path
 from types import FrameType
 from typing import Any, cast
 
-from PySide6.QtCore import QBuffer, QCoreApplication, QEventLoop, QIODevice, QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import (
+    QBuffer,
+    QCoreApplication,
+    QEvent,
+    QEventLoop,
+    QIODevice,
+    QObject,
+    Qt,
+    QTimer,
+    QUrl,
+    Signal,
+)
 from PySide6.QtGui import QAction, QCursor, QDesktopServices, QFontInfo
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMenu, QMessageBox, QWidget
@@ -351,6 +362,7 @@ from teleport.ui.clipboard_qt import QtClipboardBackend
 from teleport.ui.conversations import is_online
 from teleport.ui.firewall import firewall_blocked_notice_text, firewall_guide_action_text, open_firewall_guide
 from teleport.ui.first_run import FirstRunChoice, TextSource
+from teleport.ui.floating_bubble import FloatingBubble, animate_popup_from_bubble
 from teleport.ui.gcguard import GcGuard
 from teleport.ui.main_window import MainWindow, Page, ViewState
 from teleport.ui.offer import OfferBook, OfferPrompts
@@ -364,7 +376,7 @@ from teleport.ui.transfers import TransfersController
 from teleport.ui.tray import ClipNotice, ClipNoticeKind, SendTarget, Tray, TrayBadge, make_icon
 from teleport.ui.wait_pairing import WaitPairingController
 from teleport.ui.web_guest_dialog import WebGuestPage
-from teleport.ui.widgets import InfoLevel
+from teleport.ui.widgets import AvatarKind, InfoLevel, Presence
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -779,6 +791,10 @@ class GuiApp(QObject):
         self._mark_window: WindowGeometry | None = saved.window
         self._mark_conversation: str | None = saved.last_conversation
         self._mark_tray_hint = saved.tray_hint_shown
+        self._floating_bubble_enabled = bool(getattr(saved, "floating_bubble", False))
+        self._floating_bubble_pos: tuple[int, int] | None = getattr(saved, "floating_bubble_pos", None)
+        self._floating_bubble_device: str | None = getattr(saved, "floating_bubble_device", None)
+        self._devices_ready = False
         # Lựa chọn ở màn lần chạy đầu, giữ tới `started` (“Thử lại” dùng lại); None: chưa bấm “Bắt đầu”.
         self._first_run: FirstRunChoice | None = None
         self._session_ending = False  # hệ điều hành đang tắt máy / đăng xuất (`commitDataRequest`)
@@ -800,10 +816,14 @@ class GuiApp(QObject):
         self.host: NodeHost | None = None
         self._old_hosts: list[NodeHost] = []
         self.window = MainWindow()
+        self.window.installEventFilter(self)
         self.tray = Tray(self)
+        self.floating_bubble = FloatingBubble()
+        self.tray.set_floating_bubble(self._floating_bubble_enabled)
         self.transfers = TransfersController(
             self.window, self.tray, self, app_active=lambda: self._app_active()
         )
+        self.transfers.progress_changed.connect(self.floating_bubble.set_progress)
         self.receive_dir_controller = ReceiveDirController(self)
         self.pairing = PairingController(
             self,
@@ -851,6 +871,15 @@ class GuiApp(QObject):
         self.tray.pause_toggled.connect(self._on_pause_toggled)
         self.tray.web_guest_requested.connect(self._open_web_guest)
         self.tray.open_receive_dir_requested.connect(self._on_tray_open_receive_dir)
+        self.tray.floating_bubble_toggled.connect(self._on_floating_bubble_toggled)
+        self.floating_bubble.files_dropped.connect(self._on_bubble_files_dropped)
+        self.floating_bubble.open_requested.connect(self._on_bubble_open_requested)
+        self.floating_bubble.hide_requested.connect(self._on_floating_bubble_hide_requested)
+        self.floating_bubble.position_changed.connect(self._on_bubble_position_changed)
+        self.window.devices.dataChanged.connect(self._sync_floating_bubble_device)
+        self.window.devices.modelReset.connect(self._sync_floating_bubble_device)
+        self.window.devices.rowsInserted.connect(self._sync_floating_bubble_device)
+        self.window.devices.rowsRemoved.connect(self._sync_floating_bubble_device)
         self.transfers.view.change_receive_dir_requested.connect(self._choose_receive_dir)
         self.transfers.view.retry_clipboard_requested.connect(self._on_clipboard_retry)
         self.transfers.view.push_clipboard_requested.connect(self._on_push_clipboard)
@@ -865,6 +894,10 @@ class GuiApp(QObject):
         self.transfers.view.header_send_clipboard_image_requested.connect(self._on_send_clipboard_image)
         self.transfers.view.header_device_settings_requested.connect(self._open_device_settings)
         self.transfers.view.header_clear_history_requested.connect(self._on_header_clear_history)
+        self.transfers.view.header_floating_bubble_toggled.connect(self._on_header_floating_bubble_toggled)
+        self.transfers.view.set_floating_bubble_device(
+            self._floating_bubble_device if self._floating_bubble_enabled else None
+        )
         self.transfers.view.unpair_requested.connect(self._on_unpair_requested)
         self.transfers.view.export_receipt_requested.connect(self._on_export_receipt)
         app.commitDataRequest.connect(self._on_commit_data)
@@ -954,6 +987,7 @@ class GuiApp(QObject):
             or self.window.view_state is not ViewState.STARTING
         ):
             self.window.bring_to_front()
+        self._sync_floating_bubble_visibility()
 
     def start_node(self) -> None:
         """Dựng một `NodeHost` mới (lần đầu, “Bắt đầu” và “Thử lại”).
@@ -973,6 +1007,7 @@ class GuiApp(QObject):
             self._show_first_run()
             return
         self._stop_addresses()
+        self._devices_ready = False
         self._restore_conversation = self._last_conversation
         self.window.devices.clear()
         options = self._make_options(self._config_dir)
@@ -1046,6 +1081,7 @@ class GuiApp(QObject):
         self.web_guest_page.close_dialogs()
         self._close_multi_send()
         self._cleanup_ui_wave1()
+        self.floating_bubble.dispose()
         self.window.hide()
         self.tray.hide()
         self._quit_timer.start(int((app_node.close_time_limit() + QUIT_GRACE) * 1000))
@@ -1075,6 +1111,9 @@ class GuiApp(QObject):
         self.web_guest_page.close_dialogs()
         self._close_multi_send()
         self._cleanup_ui_wave1()
+        self.window.removeEventFilter(self)
+        self.floating_bubble.dispose()
+        self.floating_bubble.deleteLater()
         self.transfers.view.shutdown_thumbnails()
         if self._instance is not None:
             self._instance.stop_listening()
@@ -1710,6 +1749,166 @@ class GuiApp(QObject):
         if valid:
             self._open_web_guest(valid)
 
+    def _main_window_shown(self) -> bool:
+        return self.window.isVisible() and not self.window.isMinimized()
+
+    def _sync_floating_bubble_visibility(self, *, window_shown: bool | None = None) -> None:
+        if self._quitting:
+            return
+        shown = self._main_window_shown() if window_shown is None else bool(window_shown)
+        if self._floating_bubble_enabled and not shown:
+            self._sync_floating_bubble_device()
+            self.floating_bubble.show_bubble(self._floating_bubble_pos)
+        else:
+            self.floating_bubble.hide_bubble()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self.window and not self._quitting:
+            etype = event.type()
+            if etype == QEvent.Type.Hide:
+                self._sync_floating_bubble_visibility(window_shown=False)
+            elif etype == QEvent.Type.Show:
+                self._sync_floating_bubble_visibility(window_shown=not self.window.isMinimized())
+            elif etype == QEvent.Type.WindowStateChange:
+                self._sync_floating_bubble_visibility(window_shown=self._main_window_shown())
+        return super().eventFilter(watched, event)
+
+    def _apply_floating_bubble(self, enabled: bool) -> None:
+        value = bool(enabled)
+        self._floating_bubble_enabled = value
+        self.tray.set_floating_bubble(value)
+        self.transfers.view.set_floating_bubble_device(self._floating_bubble_device if value else None)
+        if value:
+            self._sync_floating_bubble_device()
+        self._sync_floating_bubble_visibility()
+
+    def _default_bubble_device(self) -> str | None:
+        current = self.window.conversations.current_device()
+        if current is not None and current.paired:
+            return current.device_id
+        return None
+
+    def _sync_floating_bubble_device(self, *_args: object) -> None:
+        device_id = self._floating_bubble_device
+        if device_id is None:
+            self.floating_bubble.set_device(None)
+            return
+        view = self.window.devices.device(device_id)
+        if view is None or not view.paired:
+            if self._devices_ready:
+                self._floating_bubble_device = None
+                self.transfers.view.set_floating_bubble_device(None)
+                self.floating_bubble.set_device(None)
+                self._on_floating_bubble_toggled(False)
+            return
+        presence = Presence.ONLINE if (view.online or view.connected) else Presence.OFFLINE
+        label = texts.peer_label(view.name, view.device_id)
+        self.floating_bubble.set_device(
+            view.device_id,
+            label,
+            presence,
+            kind=AvatarKind.DESKTOP,
+        )
+
+    def _save_bubble_prefs(
+        self,
+        *,
+        enabled: bool | None = None,
+        device_id: str | None = None,
+        save_device: bool = False,
+    ) -> None:
+        host = self.host
+        if host is None or not host.running or self._quitting:
+            return
+        if enabled is not None and save_device:
+            host.call(
+                lambda node: node.set_ui_preferences(
+                    floating_bubble=enabled,
+                    floating_bubble_device=device_id,
+                ),
+                self._on_bubble_pref_saved,
+            )
+        elif enabled is not None:
+            host.call(
+                lambda node: node.set_ui_preferences(floating_bubble=enabled),
+                self._on_bubble_pref_saved,
+            )
+
+    def _on_floating_bubble_toggled(self, enabled: bool) -> None:
+        value = bool(enabled)
+        if value and self._floating_bubble_device is None:
+            self._floating_bubble_device = self._default_bubble_device()
+        elif not value:
+            self._floating_bubble_device = None
+            self.floating_bubble.set_device(None)
+        self._apply_floating_bubble(value)
+        self._save_bubble_prefs(
+            enabled=value,
+            device_id=self._floating_bubble_device,
+            save_device=True,
+        )
+
+    def _on_header_floating_bubble_toggled(self, device_id: str, enabled: bool) -> None:
+        value = bool(enabled)
+        if value:
+            self._floating_bubble_device = device_id
+        elif self._floating_bubble_device == device_id:
+            self._floating_bubble_device = None
+            self.floating_bubble.set_device(None)
+        self._apply_floating_bubble(value)
+        self._save_bubble_prefs(
+            enabled=value,
+            device_id=self._floating_bubble_device,
+            save_device=True,
+        )
+
+    def _on_floating_bubble_hide_requested(self) -> None:
+        self._on_floating_bubble_toggled(False)
+
+    def _on_bubble_open_requested(self) -> None:
+        origin = self.floating_bubble.geometry().center()
+
+        def reveal() -> None:
+            self.window.bring_to_front()
+            if self._floating_bubble_device is not None:
+                self.window.open_conversation(self._floating_bubble_device)
+
+        animate_popup_from_bubble(self.window, origin=origin, reveal=reveal)
+
+    def _on_bubble_position_changed(self, x: int, y: int) -> None:
+        pos = (int(x), int(y))
+        self._floating_bubble_pos = pos
+        host = self.host
+        if host is None or not host.running or self._quitting:
+            return
+        host.call(
+            lambda node: node.set_ui_preferences(floating_bubble_pos=pos),
+            self._on_bubble_pref_saved,
+        )
+
+    @staticmethod
+    def _on_bubble_pref_saved(result: object) -> None:
+        if isinstance(result, BaseException):
+            log.warning("không lưu được cài đặt bong bóng nổi: %s", type(result).__name__)
+
+    def _on_bubble_files_dropped(self, paths: object) -> None:
+        if self._quitting or not isinstance(paths, list):
+            return
+        valid = [p for p in paths if isinstance(p, Path)]
+        if not valid:
+            return
+        device_id = self._floating_bubble_device
+        if device_id is not None:
+            view = self.window.devices.device(device_id)
+            if view is not None and view.paired:
+                self.transfers.request_send(device_id, valid)
+                return
+        if any(v.paired for v in self.window.devices.devices()):
+            self.window.bring_to_front()
+            self.send_picker.request(valid, multi=True)
+            return
+        self._open_web_guest(valid)
+
     def _on_onboarding_dismissed(self) -> None:
         host = self.host
         if host is None or not host.running or self._quitting:
@@ -1777,9 +1976,11 @@ class GuiApp(QObject):
             log.warning("không đọc được danh sách thiết bị: %s", type(result).__name__)
             self.send_picker.set_ready(True)  # hộp gửi vẫn mở được (danh sách cập nhật sống)
             return
+        self._devices_ready = True
         self.window.devices.reset(result)
         if wanted is not None:
             self.window.conversations.select_device(wanted)  # không còn → False, hàng 0 giữ nguyên
+        self._sync_floating_bubble_device()
         self.send_picker.set_ready(True)
 
     def _on_radar_view(self, host: NodeHost, result: str | BaseException | None) -> None:
@@ -1892,6 +2093,7 @@ class GuiApp(QObject):
     def _on_start_failed(self, host: NodeHost, code: str, detail: str) -> None:
         if host is not self.host:
             return
+        self._devices_ready = False
         self._stop_addresses()
         self._reset_pause()
         self.web_guest_page.stop_session()
@@ -2677,7 +2879,7 @@ def _tray_ok(tray: Tray) -> bool:
             return False
     tray.set_send_targets_provider(lambda: [SendTarget("selftest", "Teleport", False)])
     tray.menu.aboutToShow.emit()
-    if len(tray.send_menu.actions()) != 1 or len(tray.actions()) != 6:
+    if len(tray.send_menu.actions()) != 1 or len(tray.actions()) != 7:
         log.error("selftest: menu khay sai")
         return False
     return True
@@ -2691,6 +2893,11 @@ def _selftest(app: QApplication) -> int:
             return EXIT_ERROR
         theme.apply(app)
         AppearanceSection().deleteLater()
+        bubble = FloatingBubble()
+        bubble.set_progress(42)
+        bubble.retranslate()
+        bubble.dispose()
+        bubble.deleteLater()
         theme.set_preference(app, theme.Mode.DARK, None)
         theme.set_preference(app, theme.Mode.SYSTEM, None)
         window = MainWindow()
@@ -2715,7 +2922,7 @@ def _selftest(app: QApplication) -> int:
         if not _tray_ok(tray):
             return EXIT_ERROR
         if (
-            len(tray.actions()) != 6
+            len(tray.actions()) != 7
             or transfers.offers.keys()
             or transfers.view.rows()
             or controller.choose(window)

@@ -5,6 +5,9 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+### Added
+- **Bong bóng thả file nổi gắn thiết bị (`ui/floating_bubble.py`, `ui/device_panel.py`, `ui/tray.py`, `ui/app.py`, `app/settings.py`):** thêm nút tròn luôn nổi bám mép màn hình (`56×56` px, không cướp tiêu điểm, không chạy timer nền), bật từ cột thông tin thiết bị (`Bong bóng nổi`) hoặc khay hệ thống; hiển thị ảnh đại diện và trạng thái trực tuyến của máy đã gắn, tự ẩn khi cửa sổ chính đang mở, hiện nhãn tên máy khi rê chuột, thả file gửi ngầm trực tiếp vào máy đã gắn, bấm chuột trái mở nhanh cuộc trò chuyện kèm hiệu ứng lướt mượt, menu chuột phải gọn (`Ẩn bong bóng`) và tự lưu vị trí/trạng thái trong `settings.json`.
+
 ## [1.8.1] - 2026-12-02
 
 ### Added

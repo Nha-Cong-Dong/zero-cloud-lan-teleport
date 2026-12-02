@@ -33,6 +33,7 @@ M5 = (
     "Tạm dừng nhận",
     "Chuyển tệp với điện thoại (Web QR)…",
     "Mở thư mục nhận",
+    "Bong bóng thả file nổi",
     "Thoát",
 )
 
@@ -450,9 +451,9 @@ def test_set_icon_only_when_badge_changes(qapp, monkeypatch, tray):
 def test_menu_has_four_actions_in_order_all_visible(tray):
     t = tray()
     actions = t.actions()
-    assert len(actions) == 6
+    assert len(actions) == 7
     assert [plain(a.text()) for a in actions] == list(M5)
-    assert all(a.isVisible() for a in actions), "D4: đủ sáu mục đều hiện"
+    assert all(a.isVisible() for a in actions), "D4: đủ bảy mục đều hiện"
     menu_items = [a for a in t.menu.actions() if not a.isSeparator()]
     assert menu_items == actions, "thứ tự trên menu theo M5, có dòng kẻ trước Thoát"
     raw = t.menu.actions()
@@ -471,17 +472,20 @@ def test_pause_action_is_checkable_and_unchecked_at_start(tray):
     pause = t.actions()[2]
     assert pause.isCheckable()
     assert not pause.isChecked()
+    bubble = t.actions()[5]
+    assert bubble.isCheckable()
+    assert not bubble.isChecked()
 
 
 def test_send_and_pause_enabled_only_while_running(tray):
     t = tray()
-    assert [a.isEnabled() for a in t.actions()] == [True, False, False, False, False, True]
+    assert [a.isEnabled() for a in t.actions()] == [True, False, False, False, False, True, True]
     t.set_running(True)
-    assert [a.isEnabled() for a in t.actions()] == [True, True, True, True, False, True]
+    assert [a.isEnabled() for a in t.actions()] == [True, True, True, True, False, True, True]
     t.set_has_receive_dir(True)
-    assert [a.isEnabled() for a in t.actions()] == [True, True, True, True, True, True]
+    assert [a.isEnabled() for a in t.actions()] == [True, True, True, True, True, True, True]
     t.set_running(False)
-    assert [a.isEnabled() for a in t.actions()] == [True, False, False, False, False, True]
+    assert [a.isEnabled() for a in t.actions()] == [True, False, False, False, False, True, True]
     assert all(a.isVisible() for a in t.actions())
 
 
@@ -692,6 +696,7 @@ def test_language_change_retranslates_menu_tooltip_and_submenu(qapp, tray):
         texts.menu_pause(),
         texts.menu_web_guest(),
         texts.menu_open_receive_dir(),
+        texts.menu_floating_bubble(),
         texts.menu_quit(),
     ]
     assert texts_en != list(M5), "bản dịch EN của menu phải có"
@@ -738,7 +743,7 @@ def test_without_system_tray_setters_do_not_fail_and_show_does_nothing(qapp, mon
         t.show()
         assert not t.visible
         t.show_message("Đã nhận a.txt.")
-        assert len(t.actions()) == 6
+        assert len(t.actions()) == 7
     finally:
         t.dispose()
 

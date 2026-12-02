@@ -368,6 +368,7 @@ class Tray(QObject):
     pause_toggled = Signal(bool)  # người dùng bấm “Tạm dừng nhận” (True: muốn tạm dừng)
     web_guest_requested = Signal()
     open_receive_dir_requested = Signal()
+    floating_bubble_toggled = Signal(bool)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -386,17 +387,21 @@ class Tray(QObject):
         self._pause.setCheckable(True)
         self._web_guest = QAction(self._menu)
         self._open_dir = QAction(self._menu)
+        self._floating_bubble = QAction(self._menu)
+        self._floating_bubble.setCheckable(True)
         self._quit = QAction(self._menu)
         self._open.triggered.connect(self.open_requested)
         self._pause.triggered.connect(self._on_pause_triggered)
         self._web_guest.triggered.connect(self.web_guest_requested)
         self._open_dir.triggered.connect(self.open_receive_dir_requested)
+        self._floating_bubble.triggered.connect(self._on_floating_bubble_triggered)
         self._quit.triggered.connect(self.quit_requested)
         self._menu.addAction(self._open)
         self._menu.addAction(self._send)
         self._menu.addAction(self._pause)
         self._menu.addAction(self._web_guest)
         self._menu.addAction(self._open_dir)
+        self._menu.addAction(self._floating_bubble)
         self._menu.addSeparator()
         self._menu.addAction(self._quit)
         self._menu.setDefaultAction(self._open)
@@ -420,7 +425,15 @@ class Tray(QObject):
 
     def actions(self) -> list[QAction]:
         """Các mục của menu theo thứ tự (không kể dòng kẻ); “Gửi file…” là `menuAction()` của menu con."""
-        return [self._open, self._send, self._pause, self._web_guest, self._open_dir, self._quit]
+        return [
+            self._open,
+            self._send,
+            self._pause,
+            self._web_guest,
+            self._open_dir,
+            self._floating_bubble,
+            self._quit,
+        ]
 
     @property
     def menu(self) -> QMenu:
@@ -498,6 +511,11 @@ class Tray(QObject):
         if not self._disposed:
             self._render()
 
+    def set_floating_bubble(self, enabled: bool) -> None:
+        """Đặt dấu chọn “Bong bóng thả file nổi” từ cài đặt đã lưu; không phát signal."""
+        with QSignalBlocker(self._floating_bubble):
+            self._floating_bubble.setChecked(bool(enabled))
+
     def set_send_targets_provider(self, provider: Callable[[], Sequence[SendTarget]] | None) -> None:
         """Hàm trả các máy cho menu con “Gửi file…”, gọi mỗi lần menu sắp hiện (None: không máy nào)."""
         self._targets_provider = provider
@@ -533,6 +551,7 @@ class Tray(QObject):
         self._pause.setText(texts.menu_pause())
         self._web_guest.setText(texts.menu_web_guest())
         self._open_dir.setText(texts.menu_open_receive_dir())
+        self._floating_bubble.setText(texts.menu_floating_bubble())
         self._quit.setText(texts.menu_quit())
         self._menu.setAccessibleName(QCoreApplication.translate("Tray", "Menu của Teleport"))
         self._send_menu.setAccessibleName(texts.menu_send())
@@ -568,6 +587,9 @@ class Tray(QObject):
 
     def _on_pause_triggered(self, checked: bool) -> None:
         self.pause_toggled.emit(bool(checked))
+
+    def _on_floating_bubble_triggered(self, checked: bool) -> None:
+        self.floating_bubble_toggled.emit(bool(checked))
 
     # ---- Hiện / ẩn, bóng thoại -----------------------------------------------------------------
 
