@@ -23,7 +23,7 @@
 > **About:** ZCL Teleport moves very large files and shared clipboard content between computers on the same local network. Data goes straight from one machine to the other, encrypted, without passing through any outside server and without collecting any user information. If the connection drops halfway, the app picks up where it stopped as soon as the link is back.
 
 > [!NOTE]
-> **Version `v1.8.0` is available** with packages for Windows, macOS and Linux. See what changed in [CHANGELOG.md](docs/community/CHANGELOG.md). Roadmap and progress: [ke_hoach.md](docs/product/ke_hoach.md). Measured speeds: [benchmark.md](docs/technical/benchmark.md). Most internal project documents are written in Vietnamese.
+> **Version `v1.8.1` is ready** with packages for Windows, macOS and Linux. See what changed in [CHANGELOG.md](docs/community/CHANGELOG.md). Roadmap and progress: [ke_hoach.md](docs/product/ke_hoach.md). Measured speeds: [benchmark.md](docs/technical/benchmark.md). Most internal project documents are written in Vietnamese.
 
 ---
 
@@ -277,8 +277,8 @@ Detailed progress per phase lives in [ke_hoach.md](docs/product/ke_hoach.md).
 - **Upgrade `v1.3.0`:** seamless link between the command line and the background app, per-transfer subfolder grouping, direct `.zip` download and folder drag-and-drop in the QR guest page, temporary lockout against code guessing, and lower memory use for integrity checks (done).
 - **Upgrade `v1.4.0`:** pick folders and send to several devices right from the interface, fully hidden mode, managing and cancelling unfinished receives, and a manual update check in Settings (done).
 - **`v1.5.0` – `v1.7.0`:** two-way resume that survives power loss, signed receipts verified by both sides, smart transfer of only the changed parts, auto-sorting of received files, automatic push from watched folders, Web QR 2.0 (separate page, live photo preview, two-way text chat), and quick actions on the tray, device cards and taskbar (done).
-- **Upgrade `v1.8.0`:** interface refresh with motion, a first-minute welcome for new users, a live radar for discovery, a device info side panel, optional sound effects and auto-dismissing notices (done).
-- **Next (`v2.0.0`):** Android app for phones.
+- **Upgrade `v1.8.0 – v1.8.1`:** interface refresh with motion, a first-minute welcome for new users, a live radar for discovery, a device info side panel, optional sound effects, auto-dismissing notices, `F11` fullscreen, faster network rediscovery and automated package manifest generation (done).
+- **Next (`v1.9.0` & `v2.0.0`):** protocol golden test vectors and desktop parity (`v1.9.0`), followed by the Android app (`v2.0.0`).
 
 ---
 
