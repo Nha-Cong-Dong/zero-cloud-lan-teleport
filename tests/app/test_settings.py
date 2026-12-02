@@ -1113,3 +1113,48 @@ def test_tray_notifications_defaults_true_and_persists_false(cfg, caplog):
     fallback = Settings.load(cfg)
     assert fallback.tray_notifications is True
     assert any("tray_notifications" in r.getMessage() for r in warnings_of(caplog))
+
+
+def test_floating_bubble_defaults_and_pos_round_trip(cfg, caplog):
+    caplog.set_level(logging.DEBUG)
+    s = Settings()
+    assert s.floating_bubble is False
+    assert s.floating_bubble_pos is None
+    s.save(cfg)
+    disk = on_disk(cfg)
+    assert "floating_bubble" not in disk
+    assert "floating_bubble_pos" not in disk
+
+    device_id = "a" * 32
+    dataclasses.replace(
+        s,
+        floating_bubble=True,
+        floating_bubble_pos=(24, 320),
+        floating_bubble_device=device_id,
+    ).save(cfg)
+    saved = on_disk(cfg)
+    assert saved["floating_bubble"] is True
+    assert saved["floating_bubble_pos"] == [24, 320]
+    assert saved["floating_bubble_device"] == device_id
+    loaded = Settings.load(cfg)
+    assert loaded.floating_bubble is True
+    assert loaded.floating_bubble_pos == (24, 320)
+    assert loaded.floating_bubble_device == device_id
+    assert loaded.pruned([]).floating_bubble_device is None
+    assert loaded.pruned([device_id]).floating_bubble_device == device_id
+    assert warnings_of(caplog) == []
+
+
+@pytest.mark.parametrize("bad_pos", ["1,2", [1], [True, 2], [1.5, 2], [200_000, 10]])
+def test_floating_bubble_pos_rejects_invalid_values(cfg, caplog, bad_pos):
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises((TypeError, ValueError)):
+        Settings(floating_bubble_pos=bad_pos)
+
+    write(cfg, json.dumps({"version": 1, "floating_bubble": None, "floating_bubble_pos": bad_pos}))
+    loaded = Settings.load(cfg)
+    assert loaded.floating_bubble is False
+    assert loaded.floating_bubble_pos is None
+    msgs = [r.getMessage() for r in warnings_of(caplog)]
+    assert any("floating_bubble" in m for m in msgs)
+    assert any("floating_bubble_pos" in m for m in msgs)
