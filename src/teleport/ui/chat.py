@@ -214,11 +214,13 @@ from teleport.app.transfers import (
 from teleport.core.history import HistoryEntry
 from teleport.core.messages import ClipKind
 from teleport.ui import i18n, icons, send, shell, shortcuts, texts, theme
+from teleport.ui.buttons import AnimatedButton
 from teleport.ui.chat_bubbles import (
     BubbleContext,
     ClipboardNote,
     HistoryBubble,
     PendingBubble,
+    TextBubble,
     TimeSeparator,
     TransferBubble,
     needs_separator,
@@ -290,7 +292,7 @@ _SCROLL_FOCUS_REASONS = frozenset(
     }
 )
 
-Bubble = TransferBubble | HistoryBubble | PendingBubble | ClipboardNote
+Bubble = TransferBubble | HistoryBubble | PendingBubble | ClipboardNote | TextBubble
 
 
 class PasteOutcome(StrEnum):
@@ -571,7 +573,7 @@ class ChatThread(QWidget):
         item = self._items.pop(index)
         bubble.removeEventFilter(self)
         self.motion.forget(bubble)
-        if isinstance(bubble, TransferBubble | HistoryBubble | PendingBubble | ClipboardNote):
+        if isinstance(bubble, TransferBubble | HistoryBubble | PendingBubble | ClipboardNote | TextBubble):
             bubble.motion = None
         if self._current is bubble:
             self._current = None
@@ -665,7 +667,7 @@ class ChatThread(QWidget):
     # -- Bên trong ------------------------------------------------------------------------------
 
     def _attach_motion(self, bubble: Bubble) -> None:
-        if isinstance(bubble, TransferBubble | HistoryBubble | PendingBubble | ClipboardNote):
+        if isinstance(bubble, TransferBubble | HistoryBubble | PendingBubble | ClipboardNote | TextBubble):
             bubble.motion = self.motion
 
     def _motion_host(self, widget: QWidget) -> tuple[QWidget, int] | None:
@@ -1063,14 +1065,14 @@ class ChatComposer(QWidget):
             t("Chat", "Gửi file"),
             self,
             shortcut=shortcuts.sequence(Shortcut.PICK_FILES),
-            show_text=True,
+            show_text=False,
         )
         self.send_button.setObjectName("chatSendButton")
         self.send_folder_button = IconButton(
             "folder",
             t("Chat", "Gửi thư mục"),
             self,
-            show_text=True,
+            show_text=False,
         )
         self.send_folder_button.setObjectName("chatSendFolderButton")
         self.send_multi_button = IconButton(
@@ -1087,6 +1089,15 @@ class ChatComposer(QWidget):
             show_text=False,
         )
         self.push_clipboard_button.setObjectName("chatPushClipboardButton")
+        self.text_input = QLineEdit(self)
+        self.text_input.setObjectName("chatTextInput")
+        self.text_input.setMinimumWidth(100)
+        self.text_input.setPlaceholderText(t("Chat", "Nhập tin nhắn…"))
+        self.text_input.setAccessibleName(t("Chat", "Nhập tin nhắn"))
+        self.text_input.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.send_text_button = AnimatedButton(t("Chat", "Gửi"), self, primary=True)
+        self.send_text_button.setObjectName("chatSendTextButton")
+        self.send_text_button.setAccessibleName(t("Chat", "Gửi tin nhắn"))
         self.hint_icon = QLabel(self)
         self.hint_icon.setFixedSize(_ICON, _ICON)
         self.hint_icon.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -1106,9 +1117,10 @@ class ChatComposer(QWidget):
         layout.addWidget(self.send_folder_button, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.send_multi_button, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.push_clipboard_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.text_input, 1, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.send_text_button, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.hint_icon, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self.hint_label, 1)
-        layout.addStretch(1)
+        layout.addWidget(self.hint_label, 0)
 
     @property
     def offline(self) -> bool:
@@ -1134,6 +1146,8 @@ class ChatComposer(QWidget):
         self.send_folder_button.setAccessibleDescription(desc)
         self.send_multi_button.setAccessibleDescription(desc)
         self.push_clipboard_button.setAccessibleDescription(desc)
+        self.text_input.setAccessibleDescription(desc)
+        self.send_text_button.setAccessibleDescription(desc)
 
     def _refresh_icon(self) -> None:
         if self._offline:
@@ -1166,6 +1180,7 @@ class ChatView(QWidget):
     pick_folder_requested = Signal(str)  # nút “Gửi thư mục”
     send_multi_requested = Signal()  # nút “Gửi tới nhiều máy”
     push_clipboard_requested = Signal(str)  # nút “Gửi clipboard”: device_id
+    send_text_requested = Signal(str, str)  # gửi tin nhắn văn bản: device_id, text
     send_files_requested = Signal(str, list)  # thả hay dán vào luồng: device_id, list[Path]
     drop_hint_requested = Signal(str)  # thả hay dán khi chưa chọn máy
     clipboard_settings_requested = Signal(str)  # “Mở Cài đặt” của gợi ý khi dán không phải file
@@ -1269,6 +1284,8 @@ class ChatView(QWidget):
         self.composer.send_folder_button.clicked.connect(self._request_pick_folder)
         self.composer.send_multi_button.clicked.connect(self.send_multi_requested)
         self.composer.push_clipboard_button.clicked.connect(self._request_push_clipboard)
+        self.composer.text_input.returnPressed.connect(self._request_send_text)
+        self.composer.send_text_button.clicked.connect(self._request_send_text)
         self._drop_overlay = DropOverlay(self._main_pane)
 
         self.info_panel = DeviceInfoPanel(self)
@@ -1321,6 +1338,8 @@ class ChatView(QWidget):
             self.composer.send_folder_button,
             self.composer.send_multi_button,
             self.composer.push_clipboard_button,
+            self.composer.text_input,
+            self.composer.send_text_button,
         ]
         for first, second in pairwise(chain):
             QWidget.setTabOrder(first, second)
@@ -1490,6 +1509,9 @@ class ChatView(QWidget):
             peer = self._peer(thread.device_id, None)
             for history in thread.history_bubbles():
                 history.set_peer(peer)
+            for item_bubble in thread.bubbles():
+                if isinstance(item_bubble, TextBubble):
+                    item_bubble.set_peer(peer)
         for device_id, note in self._clip_notes.items():
             note.set_peer(self._peer(device_id, None))
         self._update_header()
@@ -1771,6 +1793,32 @@ class ChatView(QWidget):
         self._clip_retrying.setdefault(note.device_id, []).append(note)
         self.retry_clipboard_requested.emit(note.device_id)
 
+    def add_text_message(
+        self,
+        device_id: str,
+        text: str,
+        *,
+        outgoing: bool,
+        msg_id: str = "",
+    ) -> TextBubble:
+        """Thêm một bong bóng tin nhắn văn bản vào luồng của `device_id`."""
+        with self._changes():
+            thread = self._thread(device_id)
+            bubble = TextBubble(
+                device_id,
+                text=text,
+                outgoing=outgoing,
+                at=thread.session_at(),
+                msg_id=msg_id,
+                peer=self._peer(device_id, None),
+            )
+            self._show_thread_page(thread)
+            thread.add(bubble, self._next_seq(), new=True, reveal=not outgoing)
+            self._mark_changed()
+            self._trim(device_id)
+            self._update_page()
+            return bubble
+
     # ---- Lịch sử --------------------------------------------------------------------------------
 
     def load_history(self, device_id: str, entries: Sequence[HistoryEntry]) -> None:
@@ -2012,6 +2060,10 @@ class ChatView(QWidget):
         self.composer.send_folder_button.set_label(t("Chat", "Gửi thư mục"))
         self.composer.send_multi_button.set_label(t("Chat", "Gửi tới nhiều máy"))
         self.composer.push_clipboard_button.set_label(t("Chat", "Gửi clipboard"))
+        self.composer.text_input.setPlaceholderText(t("Chat", "Nhập tin nhắn…"))
+        self.composer.text_input.setAccessibleName(t("Chat", "Nhập tin nhắn"))
+        self.composer.send_text_button.setText(t("Chat", "Gửi"))
+        self.composer.send_text_button.setAccessibleName(t("Chat", "Gửi tin nhắn"))
         shortcuts.retranslate_actions(self)
         self.threads.setAccessibleName(t("Chat", "Lượt gửi nhận"))
         self.header.retranslate()
@@ -2367,6 +2419,8 @@ class ChatView(QWidget):
         self.composer.send_folder_button.setEnabled(enabled)
         self.composer.send_multi_button.setEnabled(enabled)
         self.composer.push_clipboard_button.setEnabled(enabled)
+        self.composer.text_input.setEnabled(enabled)
+        self.composer.send_text_button.setEnabled(enabled)
         self._pick_action.setEnabled(enabled)
         self._set_new_count(thread.unseen() if thread is not None else 0)
 
@@ -2474,6 +2528,13 @@ class ChatView(QWidget):
     def _request_push_clipboard(self) -> None:
         if self._device_id is not None:
             self.push_clipboard_requested.emit(self._device_id)
+
+    def _request_send_text(self) -> None:
+        if self._device_id is None:
+            return
+        text = self.composer.text_input.text().strip()
+        if text:
+            self.send_text_requested.emit(self._device_id, text)
 
     def _on_pick_shortcut(self) -> None:
         if self._device_id is not None and self.isVisible():

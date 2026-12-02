@@ -110,6 +110,7 @@ from teleport.app.ipc import (
 )
 from teleport.app.node import (
     SCAN_TIMEOUT,
+    ChatTextReceived,
     ConfigDirError,
     ConnectFailed,
     DeviceConnected,
@@ -1713,6 +1714,8 @@ class _SendSession(_Session):
         self.done_events.setdefault(device_id, asyncio.Event())
 
     def on_event(self, event: NodeEvent) -> None:
+        if isinstance(event, ChatTextReceived):
+            return
         view = event.device
         dev_id = view.device_id
         if dev_id not in self.device_ids:

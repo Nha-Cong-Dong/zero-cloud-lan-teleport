@@ -47,6 +47,7 @@ MAX_FILE_NAME_BYTES = 255  # độ dài tên file trong `offer`, tính bằng by
 MAX_REL_PATH_BYTES = 4096  # độ dài đường dẫn tương đối trong `offer`, tính bằng byte UTF-8
 MAX_DELTA_PROBE = 256  # số khối tối đa trong một message `delta_probe` / `delta_match`
 MAX_CLIP_KIND_LEN = 64
+MAX_CHAT_TEXT_BYTES = 16 * 1024  # giới hạn kích thước một tin nhắn văn bản trực tiếp (UTF-8)
 
 CERT_PEM_HEADER = "-----BEGIN CERTIFICATE-----"
 
@@ -770,6 +771,32 @@ class Clipboard:
             object.__setattr__(self, "data", str.__str__(data))
 
 
+# ---- Tin nhắn văn bản trực tiếp (protocol mục 3.2, 3.3) ------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ChatText:
+    """Một tin nhắn văn bản trực tiếp gửi trên kênh điều khiển giữa hai máy đã ghép đôi."""
+
+    TYPE: ClassVar[str] = "chat_text"
+
+    msg_id: str
+    text: str = field(repr=False)  # N9: repr/log không lộ nội dung
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.msg_id, str) or not _DEVICE_ID_RE.fullmatch(self.msg_id):
+            raise MessageError("msg_id phải là đúng 32 ký tự hex thường")
+        text: object = self.text
+        if not isinstance(text, str) or not text:
+            raise MessageError("text phải là chuỗi không rỗng")
+        if _SURROGATE_RE.search(text):
+            raise MessageError("text chứa surrogate lẻ (không mã hóa được UTF-8)")
+        if len(text.encode("utf-8")) > MAX_CHAT_TEXT_BYTES:
+            raise MessageError(f"text vượt quá giới hạn {MAX_CHAT_TEXT_BYTES} byte UTF-8")
+        if type(text) is not str:
+            object.__setattr__(self, "text", str.__str__(text))
+
+
 Message = (
     Hello
     | PairRequest
@@ -792,6 +819,7 @@ Message = (
     | DeltaProbe
     | DeltaMatch
     | Clipboard
+    | ChatText
 )
 
 _MESSAGE_TYPES: dict[str, type[Message]] = {
@@ -818,6 +846,7 @@ _MESSAGE_TYPES: dict[str, type[Message]] = {
         DeltaProbe,
         DeltaMatch,
         Clipboard,
+        ChatText,
     )
 }
 
@@ -916,6 +945,7 @@ _ALLOWED_TYPES: dict[ConnectionKind, frozenset[str]] = {
             DeltaProbe,
             DeltaMatch,
             Clipboard,
+            ChatText,
         )
     ),
     # Sau `data_open` chỉ có khung khối nhị phân (protocol.md mục 4.2).

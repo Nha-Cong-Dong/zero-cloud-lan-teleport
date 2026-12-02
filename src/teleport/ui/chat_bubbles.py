@@ -184,7 +184,7 @@ from teleport.app.transfers import (
 from teleport.core.history import HistoryEntry
 from teleport.core.messages import ClipKind
 from teleport.ui import chat_motion, icons, offer, shell, texts, theme
-from teleport.ui.buttons import AnimatedButton
+from teleport.ui.buttons import AnimatedButton, CopiedFeedback
 from teleport.ui.chat_motion import (
     ThreadMotion,
     check_fraction,
@@ -2155,3 +2155,116 @@ class ClipboardNote(QFrame):
                 painter.drawRoundedRect(rect, radius, radius)
         finally:
             painter.end()
+
+
+# ---- TextBubble -------------------------------------------------------------------------------
+
+
+class TextBubble(_Bubble):
+    """Bong bóng tin nhắn văn bản trực tiếp giữa hai máy đã ghép đôi."""
+
+    def __init__(
+        self,
+        device_id: str,
+        *,
+        text: str,
+        outgoing: bool,
+        at: float = 0.0,
+        msg_id: str = "",
+        peer: str = "",
+        parent: QWidget | None = None,
+    ) -> None:
+        side = Side.OUT if outgoing else Side.IN
+        super().__init__(side, parent, at=at)
+        self.setObjectName("textBubble")
+        self.device_id = device_id
+        self.outgoing = bool(outgoing)
+        self.msg_id = msg_id
+        self._text = text
+        self._peer = peer
+        self.finished = True
+
+        self.icon_label.setVisible(False)
+        self.title_label.setVisible(False)
+        self.size_label.setVisible(False)
+        if self.body().count() > 0:
+            self.body().takeAt(0)
+
+        self.message_label = _label(wrap=True)
+        self.message_label.setObjectName("textBubbleBody")
+        self.message_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.message_label.setText(text)
+        self.body().addWidget(self.message_label)
+
+        footer = QHBoxLayout()
+        footer.setContentsMargins(0, 0, 0, 0)
+        footer.setSpacing(theme.SPACING[1])
+        self.time_label = _label(caption=True, tone="muted")
+        self.time_label.setObjectName("textBubbleTime")
+        self.copy_button = IconButton(
+            "copy",
+            QCoreApplication.translate("Chat", "Sao chép"),
+            self,
+            show_text=False,
+        )
+        self.copy_button.setObjectName("textBubbleCopyButton")
+        self.copy_button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self._copy_feedback = CopiedFeedback(self.copy_button)
+        self._copy_feedback.active_changed.connect(self._on_copy_feedback)
+        self.copy_button.clicked.connect(self._on_copy_clicked)
+
+        footer.addWidget(self.time_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        footer.addStretch(1)
+        footer.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.body().addLayout(footer)
+        self._render()
+
+    @property
+    def text(self) -> str:
+        return self._text
+
+    def focus_buttons(self) -> list[QWidget]:
+        return [self.copy_button] if self.copy_button.isEnabled() and not self.copy_button.isHidden() else []
+
+    def searchable_text(self) -> str:
+        return self._text.casefold()
+
+    def set_peer(self, peer: str | None) -> None:
+        self._peer = peer or ""
+        self._render()
+
+    def retranslate(self) -> None:
+        super().retranslate()
+        if hasattr(self, "message_label"):
+            self._render()
+
+    def _on_copy_clicked(self) -> None:
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self._text)
+        self._copy_feedback.trigger()
+
+    def _on_copy_feedback(self, active: bool) -> None:
+        self._render_copy_button(active)
+
+    def _render_copy_button(self, copied: bool) -> None:
+        t = QCoreApplication.translate
+        self.copy_button.set_icon_name("checkmark" if copied else "copy")
+        self.copy_button.set_label(t("Chat", "Đã chép") if copied else t("Chat", "Sao chép"))
+
+    def _render(self) -> None:
+        if not hasattr(self, "message_label"):
+            return
+        t = QCoreApplication.translate
+        when = clock_text(self.at)
+        self.time_label.setText(when)
+        self.time_label.setVisible(bool(when))
+        self._render_copy_button(self._copy_feedback.active)
+        peer = texts.peer_label(self._peer, self.device_id)
+        who = (
+            texts.fill(t("Chat", "Tin nhắn tới {name}"), name=peer)
+            if self.outgoing
+            else texts.fill(t("Chat", "Tin nhắn từ {name}"), name=peer)
+        )
+        parts = [who, self._text, when]
+        self.set_summary(". ".join(p for p in parts if p) + ".")
