@@ -1561,3 +1561,39 @@ def test_chat_text_composer_and_bubbles(qtbot):
     in_b.copy_button.click()
     assert QApplication.clipboard().text() == "Đã nhận nha"
     assert in_b.copy_button.icon_name == "checkmark"
+
+
+def test_chat_composer_multiline_autogrow_and_shift_enter(qtbot) -> None:
+    """`Shift+Enter` chèn xuống dòng làm khung nhập cao lên, `Enter` gửi và thu về 1 dòng."""
+    h = Harness(qtbot)
+    h.show(qtbot, active=True)
+    v = h.view
+    v.set_device(PEER_ID)
+    settle()
+
+    requested: list[tuple[str, str]] = []
+    v.send_text_requested.connect(lambda dev, txt: requested.append((dev, txt)))
+
+    inp = v.composer.text_input
+    inp.setFocus()
+    settle()
+    base_h = inp.height()
+
+    QTest.keyClicks(inp, "Dong 1")
+    QTest.keyClick(inp, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    QTest.keyClicks(inp, "Dong 2")
+    QTest.keyClick(inp, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    QTest.keyClicks(inp, "Dong 3")
+    settle()
+
+    assert inp.text() == "Dong 1\nDong 2\nDong 3"
+    assert inp.height() > base_h
+    assert requested == []
+
+    QTest.keyClick(inp, Qt.Key.Key_Return)
+    settle()
+    assert requested == [(PEER_ID, "Dong 1\nDong 2\nDong 3")]
+
+    inp.clear()
+    settle()
+    assert inp.height() == base_h

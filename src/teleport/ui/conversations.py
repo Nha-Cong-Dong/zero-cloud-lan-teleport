@@ -1548,7 +1548,7 @@ class ConversationList(QWidget):
             return None
         t = QCoreApplication.translate
         menu = QMenu(self)
-        menu.setProperty(theme.MENU_PROPERTY, True)
+        theme.style_menu(menu)
         menu.setAccessibleName(
             texts.fill(
                 t("Conversations", "Thao tác với {name}"), name=texts.peer_label(view.name, view.device_id)

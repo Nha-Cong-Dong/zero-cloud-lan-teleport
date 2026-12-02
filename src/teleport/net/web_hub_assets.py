@@ -623,7 +623,7 @@ header .brand h1{flex-wrap:nowrap;min-width:0;}
 .hub-text-bubble{max-width:480px;display:flex;align-items:flex-start;gap:8px;padding:8px 12px;border-radius:12px;border:1px solid var(--border);word-break:break-word;}
 .hub-text-bubble.mine{align-self:flex-end;background:var(--accent-subtle);}
 .hub-text-bubble.theirs{align-self:flex-start;background:var(--raised);}
-.hub-text-bubble .text-body{flex:1;min-width:0;line-height:1.4;padding:2px 0;font-size:0.98rem;}
+.hub-text-bubble .text-body{flex:1;min-width:0;line-height:1.4;padding:2px 0;font-size:0.98rem;white-space:pre-wrap;}
 .hub-copy-ico{width:24px;height:24px;padding:0;border-radius:6px;background:transparent;border:1px solid transparent;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:background-color 0.12s,color 0.12s;}
 .hub-copy-ico:hover{background:var(--selected);color:var(--text);}
 .hub-copy-ico.copied{color:var(--accent-strong);}
@@ -635,8 +635,9 @@ header .brand h1{flex-wrap:nowrap;min-width:0;}
 .hub-file-ico{width:34px;height:34px;border-radius:8px;background:var(--surface);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--accent-text);}
 .file-thumb-ico{width:40px;height:40px;border-radius:6px;background:var(--sidebar);border:1px solid var(--border);margin-right:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--accent-text);}
 .text-item.from-guest .text-item-head{color:var(--text);opacity:0.78;}
-.hub-composer{min-height:60px;border-top:1px solid var(--border);background:var(--surface);padding:11px 20px;display:flex;align-items:center;gap:10px;flex-shrink:0;}
-.hub-composer input{flex:1;min-width:0;padding:9px 12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--raised);color:var(--text);font-size:0.96rem;}
+.hub-composer{min-height:60px;border-top:1px solid var(--border);background:var(--surface);padding:11px 20px;display:flex;align-items:flex-end;gap:10px;flex-shrink:0;}
+.hub-composer textarea{flex:1;min-width:0;padding:9px 12px;border:1px solid var(--border-strong);border-radius:10px;background:var(--raised);color:var(--text);font-family:inherit;font-size:0.96rem;line-height:1.4;resize:none;overflow-y:hidden;min-height:40px;max-height:148px;box-sizing:border-box;}
+.hub-composer textarea:focus{outline:2px solid var(--accent-strong);outline-offset:-1px;}
 .hub-attach-btn{width:32px;height:32px;border-radius:8px;background:transparent;border:1px solid transparent;color:var(--text);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:background-color 0.12s;}
 .hub-attach-btn:hover{background:var(--selected);}
 .hub-host-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 22px;border-bottom:1px solid var(--border);background:var(--surface);font-size:0.84rem;color:var(--muted);flex-shrink:0;}
@@ -655,6 +656,7 @@ header .brand h1{flex-wrap:nowrap;min-width:0;}
   .hub-feed{padding:14px;}
   #btnHostFolder{display:none!important;}
   .hub-composer{padding:8px 10px;gap:6px;min-height:54px;}
+  .hub-composer textarea{min-height:38px;max-height:120px;}
   .hub-composer .btn-action{padding:8px 12px;}
 }
 @media (min-width: 768px){
@@ -1411,6 +1413,30 @@ WEB_HUB_JS = r"""(function(){
     feed.scrollTop = feed.scrollHeight;
   }
 
+  function setupAutoGrowTextarea(ta, feedId, onSend){
+    ta.rows = 1;
+    const resize = () => {
+      const feed = document.getElementById(feedId);
+      const pinned = feed ? (feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 28) : false;
+      ta.style.height = 'auto';
+      const maxH = parseFloat(getComputedStyle(ta).maxHeight) || 148;
+      const nextH = Math.min(ta.scrollHeight, maxH);
+      ta.style.height = nextH + 'px';
+      ta.style.overflowY = ta.scrollHeight > maxH ? 'auto' : 'hidden';
+      if (pinned && feed) feed.scrollTop = feed.scrollHeight;
+    };
+    ta.addEventListener('input', resize);
+    ta.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      const isDesktop = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+      if (e.key === 'Enter' && !e.shiftKey && isDesktop) {
+        e.preventDefault();
+        onSend();
+      }
+    });
+    return () => { ta.value = ''; resize(); };
+  }
+
   function renderHostSection(forceShell){
     const sec = document.getElementById('peerSection');
     if (!sec || st.selected !== 'host') return;
@@ -1476,8 +1502,7 @@ WEB_HUB_JS = r"""(function(){
         attCam.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
         attCam.onclick = () => { const p = document.getElementById('cameraInput'); if (p) p.click(); };
 
-        const msgInp = document.createElement('input');
-        msgInp.type = 'text';
+        const msgInp = document.createElement('textarea');
         msgInp.id = 'hubHostMsgInput';
         msgInp.placeholder = t.msgPh;
 
@@ -1488,14 +1513,15 @@ WEB_HUB_JS = r"""(function(){
         sendBtn.innerText = t.sendMsg;
         sendBtn.disabled = !!hs.expired;
 
+        let resetInput = () => { msgInp.value = ''; };
         const doSendHost = async () => {
           const val = msgInp.value.trim();
           if (!val || !g || !g.sendHostText) return;
           await g.sendHostText(val);
-          msgInp.value = '';
+          resetInput();
         };
+        resetInput = setupAutoGrowTextarea(msgInp, 'hubHostFeed', doSendHost);
         sendBtn.onclick = doSendHost;
-        msgInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSendHost(); } });
 
         comp.appendChild(attFile);
         comp.appendChild(attDir);
@@ -1610,8 +1636,7 @@ WEB_HUB_JS = r"""(function(){
       att.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>';
       att.onclick = () => inpFile.click();
 
-      const msgInp = document.createElement('input');
-      msgInp.type = 'text';
+      const msgInp = document.createElement('textarea');
       msgInp.id = 'hubMsgInput';
       msgInp.placeholder = t.msgPh;
 
@@ -1620,14 +1645,15 @@ WEB_HUB_JS = r"""(function(){
       sendBtn.className = 'btn-action';
       sendBtn.innerText = t.sendMsg;
 
+      let resetInput = () => { msgInp.value = ''; };
       const doSendMsg = async () => {
         const val = msgInp.value.trim();
         if (!val) return;
         const r = await apiPost('/api/peers/message', { target_id: peer.id, text: val });
-        if (r.ok) msgInp.value = '';
+        if (r.ok) resetInput();
       };
+      resetInput = setupAutoGrowTextarea(msgInp, 'hubPeerFeed', doSendMsg);
       sendBtn.onclick = doSendMsg;
-      msgInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSendMsg(); } });
 
       comp.appendChild(inpFile);
       comp.appendChild(att);

@@ -421,3 +421,42 @@ def test_web_guest_page_auto_accept_toggle_and_approval_cards(qtbot: pytest.Fixt
 
     page.stop_session()
     page.close_dialogs()
+
+
+def test_web_guest_page_composer_multiline_autogrow(qtbot: pytest.FixtureRequest) -> None:
+    """Ô nhập ở `WebGuestPage` xuống dòng bằng `Shift+Enter`, nở cao lên và thu gọn sau khi gửi."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLabel
+
+    from teleport.ui.web_guest_page import WebGuestPage
+
+    mock_host = MagicMock()
+    mock_host.running = True
+    page = WebGuestPage()
+    qtbot.addWidget(page)
+    page.attach_host(mock_host)
+    page.resize(960, 640)
+    page.show()
+    page.ensure_started()
+    page.peers_changed.emit(
+        [{"id": "peer_a", "name": "Edge · Windows", "ip": "192.168.1.10", "online": True}]
+    )
+
+    inp = page.text_input
+    inp.setFocus()
+    base_h = inp.height()
+
+    QTest.keyClicks(inp, "Hang 1")
+    QTest.keyClick(inp, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    QTest.keyClicks(inp, "Hang 2")
+    assert inp.text() == "Hang 1\nHang 2"
+    assert inp.height() > base_h
+
+    QTest.keyClick(inp, Qt.Key.Key_Return)
+    assert inp.text() == ""
+    assert inp.height() == base_h
+    assert any("Hang 1\nHang 2" in lbl.text() for lbl in page.chat_list_widget.findChildren(QLabel))
+
+    page.stop_session()
+    page.close_dialogs()

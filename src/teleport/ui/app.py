@@ -2010,7 +2010,7 @@ class GuiApp(QObject):
         t = QCoreApplication.translate
         menu = QMenu(self.window)
         menu.setObjectName("multiSendMenu")
-        menu.setProperty(theme.MENU_PROPERTY, True)
+        theme.style_menu(menu)
         menu.setAccessibleName(t("GuiApp", "Gửi tới nhiều máy"))
         files_action = QAction(t("GuiApp", "Chọn file…"), menu)
         files_action.triggered.connect(lambda _=False: self._pick_multi_send(folders=False))

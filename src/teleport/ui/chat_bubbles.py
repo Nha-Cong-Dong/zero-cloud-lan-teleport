@@ -855,7 +855,7 @@ class _Bubble(ChatBubble):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
-        if not self.hasFocus():
+        if not theme.shows_focus_ring(self):
             return
         dark = theme.is_dark_palette(QApplication.palette())
         inset = _FOCUS_INSET
@@ -2132,7 +2132,8 @@ class ClipboardNote(QFrame):
         glow = 0.0
         if st is not None and st.clip_glow_at is not None:
             glow = clipboard_glow_alpha(chat_motion._now() - st.clip_glow_at)
-        if glow <= 0.0 and not self.hasFocus():
+        show_ring = theme.shows_focus_ring(self)
+        if glow <= 0.0 and not show_ring:
             return
         painter = QPainter(self)
         try:
@@ -2148,7 +2149,7 @@ class ClipboardNote(QFrame):
                 painter.setBrush(fill)
                 painter.setPen(QPen(border, 1.5))
                 painter.drawRoundedRect(rect, radius, radius)
-            if self.hasFocus():
+            if show_ring:
                 dark = theme.is_dark_palette(QApplication.palette())
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.setPen(QPen(theme.focus_ring_color(dark), 2))

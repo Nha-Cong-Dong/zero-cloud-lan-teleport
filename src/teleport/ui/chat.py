@@ -247,6 +247,7 @@ from teleport.ui.thumbnails import (
 from teleport.ui.widgets import (
     BubbleRow,
     ChatBubble,
+    ChatInputEdit,
     DeviceAvatar,
     EmptyState,
     IconButton,
@@ -962,7 +963,7 @@ class ChatHeader(QWidget):
         t = QCoreApplication.translate
         menu = QMenu(self)
         menu.setObjectName("chatHeaderMoreMenu")
-        menu.setProperty(theme.MENU_PROPERTY, True)
+        theme.style_menu(menu)
         menu.setAccessibleName(t("Chat", "Thao tác với thiết bị"))
         items = (
             (t("Chat", "Kết nối bằng IP…"), self.connect_ip_requested),
@@ -1113,12 +1114,11 @@ class ChatComposer(QWidget):
             show_text=False,
         )
         self.push_clipboard_button.setObjectName("chatPushClipboardButton")
-        self.text_input = QLineEdit(self)
+        self.text_input = ChatInputEdit(self)
         self.text_input.setObjectName("chatTextInput")
         self.text_input.setMinimumWidth(100)
         self.text_input.setPlaceholderText(t("Chat", "Nhập tin nhắn…"))
         self.text_input.setAccessibleName(t("Chat", "Nhập tin nhắn"))
-        self.text_input.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.send_text_button = AnimatedButton(t("Chat", "Gửi"), self, primary=True)
         self.send_text_button.setObjectName("chatSendTextButton")
         self.send_text_button.setAccessibleName(t("Chat", "Gửi tin nhắn"))
@@ -1137,14 +1137,14 @@ class ChatComposer(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(20, 12, 20, 12)
         layout.setSpacing(10)
-        layout.addWidget(self.send_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self.send_folder_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self.send_multi_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self.push_clipboard_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self.text_input, 1, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self.send_text_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self.hint_icon, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self.hint_label, 0)
+        layout.addWidget(self.send_button, 0, Qt.AlignmentFlag.AlignBottom)
+        layout.addWidget(self.send_folder_button, 0, Qt.AlignmentFlag.AlignBottom)
+        layout.addWidget(self.send_multi_button, 0, Qt.AlignmentFlag.AlignBottom)
+        layout.addWidget(self.push_clipboard_button, 0, Qt.AlignmentFlag.AlignBottom)
+        layout.addWidget(self.text_input, 1, Qt.AlignmentFlag.AlignBottom)
+        layout.addWidget(self.send_text_button, 0, Qt.AlignmentFlag.AlignBottom)
+        layout.addWidget(self.hint_icon, 0, Qt.AlignmentFlag.AlignBottom)
+        layout.addWidget(self.hint_label, 0, Qt.AlignmentFlag.AlignBottom)
 
     @property
     def offline(self) -> bool:

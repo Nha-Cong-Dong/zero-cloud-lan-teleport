@@ -62,6 +62,7 @@ from teleport.ui.web_guest_dialog import _format_pin, _guest_appearance, qr_matr
 from teleport.ui.widgets import (
     AvatarKind,
     BadgeTone,
+    ChatInputEdit,
     DeviceAvatar,
     IconButton,
     InfoBar,
@@ -442,18 +443,19 @@ class WebGuestPage(QWidget):
         )
         self.add_folder_btn.setObjectName("webGuestAddFolderBtn")
         self.add_folder_btn.clicked.connect(self._choose_folder)
-        self.text_input = QLineEdit(self.composer)
+        self.text_input = ChatInputEdit(self.composer)
         self.text_input.setObjectName("webGuestTextInput")
         self.text_input.setMinimumWidth(80)
         self.text_input.installEventFilter(self)
         self.text_input.returnPressed.connect(self._send_text)
+        self.text_input.height_changed.connect(self._on_composer_height_changed)
         self.send_text_btn = AnimatedButton("", self.composer, primary=True)
         self.send_text_btn.setObjectName("webGuestSendTextBtn")
         self.send_text_btn.clicked.connect(self._send_text)
-        comp_row.addWidget(self.add_file_btn)
-        comp_row.addWidget(self.add_folder_btn)
-        comp_row.addWidget(self.text_input, 1)
-        comp_row.addWidget(self.send_text_btn)
+        comp_row.addWidget(self.add_file_btn, 0, Qt.AlignmentFlag.AlignBottom)
+        comp_row.addWidget(self.add_folder_btn, 0, Qt.AlignmentFlag.AlignBottom)
+        comp_row.addWidget(self.text_input, 1, Qt.AlignmentFlag.AlignBottom)
+        comp_row.addWidget(self.send_text_btn, 0, Qt.AlignmentFlag.AlignBottom)
         chat_col.addWidget(self.composer)
         two_col.addWidget(chat_pane, 1)
 
@@ -1439,6 +1441,13 @@ class WebGuestPage(QWidget):
         bar = self.chat_scroll.verticalScrollBar()
         if bar is not None:
             bar.setValue(bar.maximum())
+
+    def _on_composer_height_changed(self, _height: int) -> None:
+        if not isValid(self) or not isValid(self.chat_scroll):
+            return
+        bar = self.chat_scroll.verticalScrollBar()
+        if bar is not None and bar.maximum() - bar.value() <= 24:
+            QTimer.singleShot(0, self._scroll_chat_to_bottom)
 
     def _make_bubble_row(
         self,

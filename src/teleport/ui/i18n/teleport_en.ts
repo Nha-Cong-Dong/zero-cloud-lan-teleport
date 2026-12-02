@@ -16,7 +16,7 @@
     <message>
         <location filename="../appearance.py"/>
         <source>Chọn “Theo hệ điều hành” để Teleport đổi sáng/tối cùng hệ điều hành.</source>
-        <translation>Choose “Use system setting” to switch between light and dark with your system.</translation>
+        <translation>Choose “Follow system” to switch between light and dark with your system.</translation>
     </message>
     <message>
         <location filename="../appearance.py"/>
@@ -66,7 +66,7 @@
     <message>
         <location filename="../appearance.py"/>
         <source>Theo hệ điều hành</source>
-        <translation>Use system setting</translation>
+        <translation>Follow system</translation>
     </message>
     <message>
         <location filename="../appearance.py"/>
@@ -3523,6 +3523,21 @@
     </message>
     <message>
         <location filename="../theme.py"/>
+        <source>Chọn tất cả</source>
+        <translation>Select all</translation>
+    </message>
+    <message>
+        <location filename="../theme.py"/>
+        <source>Cắt</source>
+        <translation>Cut</translation>
+    </message>
+    <message>
+        <location filename="../theme.py"/>
+        <source>Dán</source>
+        <translation>Paste</translation>
+    </message>
+    <message>
+        <location filename="../theme.py"/>
         <source>Hồng</source>
         <translation>Rose</translation>
     </message>
@@ -3530,6 +3545,11 @@
         <location filename="../theme.py"/>
         <source>Hổ phách</source>
         <translation>Amber</translation>
+    </message>
+    <message>
+        <location filename="../theme.py"/>
+        <source>Sao chép</source>
+        <translation>Copy</translation>
     </message>
     <message>
         <location filename="../theme.py"/>

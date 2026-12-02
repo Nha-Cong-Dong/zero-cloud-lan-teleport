@@ -1994,3 +1994,114 @@ def test_infobar_deduplicates_accessibility_alert_when_unchanged(qtbot, monkeypa
     bar.clear()
     bar.show_message(widgets.InfoLevel.WARNING, "Bị chặn", "Chi tiết mới", action="Mở")
     assert len(events) == 3
+
+
+def test_mouse_focus_suppresses_ring_and_empty_space_click_clears_focus(qtbot):
+    """Bấm chuột gắn `mouseFocus` để ẩn viền thừa; bấm khoảng trống bỏ tiêu điểm và con trỏ."""
+    from PySide6.QtWidgets import QFrame
+
+    from teleport.ui import theme, widgets
+
+    theme.apply(QApplication.instance())
+
+    host = QWidget()
+    qtbot.addWidget(host)
+    layout = QVBoxLayout(host)
+    empty_frame = QFrame(host)
+    empty_frame.setFixedSize(220, 60)
+    lbl = QLabel("http://192.168.1.3:7777", host)
+    lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    btn = widgets.IconButton("copy", "Sao chép", host, show_text=False)
+    chat_inp = widgets.ChatInputEdit(host)
+    layout.addWidget(empty_frame)
+    layout.addWidget(lbl)
+    layout.addWidget(btn)
+    layout.addWidget(chat_inp)
+    host.show()
+    qtbot.waitExposed(host)
+    host.activateWindow()
+    host.raise_()
+    qtbot.waitUntil(host.isActiveWindow, timeout=3000)
+
+    # 1. Bấm chuột vào QLabel chọn được -> có mouseFocus, ẩn vòng tiêu điểm dày
+    QTest.mouseClick(lbl, Qt.MouseButton.LeftButton)
+    lbl.setSelection(0, 4)
+    assert QApplication.focusWidget() is lbl
+    assert lbl.property(theme.MOUSE_FOCUS_PROPERTY) == "true"
+    assert not theme.shows_focus_ring(lbl)
+
+    # 2. Bấm khoảng trống -> bỏ tiêu điểm khỏi QLabel và xóa vùng chọn chữ
+    QTest.mouseClick(empty_frame, Qt.MouseButton.LeftButton)
+    assert QApplication.focusWidget() is None
+    assert not lbl.hasSelectedText()
+
+    # 3. Tiêu điểm bàn phím (Tab) -> hiện vòng tiêu điểm
+    btn.setFocus(Qt.FocusReason.TabFocusReason)
+    assert btn.property(theme.MOUSE_FOCUS_PROPERTY) is None
+    assert theme.shows_focus_ring(btn)
+
+    # 4. Bấm chuột vào nút icon -> tắt vòng tiêu điểm
+    lbl.setFocus(Qt.FocusReason.TabFocusReason)
+    QTest.mouseClick(btn, Qt.MouseButton.LeftButton)
+    assert btn.property(theme.MOUSE_FOCUS_PROPERTY) == "true"
+    assert not theme.shows_focus_ring(btn)
+
+    # 5. Bấm vào vùng soạn thảo ChatInputEdit.viewport() giữ tiêu điểm; bấm khoảng trống mới tắt con trỏ
+    QTest.mouseClick(chat_inp.viewport(), Qt.MouseButton.LeftButton)
+    assert QApplication.focusWidget() is chat_inp
+    assert chat_inp.property(theme.MOUSE_FOCUS_PROPERTY) == "true"
+    QTest.mouseClick(empty_frame, Qt.MouseButton.LeftButton)
+    assert QApplication.focusWidget() is None
+
+
+def test_text_context_menu_uses_themed_localized_menu(qtbot):
+    """Chuột phải vào nhãn chọn được và ô nhập chat mở menu mang `MENU_PROPERTY` bằng tiếng Việt."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QContextMenuEvent
+    from PySide6.QtWidgets import QMenu
+
+    from teleport.ui import theme, widgets
+
+    theme.apply(QApplication.instance())
+
+    host = QWidget()
+    qtbot.addWidget(host)
+    layout = QVBoxLayout(host)
+    lbl = QLabel("931 031", host)
+    lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    chat_inp = widgets.ChatInputEdit(host)
+    chat_inp.setText("Xin chào")
+    layout.addWidget(lbl)
+    layout.addWidget(chat_inp)
+    host.show()
+    qtbot.waitExposed(host)
+
+    # 1. Menu ngữ cảnh của QLabel chọn được
+    ev_lbl = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(4, 4), lbl.mapToGlobal(QPoint(4, 4)))
+    QApplication.sendEvent(lbl, ev_lbl)
+    lbl_menu = lbl.findChild(QMenu, "textContextMenu")
+    assert lbl_menu is not None and lbl_menu.property(theme.MENU_PROPERTY) is True
+    assert lbl_menu.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    assert bool(lbl_menu.windowFlags() & Qt.WindowType.FramelessWindowHint)
+    assert bool(lbl_menu.windowFlags() & Qt.WindowType.NoDropShadowWindowHint)
+    lbl_actions = [a for a in lbl_menu.actions() if not a.isSeparator()]
+    assert [a.text() for a in lbl_actions] == ["Sao chép", "Chọn tất cả"]
+    lbl_actions[0].trigger()
+    assert QApplication.clipboard().text() == "931 031"
+    lbl_menu.close()
+
+    # 2. Menu ngữ cảnh của ChatInputEdit (sự kiện vào viewport)
+    ev_inp = QContextMenuEvent(
+        QContextMenuEvent.Reason.Mouse,
+        QPoint(4, 4),
+        chat_inp.viewport().mapToGlobal(QPoint(4, 4)),
+    )
+    QApplication.sendEvent(chat_inp.viewport(), ev_inp)
+    inp_menu = chat_inp.findChild(QMenu, "textContextMenu")
+    assert inp_menu is not None and inp_menu.property(theme.MENU_PROPERTY) is True
+    assert inp_menu.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    assert bool(inp_menu.windowFlags() & Qt.WindowType.FramelessWindowHint)
+    assert bool(inp_menu.windowFlags() & Qt.WindowType.NoDropShadowWindowHint)
+    inp_actions = [a for a in inp_menu.actions() if not a.isSeparator()]
+    assert [a.text() for a in inp_actions] == ["Cắt", "Sao chép", "Dán", "Chọn tất cả"]
+    inp_menu.close()

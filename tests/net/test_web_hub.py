@@ -666,3 +666,16 @@ async def test_web_guest_per_peer_text_and_file_isolation(tmp_path: Path) -> Non
             ]
     finally:
         await server.stop()
+
+
+def test_web_hub_assets_multiline_composer() -> None:
+    from teleport.net.web_hub_assets import WEB_HUB_CSS, WEB_HUB_JS
+
+    assert ".hub-composer{min-height:60px;" in WEB_HUB_CSS
+    assert "align-items:flex-end;" in WEB_HUB_CSS
+    assert ".hub-composer textarea{" in WEB_HUB_CSS
+    assert "white-space:pre-wrap;" in WEB_HUB_CSS
+    assert "setupAutoGrowTextarea" in WEB_HUB_JS
+    assert "document.createElement('textarea')" in WEB_HUB_JS
+    assert "e.isComposing" in WEB_HUB_JS
+    assert "!e.shiftKey" in WEB_HUB_JS
