@@ -97,19 +97,19 @@ Tiêu chí chi tiết cho từng tính năng: [docs/product/mvp.md](mvp.md).
 
 <table>
 <tr>
-<td width="50%"><img src="../assets/tim-may-moi.png" alt="Màn hình tìm máy dạng radar hiển thị các máy đang mở ứng dụng trong mạng nội bộ"></td>
-<td width="50%"><img src="../assets/hoi-nhan-file.png" alt="Màn hình trò chuyện hiển thị nhắn tin trực tiếp, xem trước ảnh đã nhận, hộp xác nhận 3 tệp và khung nhập nhiều dòng"></td>
+<td width="50%"><img src="../assets/tim-may-moi.png" alt="Màn hình tìm máy: hiển thị các máy đang mở ZCL Teleport trong mạng nội bộ"></td>
+<td width="50%"><img src="../assets/hoi-nhan-file.png" alt="Màn hình trò chuyện trực tiếp, tiến độ gửi file, hộp xác nhận nhận file và bảng tùy chỉnh thiết bị"></td>
 </tr>
 <tr>
 <td align="center"><b>Tìm máy trong mạng</b></td>
-<td align="center"><b>Nhắn tin trực tiếp, xem trước ảnh &amp; xác nhận nhận</b></td>
+<td align="center"><b>Nhắn tin trực tiếp, gửi file &amp; xác nhận nhận</b></td>
 </tr>
 <tr>
-<td width="50%"><img src="../assets/web-qr-khach.png" alt="Trang Chia sẻ qua trình duyệt 3 cột với danh sách từng trình duyệt, khung chat và tệp tách riêng, mã QR, địa chỉ ngắn kèm mã PIN 6 số và công tắc tự động nhận"></td>
-<td width="50%"><img src="../assets/tu-dong-hoa-cai-dat.png" alt="Trang Cài đặt truyền file hiển thị truyền thông minh phần thay đổi, quy tắc tự phân loại và cổng đẩy tự động"></td>
+<td width="50%"><img src="../assets/web-qr-khach.png" alt="Trang Chia sẻ qua trình duyệt 3 cột với mã QR, mã PIN 6 số, nhắn tin và duyệt file tải lên"></td>
+<td width="50%"><img src="../assets/tu-dong-hoa-cai-dat.png" alt="Trang Cài đặt truyền file hiển thị truyền thông minh phần thay đổi, tự phân loại và cổng đẩy tự động"></td>
 </tr>
 <tr>
-<td align="center"><b>Web LAN Hub 3 cột (QR, mã PIN &amp; chat trình duyệt)</b></td>
+<td align="center"><b>Chia sẻ qua trình duyệt (QR &amp; mã PIN 6 số)</b></td>
 <td align="center"><b>Tự phân loại tệp nhận &amp; cổng đẩy tự động</b></td>
 </tr>
 </table>
