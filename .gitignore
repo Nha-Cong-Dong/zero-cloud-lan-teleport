@@ -35,4 +35,5 @@ AGENTS.md
 agents/
 subagents/
 *.agent.md
+docs/technical/subagents.md
 scratch/
