@@ -1,0 +1,137 @@
+"""Hằng số, kiểu dữ liệu, cache khối và tiện ích ZIP cho `teleport.net.web_guest`."""
+
+from __future__ import annotations
+
+import datetime
+import os
+from collections import OrderedDict
+from enum import StrEnum
+from pathlib import Path
+
+from teleport.core.filenames import sanitize_filename, sanitize_rel_path
+from teleport.net.web_guest_assets import WEB_GUEST_LOGO_SVG
+from teleport.net.web_hub_assets import WEB_ICON_192_PNG, WEB_ICON_512_PNG, WEB_MANIFEST_JSON
+
+DEFAULT_INACTIVITY_TIMEOUT = 600.0  # 10 phút
+CHUNK_SIZE = 64 * 1024  # 64 KiB
+MAX_FAILED_AUTH_ATTEMPTS = 5
+AUTH_LOCKOUT_SECONDS = 300.0
+_MAX_TRACKED_AUTH_IPS = 1024
+_ZIP_MAX_UINT32 = 0xFFFFFFFF
+
+MAX_TEXT_BYTES = 64 * 1024  # 64 KiB mỗi tin nhắn văn bản
+MAX_TEXT_HISTORY = 50
+TEXT_RATE_LIMIT_WINDOW = 10.0
+TEXT_RATE_LIMIT_MAX = 20
+ONE_SHOT_STOP_DELAY = 0.2
+UPLOAD_APPROVAL_TIMEOUT = 120.0
+MAX_AUTH_BODY_BYTES = 256
+HOST_CHUNK_CACHE_MAX_BYTES = 8 * 1024 * 1024  # 8 MiB cache RAM dùng chung khi N khách tải cùng file
+_HOST_CACHE_CHUNK = 256 * 1024  # 256 KiB mỗi khối cache của máy chủ
+_ALLOWED_THEMES = frozenset({"system", "light", "dark"})
+_ALLOWED_ACCENTS = frozenset({"mint", "ocean", "violet", "rose", "amber", "graphite"})
+_MAX_HUB_JSON_BYTES = 128 * 1024
+_PUBLIC_STATIC: dict[str, tuple[str, bytes]] = {
+    "/logo.svg": ("image/svg+xml; charset=utf-8", WEB_GUEST_LOGO_SVG),
+    "/manifest.webmanifest": ("application/manifest+json; charset=utf-8", WEB_MANIFEST_JSON),
+    "/icon-192.png": ("image/png", WEB_ICON_192_PNG),
+    "/icon-512.png": ("image/png", WEB_ICON_512_PNG),
+}
+
+
+class GuestScope(StrEnum):
+    """Phạm vi quyền của phiên chế độ khách."""
+
+    BOTH = "both"
+    RECEIVE_ONLY = "receive_only"
+    SEND_ONLY = "send_only"
+
+
+class _HostChunkCache:
+    """Bộ đệm LRU có trần bytes cho các mảnh tệp máy chủ đang phục vụ đa máy."""
+
+    def __init__(self, max_bytes: int = HOST_CHUNK_CACHE_MAX_BYTES) -> None:
+        self._max_bytes = max(0, max_bytes)
+        self._entries: OrderedDict[tuple[str, int, int, int], bytes] = OrderedDict()
+        self._total = 0
+
+    def get(self, key: tuple[str, int, int, int]) -> bytes | None:
+        val = self._entries.get(key)
+        if val is not None:
+            self._entries.move_to_end(key)
+        return val
+
+    def put(self, key: tuple[str, int, int, int], data: bytes) -> None:
+        if self._max_bytes <= 0 or len(data) > self._max_bytes:
+            return
+        old = self._entries.pop(key, None)
+        if old is not None:
+            self._total -= len(old)
+        while self._entries and (self._total + len(data)) > self._max_bytes:
+            _, evicted = self._entries.popitem(last=False)
+            self._total -= len(evicted)
+        self._entries[key] = data
+        self._total += len(data)
+
+    def clear(self) -> None:
+        self._entries.clear()
+        self._total = 0
+
+    @property
+    def total_bytes(self) -> int:
+        return self._total
+
+
+def _dos_timestamp(mtime: float) -> tuple[int, int]:
+    """Chuyển epoch timestamp sang cặp (dos_time, dos_date) cho định dạng ZIP."""
+    dt = datetime.datetime.fromtimestamp(mtime)
+    year = max(1980, dt.year) - 1980
+    dos_time = (dt.hour << 11) | (dt.minute << 5) | (dt.second // 2)
+    dos_date = (year << 9) | (dt.month << 5) | dt.day
+    return dos_time, dos_date
+
+
+def _collect_zip_files(items: list[tuple[str, Path, bool]]) -> list[tuple[str, Path]]:
+    """Thu thập danh sách cặp `(arcname, file_path)` không trùng lặp từ tệp và thư mục chia sẻ."""
+    entries: list[tuple[str, Path]] = []
+    used_arcnames: set[str] = set()
+
+    def _unique_arcname(candidate: str) -> str:
+        norm = candidate.replace("\\", "/").strip("/")
+        if norm not in used_arcnames:
+            used_arcnames.add(norm)
+            return norm
+        if "/" in norm:
+            parent, leaf = norm.rsplit("/", 1)
+            prefix = f"{parent}/"
+        else:
+            prefix = ""
+            leaf = norm
+        stem, suffix = os.path.splitext(leaf)
+        counter = 1
+        while True:
+            alt = f"{prefix}{stem} ({counter}){suffix}"
+            if alt not in used_arcnames:
+                used_arcnames.add(alt)
+                return alt
+            counter += 1
+
+    for name, path, is_dir in items:
+        clean_root = sanitize_filename(name)
+        if not is_dir:
+            if path.is_file():
+                entries.append((_unique_arcname(clean_root), path))
+            continue
+        if not path.is_dir():
+            continue
+        for root, dirs, files in os.walk(path, followlinks=False):
+            dirs.sort()
+            files.sort()
+            for fname in files:
+                fpath = Path(root) / fname
+                if not fpath.is_file():
+                    continue
+                rel = os.path.relpath(fpath, path).replace("\\", "/")
+                clean_rel = sanitize_rel_path(f"{clean_root}/{rel}")
+                entries.append((_unique_arcname(clean_rel), fpath))
+    return entries

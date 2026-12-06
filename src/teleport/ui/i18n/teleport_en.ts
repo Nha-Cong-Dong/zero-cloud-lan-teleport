@@ -127,7 +127,7 @@
 <context>
     <name>Chat</name>
     <message numerus="yes">
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_base.py"/>
         <source>%n file</source>
         <translation>
             <numerusform>%n file</numerusform>
@@ -135,7 +135,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>%n kết quả</source>
         <translation>
             <numerusform>%n match</numerusform>
@@ -143,7 +143,7 @@
         </translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
         <source>Chép lại</source>
         <translation>Copy</translation>
     </message>
@@ -153,37 +153,37 @@
         <translation>Choose a device on the left to see files you sent and received.</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
         <source>Clipboard này không còn để chép lại.</source>
         <translation>This clipboard item is no longer available to copy again.</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
         <source>Clipboard từ {name}: {title}. {detail}</source>
         <translation>Clipboard from {name}: {title}. {detail}</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
         <source>Clipboard · chưa chép được vào máy này</source>
         <translation>Clipboard · couldn't copy to this device</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
         <source>Clipboard · đã chép vào máy này</source>
         <translation>Clipboard · copied to this device</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Cài đặt cho thiết bị này…</source>
         <translation>Settings for this device…</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_actions.py"/>
         <source>Các lượt gửi nhận với {name}</source>
         <translation>Transfers with {name}</translation>
     </message>
     <message numerus="yes">
-        <location filename="../chat.py"/>
+        <location filename="../chat_offers_history.py"/>
         <source>Có %n lượt mới. Bấm để cuộn xuống cuối</source>
         <translation>
             <numerusform>%n new transfer. Click to scroll to the bottom</numerusform>
@@ -191,77 +191,85 @@
         </translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Ghép đôi một máy trước ({discover_key}), rồi nhấn {key} để gửi file đã chép.</source>
         <translation>Pair a device first ({discover_key}), then press {key} to send copied files.</translation>
     </message>
     <message>
         <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Gửi</source>
         <translation>Send</translation>
     </message>
     <message>
         <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Gửi clipboard</source>
         <translation>Send clipboard</translation>
     </message>
     <message>
         <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Gửi file</source>
         <translation>Send files</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_transfer.py"/>
         <source>Gửi lại</source>
         <translation>Resend</translation>
     </message>
     <message>
         <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Gửi thư mục</source>
         <translation>Send folder</translation>
     </message>
     <message>
         <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Gửi tin nhắn</source>
         <translation>Send message</translation>
     </message>
     <message>
         <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Gửi tới nhiều máy</source>
         <translation>Send to multiple devices</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
+        <location filename="../chat_bubbles_transfer.py"/>
         <source>Gửi tới {name}</source>
         <translation>To {name}</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_base.py"/>
         <source>HH:mm</source>
         <translation>HH:mm</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
+        <location filename="../chat_bubbles_transfer.py"/>
         <source>Hiện trong thư mục</source>
         <translation>Show in folder</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_base.py"/>
         <source>Hôm nay {time}</source>
         <translation>Today {time}</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_base.py"/>
         <source>Hôm qua {time}</source>
         <translation>Yesterday {time}</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_transfer.py"/>
         <source>Hủy</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_actions.py"/>
         <source>Không mở được thư mục {path}. Thư mục có thể đã bị xóa, đổi tên hay nằm trên ổ đã rút ra.</source>
         <translation>Couldn't open the folder {path}. It may have been deleted, renamed, or be on a drive that was removed.</translation>
     </message>
@@ -271,22 +279,22 @@
         <translation>Unable to preview image.</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_thread.py"/>
         <source>Không đọc được lịch sử với máy này.</source>
         <translation>Couldn't read the history with this device.</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_actions.py"/>
         <source>Kéo file vào đây để gửi cho {name}</source>
         <translation>Drag files here to send to {name}</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Kết nối bằng IP…</source>
         <translation>Connect by IP…</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Luôn tự động nhận file</source>
         <translation>Always auto-accept files</translation>
     </message>
@@ -296,83 +304,88 @@
         <translation>Transfers</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_transfer.py"/>
         <source>Lời mời nhận file. Dùng Tab để tới nút Nhận hay Từ chối.</source>
         <translation>File offer. Press Tab to reach Accept or Decline.</translation>
     </message>
     <message>
         <location filename="../chat.py"/>
+        <location filename="../chat_offers_history.py"/>
         <source>Mới</source>
         <translation>New</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Mở Cài đặt</source>
         <translation>Open Settings</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
+        <location filename="../chat_bubbles_transfer.py"/>
         <location filename="../thumbnails.py"/>
         <source>Mở file</source>
         <translation>Open file</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_actions.py"/>
         <source>Ngoại tuyến</source>
         <translation>Offline</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Ngoại tuyến — file sẽ tự gửi khi máy kia mở lại</source>
         <translation>Offline — files will send when this device reconnects</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_actions.py"/>
         <source>Nhấn {key} để dán file</source>
         <translation>Press {key} to paste files</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
+        <location filename="../chat_bubbles_transfer.py"/>
         <source>Nhận từ {name}</source>
         <translation>From {name}</translation>
     </message>
     <message>
         <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Nhập tin nhắn</source>
         <translation>Message input</translation>
     </message>
     <message>
         <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Nhập tin nhắn…</source>
         <translation>Type a message…</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
         <source>Sao chép</source>
         <translation>Copy</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Thao tác khác</source>
         <translation>More actions</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Thao tác với thiết bị</source>
         <translation>Device actions</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_actions.py"/>
         <source>Thông báo</source>
         <translation>Notification</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Thông tin thiết bị</source>
         <translation>Device info</translation>
     </message>
     <message numerus="yes">
-        <location filename="../chat.py"/>
+        <location filename="../chat_actions.py"/>
         <location filename="../main_window.py"/>
         <source>Thả để gửi %n file tới {name}</source>
         <translation>
@@ -381,47 +394,48 @@
         </translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Thử kết nối lại</source>
         <translation>Retry connection</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
         <source>Tin nhắn tới {name}</source>
         <translation>Message to {name}</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
         <source>Tin nhắn từ {name}</source>
         <translation>Message from {name}</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_transfer.py"/>
         <source>Tiến độ</source>
         <translation>Progress</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_actions.py"/>
         <source>Trực tuyến</source>
         <translation>Online</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Tìm file hoặc nội dung trong luồng…</source>
         <translation>Search files or messages in this thread…</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Tìm trong luồng</source>
         <translation>Search in thread</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
         <source>Văn bản · {size}</source>
         <translation>Text · {size}</translation>
     </message>
     <message numerus="yes">
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
+        <location filename="../chat_bubbles_transfer.py"/>
         <source>Xem %n file</source>
         <translation>
             <numerusform>Show %n file</numerusform>
@@ -429,52 +443,55 @@
         </translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
+        <location filename="../chat_bubbles_transfer.py"/>
         <source>Xuất biên lai…</source>
         <translation>Export receipt…</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Xóa lịch sử với máy này…</source>
         <translation>Clear history with this device…</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_base.py"/>
         <source>dd/MM</source>
         <translation>d MMM</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_base.py"/>
         <source>dd/MM/yyyy</source>
         <translation>d MMM yyyy</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_base.py"/>
         <source>{date} {time}</source>
         <translation>{date} {time}</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>{key} ở đây chỉ gửi file đã chép trong {file_manager}. Chữ và ảnh đi qua “Đồng bộ clipboard” với {name} (Cài đặt ▸ Thiết bị tin cậy, cần bật ở cả hai máy): chép ở máy này rồi dán thẳng ở máy kia.</source>
         <translation>{key} here only sends files copied in {file_manager}. Text and images go through “Sync clipboard” with {name} (Settings ▸ Trusted devices, turned on for both devices): copy on this device, then paste directly on the other.</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
         <source>Đang chuẩn bị…</source>
         <translation>Preparing…</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
         <source>Đã chép</source>
         <translation>Copied</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
+        <location filename="../chat_bubbles_transfer.py"/>
         <source>Đã gửi</source>
         <translation>Sent</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
+        <location filename="../chat_bubbles_transfer.py"/>
         <source>Đã lưu</source>
         <translation>Saved</translation>
     </message>
@@ -484,37 +501,38 @@
         <translation>Close</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Đóng tìm kiếm</source>
         <translation>Close search</translation>
     </message>
     <message>
-        <location filename="../chat.py"/>
+        <location filename="../chat_chrome.py"/>
         <source>Đồng bộ clipboard</source>
         <translation>Sync clipboard</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_base.py"/>
         <source>Đổi thư mục nhận</source>
         <translation>Change receive folder</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
         <source>Ảnh {width} × {height} · {size}</source>
         <translation>Image {width} × {height} · {size}</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
         <source>Ảnh · {size}</source>
         <translation>Image · {size}</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
+        <location filename="../chat_bubbles_transfer.py"/>
         <source>Ẩn danh sách</source>
         <translation>Hide list</translation>
     </message>
     <message numerus="yes">
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_base.py"/>
         <source>… và %n file khác</source>
         <translation>
             <numerusform>… and %n other file</numerusform>
@@ -522,7 +540,7 @@
         </translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
         <source>✓ Đã chép</source>
         <translation>✓ Copied</translation>
     </message>
@@ -1259,62 +1277,62 @@
 <context>
     <name>GuiApp</name>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_actions.py"/>
         <source>Biên lai Teleport (*.teleport-receipt.json);;Tất cả (*.*)</source>
         <translation>Teleport receipt (*.teleport-receipt.json);;All files (*.*)</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_instance.py"/>
         <source>Bạn chọn quá nhiều file một lần. Hãy chọn ít file hơn rồi gửi lại.</source>
         <translation>You selected too many files at once. Select fewer files and send again.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_clipboard.py"/>
         <source>Chưa gửi được clipboard vì {name} chưa kết nối.</source>
         <translation>Could not send clipboard because {name} is not connected.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_clipboard.py"/>
         <source>Chưa gửi được tin nhắn vì {name} chưa kết nối.</source>
         <translation>Could not send message because {name} is not connected.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_clipboard.py"/>
         <source>Chỉ hỗ trợ gửi nhanh văn bản hoặc ảnh từ clipboard.</source>
         <translation>Only clipboard text and images can be sent directly.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_bubble.py"/>
         <source>Chọn file gửi tới nhiều máy</source>
         <translation>Choose files to send to multiple devices</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_bubble.py"/>
         <source>Chọn file…</source>
         <translation>Choose files…</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_bubble.py"/>
         <source>Chọn thư mục gửi tới nhiều máy</source>
         <translation>Choose folder to send to multiple devices</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_bubble.py"/>
         <source>Chọn thư mục…</source>
         <translation>Choose folder…</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_actions.py"/>
         <source>Clipboard hiện không có ảnh để gửi.</source>
         <translation>The clipboard currently has no image to send.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_clipboard.py"/>
         <source>Clipboard hiện đang trống.</source>
         <translation>The clipboard is currently empty.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_clipboard.py"/>
         <source>Clipboard đang chứa nội dung nhạy cảm nên không thể gửi.</source>
         <translation>The clipboard contains sensitive content and cannot be sent.</translation>
     </message>
@@ -1324,17 +1342,17 @@
         <translation>There is an older paired entry named “{name}” ({id}). If that device was reinstalled, you can remove the old entry to avoid confusion.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_bubble.py"/>
         <source>Gửi tới nhiều máy</source>
         <translation>Send to multiple devices</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_clipboard.py"/>
         <source>Gửi ảnh ngay</source>
         <translation>Send image now</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_clipboard.py"/>
         <source>Hãy bật “Đồng bộ clipboard” cho {name} để gửi nội dung trong khay nhớ tạm.</source>
         <translation>Enable “Clipboard sync” for {name} to send clipboard content.</translation>
     </message>
@@ -1344,52 +1362,52 @@
         <translation>No</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_clipboard.py"/>
         <source>Không gửi được tin nhắn lúc này.</source>
         <translation>Could not send message right now.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_actions.py"/>
         <source>Không lưu được cài đặt cho thiết bị này.</source>
         <translation>Could not save settings for this device.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_actions.py"/>
         <source>Không lưu được ảnh từ clipboard để gửi.</source>
         <translation>Could not save clipboard image to send.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_instance.py"/>
         <source>Không mở được hộp gửi file.</source>
         <translation>Couldn't open the send dialog.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_actions.py"/>
         <source>Không xuất được biên lai truyền file.</source>
         <translation>Could not export the transfer receipt.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_actions.py"/>
         <source>Không xóa được lịch sử lúc này.</source>
         <translation>Could not clear history right now.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_clipboard.py"/>
         <source>Không đọc hoặc gửi được clipboard lúc này.</source>
         <translation>Could not read or send the clipboard right now.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_actions.py"/>
         <source>Lượt này chưa có biên lai ký số để xuất.</source>
         <translation>This transfer does not have a signed receipt to export.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_clipboard.py"/>
         <source>Mở Cài đặt</source>
         <translation>Open Settings</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_clipboard.py"/>
         <source>Nội dung clipboard quá lớn nên không thể gửi.</source>
         <translation>The clipboard content is too large to send.</translation>
     </message>
@@ -1399,17 +1417,17 @@
         <translation>Exit Teleport?</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_actions.py"/>
         <source>Xuất biên lai truyền file</source>
         <translation>Export transfer receipt</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_actions.py"/>
         <source>Xác nhận xóa</source>
         <translation>Confirm clear</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_actions.py"/>
         <source>Xóa lịch sử truyền với {name}? Các file đã lưu vẫn giữ nguyên.</source>
         <translation>Clear transfer history with {name}? Saved files are kept.</translation>
     </message>
@@ -1419,7 +1437,7 @@
         <translation>Remove old entry…</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_instance.py"/>
         <source>{path} không phải đường dẫn đầy đủ tới một file. Hãy chọn file trong File Explorer rồi gửi lại.</source>
         <translation>{path} isn't a full path to a file. Select the files in File Explorer and send again.</translation>
     </message>
@@ -1437,22 +1455,22 @@
         <translation>Sending files to {name}. Exiting now will cancel the transfer.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_clipboard.py"/>
         <source>Đã gửi clipboard tới {name}.</source>
         <translation>Clipboard sent to {name}.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_actions.py"/>
         <source>Đã lưu biên lai truyền file.</source>
         <translation>Transfer receipt saved.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_actions.py"/>
         <source>Đã xóa lịch sử truyền với {name}.</source>
         <translation>Cleared transfer history with {name}.</translation>
     </message>
     <message>
-        <location filename="../app.py"/>
+        <location filename="../app_clipboard.py"/>
         <source>Đồng bộ clipboard chưa bật cho {name}. Bạn vẫn có thể gửi ảnh đang có trong clipboard như file ảnh.</source>
         <translation>Clipboard sync is not enabled for {name}. You can still send the image on your clipboard as an image file.</translation>
     </message>
@@ -2291,12 +2309,12 @@
 <context>
     <name>Settings</name>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source> MB/s</source>
         <translation> MB/s</translation>
     </message>
     <message numerus="yes">
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>%n cổng đẩy tự động đang cấu hình.</source>
         <translation>
             <numerusform>%n watch portal configured.</numerusform>
@@ -2304,7 +2322,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>%n file</source>
         <translation>
             <numerusform>%n file</numerusform>
@@ -2312,7 +2330,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>%n lượt nhận đang chờ hoặc dở dang</source>
         <translation>
             <numerusform>%n pending or incomplete receive</numerusform>
@@ -2320,7 +2338,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>%n ngày</source>
         <comment>đơn vị của ô số ngày</comment>
         <translation>
@@ -2329,7 +2347,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>%n quy tắc phân loại thư mục nhận đang cấu hình.</source>
         <translation>
             <numerusform>%n receive routing rule configured.</numerusform>
@@ -2347,27 +2365,27 @@
         <translation>Receipt is invalid or has been modified.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Biên lai truyền tệp</source>
         <translation>Transfer receipt</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Bạn đang dùng phiên bản mới nhất.</source>
         <translation>You are using the latest version.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Bật hoặc tắt cổng đẩy {name}</source>
         <translation>Enable or disable watch portal {name}</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Bật hoặc tắt quy tắc {name}</source>
         <translation>Enable or disable routing rule {name}</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Cho máy chưa ghép đôi thấy máy này</source>
         <translation>Let unpaired devices see this device</translation>
     </message>
@@ -2377,17 +2395,17 @@
         <translation>General</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Chưa có cổng đẩy nào. Khi có file mới đặt vào thư mục theo dõi, Teleport tự gửi sang máy đã chọn.</source>
         <translation>No watch portals configured. New files added to a watched folder are sent automatically to the selected device.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Chưa có quy tắc nào. File nhận về có thể được tự động đưa vào thư mục riêng theo tên file hoặc máy gửi.</source>
         <translation>No routing rules configured. Received files can be moved automatically into custom folders by filename or sender.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Chưa ghép đôi với máy nào</source>
         <translation>Not paired with any device yet</translation>
     </message>
@@ -2417,32 +2435,32 @@
         <translation>Starting with {os} wasn't changed because {os} didn't allow writing the startup setting. Please try again.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Chế độ ẩn hoàn toàn trong mạng</source>
         <translation>Completely hidden on the network</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Chỉ gửi các khối dữ liệu mới hoặc đã sửa khi máy nhận đã có tệp giống hoặc tương tự.</source>
         <translation>Send only new or modified data blocks when the receiver already has a matching or similar file.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Chỉ kiểm tra khi bạn bấm nút. Ứng dụng không tự kết nối mạng.</source>
         <translation>Checks only when you click. The app never connects automatically.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Chọn nhanh loại file</source>
         <translation>Quick file type presets</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Chọn thư mục theo dõi</source>
         <translation>Choose folder to watch</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Chọn thư mục đích</source>
         <translation>Choose destination folder</translation>
     </message>
@@ -2452,7 +2470,7 @@
         <translation>Select receipt file</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Chọn…</source>
         <translation>Browse…</translation>
     </message>
@@ -2477,32 +2495,32 @@
         <translation>Install now</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Các máy đã ghép đôi với máy này. Bỏ chọn “Hỏi trước khi nhận” để tự nhận file từ máy đó. Clipboard chỉ đồng bộ khi cả hai máy cùng bật “Đồng bộ clipboard”; mật khẩu chép từ trình quản lý mật khẩu không được gửi.</source>
         <translation>Devices paired with this device. Clear “Ask before receiving” to accept files from that device automatically. The clipboard syncs only when both devices turn on “Sync clipboard”; passwords copied from a password manager are never sent.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Các mục cài đặt</source>
         <translation>Settings sections</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Cập nhật</source>
         <translation>Updates</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Cổng đẩy thư mục tự động</source>
         <translation>Auto-push watch folders</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Dùng Teleport không cần chuột. Danh sách chỉ để xem, không đổi được phím.</source>
         <translation>Use Teleport without a mouse. This list is for reference; the keys can't be changed.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Dọn phần nhận dở sau</source>
         <translation>Clean up partially received files after</translation>
     </message>
@@ -2512,27 +2530,27 @@
         <translation>Zip files (*.zip)</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Ghép đôi để gửi file qua lại với máy khác trong mạng.</source>
         <translation>Pair to send files back and forth with other devices on the network.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Giới hạn</source>
         <translation>Limit</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Giới hạn tốc độ gửi</source>
         <translation>Limit send speed</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Gói các file log của Teleport thành một file zip để gửi kèm khi báo lỗi. Log không chứa nội dung file hay clipboard, nhưng có thể có đường dẫn thư mục (kèm tên người dùng của máy), địa chỉ IP và 8 ký tự đầu của mã thiết bị.</source>
         <translation>Packs Teleport's log files into one zip file to attach to a bug report. Logs don't contain file contents or the clipboard, but may include folder paths (with this computer's user name), IP addresses and the first 8 characters of device IDs.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Hãy ghép đôi với ít nhất một máy trước khi tạo cổng đẩy tự động.</source>
         <translation>Pair with at least one device before adding a watch portal.</translation>
     </message>
@@ -2547,7 +2565,7 @@
         <translation>Ask before receiving</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Hủy</source>
         <translation>Cancel</translation>
     </message>
@@ -2567,7 +2585,7 @@
         <translation>Cancel this receive and delete partial files from this device?</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Hủy lượt nhận từ {name}</source>
         <translation>Cancel receive from {name}</translation>
     </message>
@@ -2582,13 +2600,13 @@
         <translation>Cancel all pending or incomplete receives and delete partial files from this device?</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
         <location filename="../settings_controller.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Hủy tất cả</source>
         <translation>Cancel all</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <location filename="../settings_widgets.py"/>
         <source>Hủy tất cả lượt nhận dở</source>
         <translation>Cancel all incomplete receives</translation>
@@ -2599,7 +2617,7 @@
         <translation>No</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Không có lượt nhận đang chờ hoặc dở dang.</source>
         <translation>No pending or incomplete receives.</translation>
     </message>
@@ -2609,12 +2627,12 @@
         <translation>Couldn't save the log file to {path}. Choose another folder you can write to.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Không nhận file: không mở được {path}</source>
         <translation>Not receiving files: can't open {path}</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Không thể kiểm tra hoặc tải bản cập nhật. Hãy thử lại sau.</source>
         <translation>Could not check for or download updates. Please try again later.</translation>
     </message>
@@ -2639,37 +2657,37 @@
         <translation>Couldn't read the {os} startup setting.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Khởi động cùng {os}</source>
         <translation>Start with {os}</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Kiểm tra</source>
         <translation>Check</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Kiểm tra biên lai</source>
         <translation>Verify receipt</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Kiểm tra biên lai…</source>
         <translation>Verify receipt…</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Kiểm tra cập nhật</source>
         <translation>Check for updates</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Kiểm tra lại</source>
         <translation>Check again</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Lưu</source>
         <translation>Save</translation>
     </message>
@@ -2679,17 +2697,17 @@
         <translation>Save log file</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Lượt nhận đang chờ</source>
         <translation>Pending receives</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Lịch sử truyền file</source>
         <translation>Transfer history</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Máy nhận</source>
         <translation>Target device</translation>
     </message>
@@ -2699,33 +2717,33 @@
         <translation>This device is hidden, so only paired devices see this name.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Máy đã ghép đôi tự kết nối được khi ít nhất một trong hai máy đang hiện, hoặc khi hai máy đã từng kết nối và địa chỉ không đổi.</source>
         <translation>Paired devices connect automatically when at least one of them is visible, or when they have connected before and the address hasn't changed.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Mẫu tên file</source>
         <translation>Filename patterns</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <location filename="../settings_widgets.py"/>
         <source>Mọi file</source>
         <translation>All files</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Mọi máy</source>
         <translation>Any device</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Mọi máy đã ghép đôi</source>
         <translation>Any paired device</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Mở</source>
         <translation>Open</translation>
     </message>
@@ -2735,7 +2753,7 @@
         <translation>Open folder</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Mở thư mục nhận</source>
         <translation>Open receive folder</translation>
     </message>
@@ -2755,27 +2773,27 @@
         <translation>Archives</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Phiên bản</source>
         <translation>Version</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Phím</source>
         <translation>Keys</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Phím tắt</source>
         <translation>Keyboard shortcuts</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Phần mềm tự do theo GNU GPL phiên bản 3.</source>
         <translation>Free software under the GNU GPL version 3.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Phần nhận dở không còn lượt nào chờ nối lại, để quá số ngày này, được tự xóa khỏi thư mục nhận.</source>
         <translation>Partially received files that no transfer is waiting to resume are deleted from the receive folder after this many days.</translation>
     </message>
@@ -2785,47 +2803,47 @@
         <translation>Privacy</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Sửa</source>
         <translation>Edit</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Sửa cổng đẩy tự động</source>
         <translation>Edit watch portal</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Sửa cổng đẩy {name}</source>
         <translation>Edit watch portal {name}</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Sửa quy tắc phân loại thư mục nhận</source>
         <translation>Edit receive routing rule</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Sửa quy tắc {name}</source>
         <translation>Edit rule {name}</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Teleport chạy ở khay hệ thống khi bạn đăng nhập Windows, sẵn sàng nhận file.</source>
         <translation>Teleport runs in the system tray when you sign in to Windows, ready to receive files.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Teleport chạy ở khay hệ thống khi bạn đăng nhập {os}, sẵn sàng nhận file.</source>
         <translation>Teleport runs in the system tray when you sign in to {os}, ready to receive files.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Teleport chỉ lưu tên file, cỡ và kết quả của các lượt truyền trên máy này, không lưu nội dung.</source>
         <translation>Teleport only keeps file names, sizes and results of transfers on this device, never their contents.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Teleport {version} · giao thức {protocol}</source>
         <translation>Teleport {version} · protocol {protocol}</translation>
     </message>
@@ -2835,12 +2853,12 @@
         <translation>Teleport is set to start with {os} from another install folder or configuration folder. Turn on the switch to use this copy.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Thao tác</source>
         <translation>Action</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Theo dõi cả thư mục con bên trong</source>
         <translation>Include subfolders</translation>
     </message>
@@ -2850,62 +2868,63 @@
         <translation>Trusted devices</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Thêm</source>
         <translation>Add</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Thêm cổng đẩy thư mục tự động</source>
         <translation>Add auto-push watch folder</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Thêm cổng đẩy tự động</source>
         <translation>Add watch portal</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Thêm cổng đẩy…</source>
         <translation>Add portal…</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Thêm quy tắc phân loại thư mục nhận</source>
         <translation>Add receive routing rule</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Thêm quy tắc…</source>
         <translation>Add rule…</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Thông báo bên thứ ba</source>
         <translation>Third-party notices</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Thư mục nhận</source>
         <translation>Receive folder</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Thư mục theo dõi</source>
         <translation>Watched folder</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Thư mục đích</source>
         <translation>Destination folder</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Thử lại</source>
         <translation>Try again</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Tiếp tục cổng đẩy</source>
         <translation>Resume portals</translation>
     </message>
@@ -2915,12 +2934,12 @@
         <translation>File transfer</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Truyền thông minh phần thay đổi (Delta)</source>
         <translation>Smart delta transfer</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Trên môi trường hiển thị hiện tại, máy chỉ tự gửi nội dung vừa sao chép khi cửa sổ ZCL Teleport đang mở hoặc vừa được bấm chọn.</source>
         <translation>On this display environment, your device only auto-sends newly copied items when the ZCL Teleport window is open or focused.</translation>
     </message>
@@ -2930,12 +2949,12 @@
         <translation>Documents</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Tên gợi nhớ</source>
         <translation>Rule name</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Tên thiết bị</source>
         <translation>Device name</translation>
     </message>
@@ -2945,32 +2964,32 @@
         <translation>A device name needs 1 to 64 characters and no control characters.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Tìm máy mới</source>
         <translation>Find devices</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Tạm dừng tất cả</source>
         <translation>Pause all</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Tạo thư mục con cho mỗi lần nhận</source>
         <translation>Create subfolder for each transfer</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Tải bản cập nhật</source>
         <translation>Download update</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Tải về</source>
         <translation>Download</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Tắt phát tín hiệu tự tìm máy trong mạng nội bộ. Máy đã ghép đôi vẫn kết nối được khi biết địa chỉ.</source>
         <translation>Stop broadcasting on the local network. Paired devices can still connect using a known address.</translation>
     </message>
@@ -2980,17 +2999,17 @@
         <translation>Receipt files (*.teleport-receipt.json *.json)</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Tốc độ gửi tối đa (MB/s)</source>
         <translation>Maximum send speed (MB/s)</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Tự phân loại thư mục nhận</source>
         <translation>Smart receive routing</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Tự động gom tệp vào thư mục riêng theo tên máy gửi và thời gian nhận.</source>
         <translation>Automatically group files into a separate folder named after the sender and time.</translation>
     </message>
@@ -3000,47 +3019,47 @@
         <translation>Videos</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Vui lòng chọn máy nhận.</source>
         <translation>Please select a target device.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Vui lòng chọn một thư mục đang tồn tại.</source>
         <translation>Please choose an existing folder.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Vui lòng nhập tên gợi nhớ.</source>
         <translation>Please enter a rule name.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Ví dụ: Ảnh chụp, Tài liệu công việc</source>
         <translation>Example: Screenshots, Work documents</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Xuất log</source>
         <translation>Export logs</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Xuất log…</source>
         <translation>Export logs…</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Xác minh chữ ký số và tính toàn vẹn của tệp biên lai đã lưu.</source>
         <translation>Verify digital signature and integrity of a saved receipt file.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Xóa</source>
         <translation>Remove</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Xóa cổng đẩy {name}</source>
         <translation>Remove watch portal {name}</translation>
     </message>
@@ -3055,7 +3074,7 @@
         <translation>Clear the transfer history with every device, including unpaired ones? Received files stay in the receive folder.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Xóa quy tắc {name}</source>
         <translation>Remove routing rule {name}</translation>
     </message>
@@ -3065,17 +3084,17 @@
         <translation>Clear all history</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Xóa toàn bộ lịch sử…</source>
         <translation>Clear all history…</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>chỉ cấp ngoài</source>
         <translation>top folder only</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>gồm thư mục con</source>
         <translation>with subfolders</translation>
     </message>
@@ -3095,52 +3114,52 @@
         <translation>{os} has turned off Teleport in its list of startup apps. Turn on this switch to allow it again.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Áp dụng cho máy gửi</source>
         <translation>Apply to sender</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Áp dụng cho mọi lượt gửi từ máy này.</source>
         <translation>Applies to every transfer sent from this device.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Đang giữ chỗ {size}.</source>
         <translation>Reserving {size}.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Đang kiểm tra…</source>
         <translation>Checking…</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Đang tạm dừng mọi cổng đẩy tự động.</source>
         <translation>All automatic watch portals are paused.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Đang tải bản cập nhật ({done} / {total})…</source>
         <translation>Downloading update ({done} / {total})…</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Đang tải bản cập nhật…</source>
         <translation>Downloading update…</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Đang tải…</source>
         <translation>Downloading…</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Đang xuất…</source>
         <translation>Exporting…</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Đang đổi sang {path}…</source>
         <translation>Changing to {path}…</translation>
     </message>
@@ -3150,12 +3169,12 @@
         <translation>Hidden: unpaired devices can't see this device or send it pairing requests. To pair with a new device, open Find devices on this device, then click the other device.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Đã có bản cập nhật mới.</source>
         <translation>A new update is available.</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Đã có bản {version}.</source>
         <translation>Version {version} is available.</translation>
     </message>
@@ -3180,7 +3199,7 @@
         <translation>Version {version} downloaded. Close Teleport and run the installer now?</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Đã tải xong bộ cài cập nhật.</source>
         <translation>Update installer downloaded.</translation>
     </message>
@@ -3195,7 +3214,7 @@
         <translation>Later</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_rules.py"/>
         <source>Để trống = mọi file; ví dụ: *.jpg, *.png</source>
         <translation>Leave blank for all files; e.g. *.jpg, *.png</translation>
     </message>
@@ -3205,12 +3224,12 @@
         <translation>Sync clipboard</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Đổi thư mục nhận</source>
         <translation>Change receive folder</translation>
     </message>
     <message>
-        <location filename="../settings.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Đổi…</source>
         <translation>Change…</translation>
     </message>
@@ -3681,7 +3700,7 @@
         <translation>The transfer with {name} stopped because that device sent invalid data. Update Teleport on both devices, then try again.</translation>
     </message>
     <message>
-        <location filename="../chat_bubbles.py"/>
+        <location filename="../chat_bubbles_items.py"/>
         <location filename="../transfers_view.py"/>
         <source>Lỗi</source>
         <translation>Error</translation>
@@ -4472,52 +4491,52 @@
 <context>
     <name>Widgets</name>
     <message>
-        <location filename="../widgets.py"/>
+        <location filename="../widgets_controls.py"/>
         <source>Bật</source>
         <translation>On</translation>
     </message>
     <message>
-        <location filename="../widgets.py"/>
+        <location filename="../widgets_feedback.py"/>
         <source>Cảnh báo</source>
         <translation>Warning</translation>
     </message>
     <message>
-        <location filename="../widgets.py"/>
+        <location filename="../widgets_display.py"/>
         <source>Gửi đi</source>
         <translation>Outgoing</translation>
     </message>
     <message>
-        <location filename="../widgets.py"/>
+        <location filename="../widgets_feedback.py"/>
         <source>Lỗi</source>
         <translation>Error</translation>
     </message>
     <message>
-        <location filename="../widgets.py"/>
+        <location filename="../widgets_display.py"/>
         <source>Nhận vào</source>
         <translation>Incoming</translation>
     </message>
     <message>
-        <location filename="../widgets.py"/>
+        <location filename="../widgets_feedback.py"/>
         <source>Quay lại</source>
         <translation>Back</translation>
     </message>
     <message>
-        <location filename="../widgets.py"/>
+        <location filename="../widgets_feedback.py"/>
         <source>Thành công</source>
         <translation>Success</translation>
     </message>
     <message>
-        <location filename="../widgets.py"/>
+        <location filename="../widgets_feedback.py"/>
         <source>Thông tin</source>
         <translation>Information</translation>
     </message>
     <message>
-        <location filename="../widgets.py"/>
+        <location filename="../widgets_controls.py"/>
         <source>Tắt</source>
         <translation>Off</translation>
     </message>
     <message>
-        <location filename="../widgets.py"/>
+        <location filename="../widgets_feedback.py"/>
         <source>Đóng thông báo</source>
         <translation>Dismiss notification</translation>
     </message>

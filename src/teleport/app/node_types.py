@@ -1,35 +1,71 @@
-"""Các kiểu sự kiện, ngoại lệ, tùy chọn và bản chụp công khai cho `teleport.app.node`."""
+"""Hằng số, ngoại lệ, sự kiện và kiểu dữ liệu cho `teleport.app.node`."""
 
 from __future__ import annotations
 
 import dataclasses
-import errno
 import ipaddress
 import math
-import os
+import platform
 import re
+import socket
+import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Final
 
-from teleport import paths
+from teleport.app import clipboard as app_clipboard
+from teleport.app import pairing as app_pairing
+from teleport.app import transfers as app_transfers
 from teleport.app.devices import DeviceView
-from teleport.app.settings import Settings
-from teleport.app.storage import ReceiveDir, TempKind
 from teleport.core.discovery import PROBE_INTERVAL, RESOLVE_TIMEOUT
 from teleport.core.links import ConnectResult
+from teleport.core.messages import validate_device_name, validate_os
+from teleport.net import connection as net_connection
+from teleport.net.connection import ConnectError, IdentityMismatch, Rejected, Unreachable, VersionMismatch
 from teleport.net.discovery import PROBE_TICK
-from teleport.trust.store import TrustedDevice
+from teleport.trust.identity import Identity
 
+LOCK_TIMEOUT = 2.0  # chờ node.lock (khóa của tiến trình vừa chết có thể chưa được nhả, nhất là Windows)
+UNPAIR_CLOSE_TIMEOUT = 1.0  # unpair chờ đóng kết nối của máy bị hủy
+NETWORK_CHECK_INTERVAL = 5.0  # giây giữa hai lần đọc địa chỉ + đồng hồ
+MDNS_RETRY_BASE = 5.0  # giây: lịch giãn nhịp khi mDNS lỗi liên tiếp lúc mạng không đổi
+MDNS_RETRY_MAX = 300.0  # giây: trần giữa hai lần thử lại mDNS khi bị mạng/tường lửa chặn
+SCAN_TIMEOUT = 3.0  # mặc định của scan_devices / teleport list
+MAX_SCAN_TIMEOUT = 60.0
+MDNS_CLOSE_ALLOWANCE = 2.0  # close(): chờ đóng mỗi instance mDNS (goodbye, socket) tối đa; còn lại chạy nền
+PEER_RENAME_MIN_INTERVAL = 30.0  # giây tối thiểu giữa hai lần ghi tên mới của cùng một máy đã ghép đôi
+ADDRESS_SAVE_MIN_INTERVAL = 30.0  # giây tối thiểu giữa hai lần ghi địa chỉ mới của cùng một máy đã ghép đôi
+_wall_clock = time.time  # test patch để giả máy thức dậy
+_mono_clock = time.monotonic
+# DEFAULT_PORT import từ teleport.net.connection; Node đọc qua biến toàn cục của module này
+# (test patch `teleport.app.node.DEFAULT_PORT`). Tương tự, `MdnsDiscovery`, `open_control`
+# và `net_discovery.local_ipv4_addresses` được gọi qua tên toàn cục (test thay được).
+
+_ANY_HOST = "0.0.0.0"
+_TASK_NAME = "teleport.node"
+_OS_NAMES = {"Windows": "windows", "Darwin": "macos", "Linux": "linux"}
+_OS_STRIP_RE = re.compile(r"[^a-z0-9_]")
+_LOCAL_SUFFIX = ".local"
 _MAX_INTERFACES = 16
-_TRANSFER_QUERY_RE = re.compile(r"^[0-9a-f]{4,32}$")
+# Số instance mDNS tối đa lúc `close()`: instance đang dùng + một instance cũ đang đóng dở
+# (`_restart_mdns` bị hủy giữa chừng; lỗi khi đóng làm task theo dõi mạng dừng, nên không có thêm).
+_MAX_MDNS_INSTANCES = 2
+
+_CONNECT_RESULTS: tuple[tuple[type[ConnectError], ConnectResult], ...] = (
+    (Unreachable, ConnectResult.UNREACHABLE),
+    (Rejected, ConnectResult.REJECTED),
+    (IdentityMismatch, ConnectResult.IDENTITY_MISMATCH),
+    (VersionMismatch, ConnectResult.VERSION_MISMATCH),
+)
 
 
 class ReceiveDirChoice(Enum):
     """Giá trị đặc biệt của `Node(receive_dir=...)`."""
 
+    # Thư mục nhận đã lưu (`settings.receive_dir`); chưa lưu thì `paths.default_receive_dir()`.
+    # Không mở được thì node vẫn chạy mà không nhận file (`Node.receive_dir_error`).
     SAVED = "saved"
 
 
@@ -40,8 +76,40 @@ class _Unset(Enum):
 _UNSET: Final = _Unset.UNSET  # `set_ui_preferences`: trường không đổi
 
 
+def device_os() -> str:
+    """Tên hệ điều hành cho `hello.os`: `windows`, `macos`, `linux`, hoặc tên khác đã làm sạch."""
+    system = platform.system()
+    value = _OS_NAMES.get(system)
+    if value is None:
+        value = _OS_STRIP_RE.sub("", system.lower())[:16] or "unknown"
+    return validate_os(value)
+
+
+def _hostname() -> str:
+    """Hostname như `platform.node()` (cùng `socket.gethostname()`, lỗi → chuỗi rỗng) nhưng không qua
+    `platform.uname()`: trên Windows (Python 3.12+) lần gọi `uname()` đầu tiên truy vấn WMI qua COM,
+    mất hàng chục tới hàng trăm ms, mà màn “Bắt đầu” gọi trên thread Qt. Seam cấp module cho test."""
+    try:
+        return socket.gethostname()
+    except OSError:
+        return ""
+
+
+def default_device_name(identity: Identity) -> str:
+    """Tên thiết bị mặc định: hostname (bỏ đuôi `.local`), không dùng được thì `Teleport-<4 ký tự mã>`."""
+    import teleport.app.node as _node
+
+    raw = _node._hostname().strip()
+    if raw[-len(_LOCAL_SUFFIX) :].lower() == _LOCAL_SUFFIX:
+        raw = raw[: -len(_LOCAL_SUFFIX)]
+    try:
+        return validate_device_name(raw)
+    except ValueError:
+        return f"Teleport-{identity.device_id[:4]}"
+
+
 class ConfigDirError(Exception):
-    """Không dùng được thư mục cấu hình; `__cause__` là OSError gốc."""
+    """Không dùng được thư mục cấu hình (tạo thư mục, lấy khóa, đọc/ghi file); `__cause__` là OSError gốc."""
 
     def __init__(self, path: Path, error: OSError) -> None:
         super().__init__(f"{path}: {error}")
@@ -50,15 +118,22 @@ class ConfigDirError(Exception):
 
 
 class DiscoveryUnavailable(Exception):
-    """Không bật được khám phá mDNS; `__cause__` là lỗi gốc."""
+    """Không bật được khám phá mDNS; `__cause__` là lỗi gốc (OSError, DiscoveryError…)."""
 
 
 class ReceiveDirUnavailable(Exception):
-    """Không mở được thư mục nhận (`path`); `__cause__` là lỗi gốc."""
+    """Không mở được thư mục nhận (`path`); `__cause__` là lỗi gốc.
+
+    Lỗi gốc: `UnsafeReceiveDirError` (liên kết hay sai chủ trong cây `.teleport`),
+    `PathTooLongError`, OSError (không tạo được, không phải thư mục…), `DiskTimeout`.
+    """
 
     def __init__(self, path: Path) -> None:
         super().__init__("không mở được thư mục nhận")
         self.path = path
+
+
+# ---- Tùy chọn mDNS -------------------------------------------------------------------------
 
 
 def _check_ipv4_list(name: str, value: object) -> tuple[str, ...] | None:
@@ -94,9 +169,9 @@ def _check_seconds(name: str, value: object) -> float:
 class MdnsOptions:
     """Cách node dùng mDNS (protocol §8). Tham số sai → ValueError / TypeError."""
 
-    advertise: bool = True
-    interfaces: tuple[str, ...] | None = None
-    advertise_addresses: tuple[str, ...] | None = None
+    advertise: bool = True  # quảng bá máy này (False: chỉ duyệt)
+    interfaces: tuple[str, ...] | None = None  # None = mọi card; test: ("127.0.0.1",)
+    advertise_addresses: tuple[str, ...] | None = None  # None = tự chọn + theo dõi đổi địa chỉ
     probe_interval: float = PROBE_INTERVAL
     resolve_timeout: float = RESOLVE_TIMEOUT
     probe_tick: float = PROBE_TICK
@@ -134,7 +209,7 @@ class DeviceConnected:
     """Đã có kết nối điều khiển tới thiết bị (đổi kết nối thì không báo lại)."""
 
     device: DeviceView
-    outgoing: bool
+    outgoing: bool  # True: máy này mở
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,7 +224,9 @@ class ConnectFailed:
     """Không kết nối được tới thiết bị đã ghép đôi (mỗi loại lỗi báo một lần, xem `core.links`)."""
 
     device: DeviceView
-    result: ConnectResult
+    result: ConnectResult  # không bao giờ OK
+    # Lỗi của lần thử tới địa chỉ người dùng vừa đưa (`connect_hint` / `connect_address`). Có thể tới
+    # sau khi `connect_address` đã trả UNREACHABLE vì hết giờ: bên gọi bỏ qua nếu không còn chờ.
     from_hint: bool = False
     address: str | None = None
     port: int | None = None
@@ -159,9 +236,9 @@ class ConnectFailed:
 
 @dataclass(frozen=True, slots=True)
 class DeviceRenamed:
-    """Máy đã ghép đôi đổi tên: tên mới đã ghi vào `trusted.json`."""
+    """Máy đã ghép đôi đổi tên: tên mới (theo `hello` đã xác thực) đã ghi vào `trusted.json`."""
 
-    device: DeviceView
+    device: DeviceView  # view với tên mới
     old_name: str
 
 
@@ -171,7 +248,7 @@ class ChatTextReceived:
 
     device_id: str
     msg_id: str
-    text: str = field(repr=False)
+    text: str = field(repr=False)  # N9: repr/log không lộ nội dung
 
 
 NodeEvent = (
@@ -189,10 +266,42 @@ NodeEvent = (
 class ScanResult:
     """Kết quả `scan_devices` (`teleport list`)."""
 
-    device_id: str
-    name: str
-    port: int
-    devices: tuple[DeviceView, ...]
+    device_id: str  # máy này
+    name: str  # Settings.load().name or default_device_name(identity)
+    port: int  # Settings.load().port or DEFAULT_PORT
+    devices: tuple[DeviceView, ...]  # thấy qua mDNS + thiết bị tin cậy không thấy; connected luôn False
+
+
+def close_time_limit() -> float:
+    """Trần thời gian (giây) của `Node.close()`, tính từ các hằng đọc lúc gọi (docs/architecture.md mục 5).
+
+    Cộng các bước có hạn của `close()`: chờ mảnh clipboard đang gửi dở (`CLIP_CLOSE_WAIT`); chờ
+    đẩy `cancel` (`CANCEL_FLUSH_TIMEOUT`); đóng ghép đôi
+    (`CLOSE_SESSIONS_TIMEOUT` + `ABORT_ON_CANCEL_TIMEOUT` + 1); đóng mDNS (`MDNS_CLOSE_ALLOWANCE`
+    mỗi instance, tối đa hai instance); `Listener.close` (2 × `CLOSE_TIMEOUT` + 1); chờ task nền
+    (`CLOSE_TIMEOUT` + 1); chờ đĩa (`CLOSE_DISK_WAIT`); xả bia mộ và lịch sử, song song
+    (`TOMBSTONE_FLUSH_TIMEOUT`).
+    Thread đĩa treo không kéo dài thêm (daemon).
+    """
+    import teleport.app.node as _node
+
+    return (
+        app_clipboard.CLIP_CLOSE_WAIT
+        + app_transfers.CANCEL_FLUSH_TIMEOUT
+        + app_pairing.CLOSE_SESSIONS_TIMEOUT
+        + app_pairing.ABORT_ON_CANCEL_TIMEOUT
+        + 1
+        + _MAX_MDNS_INSTANCES * _node.MDNS_CLOSE_ALLOWANCE
+        + 2 * net_connection.CLOSE_TIMEOUT
+        + 1
+        + net_connection.CLOSE_TIMEOUT
+        + 1
+        + app_transfers.CLOSE_DISK_WAIT
+        + app_transfers.TOMBSTONE_FLUSH_TIMEOUT
+    )
+
+
+_TRANSFER_QUERY_RE = re.compile(r"^[0-9a-f]{4,32}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,77 +333,6 @@ class AmbiguousTransfer(Exception):
         self.query = query
         self.matches = tuple(matches)
         super().__init__(f"nhiều lượt truyền khớp {query!r}")
-
-
-def _mentions_device(settings: Settings, device_id: str) -> bool:
-    """`settings` có gì của `device_id` phải bỏ khi hủy ghép đôi."""
-    return (
-        device_id in settings.devices
-        or settings.last_conversation == device_id
-        or any(w.device_id == device_id for w in settings.watch_portals)
-    )
-
-
-def _normalize_transfer_query(query: str) -> str:
-    if not isinstance(query, str):
-        raise ValueError("mã lượt phải là chuỗi")
-    normalized = query.strip().lower()
-    if not _TRANSFER_QUERY_RE.fullmatch(normalized):
-        raise ValueError("mã lượt phải gồm ít nhất 4 ký tự hex (0-9, a-f)")
-    return normalized
-
-
-def _resolve_offline_receive_dir(settings: Settings, receive_dir: Path | None) -> Path:
-    if receive_dir is not None:
-        return Path(receive_dir)
-    if settings.receive_dir is not None:
-        return Path(settings.receive_dir)
-    return paths.default_receive_dir()
-
-
-def _scan_pending_in_dir(
-    rd: ReceiveDir, own_device_id: str, trusted_devices: Sequence[TrustedDevice]
-) -> list[PendingTransfer]:
-    trusted_by_id = {d.device_id: d for d in trusted_devices}
-    scans = rd.scan_temps(own_device_id, trusted_by_id.keys())
-    items: list[PendingTransfer] = []
-    for scan in scans:
-        if scan.kind is not TempKind.RUNNING or scan.record is None:
-            continue
-        record = scan.record
-        files = record.offer.files
-        files_total = len(files)
-        files_done = record.verified
-        bytes_done = sum(f.size for f in files[:files_done])
-        total_bytes = sum(f.size for f in files)
-        trusted = trusted_by_id.get(record.sender)
-        device_name = trusted.name if trusted is not None else record.sender[:8]
-        items.append(
-            PendingTransfer(
-                transfer_id=scan.transfer_id,
-                device_id=record.sender,
-                device_name=device_name,
-                files_total=files_total,
-                files_done=files_done,
-                bytes_done=bytes_done,
-                total_bytes=total_bytes,
-                last_activity=scan.last_activity,
-            )
-        )
-    return items
-
-
-def _check_existing_config_dir(config_dir: Path) -> bool:
-    """Trả False nếu `config_dir` chưa tồn tại; ném `ConfigDirError` nếu tồn tại mà không phải thư mục."""
-    try:
-        if not config_dir.exists():
-            return False
-        if not config_dir.is_dir():
-            code = errno.ENOTDIR
-            raise ConfigDirError(config_dir, NotADirectoryError(code, os.strerror(code), str(config_dir)))
-    except OSError as e:
-        raise ConfigDirError(config_dir, e) from e
-    return True
 
 
 def _ignore(_: object) -> None:

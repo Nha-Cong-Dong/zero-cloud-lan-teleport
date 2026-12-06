@@ -1,0 +1,817 @@
+"""Xử lý GET/POST tải xuống, tải lên, ZIP streaming và tin nhắn văn bản cho `WebGuestHttpServer`."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import json
+import logging
+import mimetypes
+import os
+import secrets
+import shutil
+import struct
+import time
+import urllib.parse
+import zlib
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from teleport.core.filenames import sanitize_filename, sanitize_rel_path
+from teleport.net.web_guest_assets import WEB_GUEST_HTML
+from teleport.net.web_guest_types import (
+    _HOST_CACHE_CHUNK,
+    _MAX_TRACKED_AUTH_IPS,
+    _ZIP_MAX_UINT32,
+    CHUNK_SIZE,
+    MAX_TEXT_BYTES,
+    TEXT_RATE_LIMIT_MAX,
+    TEXT_RATE_LIMIT_WINDOW,
+    UPLOAD_APPROVAL_TIMEOUT,
+    GuestScope,
+    _collect_zip_files,
+    _dos_timestamp,
+)
+from teleport.net.web_hub_assets import WEB_HUB_CSS, WEB_HUB_JS
+
+if TYPE_CHECKING:
+    from teleport.net.web_guest import WebGuestHttpServer
+
+log = logging.getLogger("teleport.net.web_guest")
+
+
+async def _handle_get(
+    self: WebGuestHttpServer,
+    client_ip: str,
+    peer_id: str,
+    path: str,
+    query: dict[str, list[str]],
+    headers: dict[str, str],
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    if path in ("/", "/index.html"):
+        # Trả về giao diện web khách và cấp cookie định danh thiết bị
+        self._hub.ensure_peer(peer_id, client_ip)
+        body = WEB_GUEST_HTML.encode("utf-8")
+        await self._send_response(
+            writer,
+            200,
+            "text/html; charset=utf-8",
+            body,
+            set_cookies=[
+                f"teleport_peer={peer_id}; Path=/; HttpOnly; SameSite=Strict",
+                f"teleport_token={self.token}; Path=/; SameSite=Strict",
+            ],
+        )
+
+    elif path == "/hub.css":
+        await self._send_response(
+            writer,
+            200,
+            "text/css; charset=utf-8",
+            WEB_HUB_CSS.encode("utf-8"),
+            extra_headers={"Cache-Control": "private, max-age=300"},
+        )
+
+    elif path == "/hub.js":
+        await self._send_response(
+            writer,
+            200,
+            "application/javascript; charset=utf-8",
+            WEB_HUB_JS.encode("utf-8"),
+            extra_headers={"Cache-Control": "private, max-age=300"},
+        )
+
+    elif path == "/api/info":
+        # Thông tin phiên và danh sách tệp + thiết bị cùng mạng
+        peer = self._hub.ensure_peer(peer_id, client_ip)
+        cookie_pid = self._cookie_peer_id(headers)
+        data = {
+            "device_name": self.device_name,
+            "files": self._get_files_meta(cookie_pid),
+            "scope": self.scope.value,
+            "one_shot": self.one_shot,
+            "texts": self._get_texts_for(cookie_pid),
+            "theme": self.theme,
+            "accent": self.accent,
+            "peer_id": peer_id,
+            "peer_name": peer.name,
+            "peers": self._hub.list_peers_for(peer_id),
+        }
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        await self._send_response(writer, 200, "application/json; charset=utf-8", body)
+
+    elif path == "/api/texts":
+        cookie_pid = self._cookie_peer_id(headers)
+        body = json.dumps({"texts": self._get_texts_for(cookie_pid)}, ensure_ascii=False).encode("utf-8")
+        await self._send_response(writer, 200, "application/json; charset=utf-8", body)
+
+    elif path == "/api/download-zip":
+        if self.scope is GuestScope.RECEIVE_ONLY:
+            await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+            return
+        cookie_pid = self._cookie_peer_id(headers)
+        items = [
+            (name, p, fid in self._shared_dirs)
+            for fid, (name, p, _) in self.shared_files.items()
+            if self._shared_targets.get(fid) in (None, cookie_pid)
+        ]
+        if not items:
+            await self._send_response(writer, 404, "text/plain", b"No Files Shared\n")
+            return
+        entries = _collect_zip_files(items)
+        if not entries:
+            await self._send_response(writer, 404, "text/plain", b"No Files Available\n")
+            return
+        await self._serve_zip_stream("teleport-files.zip", entries, writer)
+        self._consume_one_shot()
+
+    elif path.startswith("/api/download/"):
+        if self.scope is GuestScope.RECEIVE_ONLY:
+            await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+            return
+        # Tải tệp hoặc thư mục xuống điện thoại
+        file_id = path.split("/api/download/", 1)[1].strip("/")
+        if file_id not in self.shared_files:
+            await self._send_response(writer, 404, "text/plain", b"Not Found\n")
+            return
+        target_pid = self._shared_targets.get(file_id)
+        cookie_pid = self._cookie_peer_id(headers)
+        if target_pid is not None and cookie_pid != target_pid:
+            await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+            return
+
+        filename, file_path, file_size = self.shared_files[file_id]
+        if file_id in self._shared_dirs:
+            if not file_path.is_dir():
+                await self._send_response(writer, 404, "text/plain", b"Directory Missing\n")
+                return
+            entries = _collect_zip_files([(filename, file_path, True)])
+            if not entries:
+                await self._send_response(writer, 404, "text/plain", b"Empty Directory\n")
+                return
+            zip_name = f"{sanitize_filename(filename)}.zip"
+            await self._serve_zip_stream(zip_name, entries, writer)
+            self._consume_one_shot()
+            return
+
+        if not file_path.is_file():
+            await self._send_response(writer, 404, "text/plain", b"File Missing\n")
+            return
+
+        inline_req = query.get("inline", [""])[0] == "1"
+        mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        is_inline_image = inline_req and mime_type.startswith("image/")
+        await self._serve_file_download(
+            file_path, filename, file_size, headers, writer, inline=is_inline_image
+        )
+        if not is_inline_image:
+            self._consume_one_shot()
+
+    elif path.startswith("/api/relay/download/"):
+        relay_id = path.split("/api/relay/download/", 1)[1].strip("/")
+        await self._handle_relay_download(relay_id, peer_id, writer)
+
+    elif path == "/api/events":
+        # Server-Sent Events: gửi HTTP header và `init` trước khi gắn vào Hub để tránh
+        # broadcast_peers ghi khung SSE đè lên trước dòng trạng thái HTTP/1.1 200 OK.
+        peer = self._hub.ensure_peer(peer_id, client_ip)
+        header_lines = [
+            "HTTP/1.1 200 OK",
+            "Content-Type: text/event-stream",
+            "Cache-Control: no-cache",
+            "Connection: keep-alive",
+            "Access-Control-Allow-Origin: *",
+            "\r\n",
+        ]
+        writer.write("\r\n".join(header_lines).encode("latin1"))
+        await writer.drain()
+
+        cookie_pid = self._cookie_peer_id(headers)
+        # Gửi dữ liệu khởi tạo (gồm danh sách các thiết bị khác đang mở)
+        init_data = json.dumps(
+            {
+                "device_name": self.device_name,
+                "files": self._get_files_meta(cookie_pid),
+                "scope": self.scope.value,
+                "one_shot": self.one_shot,
+                "texts": self._get_texts_for(cookie_pid),
+                "peer_id": peer_id,
+                "peer_name": peer.name,
+                "peers": self._hub.list_peers_for(peer_id),
+            },
+            ensure_ascii=False,
+        )
+        writer.write(f"event: init\ndata: {init_data}\n\n".encode())
+        await writer.drain()
+
+        self._sse_writers.add(writer)
+        self._hub.attach_sse(peer_id, client_ip, writer)
+        self._notify_clients_changed()
+        self._notify_peers_changed()
+
+        # Giữ kết nối mở và phát hiện ngay khi trình duyệt đóng tab để cập nhật trạng thái
+        try:
+            while not self._closed:
+                chunk = await reader.read(1)
+                if not chunk:
+                    break
+        except (asyncio.CancelledError, OSError):
+            pass
+        finally:
+            self._sse_writers.discard(writer)
+            self._hub.detach_sse(peer_id, writer)
+            self._notify_clients_changed()
+            self._notify_peers_changed()
+            await self._close_writer(writer)
+            self._active_connections.discard(writer)
+
+    else:
+        await self._send_response(writer, 404, "text/plain", b"Not Found\n")
+
+
+async def _serve_file_download(
+    self: WebGuestHttpServer,
+    path: Path,
+    filename: str,
+    size: int,
+    headers: dict[str, str],
+    writer: asyncio.StreamWriter,
+    *,
+    inline: bool = False,
+) -> None:
+    """Phục vụ tải tệp xuống kèm hỗ trợ HTTP Range ngắt quãng."""
+    st = os.stat(path)
+    size = st.st_size
+    range_header = headers.get("range", "")
+    start = 0
+    end = size - 1
+
+    is_range = False
+    if range_header.startswith("bytes="):
+        try:
+            parts = range_header[6:].split("-", 1)
+            if parts[0].strip():
+                start = int(parts[0].strip())
+            if len(parts) > 1 and parts[1].strip():
+                end = int(parts[1].strip())
+            if 0 <= start <= end < size:
+                is_range = True
+        except ValueError:
+            pass
+
+    content_length = max(0, end - start + 1)
+    mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    ascii_filename = urllib.parse.quote(filename)
+    disp = "inline" if inline else "attachment"
+    cd_val = f"{disp}; filename=\"{ascii_filename}\"; filename*=UTF-8''{ascii_filename}"
+
+    status_line = "HTTP/1.1 206 Partial Content" if is_range else "HTTP/1.1 200 OK"
+    resp_headers = [
+        status_line,
+        f"Content-Type: {mime_type}",
+        f"Content-Length: {content_length}",
+        f"Content-Disposition: {cd_val}",
+        "Accept-Ranges: bytes",
+    ]
+    if inline:
+        resp_headers.append("Cache-Control: private, max-age=300")
+    if is_range:
+        resp_headers.append(f"Content-Range: bytes {start}-{end}/{size}")
+    resp_headers.append("\r\n")
+
+    writer.write("\r\n".join(resp_headers).encode("latin1"))
+    await writer.drain()
+
+    # Đọc qua cache khối 256 KiB dùng chung (<= 8 MiB) và đẩy ra socket theo đoạn 64 KiB
+    path_key = str(path)
+    with contextlib.ExitStack() as stack:
+        fh = None
+        pos = start
+        while pos <= end and not self._closed:
+            chunk_idx = pos // _HOST_CACHE_CHUNK
+            cache_key = (path_key, st.st_mtime_ns, st.st_size, chunk_idx)
+            blk = self._chunk_cache.get(cache_key)
+            if blk is None:
+                if fh is None:
+                    fh = stack.enter_context(open(path, "rb"))
+                c_start = chunk_idx * _HOST_CACHE_CHUNK
+                c_len = min(_HOST_CACHE_CHUNK, max(0, st.st_size - c_start))
+                fh.seek(c_start)
+                blk = fh.read(c_len)
+                if not blk:
+                    break
+                self._chunk_cache.put(cache_key, blk)
+            offset = pos - (chunk_idx * _HOST_CACHE_CHUNK)
+            take = min(len(blk) - offset, end - pos + 1)
+            if take <= 0:
+                break
+            for sub in range(0, take, CHUNK_SIZE):
+                sub_end = min(take, sub + CHUNK_SIZE)
+                writer.write(blk[offset + sub : offset + sub_end])
+                await writer.drain()
+                self._last_activity = time.monotonic()
+            pos += take
+
+
+async def _serve_zip_stream(
+    self: WebGuestHttpServer,
+    zip_filename: str,
+    entries: list[tuple[str, Path]],
+    writer: asyncio.StreamWriter,
+) -> None:
+    """Đóng gói và truyền phát nhiều tệp dưới dạng luồng ZIP trực tiếp với RAM O(1)."""
+    ascii_filename = urllib.parse.quote(zip_filename)
+    cd_val = f"attachment; filename=\"{ascii_filename}\"; filename*=UTF-8''{ascii_filename}"
+    resp_headers = [
+        "HTTP/1.1 200 OK",
+        "Content-Type: application/zip",
+        f"Content-Disposition: {cd_val}",
+        "Cache-Control: no-store",
+        "Connection: close",
+        "\r\n",
+    ]
+    writer.write("\r\n".join(resp_headers).encode("latin1"))
+    await writer.drain()
+
+    offset = 0
+    central_dir_records: list[bytes] = []
+
+    for arcname, file_path in entries:
+        if self._closed or not file_path.is_file():
+            continue
+        stat_res = file_path.stat()
+        if stat_res.st_size > _ZIP_MAX_UINT32 or offset > _ZIP_MAX_UINT32:
+            log.warning("Bỏ qua tệp vượt ngưỡng ZIP 32-bit trong luồng tải ZIP: %s", arcname)
+            continue
+
+        name_bytes = arcname.replace("\\", "/").encode("utf-8")
+        dos_time, dos_date = _dos_timestamp(stat_res.st_mtime)
+        header_offset = offset
+
+        local_hdr = (
+            struct.pack(
+                "<4sHHHHHIIIHH",
+                b"PK\x03\x04",
+                20,
+                0x0808,
+                0,
+                dos_time,
+                dos_date,
+                0,
+                0,
+                0,
+                len(name_bytes),
+                0,
+            )
+            + name_bytes
+        )
+        writer.write(local_hdr)
+        await writer.drain()
+        offset += len(local_hdr)
+
+        crc = 0
+        file_size = 0
+        with open(file_path, "rb") as f:
+            while not self._closed:
+                chunk = f.read(CHUNK_SIZE)
+                if not chunk:
+                    break
+                crc = zlib.crc32(chunk, crc)
+                file_size += len(chunk)
+                offset += len(chunk)
+                writer.write(chunk)
+                await writer.drain()
+                self._last_activity = time.monotonic()
+
+        crc &= _ZIP_MAX_UINT32
+        data_desc = struct.pack("<4sIII", b"PK\x07\x08", crc, file_size, file_size)
+        writer.write(data_desc)
+        await writer.drain()
+        offset += len(data_desc)
+
+        cd_record = (
+            struct.pack(
+                "<4sHHHHHHIIIHHHHHII",
+                b"PK\x01\x02",
+                20,
+                20,
+                0x0808,
+                0,
+                dos_time,
+                dos_date,
+                crc,
+                file_size,
+                file_size,
+                len(name_bytes),
+                0,
+                0,
+                0,
+                0,
+                0,
+                header_offset,
+            )
+            + name_bytes
+        )
+        central_dir_records.append(cd_record)
+
+    cd_offset = offset
+    cd_size = 0
+    for rec in central_dir_records:
+        writer.write(rec)
+        cd_size += len(rec)
+    await writer.drain()
+
+    entry_count = len(central_dir_records)
+    eocd = struct.pack(
+        "<4sHHHHIIH",
+        b"PK\x05\x06",
+        0,
+        0,
+        entry_count,
+        entry_count,
+        cd_size,
+        cd_offset,
+        0,
+    )
+    writer.write(eocd)
+    await writer.drain()
+
+
+def _resolve_upload_target(
+    self: WebGuestHttpServer, raw_filename: str, raw_rel_path: str
+) -> tuple[str, Path]:
+    """Làm sạch tên tệp / đường dẫn tương đối và chọn đường dẫn đích an toàn không ghi đè."""
+    upload_root = self.upload_dir.resolve()
+    if raw_rel_path.strip():
+        unquoted = urllib.parse.unquote(raw_rel_path).replace("\\", "/")
+        clean_rel = sanitize_rel_path(unquoted)
+        parts = clean_rel.split("/")
+        if len(parts) >= 2:
+            target_parent = self.upload_dir.joinpath(*parts[:-1])
+            target_parent.mkdir(parents=True, exist_ok=True)
+            if not target_parent.resolve().is_relative_to(upload_root):
+                raise ValueError("Đường dẫn lưu trữ vượt ngoài thư mục nhận")
+            final_path = self._resolve_unique_path(target_parent / parts[-1])
+            display_name = f"{'/'.join(parts[:-1])}/{final_path.name}"
+            return display_name, final_path
+        filename = parts[0]
+    else:
+        filename = sanitize_filename(urllib.parse.unquote(raw_filename))
+
+    final_path = self._resolve_unique_path(self.upload_dir / filename)
+    return final_path.name, final_path
+
+
+def _check_text_rate(self: WebGuestHttpServer, client_ip: str) -> bool:
+    now = time.monotonic()
+    cutoff = now - TEXT_RATE_LIMIT_WINDOW
+    recent = [ts for ts in self._text_rate.get(client_ip, ()) if ts >= cutoff]
+    if len(recent) >= TEXT_RATE_LIMIT_MAX:
+        self._text_rate[client_ip] = recent
+        return False
+    recent.append(now)
+    if len(self._text_rate) >= _MAX_TRACKED_AUTH_IPS and client_ip not in self._text_rate:
+        oldest = next(iter(self._text_rate))
+        del self._text_rate[oldest]
+    self._text_rate[client_ip] = recent
+    return True
+
+
+async def _handle_post_text(
+    self: WebGuestHttpServer,
+    client_ip: str,
+    peer_id: str,
+    headers: dict[str, str],
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    if not self._check_text_rate(client_ip):
+        await self._send_response(
+            writer,
+            429,
+            "application/json; charset=utf-8",
+            json.dumps({"ok": False, "error": "Gửi văn bản quá nhanh"}, ensure_ascii=False).encode("utf-8"),
+        )
+        return
+
+    try:
+        content_length = int(headers.get("content-length", "0"))
+    except ValueError:
+        await self._send_response(writer, 400, "text/plain", b"Invalid Content-Length\n")
+        return
+    if content_length <= 0:
+        await self._send_response(writer, 400, "text/plain", b"Empty body\n")
+        return
+    if content_length > MAX_TEXT_BYTES + 1024:
+        await self._send_response(
+            writer,
+            413,
+            "application/json; charset=utf-8",
+            json.dumps({"ok": False, "error": "Văn bản vượt quá giới hạn 64 KiB"}, ensure_ascii=False).encode(
+                "utf-8"
+            ),
+        )
+        return
+
+    try:
+        raw_body = await reader.readexactly(content_length)
+    except asyncio.IncompleteReadError:
+        await self._send_response(writer, 400, "text/plain", b"Incomplete body\n")
+        return
+
+    content_type = headers.get("content-type", "").lower()
+    text: str
+    if "application/json" in content_type:
+        try:
+            payload = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            await self._send_response(writer, 400, "text/plain", b"Invalid JSON\n")
+            return
+        if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
+            await self._send_response(writer, 400, "text/plain", b"Missing text field\n")
+            return
+        text = payload["text"]
+    else:
+        try:
+            text = raw_body.decode("utf-8")
+        except UnicodeDecodeError:
+            await self._send_response(writer, 400, "text/plain", b"Invalid UTF-8\n")
+            return
+
+    if not text.strip():
+        await self._send_response(writer, 400, "text/plain", b"Blank text\n")
+        return
+    if len(text.encode("utf-8")) > MAX_TEXT_BYTES:
+        await self._send_response(
+            writer,
+            413,
+            "application/json; charset=utf-8",
+            json.dumps({"ok": False, "error": "Văn bản vượt quá giới hạn 64 KiB"}, ensure_ascii=False).encode(
+                "utf-8"
+            ),
+        )
+        return
+
+    cookie_pid = self._cookie_peer_id(headers)
+    item = self._append_text("guest", text, peer_id=cookie_pid)
+    if self.on_text_received:
+        try:
+            self.on_text_received(text)
+        except Exception as e:
+            log.error("Lỗi callback nhận văn bản từ khách: %s", e)
+    if self.on_peer_text_received:
+        peer_obj = self._hub.get_peer(cookie_pid or peer_id)
+        peer_name = peer_obj.name if peer_obj is not None else client_ip
+        try:
+            self.on_peer_text_received(cookie_pid or peer_id, peer_name, text)
+        except Exception as e:
+            log.error("Lỗi callback nhận văn bản theo thiết bị: %s", e)
+
+    body = json.dumps({"ok": True, "item": item}, ensure_ascii=False).encode("utf-8")
+    await self._send_response(writer, 200, "application/json; charset=utf-8", body)
+
+
+async def _handle_post(
+    self: WebGuestHttpServer,
+    client_ip: str,
+    peer_id: str,
+    path: str,
+    query: dict[str, list[str]],
+    headers: dict[str, str],
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    if path in ("/api/upload", "/api/text") and self.scope is GuestScope.SEND_ONLY:
+        await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+        return
+    if path == "/api/text":
+        await self._handle_post_text(client_ip, peer_id, headers, reader, writer)
+        return
+    if path.startswith("/api/peers/"):
+        await self._handle_hub_post(client_ip, peer_id, path, headers, reader, writer)
+        return
+    if path == "/api/relay/offer":
+        await self._handle_relay_offer(client_ip, peer_id, headers, reader, writer)
+        return
+    if path == "/api/relay/offer-group":
+        await self._handle_relay_offer_group(client_ip, peer_id, headers, reader, writer)
+        return
+    if path.startswith("/api/relay/upload/"):
+        relay_id = path.split("/api/relay/upload/", 1)[1].strip("/")
+        await self._handle_relay_upload(relay_id, peer_id, headers, reader, writer)
+        return
+    if path.startswith("/api/relay/cancel/"):
+        relay_id = path.split("/api/relay/cancel/", 1)[1].strip("/")
+        await self._handle_relay_cancel(relay_id, peer_id, writer)
+        return
+    if path != "/api/upload":
+        await self._send_response(writer, 404, "text/plain", b"Not Found\n")
+        return
+
+    raw_filename = query.get("name", [""])[0] or headers.get("x-filename", "")
+    if not raw_filename:
+        raw_filename = f"guest_upload_{int(time.time())}.bin"
+    raw_rel_path = query.get("rel_path", [""])[0] or headers.get("x-rel-path", "")
+
+    try:
+        content_length = int(headers.get("content-length", "0"))
+    except ValueError:
+        await self._send_response(writer, 400, "text/plain", b"Invalid Content-Length\n")
+        return
+    if content_length < 0:
+        await self._send_response(writer, 400, "text/plain", b"Invalid Content-Length\n")
+        return
+
+    if content_length > 0:
+        try:
+            free_bytes = shutil.disk_usage(self.upload_dir).free
+        except OSError:
+            free_bytes = content_length
+        if free_bytes < content_length:
+            await self._send_response(
+                writer,
+                507,
+                "application/json; charset=utf-8",
+                json.dumps({"ok": False, "error": "Không đủ chỗ trống trên ổ đĩa"}).encode("utf-8"),
+            )
+            return
+
+    try:
+        display_name, final_path = self._resolve_upload_target(raw_filename, raw_rel_path)
+    except ValueError as e:
+        await self._send_response(
+            writer,
+            400,
+            "application/json; charset=utf-8",
+            json.dumps({"ok": False, "error": str(e)}).encode("utf-8"),
+        )
+        return
+
+    if not self.auto_accept:
+        cookie_pid = self._cookie_peer_id(headers) or peer_id
+        peer_obj = self._hub.get_peer(cookie_pid)
+        peer_name = peer_obj.name if peer_obj is not None else client_ip
+        if self.on_upload_request is None:
+            await self._send_response(
+                writer,
+                403,
+                "application/json; charset=utf-8",
+                json.dumps(
+                    {"ok": False, "error": "Người nhận đã tắt tự động nhận tệp"},
+                    ensure_ascii=False,
+                ).encode("utf-8"),
+                extra_headers={"Connection": "close"},
+            )
+            await self._close_writer(writer)
+            return
+
+        upload_id = secrets.token_hex(8)
+        fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        self._pending_uploads[upload_id] = fut
+        try:
+            self.on_upload_request(upload_id, cookie_pid, peer_name, display_name, content_length)
+        except Exception as e:
+            log.error("Lỗi callback yêu cầu nhận tệp: %s", e)
+
+        try:
+            accepted = await asyncio.wait_for(fut, timeout=UPLOAD_APPROVAL_TIMEOUT)
+        except TimeoutError:
+            await self._send_response(
+                writer,
+                408,
+                "application/json; charset=utf-8",
+                json.dumps(
+                    {"ok": False, "error": "Quá thời gian chờ xác nhận"},
+                    ensure_ascii=False,
+                ).encode("utf-8"),
+                extra_headers={"Connection": "close"},
+            )
+            await self._close_writer(writer)
+            return
+        finally:
+            self._pending_uploads.pop(upload_id, None)
+
+        if not accepted:
+            await self._send_response(
+                writer,
+                403,
+                "application/json; charset=utf-8",
+                json.dumps(
+                    {"ok": False, "error": "Người nhận đã từ chối tệp"},
+                    ensure_ascii=False,
+                ).encode("utf-8"),
+                extra_headers={"Connection": "close"},
+            )
+            await self._close_writer(writer)
+            return
+
+    if self.on_upload_start:
+        try:
+            self.on_upload_start(display_name, content_length)
+        except Exception as e:
+            log.error("Lỗi callback bắt đầu tải lên: %s", e)
+
+    # Ghi trực tiếp ra tệp tạm trong cùng thư mục đích
+    temp_path = final_path.parent / f".part_{final_path.name}_{int(time.time() * 1000)}"
+    hasher = hashlib.sha256()
+    received = 0
+
+    try:
+        with open(temp_path, "wb") as f:
+            remaining = content_length if content_length > 0 else float("inf")
+            while remaining > 0:
+                read_size = min(CHUNK_SIZE, int(remaining)) if remaining != float("inf") else CHUNK_SIZE
+                chunk = await reader.read(read_size)
+                if not chunk:
+                    break
+                f.write(chunk)
+                hasher.update(chunk)
+                received += len(chunk)
+                self._last_activity = time.monotonic()
+                if remaining != float("inf"):
+                    remaining -= len(chunk)
+
+                if self.on_upload_progress and content_length > 0:
+                    with contextlib.suppress(Exception):
+                        self.on_upload_progress(display_name, received, content_length)
+
+        if content_length > 0 and received < content_length:
+            if temp_path.exists():
+                with contextlib.suppress(Exception):
+                    temp_path.unlink()
+            await self._send_response(
+                writer,
+                400,
+                "application/json; charset=utf-8",
+                json.dumps(
+                    {"ok": False, "error": "Kết nối bị ngắt trước khi nhận đủ dữ liệu"},
+                    ensure_ascii=False,
+                ).encode("utf-8"),
+            )
+            return
+
+        final_path = self._resolve_unique_path(final_path)
+        temp_path.replace(final_path)
+
+        log.info(
+            "Nhận thành công tệp %s (%d bytes, sha256=%s)",
+            display_name,
+            received,
+            hasher.hexdigest(),
+        )
+
+        if self.on_upload_complete:
+            try:
+                self.on_upload_complete(display_name, received, final_path)
+            except Exception as e:
+                log.error("Lỗi callback hoàn tất tải lên: %s", e)
+        if self.on_peer_upload_complete:
+            cookie_pid = self._cookie_peer_id(headers) or peer_id
+            peer_obj = self._hub.get_peer(cookie_pid)
+            peer_name = peer_obj.name if peer_obj is not None else client_ip
+            try:
+                self.on_peer_upload_complete(cookie_pid, peer_name, display_name, received, final_path)
+            except Exception as e:
+                log.error("Lỗi callback hoàn tất tải lên theo thiết bị: %s", e)
+
+        # Phản hồi JSON 200
+        res = {
+            "ok": True,
+            "filename": final_path.name,
+            "rel_path": display_name,
+            "size": received,
+            "sha256": hasher.hexdigest(),
+        }
+        body = json.dumps(res, ensure_ascii=False).encode("utf-8")
+        await self._send_response(writer, 200, "application/json; charset=utf-8", body)
+        self._consume_one_shot()
+
+    except Exception as e:
+        if temp_path.exists():
+            with contextlib.suppress(Exception):
+                temp_path.unlink()
+        log.error("Lỗi nhận tệp %s: %s", display_name, e)
+        await self._send_response(
+            writer,
+            500,
+            "application/json; charset=utf-8",
+            json.dumps({"ok": False, "error": str(e)}).encode("utf-8"),
+        )
+
+
+def _resolve_unique_path(self: WebGuestHttpServer, target: Path) -> Path:
+    """Đảm bảo tên tệp không ghi đè nếu đã tồn tại."""
+    if not target.exists():
+        return target
+    stem = target.stem
+    suffix = target.suffix
+    parent = target.parent
+    counter = 1
+    while True:
+        candidate = parent / f"{stem} ({counter}){suffix}"
+        if not candidate.exists():
+            return candidate
+        counter += 1

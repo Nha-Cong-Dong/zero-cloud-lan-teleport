@@ -289,148 +289,182 @@ không có handler ra stderr.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import functools
-import logging
 import logging.handlers
 import os
-import signal
 import sys
-import threading
+import threading as threading
 import time
-import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from types import FrameType
 from typing import Any, cast
 
-from PySide6.QtCore import (
-    QBuffer,
-    QCoreApplication,
-    QEvent,
-    QIODevice,
-    QObject,
-    Qt,
-    QTimer,
-    QUrl,
-)
-from PySide6.QtGui import QAction, QCursor, QDesktopServices, QFontInfo
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMenu, QMessageBox, QWidget
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QWidget
 
 from teleport import paths
-from teleport.app import autostart
 from teleport.app import node as app_node
-from teleport.app.clipboard import ClipboardBackend, ClipboardEvent, ClipOutcome, ClipPushResult
+from teleport.app.clipboard import ClipboardBackend
 from teleport.app.devices import DeviceView
 from teleport.app.firewall import FirewallIssue, check_firewall_status
 from teleport.app.node import NodeEvent
-from teleport.app.settings import DeviceSettings, Settings, WindowGeometry
-from teleport.app.transfers import Direction, FileEntry, OfferReceived, TransferKey, TransferUpdate
-from teleport.atomic import write_atomic
-from teleport.trust.identity import CERT_FILE, Identity
+from teleport.app.settings import Settings, WindowGeometry
+from teleport.app.transfers import TransferUpdate
 from teleport.ui import (
-    errorlog,
-    first_run,
-    fonts,
-    i18n,
-    icons,
-    ipc,
-    logo,
-    motion,
-    placement,
-    receive_dir,
-    send,
-    shell,
-    sounds,
-    texts,
-    theme,
-    widgets,
+    app_actions as _actions,
 )
-from teleport.ui import transfers as ui_transfers
+from teleport.ui import (
+    app_bubble as _bubble,
+)
+from teleport.ui import (
+    app_clipboard as _clipboard,
+)
+from teleport.ui import errorlog, fonts, ipc, motion, placement, receive_dir, send, sounds, texts, widgets
+from teleport.ui import i18n as i18n
+from teleport.ui import theme as theme
 from teleport.ui import tray as ui_tray
-from teleport.ui.appearance import AppearanceSection
-from teleport.ui.bridge import NodeHost, NodeOptions, StartError, SubmitJob
-from teleport.ui.chat_bubbles import OfferPanel
-from teleport.ui.clipboard_qt import QtClipboardBackend
-from teleport.ui.conversations import is_online
-from teleport.ui.firewall import firewall_blocked_notice_text, firewall_guide_action_text, open_firewall_guide
-from teleport.ui.first_run import FirstRunChoice, TextSource
-from teleport.ui.floating_bubble import FloatingBubble, animate_popup_from_bubble
-from teleport.ui.gcguard import GcGuard
-from teleport.ui.main_window import MainWindow, Page, ViewState
-from teleport.ui.offer import OfferBook, OfferPrompts
-from teleport.ui.pairing import PairingController, repair_offline_text
-from teleport.ui.radar import DeviceListModel
-from teleport.ui.receive_dir import ChangeError, ReceiveDirController
-from teleport.ui.send_picker import SendPickerController, SendPickerDialog
-from teleport.ui.settings import Section, SettingsController, SettingsPage, autostart_state_hint
-from teleport.ui.single_instance import (
-    _ACQUIRE_RETRY_MS as _ACQUIRE_RETRY_MS,
-)
-from teleport.ui.single_instance import (
-    _CONNECT_TIMEOUT_MS as _CONNECT_TIMEOUT_MS,
-)
-from teleport.ui.single_instance import (
-    _LISTEN_ATTEMPTS as _LISTEN_ATTEMPTS,
-)
-from teleport.ui.single_instance import (
-    GUI_KEY_BYTES as GUI_KEY_BYTES,
-)
-from teleport.ui.single_instance import (
-    GUI_KEY_FILE as GUI_KEY_FILE,
-)
-from teleport.ui.single_instance import (
-    GUI_LOCK_FILE as GUI_LOCK_FILE,
-)
-from teleport.ui.single_instance import (
-    IPC_ACK_TIMEOUT_MS as IPC_ACK_TIMEOUT_MS,
-)
-from teleport.ui.single_instance import (
-    IPC_MAX_BYTES as IPC_MAX_BYTES,
-)
-from teleport.ui.single_instance import (
-    IPC_MAX_CONNECTIONS as IPC_MAX_CONNECTIONS,
-)
-from teleport.ui.single_instance import (
-    IPC_READ_TIMEOUT_MS as IPC_READ_TIMEOUT_MS,
-)
-from teleport.ui.single_instance import (
-    SHOW_COMMAND as SHOW_COMMAND,
-)
-from teleport.ui.single_instance import (
+from teleport.ui.app_instance import (
     SingleInstance as SingleInstance,
 )
-from teleport.ui.single_instance import (
+from teleport.ui.app_instance import (
     _allow_foreground as _allow_foreground,
 )
-from teleport.ui.single_instance import (
+from teleport.ui.app_instance import (
+    _current_dir as _current_dir,
+)
+from teleport.ui.app_instance import (
+    _middle_cut as _middle_cut,
+)
+from teleport.ui.app_instance import (
     _name_taken as _name_taken,
 )
-from teleport.ui.single_instance import (
+from teleport.ui.app_instance import (
     _new_key as _new_key,
 )
-from teleport.ui.single_instance import (
+from teleport.ui.app_instance import (
     _pause as _pause,
 )
-from teleport.ui.single_instance import (
+from teleport.ui.app_instance import (
     _send_command as _send_command,
 )
-from teleport.ui.single_instance import (
+from teleport.ui.app_instance import (
     _send_show as _send_show,
 )
-from teleport.ui.single_instance import (
+from teleport.ui.app_instance import (
     read_key as read_key,
 )
-from teleport.ui.single_instance import (
+from teleport.ui.app_instance import (
+    send_args_head as send_args_head,
+)
+from teleport.ui.app_instance import (
+    send_args_hint as send_args_hint,
+)
+from teleport.ui.app_instance import (
     server_name as server_name,
 )
-from teleport.ui.sounds import SoundCue
+from teleport.ui.app_selftest import (
+    _FALLBACK_NAME as _FALLBACK_NAME,
+)
+from teleport.ui.app_selftest import (
+    _LOG_FORMAT as _LOG_FORMAT,
+)
+from teleport.ui.app_selftest import (
+    _assets_ok as _assets_ok,
+)
+from teleport.ui.app_selftest import (
+    _attach_file_log as _attach_file_log,
+)
+from teleport.ui.app_selftest import (
+    _default_options as _default_options,
+)
+from teleport.ui.app_selftest import (
+    _detach_file_log as _detach_file_log,
+)
+from teleport.ui.app_selftest import (
+    _first_run_autostart as _first_run_autostart,
+)
+from teleport.ui.app_selftest import (
+    _install_sigint as _install_sigint,
+)
+from teleport.ui.app_selftest import (
+    _mark_first_run_done as _mark_first_run_done,
+)
+from teleport.ui.app_selftest import (
+    _NoIdentityYet as _NoIdentityYet,
+)
+from teleport.ui.app_selftest import (
+    _offer_selftest as _offer_selftest,
+)
+from teleport.ui.app_selftest import (
+    _peer_name_key as _peer_name_key,
+)
+from teleport.ui.app_selftest import (
+    _push_clipboard as _push_clipboard,
+)
+from teleport.ui.app_selftest import (
+    _qt_clipboard as _qt_clipboard,
+)
+from teleport.ui.app_selftest import (
+    _register_app_user_model_id as _register_app_user_model_id,
+)
+from teleport.ui.app_selftest import (
+    _retry_clipboard as _retry_clipboard,
+)
+from teleport.ui.app_selftest import (
+    _saved_settings as _saved_settings,
+)
+from teleport.ui.app_selftest import (
+    _selftest as _selftest,
+)
+from teleport.ui.app_selftest import (
+    _send_chat_text as _send_chat_text,
+)
+from teleport.ui.app_selftest import (
+    _send_picker_ok as _send_picker_ok,
+)
+from teleport.ui.app_selftest import (
+    _set_app_user_model_id as _set_app_user_model_id,
+)
+from teleport.ui.app_selftest import (
+    _set_receiving_paused as _set_receiving_paused,
+)
+from teleport.ui.app_selftest import (
+    _setup_logging as _setup_logging,
+)
+from teleport.ui.app_selftest import (
+    _suggested_receive_dir as _suggested_receive_dir,
+)
+from teleport.ui.app_selftest import (
+    _tray_ok as _tray_ok,
+)
+from teleport.ui.app_selftest import (
+    log_files as log_files,
+)
+from teleport.ui.app_selftest import (
+    planned_device_name as planned_device_name,
+)
+from teleport.ui.app_selftest import (
+    suggested_device_name as suggested_device_name,
+)
+from teleport.ui.bridge import NodeHost, NodeOptions, StartError, SubmitJob
+from teleport.ui.clipboard_qt import QtClipboardBackend
+from teleport.ui.firewall import open_firewall_guide
+from teleport.ui.first_run import FirstRunChoice
+from teleport.ui.floating_bubble import FloatingBubble
+from teleport.ui.gcguard import GcGuard
+from teleport.ui.main_window import MainWindow, Page, ViewState
+from teleport.ui.pairing import PairingController as PairingController
+from teleport.ui.pairing import repair_offline_text
+from teleport.ui.radar import DeviceListModel
+from teleport.ui.receive_dir import ChangeError, ReceiveDirController
+from teleport.ui.send_picker import SendPickerController
+from teleport.ui.settings import SettingsController, SettingsPage
 from teleport.ui.transfers import TransfersController
-from teleport.ui.tray import ClipNotice, ClipNoticeKind, SendTarget, Tray, TrayBadge, make_icon
+from teleport.ui.tray import Tray, make_icon
 from teleport.ui.wait_pairing import WaitPairingController
 from teleport.ui.web_guest_page import WebGuestPage
-from teleport.ui.widgets import AvatarKind, InfoLevel, Presence
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -443,6 +477,14 @@ AUMID_REGISTRY_KEY = rf"Software\Classes\AppUserModelId\{APP_USER_MODEL_ID}"  # 
 AUMID_ICON_FILE = "aumid-icon.png"
 AUMID_ICON_SIZE = 256
 
+GUI_LOCK_FILE = "gui.lock"
+GUI_KEY_FILE = "gui.key"  # bí mật trong tên server IPC (docstring module)
+GUI_KEY_BYTES = 32
+SHOW_COMMAND = ipc.SHOW_COMMAND
+IPC_MAX_BYTES = ipc.MAX_BYTES  # trần cả lệnh (định dạng ở `ui.ipc`)
+IPC_READ_TIMEOUT_MS = 1000  # hạn đọc cả lệnh, tính từ lúc nhận kết nối
+IPC_ACK_TIMEOUT_MS = 2500  # client chờ server đóng kết nối (lệnh đã tới); > IPC_READ_TIMEOUT_MS
+IPC_MAX_CONNECTIONS = 4
 SEND_PATH_HINT_MAX = 120  # ký tự tối đa của đường dẫn trong câu lỗi `--send` (cắt giữa)
 JOIN_TIMEOUT = 5.0  # giây chờ thread node sau `exec()`
 QUIT_GRACE = 5.0  # giây cộng thêm `close_time_limit()` cho QTimer dự phòng lúc thoát
@@ -462,12 +504,13 @@ check_firewall_status_fn: Callable[[], FirewallIssue] = check_firewall_status
 open_firewall_guide_fn: Callable[[QWidget | None], object] = open_firewall_guide
 _monotonic: Callable[[], float] = time.monotonic
 
+_CONNECT_TIMEOUT_MS = 200
+_LISTEN_ATTEMPTS = 3  # số khóa mới thử khi tên server đã bị chiếm (docstring module)
+_ACQUIRE_RETRY_MS = 100
 _SIGNAL_POLL_MS = 200
+_ASFW_ANY = -1  # `AllowSetForegroundWindow(ASFW_ANY)`: (DWORD)-1
 
 log = logging.getLogger(__name__)
-
-
-# ---- Ráp các phần --------------------------------------------------------------------------
 
 
 def quit_confirm_title() -> str:
@@ -516,6 +559,8 @@ class GuiApp(QObject):
         saved: Settings | None = None,
         clipboard_factory: Callable[[QObject], ClipboardBackend | None] | None = None,
     ) -> None:
+        import teleport.ui.app as _app
+
         super().__init__()
         saved = Settings() if saved is None else saved
         self._app = app
@@ -570,7 +615,7 @@ class GuiApp(QObject):
         )
         self.transfers.progress_changed.connect(self.floating_bubble.set_progress)
         self.receive_dir_controller = ReceiveDirController(self)
-        self.pairing = PairingController(
+        self.pairing = _app.PairingController(
             self,
             notify=lambda _title, text: self.tray.show_message(text),
             window_visible=lambda: self._app_active(),
@@ -666,7 +711,7 @@ class GuiApp(QObject):
             config_dir,
             self,
             message_parent=lambda: self.window,
-            open_url=lambda url: open_url(url),
+            open_url=lambda url: _app.open_url(url),
             log_files=lambda: log_files(self._config_dir),
         )
         settings_page.unpair_requested.connect(self._on_unpair_requested)
@@ -813,6 +858,8 @@ class GuiApp(QObject):
 
     def _quit_now(self) -> None:
         """Luồng Thoát: dừng node không chặn, `quit()` khi node dừng xong hoặc khi hết hạn dự phòng."""
+        import teleport.ui.app as _app
+
         if self._quitting:
             return
         self._quitting = True
@@ -834,7 +881,7 @@ class GuiApp(QObject):
         self.floating_bubble.dispose()
         self.window.hide()
         self.tray.hide()
-        self._quit_timer.start(int((app_node.close_time_limit() + QUIT_GRACE) * 1000))
+        self._quit_timer.start(int((app_node.close_time_limit() + _app.QUIT_GRACE) * 1000))
         hosts = self._live_hosts()
         if not hosts:
             QTimer.singleShot(0, self._app.quit)
@@ -845,6 +892,8 @@ class GuiApp(QObject):
 
     def shutdown(self) -> None:
         """Sau `exec()`: dừng node, đóng `SingleInstance`, chờ thread node có hạn; kẹt → `os._exit(1)`."""
+        import teleport.ui.app as _app
+
         self._save_ui_state()  # trước `host.stop()`
         self._quit_timer.stop()
         self._stop_addresses()
@@ -867,7 +916,7 @@ class GuiApp(QObject):
         self.transfers.view.shutdown_thumbnails()
         if self._instance is not None:
             self._instance.stop_listening()
-        deadline = time.monotonic() + JOIN_TIMEOUT
+        deadline = time.monotonic() + _app.JOIN_TIMEOUT
         stuck = [h for h in hosts if not h.join(max(0.0, deadline - time.monotonic()))]
         # Nhả `gui.lock` chỉ sau khi thread node đã nhả `node.lock`: bản mở ngay sau đó không gặp M2
         # vì chính bản đang tắt này. Thread kẹt thì `os._exit` nhả cả hai khóa.
@@ -875,11 +924,9 @@ class GuiApp(QObject):
             self._instance.close()
         self.tray.dispose()
         if stuck:
-            log.error("thread node không dừng sau %.0f s, thoát cứng", JOIN_TIMEOUT)
+            log.error("thread node không dừng sau %.0f s, thoát cứng", _app.JOIN_TIMEOUT)
             logging.shutdown()
-            os._exit(EXIT_ERROR)
-
-    # ---- Hỏi lại khi Thoát ---------------------------------------------------------------------
+            os._exit(_app.EXIT_ERROR)
 
     def _session_is_ending(self) -> bool:
         return self._session_ending or self._app.isSavingSession()
@@ -934,595 +981,15 @@ class GuiApp(QObject):
 
         Không bao giờ gọi `QSessionManager.cancel()`: Teleport không chặn tắt máy.
         """
+        import teleport.ui.app as _app
+
         self._session_ending = True
         self._close_quit_box()
         self._save_ui_state()  # best-effort, không chờ
-        self._session_timer.start(SESSION_END_GRACE_MS)  # tới lần nữa thì tính lại từ đầu
+        self._session_timer.start(_app.SESSION_END_GRACE_MS)  # tới lần nữa thì tính lại từ đầu
 
     def _end_session_grace(self) -> None:
         self._session_ending = False
-
-    # ---- Địa chỉ máy này -----------------------------------------------------------------------
-
-    def _stop_addresses(self) -> None:
-        self.address_timer.stop()
-        self._address_job = None
-        self._last_net_signature = None
-        self._firewall_checked_at = 0.0
-        self._firewall_checking = False
-
-    def _refresh_addresses(self) -> None:
-        """Đọc `(local_addresses(), port)` qua `submit`; lần trước chưa xong thì bỏ lần này."""
-        host = self.host
-        if host is None or self._quitting or not host.running:
-            return
-        job = self._address_job
-        if job is not None and not job.done:
-            return
-        self._address_job = host.submit(_read_addresses, functools.partial(self._on_addresses, host))
-
-    def _on_addresses(
-        self, host: NodeHost, result: tuple[tuple[str, ...], int | None] | BaseException
-    ) -> None:
-        if host is not self.host or self._quitting:
-            return
-        if isinstance(result, BaseException):
-            log.warning("không đọc được địa chỉ của máy này: %s", type(result).__name__)
-            return
-        addresses, port = result
-        self.window.set_addresses(addresses, port)
-        self.wait_pairing.set_addresses(addresses, port)
-        signature = (addresses, port)
-        changed = signature != self._last_net_signature
-        if changed and self._last_net_signature is not None:
-            self._firewall_dismissed = False
-        self._last_net_signature = signature
-        self._check_firewall(force=changed)
-
-    def _check_firewall(self, *, force: bool = True) -> None:
-        """Kiểm tra tường lửa ngầm trên Windows (mvp mục 8), báo qua dải thông báo nếu bị chặn."""
-        if sys.platform != "win32" and check_firewall_status_fn is check_firewall_status:
-            return
-        if getattr(self, "_firewall_checking", False) is True:
-            return
-        now = _monotonic()
-        checked_at = getattr(self, "_firewall_checked_at", 0.0)
-        if (
-            not force
-            and isinstance(checked_at, (int, float))
-            and checked_at > 0.0
-            and (now - checked_at) < FIREWALL_RECHECK_INTERVAL
-        ):
-            return
-        if hasattr(self, "_firewall_checking"):
-            self._firewall_checking = True
-        if hasattr(self, "_firewall_checked_at"):
-            self._firewall_checked_at = now
-
-        def worker() -> None:
-            issue = check_firewall_status_fn()
-            QTimer.singleShot(0, self, lambda: self._on_firewall_checked(issue))
-
-        threading.Thread(target=worker, daemon=True, name="firewall-check").start()
-
-    def _on_chat_notice_dismissed(self, title: str) -> None:
-        if self._firewall_notice is not None and title == texts.resolve(self._firewall_notice):
-            self._firewall_dismissed = True
-        if self._receive_dir_notice is not None and title == texts.resolve(self._receive_dir_notice):
-            self._receive_dir_notice = None
-
-    def _on_firewall_checked(self, issue: FirewallIssue) -> None:
-        if hasattr(self, "_firewall_checking"):
-            self._firewall_checking = False
-        if self._quitting:
-            return
-        if issue in (FirewallIssue.PUBLIC_NETWORK, FirewallIssue.BLOCKED):
-            prev_issue = getattr(self, "_firewall_issue", None)
-            if not isinstance(prev_issue, FirewallIssue):
-                prev_issue = None
-            dismissed = getattr(self, "_firewall_dismissed", False) is True
-            self._firewall_issue = issue
-            if dismissed and prev_issue == issue:
-                return
-            if prev_issue != issue:
-                self._firewall_dismissed = False
-            text = firewall_blocked_notice_text
-            already_showing = (
-                self._firewall_notice is not None
-                and self.transfers.view.notice_text() == texts.resolve(self._firewall_notice)
-            )
-            self._firewall_notice = text
-            if already_showing:
-                return
-
-            def on_action() -> None:
-                open_firewall_guide_fn(self.window)
-
-            self.transfers.view.show_notice(
-                text,
-                firewall_guide_action_text,
-                on_action,
-                level=InfoLevel.WARNING,
-            )
-        else:
-            self._firewall_issue = None
-            self._firewall_dismissed = False
-            if self._firewall_notice is not None:
-                if self.transfers.view.notice_text() == texts.resolve(self._firewall_notice):
-                    self.transfers.view.hide_notice()
-                self._firewall_notice = None
-
-    # ---- Slot ----------------------------------------------------------------------------------
-
-    def _app_active(self) -> bool:
-        """App đang được dùng: một cửa sổ của app (cửa sổ chính hay một hộp) đang active."""
-        return ui_transfers.default_app_active()
-
-    def _on_message_clicked(self, folder: object) -> None:
-        """Bấm bóng thoại khay: `Reveal` thì hiện các file trong thư mục, `Path` thì mở thư mục, không thì
-        đưa cửa sổ và các hộp lên trước."""
-        if self._quitting:
-            return
-        if isinstance(folder, shell.Reveal):
-            shown = shell.show_in_folder(
-                folder.files, folder.root, open_url=lambda url: open_url(url), folder=folder.folder
-            )
-            if shown is False:
-                log.warning("không mở được thư mục nhận")
-            return
-        if isinstance(folder, Path):
-            if open_url(QUrl.fromLocalFile(str(folder))) is False:
-                log.warning("không mở được thư mục nhận")
-            return
-        self.window.bring_to_front()
-        for widget in QApplication.topLevelWidgets():
-            if isinstance(widget, QDialog) and widget.isVisible():
-                widget.raise_()
-                widget.activateWindow()
-
-    def _on_open_receive_dir(self, path: object) -> None:
-        """“Mở thư mục” ở chân “Lưu vào”: mở thư mục nhận bằng ứng dụng mặc định; lỗi chỉ ghi log."""
-        if self._quitting or not isinstance(path, Path):
-            return
-        if open_url(QUrl.fromLocalFile(str(path))) is False:
-            log.warning("không mở được thư mục nhận")
-
-    def _on_tray_open_receive_dir(self) -> None:
-        path = self.receive_dir_controller.receive_dir
-        if path is not None:
-            self._on_open_receive_dir(path)
-
-    def _on_machine_hidden_toggled(self, hidden: bool) -> None:
-        host = self.host
-        visible = not bool(hidden)
-        if host is None or self._quitting:
-            return
-
-        def run(node: app_node.Node) -> None:
-            node.set_visible(visible)
-            host.apply_pairing_policy(node)
-
-        def done(result: object) -> None:
-            if host is not self.host or self._quitting:
-                return
-            if isinstance(result, BaseException):
-                log.warning("không đổi được chế độ ẩn từ thẻ máy: %s", type(result).__name__)
-                host.call(lambda node: node.visible, functools.partial(self._on_visible_read, host))
-                return
-            self.window.set_machine_hidden(not visible)
-            self.settings.refresh()
-
-        host.call(run, done)
-
-    # ---- Thư mục nhận --------------------------------------------------------------------------
-
-    def _choose_receive_dir(self) -> None:
-        """“Đổi…” ở chân “Lưu vào”, hay nút của dải thông báo: mở hộp chọn thư mục nhận."""
-        if not self._quitting:
-            self.receive_dir_controller.choose(self.window)
-
-    def _choose_receive_dir_for_offer(self) -> None:
-        """“Đổi…” của hộp hỏi nhận file hay bong bóng lời mời: hộp chọn thư mục, cha là cửa sổ chính
-        khi đang hiện và không thu nhỏ (không lấy hộp hỏi làm cha: nó có thể bị xóa khi hộp chọn còn mở)."""
-        if self._quitting:
-            return
-        window = self.window
-        parent = window if window.isVisible() and not window.isMinimized() else None
-        self.receive_dir_controller.choose(parent)
-
-    def _on_always_accept_saved(self, _device_id: str) -> None:
-        """Đã lưu “Luôn nhận” cho một máy: trang Cài đặt đang mở thì đọc lại cài đặt theo thiết bị."""
-        if self.window.current_page is Page.SETTINGS:
-            self.settings.refresh()
-
-    def _on_receive_dir_state(self) -> None:
-        """Thư mục nhận / thư mục hỏng / thư mục đang đổi sang đổi: cập nhật cửa sổ và gửi/nhận."""
-        c = self.receive_dir_controller
-        self.window.set_receive_dir(c.receive_dir, c.unavailable)
-        self.settings.page.set_receive_dir(c.receive_dir, c.unavailable, c.pending)
-        self.window.set_receive_dir_pending(c.pending)
-        self.transfers.set_receive_dir(c.receive_dir)
-        self.transfers.set_receive_dir_pending(c.pending)
-        # Cùng điều kiện huy hiệu “Không nhận file” của thẻ máy này (`MainWindow._apply_receive_dir`).
-        self.tray.set_receiving_unavailable(c.receive_dir is None and c.unavailable is not None)
-        self.tray.set_has_receive_dir(c.receive_dir is not None)
-        if c.unavailable is not None or c.receive_dir is None or c.changing:
-            return
-        self.transfers.show_receive_dir_error(None)  # đã ổn: gỡ lỗi đổi thư mục ở các hộp hỏi
-        # Đã ổn: gỡ câu lỗi thư mục nhận ở trang Cài đặt nếu trang còn hiện đúng câu đó.
-        settings_notice, self._settings_dir_notice = self._settings_dir_notice, None
-        if settings_notice is not None and self.settings.notice_text() == settings_notice:
-            self.settings.page.clear_notice()
-        notice = self._receive_dir_notice
-        if notice is None:
-            return
-        # Đã ổn: gỡ câu về thư mục nhận mà app đã hiện, nếu dải chưa bị thông báo khác đè.
-        self._receive_dir_notice = None
-        if self.transfers.view.notice_text() == texts.resolve(notice):
-            self.transfers.view.hide_notice()
-
-    def _on_receive_dir_failed(self, code: str, text: str) -> None:
-        """Đổi thư mục nhận không được: câu ở dải thông báo (thư mục không dùng được → nút chọn lại).
-
-        Đang ở màn lần chạy đầu (chọn thư mục dành riêng) thì câu hiện ngay dưới hàng thư mục."""
-        if self._quitting:
-            return
-        if self.window.view_state is ViewState.WELCOME:
-            self.window.first_run.set_dir_error(text)
-            return
-        # Hộp hỏi giữ nguồn chữ (mã + thư mục) để đổi ngôn ngữ thì dịch lại câu lỗi.
-        path = self.receive_dir_controller.failed_path
-        self.transfers.show_receive_dir_error(functools.partial(receive_dir.change_error_text, code, path))
-        if code in (ChangeError.UNAVAILABLE, ChangeError.RESERVED):
-            self.transfers.view.show_notice(text, receive_dir.choose_other_text(), self._choose_receive_dir)
-        else:
-            self.transfers.view.show_notice(text)
-        self._receive_dir_notice = text
-        if self.window.current_page is Page.SETTINGS:  # người dùng bấm “Đổi…” ở trang Cài đặt
-            action = None
-            if code in (ChangeError.UNAVAILABLE, ChangeError.RESERVED):
-                action = (receive_dir.choose_other_text(), self._choose_receive_dir)
-            self.settings.show_notice(InfoLevel.ERROR, text, action=action)
-            self._settings_dir_notice = text
-
-    def _show_receive_dir_unavailable(self, path: Path) -> None:
-        """Lúc `started`, thư mục nhận đã lưu không mở được: dải thông báo, và bóng thoại khi chạy nền."""
-        if self._quitting:
-            return
-
-        # Trạng thái kéo dài (tới khi chọn được thư mục): câu dựng bằng hàm để đổi ngôn ngữ thì dịch lại.
-        def text() -> str:
-            return receive_dir.unavailable_text(path)
-
-        self.transfers.view.show_notice(text, receive_dir.choose_action_text, self._choose_receive_dir)
-        self._receive_dir_notice = text
-        if not self.window.isVisible():
-            self.tray.show_message(receive_dir.unavailable_tray_text(), critical=True)
-
-    # ---- Lần chạy đầu --------------------------------------------------------------------------
-
-    def _show_first_run(self, choice: FirstRunChoice | None = None, dir_error: TextSource = "") -> None:
-        """Màn lần chạy đầu với giá trị gợi ý tính lại (docstring module); `choice`: lựa chọn trước."""
-        config_dir = self._config_dir
-        switch, hint = _first_run_autostart(config_dir)
-        self.window.show_welcome(
-            suggested_device_name(config_dir),
-            _suggested_receive_dir(config_dir),
-            autostart=switch,
-            autostart_hint=hint,
-            choice=choice,
-            dir_error=dir_error,
-        )
-
-    def _on_start_requested(self, choice: object) -> None:
-        """“Bắt đầu” hợp lệ ở màn lần chạy đầu: người dùng đồng ý chạy Teleport với lựa chọn này."""
-        if not isinstance(choice, FirstRunChoice) or self._quitting:
-            return
-        if self.window.view_state is ViewState.WELCOME:
-            self._first_run = choice
-            self.start_node()
-
-    def _choose_first_run_dir(self) -> None:
-        """“Đổi…” ở màn lần chạy đầu: hộp chọn thư mục khi chưa có node."""
-        if self._quitting or self.window.view_state is not ViewState.WELCOME:
-            return
-        self.receive_dir_controller.choose_initial(
-            self.window, self.window.first_run.receive_dir, self._config_dir
-        )
-
-    def _on_first_run_dir_selected(self, path: object) -> None:
-        if isinstance(path, Path) and self.window.view_state is ViewState.WELCOME and not self._quitting:
-            self.window.first_run.set_receive_dir(path)
-
-    def _apply_first_run_autostart(self, enabled: bool) -> bool:
-        """Áp lựa chọn tự khởi động của lần chạy đầu (thread Qt); True khi **bật** không được.
-
-        Lỗi chỉ ghi tên loại lỗi (mvp N9) và không chặn gì: node đã chạy."""
-        config_dir = self._config_dir
-        try:
-            current = autostart.state(config_dir)
-        except Exception as e:  # `autostart` đã ghi WARNING
-            log.debug(
-                "không đọc được trạng thái khởi động cùng %s: %s",
-                autostart.os_display_name(),
-                type(e).__name__,
-            )
-            current = autostart.AutostartState.OFF
-        if enabled:
-            if current is autostart.AutostartState.ON:
-                return False
-            try:
-                autostart.enable(config_dir)
-            except Exception as e:
-                log.warning(
-                    "không bật được khởi động cùng %s: %s",
-                    autostart.os_display_name(),
-                    type(e).__name__,
-                )
-                return True
-            return False
-        if current is autostart.AutostartState.ON:
-            try:
-                autostart.disable(config_dir)
-            except Exception as e:
-                log.warning(
-                    "không tắt được khởi động cùng %s: %s",
-                    autostart.os_display_name(),
-                    type(e).__name__,
-                )
-        return False
-
-    def _show_autostart_failed(self) -> None:
-        if self._quitting:
-            return
-        self.transfers.view.show_notice(
-            first_run.autostart_failed_text(),
-            first_run.open_settings_text(),
-            self._open_settings_page,
-        )
-
-    def _open_settings_page(self) -> None:
-        self.window.open_page(Page.SETTINGS)
-
-    def _open_clipboard_settings(self, device_id: str) -> None:
-        """“Mở Cài đặt” của gợi ý khi dán không phải file: mục Thiết bị tin cậy, ô “Đồng bộ clipboard”."""
-        if self.window.open_page(Page.SETTINGS):
-            self.settings.page.show_section(Section.DEVICES, device_id, focus="clipboard")
-
-    def _open_device_settings(self, device_id: str) -> None:
-        """Mở trang Cài đặt ngay tới hàng thiết bị tin cậy `device_id`."""
-        if self.window.open_page(Page.SETTINGS):
-            self.settings.page.show_section(Section.DEVICES, device_id)
-
-    def _on_device_settings_synced(self, devices: object) -> None:
-        if not isinstance(devices, dict):
-            return
-        for device_id, setting in devices.items():
-            if isinstance(device_id, str) and isinstance(setting, DeviceSettings):
-                self.transfers.view.set_device_quick_state(
-                    device_id,
-                    clipboard=setting.clipboard,
-                    auto_accept=not setting.ask_before_receive,
-                )
-
-    def _on_header_clipboard_toggled(self, device_id: str, enabled: bool) -> None:
-        host = self.host
-        if host is None or self._quitting:
-            self.settings.refresh()
-            return
-        host.call(
-            lambda node: node.set_clipboard(device_id, bool(enabled)),
-            functools.partial(self._on_header_setting_done, host),
-        )
-
-    def _on_header_auto_accept_toggled(self, device_id: str, enabled: bool) -> None:
-        host = self.host
-        if host is None or self._quitting:
-            self.settings.refresh()
-            return
-        host.call(
-            lambda node: node.set_ask_before_receive(device_id, not bool(enabled)),
-            functools.partial(self._on_header_setting_done, host),
-        )
-
-    def _on_header_setting_done(self, host: NodeHost, result: object) -> None:
-        if host is not self.host or self._quitting:
-            return
-        if isinstance(result, BaseException):
-            log.warning("không lưu được cài đặt nhanh của thiết bị: %s", type(result).__name__)
-            self.transfers.view.show_notice(
-                lambda: QCoreApplication.translate("GuiApp", "Không lưu được cài đặt cho thiết bị này."),
-                level=InfoLevel.WARNING,
-            )
-        self.settings.refresh()
-
-    def _on_header_connect_ip(self, _device_id: str) -> None:
-        self.transfers.diagnose.open_connect_dialog()
-
-    def _on_header_retry_connect(self, _device_id: str) -> None:
-        self.transfers.diagnose.retry_current()
-
-    def _on_header_clear_history(self, device_id: str) -> None:
-        if self._quitting or self.host is None:
-            return
-        t = QCoreApplication.translate
-        self.transfers.view.show_notice(
-            lambda: texts.fill(
-                t("GuiApp", "Xóa lịch sử truyền với {name}? Các file đã lưu vẫn giữ nguyên."),
-                name=self._peer_label(device_id),
-            ),
-            lambda: t("GuiApp", "Xác nhận xóa"),
-            lambda: self._clear_device_history_now(device_id),
-            level=InfoLevel.WARNING,
-        )
-
-    def _clear_device_history_now(self, device_id: str) -> None:
-        host = self.host
-        if host is None or self._quitting:
-            return
-        host.call(
-            lambda node: node.transfers.clear_history(device_id),
-            functools.partial(self._on_clear_device_history_done, host, device_id),
-        )
-
-    def _on_clear_device_history_done(self, host: NodeHost, device_id: str, result: object) -> None:
-        if host is not self.host or self._quitting:
-            return
-        t = QCoreApplication.translate
-        if isinstance(result, BaseException):
-            log.warning("không xóa được lịch sử với thiết bị: %s", type(result).__name__)
-            self.transfers.view.show_notice(
-                lambda: t("GuiApp", "Không xóa được lịch sử lúc này."),
-                level=InfoLevel.ERROR,
-            )
-            return
-        self.transfers.view.invalidate_history(device_id)
-        self.transfers.view.show_notice(
-            lambda: texts.fill(
-                t("GuiApp", "Đã xóa lịch sử truyền với {name}."),
-                name=self._peer_label(device_id),
-            ),
-            level=InfoLevel.SUCCESS,
-        )
-
-    def _on_export_receipt(self, key: object) -> None:
-        host = self.host
-        if host is None or self._quitting or not host.running or not isinstance(key, TransferKey):
-            return
-        host.call(
-            lambda node: node.receipt_path(key.transfer_id, key.direction),
-            functools.partial(self._on_receipt_checked, host, key),
-        )
-
-    def _on_receipt_checked(self, host: NodeHost, key: TransferKey, result: object) -> None:
-        if host is not self.host or self._quitting:
-            return
-        t = QCoreApplication.translate
-        if isinstance(result, BaseException) or not isinstance(result, Path):
-            self.transfers.view.show_notice(
-                lambda: t("GuiApp", "Lượt này chưa có biên lai ký số để xuất."),
-                level=InfoLevel.INFO,
-            )
-            return
-        old, self._receipt_dialog = self._receipt_dialog, None
-        if old is not None:
-            old.close()
-            old.deleteLater()
-        dialog = ui_transfers.file_dialog_factory(self.window)
-        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
-        dialog.setFileMode(QFileDialog.FileMode.AnyFile)
-        dialog.setDefaultSuffix("teleport-receipt.json")
-        dialog.selectFile(f"{key.transfer_id[:8]}.teleport-receipt.json")
-        dialog.setWindowTitle(t("GuiApp", "Xuất biên lai truyền file"))
-        dialog.setNameFilter(t("GuiApp", "Biên lai Teleport (*.teleport-receipt.json);;Tất cả (*.*)"))
-        dialog.fileSelected.connect(
-            lambda dest, k=key, h=host: self._export_receipt_to(h, k, Path(dest)) if dest else None
-        )
-        dialog.finished.connect(lambda _r, d=dialog: self._on_receipt_dialog_finished(d))
-        self._receipt_dialog = dialog
-        dialog.open()
-
-    def _export_receipt_to(self, host: NodeHost, key: TransferKey, dest: Path) -> None:
-        if host is not self.host or self._quitting:
-            return
-        host.call(
-            lambda node: node.export_receipt(key.transfer_id, key.direction, dest),
-            functools.partial(self._on_receipt_exported, host),
-        )
-
-    def _on_receipt_exported(self, host: NodeHost, result: object) -> None:
-        if host is not self.host or self._quitting:
-            return
-        t = QCoreApplication.translate
-        if isinstance(result, BaseException):
-            log.warning("xuất biên lai thất bại: %s", type(result).__name__)
-            self.transfers.view.show_notice(
-                lambda: t("GuiApp", "Không xuất được biên lai truyền file."),
-                level=InfoLevel.ERROR,
-            )
-            return
-        self.transfers.view.show_notice(
-            lambda: t("GuiApp", "Đã lưu biên lai truyền file."),
-            level=InfoLevel.SUCCESS,
-        )
-
-    def _on_receipt_dialog_finished(self, dialog: QFileDialog) -> None:
-        if self._receipt_dialog is dialog:
-            self._receipt_dialog = None
-        dialog.deleteLater()
-
-    def _on_send_clipboard_image(self, device_id: str) -> None:
-        if self._quitting:
-            return
-        t = QCoreApplication.translate
-        clipboard = QApplication.clipboard()
-        image = None if clipboard is None else clipboard.image()
-        if image is None or image.isNull():
-            self.transfers.view.show_notice(
-                lambda: t("GuiApp", "Clipboard hiện không có ảnh để gửi."),
-                level=InfoLevel.INFO,
-            )
-            return
-        tmp_dir = self._config_dir / "tmp_clips"
-        try:
-            tmp_dir.mkdir(parents=True, exist_ok=True)
-            png_path = tmp_dir / f"screenshot-{int(time.time() * 1000)}.png"
-            ok = image.save(os.fspath(png_path), b"PNG")
-        except OSError:
-            ok = False
-            png_path = tmp_dir / "screenshot.png"
-        if not ok or not png_path.is_file():
-            self.transfers.view.show_notice(
-                lambda: t("GuiApp", "Không lưu được ảnh từ clipboard để gửi."),
-                level=InfoLevel.WARNING,
-            )
-            return
-        self._temp_clip_files.append(png_path)
-        self.transfers.request_send(device_id, [png_path])
-
-    def _cleanup_ui_wave1(self) -> None:
-        dialog, self._receipt_dialog = self._receipt_dialog, None
-        if dialog is not None:
-            dialog.close()
-            dialog.deleteLater()
-        files, self._temp_clip_files = self._temp_clip_files, []
-        for path in files:
-            with contextlib.suppress(OSError):
-                path.unlink(missing_ok=True)
-        with contextlib.suppress(OSError):
-            (self._config_dir / "tmp_clips").rmdir()
-
-    def _open_web_guest(self, initial_paths: Sequence[Path] = ()) -> None:
-        """Mở trang Chế độ khách qua Web QR không chặn để chuyển tệp với điện thoại."""
-        if self._quitting or self.host is None or not self.host.running:
-            return
-        self.window.bring_to_front()
-        self.window.open_page(Page.WEB_GUEST)
-        self.web_guest_page.ensure_started(initial_paths)
-
-    def _on_quick_pair_requested(self, view: object) -> None:
-        if not self._quitting and isinstance(view, DeviceView):
-            self.pairing.pair_device(view)
-
-    def _on_empty_drop_files(self, paths: object) -> None:
-        if self._quitting or not isinstance(paths, list):
-            return
-        valid = [p for p in paths if isinstance(p, Path)]
-        if valid:
-            self._open_web_guest(valid)
-
-    def _main_window_shown(self) -> bool:
-        return self.window.isVisible() and not self.window.isMinimized()
-
-    def _sync_floating_bubble_visibility(self, *, window_shown: bool | None = None) -> None:
-        if self._quitting:
-            return
-        shown = self._main_window_shown() if window_shown is None else bool(window_shown)
-        if self._floating_bubble_enabled and not shown:
-            self._sync_floating_bubble_device()
-            self.floating_bubble.show_bubble(self._floating_bubble_pos)
-        else:
-            self.floating_bubble.hide_bubble()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched is self.window and not self._quitting:
@@ -1535,160 +1002,6 @@ class GuiApp(QObject):
                 self._sync_floating_bubble_visibility(window_shown=self._main_window_shown())
         return super().eventFilter(watched, event)
 
-    def _apply_floating_bubble(self, enabled: bool) -> None:
-        value = bool(enabled)
-        self._floating_bubble_enabled = value
-        self.tray.set_floating_bubble(value)
-        self.transfers.view.set_floating_bubble_device(self._floating_bubble_device if value else None)
-        if value:
-            self._sync_floating_bubble_device()
-        self._sync_floating_bubble_visibility()
-
-    def _default_bubble_device(self) -> str | None:
-        current = self.window.conversations.current_device()
-        if current is not None and current.paired:
-            return current.device_id
-        return None
-
-    def _sync_floating_bubble_device(self, *_args: object) -> None:
-        device_id = self._floating_bubble_device
-        if device_id is None:
-            self.floating_bubble.set_device(None)
-            return
-        view = self.window.devices.device(device_id)
-        if view is None or not view.paired:
-            if self._devices_ready:
-                self._floating_bubble_device = None
-                self.transfers.view.set_floating_bubble_device(None)
-                self.floating_bubble.set_device(None)
-                self._on_floating_bubble_toggled(False)
-            return
-        presence = Presence.ONLINE if (view.online or view.connected) else Presence.OFFLINE
-        label = texts.peer_label(view.name, view.device_id)
-        self.floating_bubble.set_device(
-            view.device_id,
-            label,
-            presence,
-            kind=AvatarKind.DESKTOP,
-        )
-
-    def _save_bubble_prefs(
-        self,
-        *,
-        enabled: bool | None = None,
-        device_id: str | None = None,
-        save_device: bool = False,
-    ) -> None:
-        host = self.host
-        if host is None or not host.running or self._quitting:
-            return
-        if enabled is not None and save_device:
-            host.call(
-                lambda node: node.set_ui_preferences(
-                    floating_bubble=enabled,
-                    floating_bubble_device=device_id,
-                ),
-                self._on_bubble_pref_saved,
-            )
-        elif enabled is not None:
-            host.call(
-                lambda node: node.set_ui_preferences(floating_bubble=enabled),
-                self._on_bubble_pref_saved,
-            )
-
-    def _on_floating_bubble_toggled(self, enabled: bool) -> None:
-        value = bool(enabled)
-        if value and self._floating_bubble_device is None:
-            self._floating_bubble_device = self._default_bubble_device()
-        elif not value:
-            self._floating_bubble_device = None
-            self.floating_bubble.set_device(None)
-        self._apply_floating_bubble(value)
-        self._save_bubble_prefs(
-            enabled=value,
-            device_id=self._floating_bubble_device,
-            save_device=True,
-        )
-
-    def _on_header_floating_bubble_toggled(self, device_id: str, enabled: bool) -> None:
-        value = bool(enabled)
-        if value:
-            self._floating_bubble_device = device_id
-        elif self._floating_bubble_device == device_id:
-            self._floating_bubble_device = None
-            self.floating_bubble.set_device(None)
-        self._apply_floating_bubble(value)
-        self._save_bubble_prefs(
-            enabled=value,
-            device_id=self._floating_bubble_device,
-            save_device=True,
-        )
-
-    def _on_floating_bubble_hide_requested(self) -> None:
-        self._on_floating_bubble_toggled(False)
-
-    def _on_bubble_open_requested(self) -> None:
-        origin = self.floating_bubble.geometry().center()
-
-        def reveal() -> None:
-            self.window.bring_to_front()
-            if self._floating_bubble_device is not None:
-                self.window.open_conversation(self._floating_bubble_device)
-
-        animate_popup_from_bubble(self.window, origin=origin, reveal=reveal)
-
-    def _on_bubble_position_changed(self, x: int, y: int) -> None:
-        pos = (int(x), int(y))
-        self._floating_bubble_pos = pos
-        host = self.host
-        if host is None or not host.running or self._quitting:
-            return
-        host.call(
-            lambda node: node.set_ui_preferences(floating_bubble_pos=pos),
-            self._on_bubble_pref_saved,
-        )
-
-    @staticmethod
-    def _on_bubble_pref_saved(result: object) -> None:
-        if isinstance(result, BaseException):
-            log.warning("không lưu được cài đặt bong bóng nổi: %s", type(result).__name__)
-
-    def _on_bubble_files_dropped(self, paths: object) -> None:
-        if self._quitting or not isinstance(paths, list):
-            return
-        valid = [p for p in paths if isinstance(p, Path)]
-        if not valid:
-            return
-        device_id = self._floating_bubble_device
-        if device_id is not None:
-            view = self.window.devices.device(device_id)
-            if view is not None and view.paired:
-                self.transfers.request_send(device_id, valid)
-                return
-        if any(v.paired for v in self.window.devices.devices()):
-            self.window.bring_to_front()
-            self.send_picker.request(valid, multi=True)
-            return
-        self._open_web_guest(valid)
-
-    def _on_onboarding_dismissed(self) -> None:
-        host = self.host
-        if host is None or not host.running or self._quitting:
-            return
-        host.call(lambda node: node.set_ui_preferences(onboarding_dismissed=True))
-
-    def _on_first_run_marked(self, result: object) -> None:
-        if self._quitting:
-            return
-        if isinstance(result, BaseException):
-            log.warning("không ghi được đánh dấu lần chạy đầu: %s", type(result).__name__)
-
-    def _setup_done(self) -> bool:
-        try:
-            return (self._config_dir / CERT_FILE).is_file()
-        except OSError:
-            return False
-
     def _live_hosts(self) -> list[NodeHost]:
         return [h for h in (self.host, *self._old_hosts) if h is not None and not h.is_stopped]
 
@@ -1697,6 +1010,8 @@ class GuiApp(QObject):
             self._app.quit()
 
     def _on_started(self, host: NodeHost) -> None:
+        import teleport.ui.app as _app
+
         if host is not self.host:
             return
         choice, self._first_run = self._first_run, None
@@ -1726,7 +1041,7 @@ class GuiApp(QObject):
         if not self._quitting:
             self._stop_addresses()
             self._refresh_addresses()
-            self.address_timer.start(ADDRESS_REFRESH_MS)
+            self.address_timer.start(_app.ADDRESS_REFRESH_MS)
 
     def _on_devices(self, host: NodeHost, result: tuple[DeviceView, ...] | BaseException) -> None:
         """Ảnh chụp `Node.devices()` lúc `started` (sự kiện tới trước đó đã nằm trong ảnh chụp); chọn lại
@@ -1928,137 +1243,6 @@ class GuiApp(QObject):
         if self.window.view_state is ViewState.ERROR:
             self.start_node()
 
-    # ---- Gửi từ File Explorer (đợt F, mục F5) -------------------------------------------------
-
-    def open_send_picker(self, paths: Sequence[Path]) -> None:
-        """Mở hộp “Gửi n file tới…” cho `paths` (hay giữ chờ tới khi node sẵn sàng); không tự gửi."""
-        if self._quitting:
-            return
-        self.send_picker.request(paths)
-
-    def _on_send_requested(self, paths: object) -> None:
-        """Lệnh `send` từ bản mở sau: như lệnh `show`, rồi mở hộp gửi."""
-        if self._quitting or not isinstance(paths, tuple):
-            return
-        picker = self.send_picker
-        if picker.dialog is None and picker.pending is None:  # bận: hộp tự đưa lên, có giới hạn tần suất
-            self.window.bring_to_front()
-            if self.window.view_state is ViewState.ERROR:
-                self.start_node()
-        self.open_send_picker(paths)
-
-    def _on_picker_send(self, device_id: str, paths: object) -> None:
-        """Bấm Gửi ở hộp gửi: mở cuộc trò chuyện rồi gửi qua đường gửi chung (`request_send`)."""
-        if self._quitting or not isinstance(paths, tuple):
-            return
-        self.window.bring_to_front()
-        if not self.window.open_conversation(device_id):  # máy vừa bị hủy ghép đôi
-            log.debug("hộp gửi: máy nhận không còn trong danh sách cuộc trò chuyện")
-            self.transfers.view.show_notice(send.not_paired_message(self._peer_label(device_id)))
-            return
-        self.transfers.request_send(device_id, list(paths))
-
-    def _on_picker_send_many(self, device_ids: object, paths: object) -> None:
-        """Bấm Gửi tới nhiều máy: điều phối qua `request_send_many` (tự bật Chuyền tay nhóm)."""
-        if (
-            self._quitting
-            or not isinstance(device_ids, tuple)
-            or not isinstance(paths, tuple)
-            or not device_ids
-        ):
-            return
-        self.window.bring_to_front()
-        valid_ids = [
-            d
-            for d in device_ids
-            if isinstance(d, str) and (view := self.window.devices.device(d)) is not None and view.paired
-        ]
-        if not valid_ids:
-            first = device_ids[0] if isinstance(device_ids[0], str) else ""
-            self.transfers.view.show_notice(send.not_paired_message(self._peer_label(first)))
-            return
-        self.window.open_conversation(valid_ids[0])
-        self.transfers.request_send_many(valid_ids, list(paths))
-
-    def _on_picker_web_guest(self, paths: object) -> None:
-        if self._quitting or not isinstance(paths, tuple):
-            return
-        self._open_web_guest(paths)
-
-    def _open_multi_send_menu(self) -> None:
-        """Mở menu chọn file hoặc thư mục để gửi đồng thời nhiều máy (không chặn)."""
-        if self._quitting:
-            return
-        old, self._multi_menu = self._multi_menu, None
-        if old is not None:
-            with contextlib.suppress(RuntimeError):
-                old.close()
-                old.deleteLater()
-        t = QCoreApplication.translate
-        menu = QMenu(self.window)
-        menu.setObjectName("multiSendMenu")
-        theme.style_menu(menu)
-        menu.setAccessibleName(t("GuiApp", "Gửi tới nhiều máy"))
-        files_action = QAction(t("GuiApp", "Chọn file…"), menu)
-        files_action.triggered.connect(lambda _=False: self._pick_multi_send(folders=False))
-        folder_action = QAction(t("GuiApp", "Chọn thư mục…"), menu)
-        folder_action.triggered.connect(lambda _=False: self._pick_multi_send(folders=True))
-        menu.addAction(files_action)
-        menu.addAction(folder_action)
-        self._multi_menu = menu
-        btn = self.transfers.view.composer.send_multi_button
-        pos = (
-            btn.mapToGlobal(btn.rect().topLeft())
-            if btn.isVisibleTo(self.window) and not self.window.conversations.list_view.hasFocus()
-            else QCursor.pos()
-        )
-        menu.popup(pos)
-
-    def _pick_multi_send(self, *, folders: bool) -> None:
-        """Mở hộp chọn file/thư mục không chặn rồi chuyển vào hộp chọn nhiều máy."""
-        if self._quitting:
-            return
-        old, self._multi_dialog = self._multi_dialog, None
-        if old is not None:
-            with contextlib.suppress(RuntimeError):
-                old.close()
-                old.deleteLater()
-        t = QCoreApplication.translate
-        dialog = ui_transfers.file_dialog_factory(self.window)
-        if folders:
-            dialog.setFileMode(QFileDialog.FileMode.Directory)
-            dialog.setOption(QFileDialog.Option.ShowDirsOnly, True)
-            dialog.setWindowTitle(t("GuiApp", "Chọn thư mục gửi tới nhiều máy"))
-            dialog.fileSelected.connect(
-                lambda folder: self.send_picker.request([Path(folder)], multi=True) if folder else None
-            )
-        else:
-            dialog.setFileMode(QFileDialog.FileMode.ExistingFiles)
-            dialog.setWindowTitle(t("GuiApp", "Chọn file gửi tới nhiều máy"))
-            dialog.filesSelected.connect(
-                lambda files: self.send_picker.request([Path(f) for f in files if f], multi=True)
-            )
-        dialog.finished.connect(functools.partial(self._on_multi_dialog_finished, dialog))
-        self._multi_dialog = dialog
-        dialog.open()
-
-    def _on_multi_dialog_finished(self, dialog: QFileDialog, _result: int) -> None:
-        if self._multi_dialog is dialog:
-            self._multi_dialog = None
-        dialog.deleteLater()
-
-    def _close_multi_send(self) -> None:
-        menu, self._multi_menu = self._multi_menu, None
-        if menu is not None:
-            with contextlib.suppress(RuntimeError):
-                menu.close()
-                menu.deleteLater()
-        dialog, self._multi_dialog = self._multi_dialog, None
-        if dialog is not None:
-            with contextlib.suppress(RuntimeError):
-                dialog.close()
-                dialog.deleteLater()
-
     def _on_hidden_to_tray(self) -> None:
         """Thu cửa sổ xuống khay: chưa từng báo thì bóng thoại “vẫn chạy ở khay” (đang tạm dừng nhận thì
         câu riêng), rồi lưu trạng thái cửa sổ."""
@@ -2069,8 +1253,6 @@ class GuiApp(QObject):
             else:
                 self.tray.show_message(texts.still_running())
         self._save_ui_state()
-
-    # ---- Nhớ trạng thái cửa sổ -----------------------------------------------------------------
 
     def _on_conversation_changed(self, device_id: object) -> None:
         if isinstance(device_id, str):
@@ -2109,408 +1291,94 @@ class GuiApp(QObject):
         if "tray_hint_shown" in changes:
             self._mark_tray_hint = True
 
-    # ---- Clipboard (mvp F8) ------------------------------------------------------------------
-
-    def _peer_label(self, device_id: str) -> str:
-        view = self.window.devices.device(device_id)
-        return texts.peer_label(None if view is None else view.name, device_id)
-
-    def _on_clipboard_event(self, host: NodeHost, event: object) -> None:
-        """Sự kiện của `app.clipboard` (đã về thread Qt): khay và luồng chat (docstring module)."""
-        if host is not self.host or self._quitting or not isinstance(event, ClipboardEvent):
-            return
-        outcome = event.outcome
-        if outcome is ClipOutcome.TOO_LARGE:
-            self.tray.flash_clipboard(ClipNotice(ClipNoticeKind.TOO_LARGE))
-            return
-        if outcome not in (ClipOutcome.RECEIVED, ClipOutcome.WRITE_FAILED) or event.device_id is None:
-            return
-        ok = outcome is ClipOutcome.RECEIVED
-        if ok:
-            sounds.play(
-                SoundCue.CLIPBOARD_SYNC,
-                window_visible=self.window.isVisible() and not self.window.isMinimized(),
-            )
-        device_id = event.device_id
-        kind = ClipNoticeKind.RECEIVED if ok else ClipNoticeKind.WRITE_FAILED
-        self.tray.flash_clipboard(ClipNotice(kind, self._peer_label(device_id)))
-        self.transfers.view.show_clipboard(
-            device_id,
-            ok=ok,
-            kind=event.kind,
-            size=event.size,
-            preview=event.preview,
-            image_size=event.image_size,
-            copy_text=event.preview,
-        )
-
-    def _on_clipboard_retry(self, device_id: str) -> None:
-        """“Thử lại” của note clipboard: ghi lại clip lỗi gần nhất của máy đó trên thread node."""
-        host = self.host
-        if host is None or self._quitting or not host.running:
-            self.transfers.view.finish_clipboard_retry(device_id, available=True)
-            return
-        host.submit(
-            functools.partial(_retry_clipboard, device_id=device_id),
-            functools.partial(self._on_clipboard_retry_done, host, device_id),
-        )
-
-    def _on_clipboard_retry_done(self, host: NodeHost, device_id: str, result: object) -> None:
-        if host is not self.host or self._quitting:
-            return
-        if isinstance(result, BaseException):
-            log.debug("không thử lại được việc chép clipboard: %s", type(result).__name__)
-        available = result is not ClipOutcome.NOTHING_TO_RETRY
-        self.transfers.view.finish_clipboard_retry(device_id, available=available)
-
-    def _on_push_clipboard(self, device_id: str) -> None:
-        """Nút “Gửi clipboard” trong luồng chat: đọc và gửi ngay clipboard tới `device_id`."""
-        host = self.host
-        if host is None or self._quitting or not host.running:
-            self.transfers.view.show_notice(
-                lambda: texts.fill(
-                    QCoreApplication.translate("GuiApp", "Chưa gửi được clipboard vì {name} chưa kết nối."),
-                    name=self._peer_label(device_id),
-                ),
-                level=InfoLevel.WARNING,
-            )
-            return
-        host.submit(
-            functools.partial(_push_clipboard, device_id=device_id),
-            functools.partial(self._on_push_clipboard_done, host, device_id),
-        )
-
-    def _on_push_clipboard_done(self, host: NodeHost, device_id: str, result: object) -> None:
-        if host is not self.host or self._quitting:
-            return
-        t = QCoreApplication.translate
-        if isinstance(result, BaseException):
-            log.debug("không gửi được clipboard: %s", type(result).__name__)
-            self.transfers.view.show_notice(
-                lambda: t("GuiApp", "Không đọc hoặc gửi được clipboard lúc này."),
-                level=InfoLevel.WARNING,
-            )
-            return
-        push = result if isinstance(result, ClipPushResult) else ClipPushResult.FAILED
-        if push is ClipPushResult.SENT:
-            win = getattr(self, "window", None)
-            sounds.play(
-                SoundCue.CLIPBOARD_SYNC,
-                window_visible=bool(win is not None and win.isVisible() and not win.isMinimized()),
-            )
-            self.transfers.view.show_notice(
-                lambda: texts.fill(
-                    t("GuiApp", "Đã gửi clipboard tới {name}."),
-                    name=self._peer_label(device_id),
-                ),
-                level=InfoLevel.SUCCESS,
-            )
-        elif push is ClipPushResult.NOT_CONNECTED:
-            self.transfers.view.show_notice(
-                lambda: texts.fill(
-                    t("GuiApp", "Chưa gửi được clipboard vì {name} chưa kết nối."),
-                    name=self._peer_label(device_id),
-                ),
-                level=InfoLevel.WARNING,
-            )
-        elif push is ClipPushResult.NOT_ENABLED:
-            clipboard = QApplication.clipboard()
-            has_image = clipboard is not None and not clipboard.image().isNull()
-            if has_image:
-                self.transfers.view.show_notice(
-                    lambda: texts.fill(
-                        t(
-                            "GuiApp",
-                            "Đồng bộ clipboard chưa bật cho {name}. Bạn vẫn có thể gửi ảnh đang có trong "
-                            "clipboard như file ảnh.",
-                        ),
-                        name=self._peer_label(device_id),
-                    ),
-                    lambda: t("GuiApp", "Gửi ảnh ngay"),
-                    functools.partial(self._on_send_clipboard_image, device_id),
-                    level=InfoLevel.INFO,
-                )
-            else:
-                self.transfers.view.show_notice(
-                    lambda: texts.fill(
-                        t(
-                            "GuiApp",
-                            "Hãy bật “Đồng bộ clipboard” cho {name} để gửi nội dung trong khay nhớ tạm.",
-                        ),
-                        name=self._peer_label(device_id),
-                    ),
-                    lambda: t("GuiApp", "Mở Cài đặt"),
-                    lambda: self._open_clipboard_settings(device_id),
-                    level=InfoLevel.INFO,
-                )
-        elif push is ClipPushResult.EMPTY:
-            self.transfers.view.show_notice(
-                lambda: t("GuiApp", "Clipboard hiện đang trống."),
-                level=InfoLevel.INFO,
-            )
-        elif push is ClipPushResult.SENSITIVE:
-            self.transfers.view.show_notice(
-                lambda: t("GuiApp", "Clipboard đang chứa nội dung nhạy cảm nên không thể gửi."),
-                level=InfoLevel.WARNING,
-            )
-        elif push is ClipPushResult.TOO_LARGE:
-            self.transfers.view.show_notice(
-                lambda: t("GuiApp", "Nội dung clipboard quá lớn nên không thể gửi."),
-                level=InfoLevel.WARNING,
-            )
-        elif push is ClipPushResult.UNSUPPORTED:
-            self.transfers.view.show_notice(
-                lambda: t("GuiApp", "Chỉ hỗ trợ gửi nhanh văn bản hoặc ảnh từ clipboard."),
-                level=InfoLevel.INFO,
-            )
-        else:
-            self.transfers.view.show_notice(
-                lambda: t("GuiApp", "Không đọc hoặc gửi được clipboard lúc này."),
-                level=InfoLevel.WARNING,
-            )
-
-    def _on_send_chat_text(self, device_id: str, text: str) -> None:
-        """Gửi tin nhắn văn bản trực tiếp tới thiết bị đã ghép đôi `device_id`."""
-        cleaned = text.strip()
-        if not cleaned:
-            return
-        host = self.host
-        if host is None or self._quitting or not host.running:
-            self.transfers.view.show_notice(
-                lambda: texts.fill(
-                    QCoreApplication.translate("GuiApp", "Chưa gửi được tin nhắn vì {name} chưa kết nối."),
-                    name=self._peer_label(device_id),
-                ),
-                level=InfoLevel.WARNING,
-            )
-            return
-        host.submit(
-            functools.partial(_send_chat_text, device_id=device_id, text=cleaned),
-            functools.partial(self._on_send_chat_text_done, host, device_id, cleaned),
-        )
-
-    def _on_send_chat_text_done(self, host: NodeHost, device_id: str, text: str, result: object) -> None:
-        if host is not self.host or self._quitting:
-            return
-        t = QCoreApplication.translate
-        if isinstance(result, BaseException):
-            log.debug("không gửi được tin nhắn: %s", type(result).__name__)
-            self.transfers.view.show_notice(
-                lambda: t("GuiApp", "Không gửi được tin nhắn lúc này."),
-                level=InfoLevel.WARNING,
-            )
-            return
-        if isinstance(result, str):
-            self.transfers.view.add_text_message(device_id, text, outgoing=True, msg_id=result)
-            if self.transfers.view.composer.text_input.text().strip() == text:
-                self.transfers.view.composer.text_input.clear()
-            return
-        self.transfers.view.show_notice(
-            lambda: texts.fill(
-                t("GuiApp", "Chưa gửi được tin nhắn vì {name} chưa kết nối."),
-                name=self._peer_label(device_id),
-            ),
-            level=InfoLevel.WARNING,
-        )
-
-    # ---- Khay: Gửi file…, Tạm dừng nhận ---------------------------------------------------------
-
-    def _send_targets(self) -> list[SendTarget]:
-        """Máy cho menu con “Gửi file…” của khay: thứ tự danh sách cuộc trò chuyện (chỉ máy đã ghép đôi)."""
-        return [
-            SendTarget(view.device_id, texts.peer_label(view.name, view.device_id), is_online(view))
-            for view in self.window.conversations.model.devices()
-        ]
-
-    def _on_tray_send(self, device_id: str) -> None:
-        """Chọn một máy ở “Gửi file…” của khay: hiện cửa sổ, mở cuộc trò chuyện, mở hộp chọn file."""
-        if self._quitting:
-            return
-        self.window.bring_to_front()
-        if self.window.open_conversation(device_id):  # False: máy vừa bị hủy ghép đôi
-            self.transfers.pick_and_send(device_id)
-
-    def _on_tray_discover(self) -> None:
-        """“Tìm máy mới…” của khay (chưa ghép đôi máy nào): hiện cửa sổ, mở trang DISCOVER."""
-        if self._quitting:
-            return
-        self.window.bring_to_front()
-        self.window.open_page(Page.DISCOVER)
-
-    def _on_pause_toggled(self, paused: bool) -> None:
-        """Người dùng bấm “Tạm dừng nhận”: đổi qua node; chưa có node đang chạy thì trả dấu chọn về cũ."""
-        host = self.host
-        if host is None or self._quitting or not host.running:
-            self.tray.set_receiving_paused(self._paused_confirmed)
-            return
-        self._pause_seq += 1
-        seq = self._pause_seq
-        host.call(
-            lambda node: _set_receiving_paused(node, paused),
-            functools.partial(self._on_pause_done, host, seq),
-        )
-
-    def _on_pause_done(self, host: NodeHost, seq: int, result: object) -> None:
-        """Node trả việc tạm dừng nhận: chỉ yêu cầu mới nhất được áp vào khay và huy hiệu."""
-        if host is not self.host or self._quitting:
-            return
-        latest = seq == self._pause_seq
-        if isinstance(result, bool):
-            self._paused_confirmed = result
-            if latest:
-                self._apply_paused(result)
-            return
-        if isinstance(result, BaseException):
-            log.warning("không đổi được việc tạm dừng nhận: %s", type(result).__name__)
-        if latest:
-            self._apply_paused(self._paused_confirmed)
-
-    def _apply_paused(self, paused: bool) -> None:
-        self.tray.set_receiving_paused(paused)
-        self.window.set_receiving_paused(paused)
-
-    def _reset_pause(self) -> None:
-        """Host mới, `start_failed`, Thoát: node mới nhận lại (tạm dừng chỉ trong phiên); khay chưa chạy."""
-        self._pause_seq += 1  # bỏ kết quả của yêu cầu đang chờ
-        self._paused_confirmed = False
-        self._apply_paused(False)
-        self.tray.set_has_receive_dir(False)
-        self.tray.set_running(False)
-
-
-def log_files(config_dir: Path) -> list[Path]:
-    """File log để xuất, bản cũ (đã xoay) trước: `teleport.log.1`, `teleport.log`."""
-    directory = config_dir / LOG_DIR
-    return [directory / f"{LOG_FILE}.{n}" for n in range(LOG_BACKUPS, 0, -1)] + [directory / LOG_FILE]
-
-
-def _saved_settings(config_dir: Path) -> Settings:
-    """`settings.json` đọc một lần lúc khởi động, chỉ đọc; lỗi gì cũng `Settings()` (mặc định)."""
-    try:
-        return Settings.load(config_dir)
-    except Exception as e:
-        log.debug("không đọc được cài đặt đã lưu: %s", type(e).__name__)
-        return Settings()
-
-
-def _default_options(config_dir: Path) -> NodeOptions:
-    """Mặc định: thư mục nhận đã lưu (`ReceiveDirChoice.SAVED`), mọi địa chỉ, mDNS quảng bá."""
-    return NodeOptions(config_dir=config_dir)
-
-
-class _NoIdentityYet:
-    """Đứng thay `Identity` khi chưa có danh tính: mã máy chưa biết."""
-
-    device_id = "????"
-
-
-# Tên `app.node.default_device_name` trả khi hostname không dùng được và chưa có mã máy.
-_FALLBACK_NAME = f"Teleport-{_NoIdentityYet.device_id[:4]}"
-
-
-def planned_device_name() -> str:
-    """Tên node sẽ dùng khi `Node.start` tạo danh tính: `app.node.default_device_name`.
-
-    Hostname dùng được (gần như luôn vậy) thì đúng là tên đó; không thì app dùng `Teleport-<4 ký tự
-    đầu mã máy>`, mà mã máy chưa có nên hiện `Teleport-????`. Không I/O đĩa hay mạng.
-
-    Chạy trên thread Qt, nên hostname lấy bằng `socket.gethostname()` (`app.node._hostname`), không qua
-    `platform.uname()` (truy vấn WMI qua COM trên Windows, docstring của `_hostname`).
-    """
-    return app_node.default_device_name(cast(Identity, _NoIdentityYet()))
-
-
-def suggested_device_name(config_dir: Path) -> str:
-    """Tên gợi ý ở màn lần chạy đầu: tên đã lưu (`settings.json`, chỉ đọc), không thì
-    `planned_device_name()`; tên dự phòng `Teleport-????` thì "" (người dùng phải gõ tên)."""
-    try:
-        saved = Settings.load(config_dir).name
-    except Exception as e:
-        log.debug("không đọc được tên đã lưu: %s", type(e).__name__)
-        saved = None
-    if saved:
-        return saved
-    name = planned_device_name()
-    return "" if name == _FALLBACK_NAME else name
-
-
-def _suggested_receive_dir(config_dir: Path) -> Path:
-    """Thư mục nhận gợi ý: thư mục đã lưu (chỉ đọc), không thì `paths.default_receive_dir()` (không tạo)."""
-    try:
-        saved = Settings.load(config_dir).receive_dir
-    except Exception as e:
-        log.debug("không đọc được thư mục nhận đã lưu: %s", type(e).__name__)
-        saved = None
-    return Path(saved) if saved else paths.default_receive_dir()
-
-
-def _first_run_autostart(config_dir: Path) -> tuple[bool | None, TextSource]:
-    """(trạng thái ban đầu của công tắc, câu trạng thái) ở màn lần chạy đầu; None: ẩn hàng (spec D1 Q7)."""
-    try:
-        if not autostart.supported():
-            return None, ""
-        state = autostart.state(config_dir)
-    except autostart.AutostartUnsupported:
-        return None, ""
-    except Exception as e:  # đọc lỗi: bật sẵn, không câu thêm (Cài đặt sẽ báo)
-        log.debug(
-            "không đọc được trạng thái khởi động cùng %s: %s",
-            autostart.os_display_name(),
-            type(e).__name__,
-        )
-        return True, ""
-    if state is autostart.AutostartState.UNSUPPORTED:
-        return None, ""
-    if state in (autostart.AutostartState.OTHER, autostart.AutostartState.BLOCKED):
-        return False, functools.partial(autostart_state_hint, state)
-    return True, ""
-
-
-def _set_receiving_paused(node: app_node.Node, paused: bool) -> bool:
-    """Thread node: tạm dừng (True) hay nhận lại (False) `offer` mới; trả giá trị node đang giữ."""
-    node.transfers.pause_receiving(paused)
-    return node.transfers.receiving_paused
-
-
-def _peer_name_key(name: str) -> str:
-    return unicodedata.normalize("NFC", name).strip().casefold()
-
-
-def _qt_clipboard(parent: QObject) -> ClipboardBackend:
-    """Backend clipboard của GUI thật (thread Qt)."""
-    return QtClipboardBackend(parent)
-
-
-async def _retry_clipboard(node: app_node.Node, *, device_id: str) -> ClipOutcome:
-    """Thread node: “Thử lại” ghi clipboard; node không đồng bộ clipboard → `NOTHING_TO_RETRY`."""
-    sync = node.clipboard
-    if sync is None:
-        return ClipOutcome.NOTHING_TO_RETRY
-    return await sync.retry_write(device_id)
-
-
-async def _push_clipboard(node: app_node.Node, *, device_id: str) -> ClipPushResult:
-    """Thread node: “Gửi clipboard” thủ công tới `device_id`."""
-    sync = node.clipboard
-    if sync is None:
-        return ClipPushResult.FAILED
-    return await sync.push_now(device_id)
-
-
-async def _send_chat_text(node: app_node.Node, *, device_id: str, text: str) -> str | None:
-    """Thread node: gửi tin nhắn văn bản trực tiếp tới `device_id`."""
-    return await node.send_chat_text(device_id, text)
-
-
-def _mark_first_run_done(node: app_node.Node) -> bool:
-    """Thread node: ghi `first_run_done=True` khi còn False; True nếu vừa ghi."""
-    if node.settings.first_run_done:
-        return False
-    node.set_ui_preferences(first_run_done=True)
-    return True
-
-
-# ---- main ----------------------------------------------------------------------------------
+    # ---- Gắn từ _bubble ----
+    _main_window_shown = _bubble._main_window_shown
+    _sync_floating_bubble_visibility = _bubble._sync_floating_bubble_visibility
+    _apply_floating_bubble = _bubble._apply_floating_bubble
+    _default_bubble_device = _bubble._default_bubble_device
+    _sync_floating_bubble_device = _bubble._sync_floating_bubble_device
+    _save_bubble_prefs = _bubble._save_bubble_prefs
+    _on_floating_bubble_toggled = _bubble._on_floating_bubble_toggled
+    _on_header_floating_bubble_toggled = _bubble._on_header_floating_bubble_toggled
+    _on_floating_bubble_hide_requested = _bubble._on_floating_bubble_hide_requested
+    _on_bubble_open_requested = _bubble._on_bubble_open_requested
+    _on_bubble_position_changed = _bubble._on_bubble_position_changed
+    _on_bubble_pref_saved = staticmethod(_bubble._on_bubble_pref_saved)
+    _on_bubble_files_dropped = _bubble._on_bubble_files_dropped
+    open_send_picker = _bubble.open_send_picker
+    _on_send_requested = _bubble._on_send_requested
+    _on_picker_send = _bubble._on_picker_send
+    _on_picker_send_many = _bubble._on_picker_send_many
+    _on_picker_web_guest = _bubble._on_picker_web_guest
+    _open_multi_send_menu = _bubble._open_multi_send_menu
+    _pick_multi_send = _bubble._pick_multi_send
+    _on_multi_dialog_finished = _bubble._on_multi_dialog_finished
+    _close_multi_send = _bubble._close_multi_send
+    # ---- Gắn từ _actions ----
+    _stop_addresses = _actions._stop_addresses
+    _refresh_addresses = _actions._refresh_addresses
+    _on_addresses = _actions._on_addresses
+    _check_firewall = _actions._check_firewall
+    _on_chat_notice_dismissed = _actions._on_chat_notice_dismissed
+    _on_firewall_checked = _actions._on_firewall_checked
+    _app_active = _actions._app_active
+    _on_message_clicked = _actions._on_message_clicked
+    _on_open_receive_dir = _actions._on_open_receive_dir
+    _on_tray_open_receive_dir = _actions._on_tray_open_receive_dir
+    _on_machine_hidden_toggled = _actions._on_machine_hidden_toggled
+    _choose_receive_dir = _actions._choose_receive_dir
+    _choose_receive_dir_for_offer = _actions._choose_receive_dir_for_offer
+    _on_always_accept_saved = _actions._on_always_accept_saved
+    _on_receive_dir_state = _actions._on_receive_dir_state
+    _on_receive_dir_failed = _actions._on_receive_dir_failed
+    _show_receive_dir_unavailable = _actions._show_receive_dir_unavailable
+    _show_first_run = _actions._show_first_run
+    _on_start_requested = _actions._on_start_requested
+    _choose_first_run_dir = _actions._choose_first_run_dir
+    _on_first_run_dir_selected = _actions._on_first_run_dir_selected
+    _apply_first_run_autostart = _actions._apply_first_run_autostart
+    _show_autostart_failed = _actions._show_autostart_failed
+    _open_settings_page = _actions._open_settings_page
+    _open_clipboard_settings = _actions._open_clipboard_settings
+    _open_device_settings = _actions._open_device_settings
+    _on_device_settings_synced = _actions._on_device_settings_synced
+    _on_header_clipboard_toggled = _actions._on_header_clipboard_toggled
+    _on_header_auto_accept_toggled = _actions._on_header_auto_accept_toggled
+    _on_header_setting_done = _actions._on_header_setting_done
+    _on_header_connect_ip = _actions._on_header_connect_ip
+    _on_header_retry_connect = _actions._on_header_retry_connect
+    _on_header_clear_history = _actions._on_header_clear_history
+    _clear_device_history_now = _actions._clear_device_history_now
+    _on_clear_device_history_done = _actions._on_clear_device_history_done
+    _on_export_receipt = _actions._on_export_receipt
+    _on_receipt_checked = _actions._on_receipt_checked
+    _export_receipt_to = _actions._export_receipt_to
+    _on_receipt_exported = _actions._on_receipt_exported
+    _on_receipt_dialog_finished = _actions._on_receipt_dialog_finished
+    _on_send_clipboard_image = _actions._on_send_clipboard_image
+    _cleanup_ui_wave1 = _actions._cleanup_ui_wave1
+    _open_web_guest = _actions._open_web_guest
+    _on_quick_pair_requested = _actions._on_quick_pair_requested
+    _on_empty_drop_files = _actions._on_empty_drop_files
+    _on_onboarding_dismissed = _actions._on_onboarding_dismissed
+    _on_first_run_marked = _actions._on_first_run_marked
+    _setup_done = _actions._setup_done
+    # ---- Gắn từ _clipboard ----
+    _peer_label = _clipboard._peer_label
+    _on_clipboard_event = _clipboard._on_clipboard_event
+    _on_clipboard_retry = _clipboard._on_clipboard_retry
+    _on_clipboard_retry_done = _clipboard._on_clipboard_retry_done
+    _on_push_clipboard = _clipboard._on_push_clipboard
+    _on_push_clipboard_done = _clipboard._on_push_clipboard_done
+    _on_send_chat_text = _clipboard._on_send_chat_text
+    _on_send_chat_text_done = _clipboard._on_send_chat_text_done
+    _send_targets = _clipboard._send_targets
+    _on_tray_send = _clipboard._on_tray_send
+    _on_tray_discover = _clipboard._on_tray_discover
+    _on_pause_toggled = _clipboard._on_pause_toggled
+    _on_pause_done = _clipboard._on_pause_done
+    _apply_paused = _clipboard._apply_paused
+    _reset_pause = _clipboard._reset_pause
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -2535,94 +1403,6 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
-
-
-def _setup_logging() -> None:
-    if sys.stderr is not None and not logging.getLogger().handlers:
-        logging.basicConfig(level=logging.WARNING, format=_LOG_FORMAT)
-
-
-def _attach_file_log(config_dir: Path) -> logging.Handler | None:
-    """Gắn log ra `<config_dir>/logs/teleport.log` (xoay 2 file) vào logger gốc; lỗi → None.
-
-    Chỉ gọi khi đã là bản duy nhất của `config_dir` (giữ `gui.lock`). Mở file lúc ghi dòng đầu tiên
-    (`delay=True`), nên chạy bình thường không có lỗi thì không tạo file.
-    """
-    try:
-        directory = config_dir / LOG_DIR
-        directory.mkdir(parents=True, exist_ok=True)
-        handler = logging.handlers.RotatingFileHandler(
-            directory / LOG_FILE,
-            maxBytes=LOG_MAX_BYTES,
-            backupCount=LOG_BACKUPS,
-            encoding="utf-8",
-            delay=True,
-        )
-    except OSError as e:
-        log.warning("không mở được file log (%s)", type(e).__name__)
-        return None
-    handler.setLevel(logging.WARNING)
-    handler.setFormatter(errorlog.RedactingFormatter(_LOG_FORMAT))
-    logging.getLogger().addHandler(handler)
-    return handler
-
-
-def _detach_file_log(handler: logging.Handler | None) -> None:
-    if handler is not None:
-        logging.getLogger().removeHandler(handler)
-        handler.close()
-
-
-def _set_app_user_model_id() -> None:
-    """Đặt `APP_USER_MODEL_ID` (Windows, không phải bản exe; xem docstring module). Không ném lỗi."""
-    if sys.platform != "win32" or getattr(sys, "frozen", False):
-        return
-    import ctypes
-
-    try:
-        result = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
-    except Exception as e:  # thiếu hàm (Windows quá cũ) hay ctypes lỗi
-        log.debug("không đặt được AppUserModelID: %s", type(e).__name__)
-        return
-    if result != 0:  # HRESULT khác S_OK
-        log.debug("SetCurrentProcessExplicitAppUserModelID trả 0x%08x", result & 0xFFFFFFFF)
-
-
-def _register_app_user_model_id(config_dir: Path) -> None:
-    """Đăng ký tên hiển thị và icon cho `APP_USER_MODEL_ID` ở HKCU (docstring module). Không ném lỗi."""
-    if sys.platform != "win32":
-        return
-    if getattr(sys, "frozen", False):
-        return
-    import winreg
-
-    icon = config_dir / AUMID_ICON_FILE
-    try:
-        buffer = QBuffer()
-        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-        if not logo.pixmap(AUMID_ICON_SIZE).save(buffer, "PNG"):
-            raise OSError(f"không vẽ được {AUMID_ICON_FILE}")
-        png = bytes(buffer.data().data())
-        try:
-            same = icon.read_bytes() == png
-        except FileNotFoundError:
-            same = False
-        if not same:
-            write_atomic(icon, png)  # Windows có thể đọc icon bất cứ lúc nào
-        access = winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE
-        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, AUMID_REGISTRY_KEY, 0, access) as key:
-            for name, value in (("DisplayName", texts.APP_NAME), ("IconUri", str(icon))):
-                try:
-                    current = winreg.QueryValueEx(key, name)
-                except FileNotFoundError:
-                    current = None
-                if current != (value, winreg.REG_SZ):
-                    winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
-    except OSError as e:
-        log.debug("không đăng ký được tên cho AppUserModelID: %s", type(e).__name__)
-
-
 def _application() -> QApplication:
     existing = QApplication.instance()
     if existing is not None:
@@ -2630,237 +1410,11 @@ def _application() -> QApplication:
     return QApplication([sys.argv[0] if sys.argv and sys.argv[0] else "teleport-gui"])
 
 
-def _assets_ok() -> bool:
-    """Phần tài sản của `--selftest`: font điểm nhấn và một icon (xem docstring module)."""
-    fonts.install()
-    error = fonts.last_error()
-    if error in (fonts.MISSING, fonts.REJECTED):
-        log.error("selftest: font điểm nhấn lỗi (%s)", error)
-        return False
-    if getattr(sys, "frozen", False):
-        weights = {theme.TextStyle.SECTION: "Medium", theme.TextStyle.TITLE: "Bold"}
-        for style, expected in weights.items():
-            actual = QFontInfo(theme.font_for(style)).styleName()
-            if actual != expected:
-                log.error("selftest: %s là %r, cần %r", style.name, actual, expected)
-                return False
-    if icons.pixmap("checkmark_circle", 20, theme.tokens(False).success).isNull():
-        log.error("selftest: không vẽ được icon")
-        return False
-    for code in i18n.available_languages():
-        if code != i18n.SOURCE_LANGUAGE and not i18n.loadable(code):
-            log.error("selftest: không nạp được bản dịch %s", code)
-            return False
-    return True
-
-
-def _offer_selftest() -> bool:
-    """Phần lời mời nhận file của `--selftest`: `OfferBook`, `OfferPanel`, một hộp hỏi có ô “Luôn
-    nhận”; đóng hết, không quyết định."""
-    key = TransferKey("0" * 64, Direction.RECEIVE, "0" * 32)
-    item = OfferReceived(key, "Teleport", (FileEntry("a.txt", 1, 0),), ("a.txt",), 1, False)
-    book = OfferBook()
-    prompts = OfferPrompts(book, Path("Teleport"))
-    answered: list[object] = []
-    book.answered.connect(lambda *args: answered.append(args))
-    if not book.add(item):
-        return False
-    entry = book.entry(key)
-    panel = OfferPanel()
-    if entry is None:
-        return False
-    panel.set_entry(entry, Path("Teleport"), None)
-    box = prompts.preview(key)  # dựng, không hiện
-    ok = box is not None and box.findChild(QWidget, "offerAlways") is not None
-    ok = ok and len(panel.focus_widgets()) == 4
-    book.clear()
-    if box is not None:
-        box.deleteLater()
-    panel.deleteLater()
-    prompts.deleteLater()
-    book.deleteLater()
-    return ok and not answered and not prompts.keys()
-
-
-def _send_picker_ok(window: MainWindow) -> bool:
-    """Phần “Gửi từ File Explorer” của `--selftest`: một vòng `encode_send` → `IpcReader`, rồi dựng
-    `SendPickerDialog` với hai file giả và một máy giả (không hiện; Gửi chưa bật), đóng."""
-    root = "C:\\Teleport" if os.name == "nt" else "/Teleport"
-    files = ipc.prepare_send(["a.txt", "b.txt"], cwd=root)
-    decision = ipc.IpcReader().feed(ipc.encode_send(files))
-    if not isinstance(decision, ipc.SendCommand) or tuple(Path(p) for p in decision.paths) != files:
-        log.error("selftest: lệnh send không đọc lại được")
-        return False
-    view = DeviceView(
-        "0" * 64, "Teleport", None, paired=True, online=True, connected=False, addresses=(), port=None
-    )
-    window.devices.reset((view,))
-    dialog = SendPickerDialog(files, window.conversations.model, window)
-    ok = (
-        dialog.files_view.count() == len(files)
-        and dialog.device_ids() == [view.device_id]
-        and dialog.selected_device() is None
-        and not dialog.send_button.isEnabled()
-    )
-    dialog.reject()
-    dialog.deleteLater()
-    window.devices.reset(())
-    if not ok:
-        log.error("selftest: hộp gửi file sai")
-    return ok
-
-
-def _tray_ok(tray: Tray) -> bool:
-    """Phần khay của `--selftest` (spec D4 mục 14.17): một vòng setter, mỗi dấu vẽ ra được, menu con."""
-    tray.set_running(True)
-    tray.set_activity(2)
-    tray.set_receiving_paused(True)
-    tray.set_receiving_unavailable(True)
-    tray.set_receiving_unavailable(False)
-    tray.set_receiving_paused(False)
-    tray.set_activity(0)
-    tray.flash_clipboard(ClipNotice(ClipNoticeKind.RECEIVED, "Teleport"))
-    if tray.badge is not TrayBadge.CLIPBOARD:
-        log.error("selftest: khay không hiện dấu clipboard")
-        return False
-    tray.set_running(False)
-    for badge in TrayBadge:
-        if make_icon(badge).pixmap(32).isNull():
-            log.error("selftest: không vẽ được biểu tượng khay %s", badge.value)
-            return False
-    tray.set_send_targets_provider(lambda: [SendTarget("selftest", "Teleport", False)])
-    tray.menu.aboutToShow.emit()
-    if len(tray.send_menu.actions()) != 1 or len(tray.actions()) != 7:
-        log.error("selftest: menu khay sai")
-        return False
-    return True
-
-
-def _selftest(app: QApplication) -> int:
-    """Kiểm tài sản, dựng i18n, theme, cửa sổ, khay, luồng chat mà không hiện; không khóa, không mạng."""
-    try:
-        i18n.install(app)
-        if not _assets_ok():
-            return EXIT_ERROR
-        theme.apply(app)
-        AppearanceSection().deleteLater()
-        bubble = FloatingBubble()
-        bubble.set_progress(42)
-        bubble.retranslate()
-        bubble.dispose()
-        bubble.deleteLater()
-        theme.set_preference(app, theme.Mode.DARK, None)
-        theme.set_preference(app, theme.Mode.SYSTEM, None)
-        window = MainWindow()
-        tray = Tray()
-        window.show_welcome(planned_device_name())
-        window.show_welcome("Teleport", Path("Teleport"), autostart=True)  # form có công tắc
-        window.show_starting()
-        window.show_running("Teleport", Path("Teleport"))
-        window.show_running("Teleport", None, Path("Teleport"))
-        window.devices.reset(())
-        for code in StartError:
-            window.show_error(code.value, "")
-        settings_page = SettingsPage(window.devices, window.pages)
-        window.add_page(Page.SETTINGS, settings_page)
-        settings_page.set_receive_dir(Path("Teleport"))
-        transfers = TransfersController(window, tray)
-        transfers.attach(None)
-        controller = ReceiveDirController()
-        controller.attach(None)
-        transfers.view.show_notice(receive_dir.unavailable_text(Path("Teleport")))
-        transfers.view.hide_notice()
-        if not _tray_ok(tray):
-            return EXIT_ERROR
-        if (
-            len(tray.actions()) != 7
-            or transfers.offers.keys()
-            or transfers.view.rows()
-            or controller.choose(window)
-            or not _offer_selftest()
-            or not _send_picker_ok(window)
-        ):
-            return EXIT_ERROR
-        app.processEvents()
-        tray.dispose()
-        window.deleteLater()
-        app.processEvents()
-        return EXIT_OK
-    except Exception:
-        log.exception("selftest lỗi")
-        return EXIT_ERROR
-
-
-def send_args_head() -> str:
-    """Câu chính của hộp lỗi khi tham số `--send` không dùng được."""
-    return QCoreApplication.translate("GuiApp", "Không mở được hộp gửi file.")
-
-
-def _middle_cut(text: str, limit: int) -> str:
-    """`text` dài quá `limit` ký tự thì cắt ở giữa, chèn “…” (kết quả đúng `limit` ký tự)."""
-    if len(text) <= limit:
-        return text
-    keep = max(0, limit - 1)
-    head = keep // 2
-    return text[:head] + "…" + text[len(text) - (keep - head) :]
-
-
-def send_args_hint(kind: ipc.SendArgsErrorKind, path: str | None = None) -> str:
-    """Câu gợi ý của hộp lỗi `--send`. `path` (BAD_PATH) qua `send.printable`, cắt giữa còn
-    ≤ `SEND_PATH_HINT_MAX` ký tự."""
-    t = QCoreApplication.translate
-    if kind is ipc.SendArgsErrorKind.TOO_MANY:
-        return send.too_many_text()
-    if kind is ipc.SendArgsErrorKind.TOO_LARGE:
-        return t("GuiApp", "Bạn chọn quá nhiều file một lần. Hãy chọn ít file hơn rồi gửi lại.")
-    shown = _middle_cut(send.printable(path or ""), SEND_PATH_HINT_MAX)
-    return texts.fill(
-        t(
-            "GuiApp",
-            "{path} không phải đường dẫn đầy đủ tới một file. Hãy chọn file trong File Explorer rồi gửi lại.",
-        ),
-        path=shown,
-    )
-
-
-def _current_dir() -> str:
-    """Thư mục hiện hành để nối đường dẫn tương đối của `--send`; lỗi (thư mục đã bị xóa) → ""."""
-    try:
-        return os.getcwd()
-    except OSError:
-        return ""
-
-
 def _error_box(head: str, hints: list[str]) -> None:
     """Hộp báo lỗi lúc khởi động (trước khi có cửa sổ chính): không cha, chữ thuần."""
     box = QMessageBox(QMessageBox.Icon.Critical, texts.APP_NAME, "\n\n".join([head, *hints]))
     box.setTextFormat(Qt.TextFormat.PlainText)
     box.exec()
-
-
-def _install_sigint(controller: GuiApp) -> Callable[[], None]:
-    """Ctrl+C → luồng Thoát. Trả hàm khôi phục handler cũ."""
-    if threading.current_thread() is not threading.main_thread():
-        return lambda: None
-    previous = signal.getsignal(signal.SIGINT)
-
-    def handler(signum: int, frame: FrameType | None) -> None:
-        QTimer.singleShot(0, functools.partial(controller.request_quit, confirm=False))
-
-    try:
-        signal.signal(signal.SIGINT, handler)
-    except (ValueError, OSError):
-        return lambda: None
-    poll = QTimer(controller)
-    poll.timeout.connect(lambda: None)  # cho Python có dịp chạy handler tín hiệu
-    poll.start(_SIGNAL_POLL_MS)
-
-    def restore() -> None:
-        poll.stop()
-        with contextlib.suppress(ValueError, OSError, TypeError):
-            signal.signal(signal.SIGINT, previous)
-
-    return restore
 
 
 def main(argv: list[str] | None = None) -> int:

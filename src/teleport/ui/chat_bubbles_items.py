@@ -1,0 +1,615 @@
+"""Bong bóng lịch sử (`HistoryBubble`), tạm (`PendingBubble`), clipboard và văn bản."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+
+from PySide6.QtCore import QCoreApplication, QEvent, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFocusEvent, QFont, QPainter, QPaintEvent, QPen
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
+
+from teleport.app.transfers import Direction, TransferKey, TransferResult
+from teleport.core.history import HistoryEntry
+from teleport.core.messages import ClipKind
+from teleport.ui import chat_motion, shell, texts, theme
+from teleport.ui.buttons import CopiedFeedback
+from teleport.ui.chat_bubbles_base import (
+    _ICON,
+    NOTE_PREVIEW_CHARS,
+    _Bubble,
+    _button,
+    _ElidedLabel,
+    _format_file_list,
+    _IconLabel,
+    _label,
+    can_open_saved,
+    clock_text,
+    file_icon,
+    files_text,
+    set_tone,
+)
+from teleport.ui.chat_motion import ThreadMotion, clipboard_glow_alpha
+from teleport.ui.send import printable
+from teleport.ui.transfers_view import Kind, result_kind, result_status
+from teleport.ui.widgets import BubbleEmphasis, IconButton
+from teleport.ui.widgets import Direction as Side
+
+
+def _result_of(value: str) -> TransferResult | None:
+    try:
+        return TransferResult(value)
+    except ValueError:
+        return None
+
+
+class HistoryBubble(_Bubble):
+    """Bong bóng của một mục lịch sử (xem docstring module); không có “Gửi lại”."""
+
+    open_clicked = Signal()
+    open_file_clicked = Signal()
+    export_receipt_clicked = Signal()
+
+    def __init__(
+        self,
+        entry: HistoryEntry,
+        parent: QWidget | None = None,
+        *,
+        peer: str | None = None,
+        receive_dir: Path | None = None,
+    ) -> None:
+        direction = Direction(entry.direction)
+        try:
+            at = entry.finished_at.timestamp()
+        except (OverflowError, OSError, ValueError):
+            at = 0.0
+        super().__init__(Side.OUT if direction is Direction.SEND else Side.IN, parent, at=at)
+        self.entry = entry
+        self.key = TransferKey(entry.device_id, direction, entry.transfer_id)
+        self.finished = True
+        result = _result_of(entry.result)
+        self.kind = Kind.ERROR if result is None else result_kind(result)
+        self._peer = peer
+        self._receive_dir = receive_dir
+        self._receipt_available = False
+        self._files_expanded = False
+        self.files_list_label = _label(wrap=True, caption=True, tone="muted")
+        self.files_list_label.setObjectName("bubbleFilesList")
+        self.files_list_label.setVisible(False)
+        self.open_file_button = _button(self)
+        self.open_file_button.setObjectName("openFileBubbleButton")
+        self.open_file_button.clicked.connect(self.open_file_clicked)
+        self.open_file_button.setVisible(False)
+        self.open_button = _button(self)
+        self.open_button.clicked.connect(self.open_clicked)
+        self.files_toggle_button = _button(self)
+        self.files_toggle_button.setObjectName("toggleFilesBubbleButton")
+        self.files_toggle_button.clicked.connect(self._toggle_file_list)
+        self.files_toggle_button.setVisible(False)
+        self.receipt_button = _button(self)
+        self.receipt_button.setObjectName("exportReceiptBubbleButton")
+        self.receipt_button.clicked.connect(self.export_receipt_clicked)
+        self.receipt_button.setVisible(False)
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, theme.SPACING[0], 0, 0)
+        buttons.setSpacing(theme.SPACING[1])
+        buttons.addWidget(self.open_file_button)
+        buttons.addWidget(self.open_button)
+        buttons.addWidget(self.files_toggle_button)
+        buttons.addWidget(self.receipt_button)
+        buttons.addStretch(1)
+        self.body().addLayout(self.status_row)
+        self.body().addWidget(self.detail_label)
+        self.body().addWidget(self.files_list_label)
+        self.body().addLayout(buttons)
+        self.set_emphasis(BubbleEmphasis.DANGER if self.kind is Kind.ERROR else BubbleEmphasis.NONE)
+        self.set_receive_dir(receive_dir)
+        self._render()
+
+    def folder(self) -> Path | None:
+        """Thư mục cha của `saved_path` (để mở), hay None."""
+        saved = self.entry.saved_path
+        return Path(saved).parent if saved else None
+
+    def set_receive_dir(self, receive_dir: Path | None) -> None:
+        """Thư mục nhận hiện tại: quyết định “Hiện trong thư mục” của đường dẫn UNC (`can_open_saved`)."""
+        self._receive_dir = receive_dir
+        can_open = can_open_saved(self.entry.saved_path, receive_dir)
+        self.open_button.setVisible(can_open)
+        saved = self.entry.saved_path
+        can_open_file = (
+            can_open
+            and self.entry.file_count == 1
+            and saved is not None
+            and bool(saved)
+            and shell.is_safe_to_open(Path(saved))
+        )
+        self.open_file_button.setVisible(can_open_file)
+
+    def set_receipt_available(self, available: bool) -> None:
+        self._receipt_available = bool(available)
+        self._update_receipt()
+
+    def _update_receipt(self) -> None:
+        result = _result_of(self.entry.result)
+        self.receipt_button.setVisible(self._receipt_available and result is TransferResult.DONE)
+
+    def _toggle_file_list(self) -> None:
+        self._files_expanded = not self._files_expanded
+        self._update_file_list()
+
+    def _update_file_list(self) -> None:
+        can_toggle = self.entry.file_count > 1 and bool(self.entry.names)
+        self.files_toggle_button.setVisible(can_toggle)
+        if not can_toggle:
+            self.files_list_label.setVisible(False)
+            return
+        t = QCoreApplication.translate
+        text = (
+            t("Chat", "Ẩn danh sách")
+            if self._files_expanded
+            else t("Chat", "Xem %n file", None, self.entry.file_count)
+        )
+        self.files_toggle_button.setText(text)
+        self.files_toggle_button.setAccessibleName(text)
+        self.files_toggle_button.setAccessibleDescription(self.title_label.full_text())
+        if self._files_expanded:
+            self.files_list_label.setText(_format_file_list(self.entry.names, self.entry.file_count))
+        self.files_list_label.setVisible(self._files_expanded)
+
+    def set_peer(self, peer: str | None) -> None:
+        self._peer = peer
+        self._render()
+
+    def focus_buttons(self) -> list[QWidget]:
+        return [
+            b
+            for b in (self.open_file_button, self.open_button, self.files_toggle_button, self.receipt_button)
+            if not b.isHidden() and b.isEnabled()
+        ]
+
+    def searchable_text(self) -> str:
+        return " ".join(
+            p for p in (self.title_label.full_text(), *self.entry.names, self.status_label.text()) if p
+        ).casefold()
+
+    def _render(self) -> None:
+        if not hasattr(self, "entry"):
+            return
+        t = QCoreApplication.translate
+        entry = self.entry
+        if entry.file_count == 1 and entry.names:
+            title = texts.file_label(entry.names[0])
+        else:
+            title = files_text(entry.file_count)
+        self.title_label.set_full_text(title)
+        when = clock_text(self.at)
+        size = texts.format_size(max(0, entry.total_bytes))
+        self.size_label.setText(f"{size} · {when}" if when else size)
+        self.icon_label.set_icon(file_icon(entry.names, entry.file_count))
+        result = _result_of(entry.result)
+        if result is TransferResult.DONE:
+            status = t("Chat", "Đã lưu") if self.key.direction is Direction.RECEIVE else t("Chat", "Đã gửi")
+            self.status_icon.set_icon("checkmark", "success")
+            set_tone(self.status_label, "success")
+        else:
+            status = t("Transfers", "Lỗi") if result is None else result_status(result)
+            if self.kind is Kind.ERROR:
+                self.status_icon.set_icon("warning", "danger")
+                set_tone(self.status_label, "danger")
+            else:
+                self.status_icon.set_icon("dismiss", "danger")
+                set_tone(self.status_label, "danger")
+        self.status_label.setText(status)
+        self.detail_label.setVisible(False)
+        for button, text in (
+            (self.open_file_button, t("Chat", "Mở file")),
+            (self.open_button, t("Chat", "Hiện trong thư mục")),
+            (self.receipt_button, t("Chat", "Xuất biên lai…")),
+        ):
+            button.setText(text)
+            button.setAccessibleName(text)
+            button.setAccessibleDescription(title)
+        self._update_file_list()
+        self._update_receipt()
+        peer = self._peer if self._peer is not None else texts.peer_label(entry.device_name, entry.device_id)
+        if self.key.direction is Direction.SEND:
+            who = texts.fill(t("Chat", "Gửi tới {name}"), name=peer)
+        else:
+            who = texts.fill(t("Chat", "Nhận từ {name}"), name=peer)
+        parts = [who, f"{title}, {size}", status, when]
+        self.set_summary(". ".join(p for p in parts if p) + ".")
+
+
+# ---- PendingBubble ----------------------------------------------------------------------------
+
+
+class PendingBubble(_Bubble):
+    """Bong bóng tạm “Đang chuẩn bị…” của một lần gửi chưa có lượt (spec B3 mục 9b.22): OUT, icon
+    theo loại file, tên hay “n file”, không cỡ (chưa `stat`), không thanh, không nút."""
+
+    def __init__(
+        self, token: int, names: Sequence[str], parent: QWidget | None = None, *, at: float = 0.0
+    ) -> None:
+        super().__init__(Side.OUT, parent, at=at)
+        self.token = token
+        self.names = tuple(names)
+        self.finished = False
+        self.size_label.setVisible(False)
+        self.body().addLayout(self.status_row)
+        self.body().addWidget(self.detail_label)
+        set_tone(self.status_label, "muted")
+        self.detail_label.setVisible(False)
+        self._render()
+
+    def _render(self) -> None:
+        if not hasattr(self, "token"):
+            return
+        t = QCoreApplication.translate
+        count = len(self.names)
+        title = texts.file_label(self.names[0]) if count == 1 else files_text(count)
+        self.title_label.set_full_text(title)
+        self.icon_label.set_icon(file_icon(self.names, count))
+        status = t("Chat", "Đang chuẩn bị…")
+        self.status_label.setText(status)
+        self.set_summary(f"{title}. {status}")
+
+
+# ---- ClipboardNote ----------------------------------------------------------------------------
+
+
+def clipboard_title(ok: bool) -> str:
+    """Dòng 1 của `ClipboardNote`."""
+    t = QCoreApplication.translate
+    if ok:
+        return t("Chat", "Clipboard · đã chép vào máy này")
+    return t("Chat", "Clipboard · chưa chép được vào máy này")
+
+
+def clipboard_unavailable_text() -> str:
+    """Dòng 2 sau khi “Thử lại” không còn clip để chép (`NOTHING_TO_RETRY`)."""
+    return QCoreApplication.translate("Chat", "Clipboard này không còn để chép lại.")
+
+
+def preview_line(preview: str | None) -> str:
+    """Dòng không trắng đầu tiên của `preview`, ký tự lạ thành U+FFFD, tối đa `NOTE_PREVIEW_CHARS`
+    code point; không có → ""."""
+    if not preview:
+        return ""
+    for line in preview[:NOTE_PREVIEW_CHARS].splitlines():
+        shown = printable(line.strip())
+        if shown:
+            return shown
+    return ""
+
+
+def clipboard_detail(
+    kind: ClipKind | str | None, size: int, preview: str | None, image_size: tuple[int, int] | None
+) -> str:
+    """Dòng 2 của `ClipboardNote` (xem docstring module)."""
+    t = QCoreApplication.translate
+    shown_size = texts.format_size(max(0, int(size)))
+    if kind == ClipKind.PNG:
+        if image_size is not None:
+            width, height = image_size
+            return texts.fill(
+                t("Chat", "Ảnh {width} × {height} · {size}"),
+                width=str(int(width)),
+                height=str(int(height)),
+                size=shown_size,
+            )
+        return texts.fill(t("Chat", "Ảnh · {size}"), size=shown_size)
+    line = preview_line(preview)
+    if line:
+        return line
+    return texts.fill(t("Chat", "Văn bản · {size}"), size=shown_size)
+
+
+class ClipboardNote(QFrame):
+    """Dòng mảnh báo clipboard vừa nhận trong luồng chat (xem docstring module)."""
+
+    retry_clicked = Signal()
+    focus_entered = Signal()
+
+    def __init__(
+        self,
+        device_id: str,
+        *,
+        ok: bool,
+        kind: ClipKind | str | None,
+        size: int,
+        preview: str | None = None,
+        image_size: tuple[int, int] | None = None,
+        copy_text: str | None = None,
+        peer: str = "",
+        at: float = 0.0,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("clipboardNote")
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # Tab do `ui.chat` (roving tabindex)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        self.device_id = device_id
+        self.motion: ThreadMotion | None = None
+        self.at = at
+        self.ok = bool(ok)
+        self.kind = kind
+        self.byte_size = max(0, int(size))
+        self._preview = preview[:NOTE_PREVIEW_CHARS] if isinstance(preview, str) else None
+        self._copy_text = copy_text if isinstance(copy_text, str) and copy_text else None
+        self._copied = False
+        self._copied_timer = QTimer(self)
+        self._copied_timer.setSingleShot(True)
+        self._copied_timer.setInterval(1500)
+        self._copied_timer.timeout.connect(self._clear_copied)
+        self.image_size = image_size
+        self._peer = peer
+        self._unavailable = False
+
+        self.icon_label = _IconLabel(_ICON)
+        self.title_label = _label(caption=True)
+        title_font = self.title_label.font()
+        title_font.setWeight(QFont.Weight.DemiBold)
+        self.title_label.setFont(title_font)
+        self.title_label.setObjectName("clipboardNoteTitle")
+        self.detail_label = _ElidedLabel(Qt.TextElideMode.ElideRight)
+        self.detail_label.setObjectName("clipboardNoteDetail")
+        self.detail_label.setFont(theme.font_for(theme.TextStyle.CAPTION, self.detail_label.font()))
+        self.detail_label.setProperty(theme.TONE_PROPERTY, "muted")
+        self.copy_button = _button(self)
+        self.copy_button.setObjectName("clipboardCopyButton")
+        self.copy_button.clicked.connect(self._on_copy)
+        self.retry_button = _button(self)
+        self.retry_button.setObjectName("clipboardRetryButton")
+        self.retry_button.clicked.connect(self.retry_clicked)
+
+        lines = QVBoxLayout()
+        lines.setContentsMargins(0, 0, 0, 0)
+        lines.setSpacing(0)
+        lines.addWidget(self.title_label)
+        lines.addWidget(self.detail_label)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(theme.SPACING[1], theme.SPACING[0], theme.SPACING[1], theme.SPACING[0])
+        layout.setSpacing(theme.SPACING[1])
+        layout.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(lines, 1)
+        layout.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.retry_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        can_copy = (
+            self.ok and self.kind in (ClipKind.TEXT, ClipKind.TEXT.value) and self._copy_text is not None
+        )
+        self.copy_button.setVisible(can_copy)
+        self.retry_button.setVisible(not self.ok)
+        self.icon_label.set_icon("clipboard_paste", "text_muted")
+        self._render()
+
+    @property
+    def unavailable(self) -> bool:
+        """“Thử lại” đã báo không còn clip để chép lại."""
+        return self._unavailable
+
+    def title(self) -> str:
+        return self.title_label.text()
+
+    def detail(self) -> str:
+        return self.detail_label.full_text()
+
+    def focus_buttons(self) -> list[QWidget]:
+        return [
+            button
+            for button in (self.copy_button, self.retry_button)
+            if not button.isHidden() and button.isEnabled()
+        ]
+
+    def searchable_text(self) -> str:
+        return f"{self.title()} {self.detail()}".casefold()
+
+    def _on_copy(self) -> None:
+        if not self._copy_text:
+            return
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self._copy_text)
+        self._copied = True
+        self._copied_timer.start()
+        self._render()
+
+    def _clear_copied(self) -> None:
+        self._copied = False
+        self._render()
+
+    def set_peer(self, peer: str) -> None:
+        if peer != self._peer:
+            self._peer = peer
+            self._render()
+
+    def set_busy(self, busy: bool) -> None:
+        """Đang chờ kết quả “Thử lại”: tắt nút (bấm thêm không gửi yêu cầu nữa)."""
+        self.retry_button.setEnabled(not busy)
+
+    def set_unavailable(self) -> None:
+        """“Thử lại” trả `NOTHING_TO_RETRY`: câu “không còn để chép lại”, ẩn nút."""
+        self._unavailable = True
+        if self.retry_button.hasFocus():
+            self.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.retry_button.setVisible(False)
+        self._render()
+
+    def _render(self) -> None:
+        title = clipboard_title(self.ok)
+        detail = (
+            clipboard_unavailable_text()
+            if self._unavailable
+            else clipboard_detail(self.kind, self.byte_size, self._preview, self.image_size)
+        )
+        self.title_label.setText(title)
+        self.detail_label.set_full_text(detail)
+        t = QCoreApplication.translate
+        copy_label = t("Chat", "✓ Đã chép") if self._copied else t("Chat", "Chép lại")
+        self.copy_button.setText(copy_label)
+        self.copy_button.setAccessibleName(copy_label)
+        self.copy_button.setAccessibleDescription(detail)
+        self.retry_button.setText(texts.retry())
+        self.retry_button.setAccessibleName(texts.retry())
+        self.retry_button.setAccessibleDescription(title)
+        summary = t("Chat", "Clipboard từ {name}: {title}. {detail}")
+        self.setAccessibleName(texts.fill(summary, name=self._peer, title=title, detail=detail))
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.LanguageChange:
+            self._render()
+
+    def focusInEvent(self, event: QFocusEvent) -> None:
+        super().focusInEvent(event)
+        self.update()
+        self.focus_entered.emit()
+
+    def focusOutEvent(self, event: QFocusEvent) -> None:
+        super().focusOutEvent(event)
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        super().paintEvent(event)
+        st = None if self.motion is None else self.motion.state(self)
+        glow = 0.0
+        if st is not None and st.clip_glow_at is not None:
+            glow = clipboard_glow_alpha(chat_motion._now() - st.clip_glow_at)
+        show_ring = theme.shows_focus_ring(self)
+        if glow <= 0.0 and not show_ring:
+            return
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            radius = theme.RADIUS_CONTROL
+            rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            if glow > 0.0:
+                t = theme.tokens_for(self)
+                fill = QColor(t.accent)
+                fill.setAlphaF(min(1.0, 0.08 * glow))
+                border = QColor(t.accent_strong)
+                border.setAlphaF(min(1.0, 0.85 * glow))
+                painter.setBrush(fill)
+                painter.setPen(QPen(border, 1.5))
+                painter.drawRoundedRect(rect, radius, radius)
+            if show_ring:
+                dark = theme.is_dark_palette(QApplication.palette())
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(theme.focus_ring_color(dark), 2))
+                painter.drawRoundedRect(rect, radius, radius)
+        finally:
+            painter.end()
+
+
+# ---- TextBubble -------------------------------------------------------------------------------
+
+
+class TextBubble(_Bubble):
+    """Bong bóng tin nhắn văn bản trực tiếp giữa hai máy đã ghép đôi."""
+
+    def __init__(
+        self,
+        device_id: str,
+        *,
+        text: str,
+        outgoing: bool,
+        at: float = 0.0,
+        msg_id: str = "",
+        peer: str = "",
+        parent: QWidget | None = None,
+    ) -> None:
+        side = Side.OUT if outgoing else Side.IN
+        super().__init__(side, parent, at=at)
+        self.setObjectName("textBubble")
+        self.device_id = device_id
+        self.outgoing = bool(outgoing)
+        self.msg_id = msg_id
+        self._text = text
+        self._peer = peer
+        self.finished = True
+
+        self.icon_label.setVisible(False)
+        self.title_label.setVisible(False)
+        self.size_label.setVisible(False)
+        if self.body().count() > 0:
+            self.body().takeAt(0)
+
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(theme.SPACING[2])
+
+        self.message_label = _label(wrap=True)
+        self.message_label.setObjectName("textBubbleBody")
+        self.message_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.message_label.setText(text)
+        top_row.addWidget(self.message_label, 1, Qt.AlignmentFlag.AlignVCenter)
+
+        self.copy_button = IconButton(
+            "copy",
+            QCoreApplication.translate("Chat", "Sao chép"),
+            self,
+            show_text=False,
+        )
+        self.copy_button.setObjectName("textBubbleCopyButton")
+        self.copy_button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self._copy_feedback = CopiedFeedback(self.copy_button)
+        self._copy_feedback.active_changed.connect(self._on_copy_feedback)
+        self.copy_button.clicked.connect(self._on_copy_clicked)
+        top_row.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignTop)
+        self.body().addLayout(top_row)
+
+        self.time_label = _label(caption=True, tone="muted")
+        self.time_label.setObjectName("textBubbleTime")
+        self.body().addWidget(self.time_label)
+        self._render()
+
+    @property
+    def text(self) -> str:
+        return self._text
+
+    def focus_buttons(self) -> list[QWidget]:
+        return [self.copy_button] if self.copy_button.isEnabled() and not self.copy_button.isHidden() else []
+
+    def searchable_text(self) -> str:
+        return self._text.casefold()
+
+    def set_peer(self, peer: str | None) -> None:
+        self._peer = peer or ""
+        self._render()
+
+    def retranslate(self) -> None:
+        super().retranslate()
+        if hasattr(self, "message_label"):
+            self._render()
+
+    def _on_copy_clicked(self) -> None:
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self._text)
+        self._copy_feedback.trigger()
+
+    def _on_copy_feedback(self, active: bool) -> None:
+        self._render_copy_button(active)
+
+    def _render_copy_button(self, copied: bool) -> None:
+        t = QCoreApplication.translate
+        self.copy_button.set_icon_name("checkmark" if copied else "copy")
+        self.copy_button.set_label(t("Chat", "Đã chép") if copied else t("Chat", "Sao chép"))
+
+    def _render(self) -> None:
+        if not hasattr(self, "message_label"):
+            return
+        t = QCoreApplication.translate
+        when = clock_text(self.at)
+        self.time_label.setText(when)
+        self.time_label.setVisible(bool(when))
+        self._render_copy_button(self._copy_feedback.active)
+        peer = texts.peer_label(self._peer, self.device_id)
+        who = (
+            texts.fill(t("Chat", "Tin nhắn tới {name}"), name=peer)
+            if self.outgoing
+            else texts.fill(t("Chat", "Tin nhắn từ {name}"), name=peer)
+        )
+        parts = [who, self._text, when]
+        self.set_summary(". ".join(p for p in parts if p) + ".")

@@ -310,17 +310,21 @@ def test_dataclasses_are_frozen_with_slots(storage):
 # ---------------------------------------------------------------------------------------------
 
 
-def _storage_ast(storage) -> ast.Module:
-    return ast.parse(Path(storage.__file__).read_text(encoding="utf-8"))
+def _storage_asts(storage) -> list[ast.Module]:
+    return [
+        ast.parse(path.read_text(encoding="utf-8"))
+        for path in sorted(Path(storage.__file__).parent.glob("storage*.py"))
+    ]
 
 
 def test_source_does_not_use_os_readinto(storage):
     # D28: os.readinto chỉ có từ Python 3.14, CI chạy cả 3.12.
-    for node in ast.walk(_storage_ast(storage)):
-        if isinstance(node, ast.Attribute) and node.attr == "readinto":
-            assert not (isinstance(node.value, ast.Name) and node.value.id == "os"), node.lineno
-        if isinstance(node, ast.ImportFrom) and node.module == "os":
-            assert all(alias.name != "readinto" for alias in node.names), node.lineno
+    for tree in _storage_asts(storage):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "readinto":
+                assert not (isinstance(node.value, ast.Name) and node.value.id == "os"), node.lineno
+            if isinstance(node, ast.ImportFrom) and node.module == "os":
+                assert all(alias.name != "readinto" for alias in node.names), node.lineno
 
 
 SEAM_FUNCTIONS = {
@@ -355,10 +359,11 @@ SEAM_FUNCTIONS = {
 
 def test_stdlib_seams_are_called_through_module(storage):
     # Spec mục 2.3: không `from os import …`, để test vá được qua module.
-    for node in ast.walk(_storage_ast(storage)):
-        if isinstance(node, ast.ImportFrom) and node.module in SEAM_FUNCTIONS:
-            names = {alias.name for alias in node.names}
-            assert not names & SEAM_FUNCTIONS[node.module], (node.module, names)
+    for tree in _storage_asts(storage):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module in SEAM_FUNCTIONS:
+                names = {alias.name for alias in node.names}
+                assert not names & SEAM_FUNCTIONS[node.module], (node.module, names)
 
 
 @pytest.mark.parametrize(
