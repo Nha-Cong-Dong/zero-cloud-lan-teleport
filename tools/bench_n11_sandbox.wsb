@@ -1,0 +1,23 @@
+<!--
+  Cấu hình Windows Sandbox mẫu để chạy phép đo sạch mvp N11 (`tools/bench_n11_installer.ps1`).
+  Sửa lại đường dẫn HostFolder cho khớp máy của bạn trước khi mở bằng Windows Sandbox.
+-->
+<Configuration>
+  <VGpu>Disable</VGpu>
+  <Networking>Disable</Networking>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>C:\path\to\zero-cloud-lan-teleport\tools</HostFolder>
+      <SandboxFolder>C:\Users\WDAGUtilityAccount\Desktop\tools</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>C:\path\to\zero-cloud-lan-teleport\installer</HostFolder>
+      <SandboxFolder>C:\Users\WDAGUtilityAccount\Desktop\installer</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>powershell.exe -ExecutionPolicy Bypass -NoExit -Command "Set-Location C:\Users\WDAGUtilityAccount\Desktop\tools; Write-Host 'Chay: .\bench_n11_installer.ps1 -InstallerPath ..\installer\teleport-setup-1.9.0-x64.exe -Mode ALLUSERS'"</Command>
+  </LogonCommand>
+</Configuration>

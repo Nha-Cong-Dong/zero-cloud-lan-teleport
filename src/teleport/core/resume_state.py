@@ -1210,7 +1210,7 @@ def encode_transfer_record(record: TransferRecord) -> bytes:
     """Nội dung `transfer.json`: UTF-8, `indent=2`, giữ nguyên ký tự Unicode. Sai → StateError."""
     if not isinstance(record, TransferRecord):
         raise StateError("record phải là TransferRecord")
-    obj = {
+    obj: dict[str, object] = {
         "version": RECORD_VERSION,
         "receiver": record.receiver,
         "sender": record.sender,
@@ -1220,6 +1220,8 @@ def encode_transfer_record(record: TransferRecord) -> bytes:
         "verified": record.verified,
         "done_at": None if record.done_at is None else format_time(record.done_at),
     }
+    if record.offer.swarm is not None:
+        obj["swarm"] = record.offer.swarm.to_dict()
     data = (json.dumps(obj, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     # Không xảy ra với `offer` hợp lệ (1000 tên dài nhất cỡ 0,6 MiB), nhưng bộ đọc từ chối file quá trần.
     if len(data) > MAX_TRANSFER_RECORD:
@@ -1246,8 +1248,11 @@ def decode_transfer_record(data: bytes | bytearray | memoryview, *, dir_name: st
         raise StateError("transfer_id khác tên thư mục tạm")
     if type(obj["block_size"]) is not int or obj["block_size"] != BLOCK_SIZE:
         raise StateError(f"block_size phải là {BLOCK_SIZE}")
+    swarm_raw = obj.get("swarm", None)
+    if "swarm" in obj and swarm_raw is None:
+        raise StateError("transfer.json: trường swarm không được là null")
     try:
-        offer = Offer(transfer_id=transfer_id, block_size=BLOCK_SIZE, files=obj["files"])
+        offer = Offer(transfer_id=transfer_id, block_size=BLOCK_SIZE, files=obj["files"], swarm=swarm_raw)
     except MessageError as e:
         raise StateError(f"transfer.json: {e}") from None
     done_at = obj["done_at"]

@@ -5,6 +5,15 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-06
+
+### Added
+- **Bộ vector kiểm thử giao thức độc lập `protocol = 1` (`tests/vectors/protocol_v1/`, `tools/verify_vectors.py`, `tests/core/test_protocol_vectors.py`, `tests/trust/test_protocol_vectors_crypto.py`):** khóa hợp đồng trên dây qua 10 tệp JSON tất định (`framing`, toàn bộ 30 loại `messages` bao gồm `hello` với `os: "android"` phục vụ bản `v2.0.0`, `blocks`, `merkle`, `bitfield`, `pairing_code`, `discovery_txt`, `filenames`, `clipboard_fp`, `receipts`) kèm công cụ sinh và kiểm tra byte-for-byte `--check` và mục dẫn chiếu trong `docs/technical/protocol.md`.
+- **Tự khởi động cùng Linux và macOS (`app/autostart.py`, `ui/first_run.py`, `ui/settings.py`, `ui/settings_widgets.py`, `ui/i18n/`):** hỗ trợ Linux XDG Autostart (`$XDG_CONFIG_HOME/autostart/io.github.nhacongdong.teleport.desktop`, ưu tiên biến `$APPIMAGE` tuyệt đối khi chạy bản đóng gói AppImage, hỗ trợ cờ tắt `Hidden=true` / `X-GNOME-Autostart-enabled=false`) và macOS LaunchAgents (`~/Library/LaunchAgents/io.github.nhacongdong.teleport.plist`), kèm `os_display_name()` cập nhật tự động nhãn giao diện đa nền tảng và fixture cách ly đường dẫn thật trong `tests/conftest.py`.
+- **Đồng bộ clipboard chạy nền cho macOS và Wayland (`app/clipboard.py`, `ui/clipboard_qt.py`, `ui/settings.py`, `ui/app.py`):** bổ sung `ClipboardSync._sync_monitoring()` gọi `set_monitoring(active)` chỉ khi có thiết bị đang kết nối và bật đồng bộ (giữ 0% CPU khi nhàn rỗi); trên macOS kiểm `NSPasteboard.changeCount` 64-bit qua `ctypes`/`libobjc.dylib` theo chu kỳ 500 ms; trên Wayland hỗ trợ 2 tầng (`WAYLAND_DATA_CONTROL` qua `wl-paste --watch` / `wl-copy` có lọc nội dung nhạy cảm trước khi đọc payload, và lùi êm về `WAYLAND_FOREGROUND_ONLY` kèm ghi chú nhẹ trên trang Cài đặt Thiết bị tin cậy khi compositor chặn đọc nền).
+- **Gợi ý xóa mục tin cậy cũ trùng tên (`trust/store.py`, `cli/__init__.py`, `ui/app.py`, `docs/technical/protocol.md`):** bổ sung `TrustStore.same_name_peers`, dòng gợi ý chạy `teleport unpair <id>` trên CLI và thanh thông báo không chặn kèm nút **Xóa mục cũ…** trên giao diện sau khi ghép đôi thành công với máy vừa cài lại; hoàn tất mục cuối cùng còn đánh dấu trong `protocol.md` §7.
+- **Chuẩn hóa công cụ đo `mvp N2` và `mvp N11` (`tools/bench_d2_smb.py`, `tools/bench_n11_installer.ps1`, `tools/bench_n11_sandbox.wsb`, `tests/test_bench_tools.py`):** mở rộng `bench_d2_smb.py` theo `docs/technical/benchmark.md` §5.1 (nhiều cỡ tệp, đo `offer -> result`, kiểm `robocopy` kèm kích thước tệp đích, xuất JSONL với trung vị và p95) và bổ sung kịch bản đo bộ cài Windows (`/ALLUSERS` kiểm tra 2 rule tường lửa Private + cấu hình Windows Sandbox mẫu).
+
 ## [1.8.5] - 2026-12-02
 
 ### Added

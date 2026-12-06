@@ -32,10 +32,17 @@ from enum import StrEnum
 from typing import Any, ClassVar
 
 from teleport.core.bitfield import MAX_BITFIELD_BASE64_LEN, MAX_BITFIELD_BYTES, decode_base64
-from teleport.core.blocks import BLOCK_SIZE, MAX_BLOCKS, MAX_FILE_SIZE
+from teleport.core.blocks import BLOCK_SIZE, DIGEST_SIZE, MAX_BLOCKS, MAX_FILE_SIZE
 from teleport.core.pairing_code import PROOF_SIGNATURE_SIZE
 
 PROTOCOL_VERSION = 1
+CAP_SWARM_V1 = "swarm-v1"
+MAX_CAPABILITIES = 16
+MAX_CAPABILITY_LEN = 32
+MAX_SWARM_PEERS = 32
+MAX_SWARM_HASH_BATCH = 128
+MAX_SWARM_BLOCK_LIST = 64
+_MAX_SWARM_HASHES_BASE64_LEN = ((MAX_SWARM_HASH_BATCH * DIGEST_SIZE + 2) // 3) * 4
 MAX_NAME_LEN = 64
 MAX_APP_VERSION_LEN = 32
 MAX_CERT_PEM_LEN = 8192
@@ -59,6 +66,7 @@ _SIGNATURE_HEX_LEN = 2 * PROOF_SIGNATURE_SIZE  # 128 ký tự hex = 64 byte r �
 _SIGNATURE_RE = re.compile(rf"[0-9a-f]{{{_SIGNATURE_HEX_LEN}}}")
 _REASON_RE = re.compile(r"[a-z_]{1,32}")
 _OS_RE = re.compile(r"[a-z0-9_]{1,16}")
+_CAPABILITY_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 # Ký tự cấm trong tên hiển thị, ngoài nhóm Cc (điều khiển) và Cs (surrogate lẻ):
 # xuống dòng Unicode, ký tự vô hình và ký tự điều khiển hướng chữ (dùng để giả
@@ -272,6 +280,47 @@ def validate_os(value: object) -> str:
     return value if type(value) is str else str.__str__(value)
 
 
+def _validate_capabilities(value: object) -> tuple[str, ...]:
+    if isinstance(value, str | bytes) or not isinstance(value, list | tuple):
+        raise MessageError("capabilities phải là một mảng chuỗi")
+    if len(value) > MAX_CAPABILITIES:
+        raise MessageError(f"capabilities không quá {MAX_CAPABILITIES} phần tử")
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, str) or not _CAPABILITY_RE.fullmatch(item):
+            raise MessageError("mỗi capability phải gồm 1–32 ký tự ASCII a-z, 0-9, ., _, -")
+        norm = item if type(item) is str else str.__str__(item)
+        if norm in seen:
+            raise MessageError(f"trùng capability {norm!r}")
+        seen.add(norm)
+        cleaned.append(norm)
+    return tuple(cleaned)
+
+
+def _validate_block_indices(
+    value: object,
+    field: str,
+    *,
+    min_len: int,
+    max_len: int,
+    min_val: int = 0,
+) -> tuple[int, ...]:
+    if isinstance(value, str | bytes) or not isinstance(value, list | tuple):
+        raise MessageError(f"{field} phải là mảng chỉ số khối")
+    if not min_len <= len(value) <= max_len:
+        raise MessageError(f"{field} phải có {min_len}–{max_len} phần tử")
+    normalized: list[int] = []
+    previous = min_val - 1
+    for idx in value:
+        _validate_int(idx, field, min_val, MAX_BLOCKS - 1)
+        if idx <= previous:
+            raise MessageError(f"chỉ số khối trong {field} phải tăng ngặt và >= {min_val}")
+        previous = idx
+        normalized.append(idx)
+    return tuple(normalized)
+
+
 @dataclass(frozen=True, slots=True)
 class Hello:
     """Gửi ngay sau khi bắt tay TLS, cả hai chiều."""
@@ -283,6 +332,7 @@ class Hello:
     name: str
     app_version: str
     os: str  # "windows" · "macos" · "linux"; giá trị lạ đúng dạng vẫn được nhận
+    capabilities: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         # bool là lớp con của int, float 1.0 bằng 1: cả hai đều bị từ chối.
@@ -295,6 +345,7 @@ class Hello:
         if os_name is not self.os:
             # Ví dụ OsName.WINDOWS: đổi về str thuần để so sánh và mã hóa nhất quán.
             object.__setattr__(self, "os", os_name)
+        object.__setattr__(self, "capabilities", _validate_capabilities(self.capabilities))
 
 
 @dataclass(frozen=True, slots=True)
@@ -484,6 +535,65 @@ class FileEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class SwarmDataOpen:
+    """Client mở đầu kết nối dữ liệu chuyền tay cho nhóm `(origin_id, group_id)` (vòng tin cậy)."""
+
+    TYPE: ClassVar[str] = "swarm_data_open"
+
+    origin_id: str
+    group_id: str
+    puller_id: str
+    seq: int
+
+    def __post_init__(self) -> None:
+        validate_device_id(self.origin_id)
+        _validate_transfer_id(self.group_id)
+        validate_device_id(self.puller_id)
+        _validate_int(self.seq, "seq", 1, MAX_SAFE_INTEGER)
+
+
+@dataclass(frozen=True, slots=True)
+class SwarmOffer:
+    """Thông tin nhóm chuyền tay gắn trong `Offer` (tùy chọn).
+
+    `group_id`: mã nhóm 32 hex; `peers`: danh sách 2–32 `device_id` các máy nhận tham gia nhóm.
+    """
+
+    group_id: str
+    peers: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _validate_transfer_id(self.group_id)
+        peers_raw: object = self.peers
+        if isinstance(peers_raw, str | bytes) or not isinstance(peers_raw, list | tuple):
+            raise MessageError("swarm.peers phải là mảng device_id")
+        if not 2 <= len(peers_raw) <= MAX_SWARM_PEERS:
+            raise MessageError(f"swarm.peers phải có 2–{MAX_SWARM_PEERS} thiết bị")
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for item in peers_raw:
+            did = validate_device_id(item)
+            norm = did if type(did) is str else str.__str__(did)
+            if norm in seen:
+                raise MessageError("swarm.peers không được chứa device_id trùng nhau")
+            seen.add(norm)
+            cleaned.append(norm)
+        object.__setattr__(self, "peers", tuple(cleaned))
+
+    @classmethod
+    def from_dict(cls, obj: object) -> SwarmOffer:
+        if not isinstance(obj, dict):
+            raise MessageError("swarm phải là một JSON object")
+        for name in ("group_id", "peers"):
+            if name not in obj:
+                raise MessageError(f"swarm thiếu trường {name}")
+        return cls(group_id=obj["group_id"], peers=obj["peers"])
+
+    def to_dict(self) -> dict[str, object]:
+        return {"group_id": self.group_id, "peers": list(self.peers)}
+
+
+@dataclass(frozen=True, slots=True)
 class Offer:
     """Bên gửi đề nghị gửi 1–1000 file. `files` luôn là tuple `FileEntry` (dict cũng nhận)."""
 
@@ -493,6 +603,7 @@ class Offer:
     block_size: int  # luôn = BLOCK_SIZE (1 MiB)
     files: tuple[FileEntry, ...]
     delta: bool = False
+    swarm: SwarmOffer | None = None
 
     def __post_init__(self) -> None:
         _validate_transfer_id(self.transfer_id)
@@ -507,6 +618,8 @@ class Offer:
             raise MessageError("delta phải là bool")
         entries = tuple(f if isinstance(f, FileEntry) else FileEntry.from_dict(f) for f in files)
         object.__setattr__(self, "files", entries)
+        if self.swarm is not None and not isinstance(self.swarm, SwarmOffer):
+            object.__setattr__(self, "swarm", SwarmOffer.from_dict(self.swarm))
 
 
 @dataclass(frozen=True, slots=True)
@@ -771,6 +884,179 @@ class Clipboard:
             object.__setattr__(self, "data", str.__str__(data))
 
 
+@dataclass(frozen=True, slots=True)
+class SwarmJoin:
+    """Máy nhận thông báo tham gia nhóm chuyền tay (tới nguồn gốc và các peer tin cậy)."""
+
+    TYPE: ClassVar[str] = "swarm_join"
+
+    origin_id: str
+    group_id: str
+    transfer_id: str
+
+    def __post_init__(self) -> None:
+        validate_device_id(self.origin_id)
+        _validate_transfer_id(self.group_id)
+        _validate_transfer_id(self.transfer_id)
+
+
+@dataclass(frozen=True, slots=True)
+class SwarmLeave:
+    """Thông báo rời nhóm chuyền tay (từ chối, hủy, lỗi hoặc đóng kết nối)."""
+
+    TYPE: ClassVar[str] = "swarm_leave"
+
+    origin_id: str
+    group_id: str
+    reason: str
+
+    def __post_init__(self) -> None:
+        validate_device_id(self.origin_id)
+        _validate_transfer_id(self.group_id)
+        object.__setattr__(self, "reason", _validate_reason(self.reason))
+
+
+@dataclass(frozen=True, slots=True)
+class SwarmHashes:
+    """Nguồn gốc gửi thẳng một lô SHA-256 gốc của từng khối để máy nhận xác thực mảnh trung gian."""
+
+    TYPE: ClassVar[str] = "swarm_hashes"
+
+    group_id: str
+    transfer_id: str
+    file_index: int
+    start_block: int
+    hashes: str  # base64 chuẩn của 1..MAX_SWARM_HASH_BATCH digest 32-byte nối liền
+
+    def __post_init__(self) -> None:
+        _validate_transfer_id(self.group_id)
+        _validate_transfer_id(self.transfer_id)
+        _validate_file_index(self.file_index)
+        _validate_int(self.start_block, "start_block", 0, MAX_BLOCKS - 1)
+        if not isinstance(self.hashes, str) or not self.hashes:
+            raise MessageError("hashes phải là chuỗi base64 không rỗng")
+        if len(self.hashes) > _MAX_SWARM_HASHES_BASE64_LEN:
+            raise MessageError("hashes vượt quá số hash tối đa trong một message")
+        try:
+            raw = decode_base64(self.hashes)
+        except ValueError as e:
+            raise MessageError(f"hashes: {e}") from None
+        if not raw or len(raw) % DIGEST_SIZE != 0:
+            raise MessageError("hashes phải có độ dài là bội số dương của 32 byte")
+        count = len(raw) // DIGEST_SIZE
+        if count > MAX_SWARM_HASH_BATCH:
+            raise MessageError(f"hashes chứa quá {MAX_SWARM_HASH_BATCH} digest")
+        if self.start_block + count > MAX_BLOCKS:
+            raise MessageError("start_block + số hash vượt quá MAX_BLOCKS")
+        if type(self.hashes) is not str:
+            object.__setattr__(self, "hashes", str.__str__(self.hashes))
+
+
+@dataclass(frozen=True, slots=True)
+class SwarmState:
+    """Báo cáo trạng thái khối hiện có của một máy nhận (khi vào muộn, nối lại hoặc xong delta)."""
+
+    TYPE: ClassVar[str] = "swarm_state"
+
+    origin_id: str
+    group_id: str
+    file_index: int
+    contiguous_end: int
+    extra_blocks: tuple[int, ...] = ()
+
+    def __post_init__(self) -> None:
+        validate_device_id(self.origin_id)
+        _validate_transfer_id(self.group_id)
+        _validate_file_index(self.file_index)
+        _validate_int(self.contiguous_end, "contiguous_end", 0, MAX_BLOCKS)
+        object.__setattr__(
+            self,
+            "extra_blocks",
+            _validate_block_indices(
+                self.extra_blocks,
+                "extra_blocks",
+                min_len=0,
+                max_len=MAX_SWARM_BLOCK_LIST,
+                min_val=self.contiguous_end,
+            ),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SwarmHave:
+    """Thông báo các khối mới đã xác thực xong và sẵn sàng chuyển tiếp cho nhóm."""
+
+    TYPE: ClassVar[str] = "swarm_have"
+
+    origin_id: str
+    group_id: str
+    file_index: int
+    blocks: tuple[int, ...]
+
+    def __post_init__(self) -> None:
+        validate_device_id(self.origin_id)
+        _validate_transfer_id(self.group_id)
+        _validate_file_index(self.file_index)
+        object.__setattr__(
+            self,
+            "blocks",
+            _validate_block_indices(self.blocks, "blocks", min_len=1, max_len=MAX_SWARM_BLOCK_LIST),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SwarmPull:
+    """Yêu cầu kéo một nhóm nhỏ các khối từ nguồn gốc hoặc một peer đang giữ mảnh."""
+
+    TYPE: ClassVar[str] = "swarm_pull"
+
+    origin_id: str
+    group_id: str
+    file_index: int
+    seq: int
+    blocks: tuple[int, ...]
+    urgent: bool = False
+
+    def __post_init__(self) -> None:
+        validate_device_id(self.origin_id)
+        _validate_transfer_id(self.group_id)
+        _validate_file_index(self.file_index)
+        _validate_int(self.seq, "seq", 1, MAX_SAFE_INTEGER)
+        object.__setattr__(
+            self,
+            "blocks",
+            _validate_block_indices(self.blocks, "blocks", min_len=1, max_len=MAX_SWARM_BLOCK_LIST),
+        )
+        if type(self.urgent) is not bool:
+            raise MessageError("urgent phải là bool")
+
+
+@dataclass(frozen=True, slots=True)
+class SwarmPullReject:
+    """Bên cung cấp báo không phục vụ được một phần/toàn bộ `SwarmPull` để bên kéo đổi tuyến ngay."""
+
+    TYPE: ClassVar[str] = "swarm_pull_reject"
+
+    origin_id: str
+    group_id: str
+    file_index: int
+    seq: int
+    blocks: tuple[int, ...]
+    reason: str
+
+    def __post_init__(self) -> None:
+        validate_device_id(self.origin_id)
+        _validate_transfer_id(self.group_id)
+        _validate_file_index(self.file_index)
+        _validate_int(self.seq, "seq", 1, MAX_SAFE_INTEGER)
+        object.__setattr__(
+            self,
+            "blocks",
+            _validate_block_indices(self.blocks, "blocks", min_len=1, max_len=MAX_SWARM_BLOCK_LIST),
+        )
+        object.__setattr__(self, "reason", _validate_reason(self.reason))
+
+
 # ---- Tin nhắn văn bản trực tiếp (protocol mục 3.2, 3.3) ------------------------------------
 
 
@@ -809,6 +1095,7 @@ Message = (
     | Ping
     | Pong
     | DataOpen
+    | SwarmDataOpen
     | Offer
     | Accept
     | Reject
@@ -818,6 +1105,13 @@ Message = (
     | Cancel
     | DeltaProbe
     | DeltaMatch
+    | SwarmJoin
+    | SwarmLeave
+    | SwarmHashes
+    | SwarmState
+    | SwarmHave
+    | SwarmPull
+    | SwarmPullReject
     | Clipboard
     | ChatText
 )
@@ -836,6 +1130,7 @@ _MESSAGE_TYPES: dict[str, type[Message]] = {
         Ping,
         Pong,
         DataOpen,
+        SwarmDataOpen,
         Offer,
         Accept,
         Reject,
@@ -845,6 +1140,13 @@ _MESSAGE_TYPES: dict[str, type[Message]] = {
         Cancel,
         DeltaProbe,
         DeltaMatch,
+        SwarmJoin,
+        SwarmLeave,
+        SwarmHashes,
+        SwarmState,
+        SwarmHave,
+        SwarmPull,
+        SwarmPullReject,
         Clipboard,
         ChatText,
     )
@@ -884,7 +1186,7 @@ def parse_message(obj: object) -> Message:
 
 
 def _wire_value(value: object) -> object:
-    if isinstance(value, FileEntry):
+    if isinstance(value, FileEntry | SwarmOffer):
         return value.to_dict()
     if isinstance(value, tuple):
         return [_wire_value(v) for v in value]
@@ -903,7 +1205,13 @@ def to_dict(msg: Message) -> dict:
         value = getattr(msg, f.name)
         if value is None and f.default is not MISSING:
             continue
+        if isinstance(msg, Hello) and f.name == "capabilities" and not value:
+            continue
         if isinstance(msg, Offer) and f.name == "delta" and value is False:
+            continue
+        if isinstance(msg, SwarmState) and f.name == "extra_blocks" and not value:
+            continue
+        if isinstance(msg, SwarmPull) and f.name == "urgent" and value is False:
             continue
         result[f.name] = _wire_value(value)
     return result
@@ -944,11 +1252,18 @@ _ALLOWED_TYPES: dict[ConnectionKind, frozenset[str]] = {
             Cancel,
             DeltaProbe,
             DeltaMatch,
+            SwarmJoin,
+            SwarmLeave,
+            SwarmHashes,
+            SwarmState,
+            SwarmHave,
+            SwarmPull,
+            SwarmPullReject,
             Clipboard,
             ChatText,
         )
     ),
-    # Sau `data_open` chỉ có khung khối nhị phân (protocol.md mục 4.2).
+    # Sau `data_open` / `swarm_data_open` chỉ có khung khối nhị phân (protocol.md mục 4.2).
     ConnectionKind.DATA: frozenset(),
 }
 
@@ -965,14 +1280,14 @@ def opening_kind(msg: Message, *, has_client_cert: bool) -> ConnectionKind:
     """Loại kết nối do message mở đầu của client khai báo (protocol.md mục 2.1).
 
     `pair_request` chỉ hợp lệ khi client không gửi chứng chỉ (kết nối ẩn danh),
-    `control_open` và `data_open` chỉ khi có. Mọi trường hợp khác → WrongConnectionKind.
+    `control_open`, `data_open` và `swarm_data_open` chỉ khi có. Mọi trường hợp khác → WrongConnectionKind.
     Không kiểm danh sách tin cậy: đó là việc của tầng `net`.
     """
     if isinstance(msg, PairRequest) and not has_client_cert:
         return ConnectionKind.PAIRING
     if isinstance(msg, ControlOpen) and has_client_cert:
         return ConnectionKind.CONTROL
-    if isinstance(msg, DataOpen) and has_client_cert:
+    if isinstance(msg, DataOpen | SwarmDataOpen) and has_client_cert:
         return ConnectionKind.DATA
     msg_type = getattr(msg, "TYPE", type(msg).__name__)
     cert_note = "có" if has_client_cert else "không có"

@@ -878,6 +878,11 @@ def gapp(qapp, qtbot, config_dir, monkeypatch):
     controller = GuiApp(qapp, config_dir("A", identity=False))
     sends: list = []
     monkeypatch.setattr(controller.transfers, "request_send", lambda d, p: sends.append((d, tuple(p))))
+    monkeypatch.setattr(
+        controller.transfers,
+        "request_send_many",
+        lambda ds, p: sends.extend((d, tuple(p)) for d in ds),
+    )
     controller.test_sends = sends
     yield controller
     with contextlib.suppress(Exception):

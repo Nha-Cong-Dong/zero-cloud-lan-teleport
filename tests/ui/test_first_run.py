@@ -801,6 +801,7 @@ def test_welcome_at_min_size_scrolls_without_horizontal_bar(window, qtbot, tmp_p
 
 def test_retranslate_keeps_typed_name_and_error(window, qtbot, tmp_path):
     from teleport.app.autostart import AutostartState
+    from teleport.ui import first_run
     from teleport.ui.settings import autostart_state_hint
 
     hint = autostart_state_hint(AutostartState.OTHER)
@@ -820,7 +821,8 @@ def test_retranslate_keeps_typed_name_and_error(window, qtbot, tmp_path):
         assert visible(f.name_error, window), "dịch lại giữ lỗi đang hiện"
         assert f.name_error.text() == shout(NAME_INVALID), "câu lỗi được dịch lại"
         assert f.name_hint.text() == shout(f1_notice())
-        assert f.autostart_hint.text() == shout(AUTOSTART_HINT)
+        assert f.autostart_hint.text() == first_run.autostart_hint_text()
+        assert f.autostart_hint.text().startswith("TELEPORT ")
         assert f.switch.state_text() == shout(off_text), "14.14: ToggleSwitch.retranslate()"
         assert f.consent.text() == shout(CONSENT)
     finally:
@@ -965,6 +967,20 @@ def test_retranslate_autostart_state_hint(window, qtbot, tmp_path):
     QCoreApplication.installTranslator(translator)
     try:
         qtbot.waitUntil(lambda: f.tagline.text() == shout(TAGLINE), timeout=3000)
-        assert f.autostart_state.text() == shout(hint), "câu trạng thái chưa được dịch lại"
+        assert f.autostart_state.text() == autostart_state_hint(AutostartState.OTHER), (
+            "câu trạng thái chưa được dịch lại"
+        )
+        assert f.autostart_state.text().startswith("TELEPORT ")
     finally:
         QCoreApplication.removeTranslator(translator)
+
+
+def test_autostart_labels_adapt_to_os_display_name(monkeypatch):
+    from teleport.app import autostart
+    from teleport.ui import first_run
+
+    monkeypatch.setattr(autostart, "_platform", lambda: "darwin")
+    assert first_run.autostart_label_text() == "Khởi động cùng macOS"
+
+    monkeypatch.setattr(autostart, "_platform", lambda: "linux")
+    assert first_run.autostart_label_text() == "Khởi động cùng Linux"

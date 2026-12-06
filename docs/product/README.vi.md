@@ -23,7 +23,7 @@
 > **Giới thiệu:** ZCL Teleport giúp bạn chuyển các file dung lượng rất lớn và đồng bộ nội dung sao chép giữa các máy tính trong cùng một mạng nội bộ nhanh chóng, bảo mật trực tiếp giữa hai máy mà không đi qua máy chủ bên ngoài hay thu thập thông tin người dùng. Khi đường truyền bị ngắt giữa chừng, ứng dụng tự động gửi tiếp phần còn lại ngay khi kết nối trở lại.
 
 > [!NOTE]
-> **Phiên bản `v1.8.5` đã sẵn sàng.** Nội dung chi tiết các thay đổi: [docs/community/CHANGELOG.md](../community/CHANGELOG.md). Lộ trình và tiến độ: [docs/product/ke_hoach.md](ke_hoach.md). Kết quả kiểm tra tốc độ thực tế: [docs/technical/benchmark.md](../technical/benchmark.md).
+> **Phiên bản `v1.9.0` đã sẵn sàng.** Nội dung chi tiết các thay đổi: [docs/community/CHANGELOG.md](../community/CHANGELOG.md). Lộ trình và tiến độ: [docs/product/ke_hoach.md](ke_hoach.md). Kết quả kiểm tra tốc độ thực tế: [docs/technical/benchmark.md](../technical/benchmark.md).
 
 ---
 
@@ -272,7 +272,8 @@ Tiến độ chi tiết từng giai đoạn được cập nhật tại [docs/pr
 - **Lộ trình `v1.5.0` – `v1.7.0`:** Nối lại bền qua mất điện hai chiều, biên lai truyền nhận xác thực hai bên, truyền thông minh phần thay đổi, tự phân loại thư mục nhận, cổng đẩy tự động, Web QR 2.0 (trang riêng, xem trước ảnh trực tiếp, nhắn văn bản hai chiều) và tối ưu thao tác nhanh trên khay hệ thống, thẻ máy và thanh tác vụ (Đã hoàn thành).
 - **Bản nâng cấp `v1.8.0 – v1.8.1`:** Làm mới giao diện có chuyển động mượt, đón người dùng mới trong phút đầu tiên, radar tìm máy sống động, cột thông tin thiết bị bên phải, hiệu ứng âm thanh tùy chọn, thông báo tự tắt, toàn màn hình `F11`, vá tìm lại máy sau rớt mạng dài và tự động xuất manifest gói phát hành (Đã hoàn thành).
 - **Bản nâng cấp `v1.8.5`:** Mở rộng Chế độ khách thành Web LAN Hub & PWA kèm mã PIN 6 số, ghép đôi và truyền tệp qua RAM giữa các trình duyệt, tách riêng cuộc trò chuyện theo từng trình duyệt kèm công tắc **Tự động nhận file**, nhắn tin trực tiếp nhiều dòng tự giãn kèm dán ảnh/video từ clipboard trên Web và App, bong bóng thả file nổi gắn thiết bị, tinh chỉnh ẩn viền bấm chuột và menu ngữ cảnh bo tròn đồng bộ (Đã hoàn thành).
-- **Hướng tiếp theo (`v1.9.0` & `v2.0.0`):** Bộ vector kiểm thử giao thức chuẩn và hoàn thiện đa nền tảng desktop (`v1.9.0`), tiếp theo là ứng dụng điện thoại Android (`v2.0.0`).
+- **Bản nâng cấp `v1.9.0`:** Bộ vector kiểm thử giao thức `protocol = 1` chuẩn hóa, tự khởi động cùng hệ điều hành trên Linux và macOS, xử lý đồng bộ clipboard nền cho macOS và Wayland, gợi ý dọn mục ghép đôi cũ trùng tên và bộ công cụ đo `N2` / `N11` (Đã hoàn thành).
+- **Hướng tiếp theo (`v2.0.0`):** Ứng dụng điện thoại Android (Kotlin) trên nền `protocol = 1` đã chuẩn hóa.
 
 ---
 

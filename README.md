@@ -23,7 +23,7 @@
 > **About:** ZCL Teleport moves very large files and shared clipboard content between computers on the same local network. Data goes straight from one machine to the other, encrypted, without passing through any outside server and without collecting any user information. If the connection drops halfway, the app picks up where it stopped as soon as the link is back.
 
 > [!NOTE]
-> **Version `v1.8.5` is ready** with packages for Windows, macOS and Linux. See what changed in [CHANGELOG.md](docs/community/CHANGELOG.md). Roadmap and progress: [ke_hoach.md](docs/product/ke_hoach.md). Measured speeds: [benchmark.md](docs/technical/benchmark.md). Most internal project documents are written in Vietnamese.
+> **Version `v1.9.0` is ready** with packages for Windows, macOS and Linux. See what changed in [CHANGELOG.md](docs/community/CHANGELOG.md). Roadmap and progress: [ke_hoach.md](docs/product/ke_hoach.md). Measured speeds: [benchmark.md](docs/technical/benchmark.md). Most internal project documents are written in Vietnamese.
 
 ---
 
@@ -178,8 +178,9 @@ teleport pair Office-PC
 # Machine B: ready to receive
 teleport receive
 
-# Machine A: send a file to machine B
+# Machine A: send a file to machine B (or comma-separated group for swarm relay)
 teleport send report.zip --to Office-PC
+teleport send archive.zip --to PC-1,PC-2,PC-3
 ```
 
 Full help: `teleport --help`. Command behavior is specified in [mvp.md](docs/product/mvp.md).
@@ -281,7 +282,8 @@ Detailed progress per phase lives in [ke_hoach.md](docs/product/ke_hoach.md).
 - **`v1.5.0` – `v1.7.0`:** two-way resume that survives power loss, signed receipts verified by both sides, smart transfer of only the changed parts, auto-sorting of received files, automatic push from watched folders, Web QR 2.0 (separate page, live photo preview, two-way text chat), and quick actions on the tray, device cards and taskbar (done).
 - **Upgrade `v1.8.0 – v1.8.1`:** interface refresh with motion, a first-minute welcome for new users, a live radar for discovery, a device info side panel, optional sound effects, auto-dismissing notices, `F11` fullscreen, faster network rediscovery and automated package manifest generation (done).
 - **Upgrade `v1.8.5`:** Web LAN Hub & installable PWA with 6-digit PIN access, browser-to-browser pairing and direct memory relay, per-browser isolated chats with an **Auto-accept files** approval toggle, direct peer text messaging, auto-expanding multi-line chat composer with clipboard media paste on Web and desktop, always-on-top device floating drop bubble, and cleaner mouse focus & rounded context menus (done).
-- **Next (`v1.9.0` & `v2.0.0`):** protocol golden test vectors and desktop parity (`v1.9.0`), followed by the Android app (`v2.0.0`).
+- **Upgrade `v1.9.0`:** Deterministic `protocol = 1` golden test vectors (`tests/vectors/protocol_v1/`), native autostart for Linux (XDG `.desktop` / AppImage) and macOS (`LaunchAgents` `.plist`), macOS/Wayland background clipboard handling, duplicate peer cleanup hint after re-pairing, and standardized `N2` / `N11` measurement scripts (done).
+- **Next (`v2.0.0`):** Android Kotlin app built directly on the verified `protocol = 1` contract.
 
 ---
 

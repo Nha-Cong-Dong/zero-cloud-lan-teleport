@@ -215,6 +215,7 @@ from teleport.ui.transfers_view import (
     short_status,
     stalled_text,
     status_kind,
+    swarm_group_text,
     unreachable_text,
     verifying_text,
     waiting_detail,
@@ -1462,6 +1463,12 @@ class TransferBubble(_Bubble):
                     parts.append(done_text())
                 if self.result.delta_reused_bytes > 0:
                     parts.append(delta_saved_text(self.result.delta_reused_bytes))
+                if (
+                    self.info is not None
+                    and self.info.swarm_group_id is not None
+                    and self.info.swarm_peers > 0
+                ):
+                    parts.append(swarm_group_text(self.info.swarm_peers))
                 label = t("Chat", "Đã lưu") if direction is Direction.RECEIVE else t("Chat", "Đã gửi")
                 return Kind.DONE, label, " · ".join(parts)
             return (
@@ -1492,8 +1499,13 @@ class TransferBubble(_Bubble):
         if progress is None:
             return ""
         if self._is_stalled():
-            return stalled_text(percent, self.key.direction, peer)
-        return progress_text(progress, self.shown_bytes)
+            base = stalled_text(percent, self.key.direction, peer)
+        else:
+            base = progress_text(progress, self.shown_bytes)
+        if self.info is not None and self.info.swarm_group_id is not None and self.info.swarm_peers > 0:
+            group = swarm_group_text(self.info.swarm_peers)
+            return f"{base} · {group}" if base else group
+        return base
 
     def _is_stalled(self) -> bool:
         progress = self.progress

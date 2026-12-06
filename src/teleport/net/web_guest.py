@@ -31,6 +31,7 @@ import struct
 import time
 import urllib.parse
 import zlib
+from collections import OrderedDict
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -65,6 +66,8 @@ TEXT_RATE_LIMIT_MAX = 20
 ONE_SHOT_STOP_DELAY = 0.2
 UPLOAD_APPROVAL_TIMEOUT = 120.0
 MAX_AUTH_BODY_BYTES = 256
+HOST_CHUNK_CACHE_MAX_BYTES = 8 * 1024 * 1024  # 8 MiB cache RAM dùng chung khi N khách tải cùng file
+_HOST_CACHE_CHUNK = 256 * 1024  # 256 KiB mỗi khối cache của máy chủ
 _ALLOWED_THEMES = frozenset({"system", "light", "dark"})
 _ALLOWED_ACCENTS = frozenset({"mint", "ocean", "violet", "rose", "amber", "graphite"})
 _MAX_HUB_JSON_BYTES = 128 * 1024
@@ -82,6 +85,41 @@ class GuestScope(StrEnum):
     BOTH = "both"
     RECEIVE_ONLY = "receive_only"
     SEND_ONLY = "send_only"
+
+
+class _HostChunkCache:
+    """Bộ đệm LRU có trần bytes cho các mảnh tệp máy chủ đang phục vụ đa máy."""
+
+    def __init__(self, max_bytes: int = HOST_CHUNK_CACHE_MAX_BYTES) -> None:
+        self._max_bytes = max(0, max_bytes)
+        self._entries: OrderedDict[tuple[str, int, int, int], bytes] = OrderedDict()
+        self._total = 0
+
+    def get(self, key: tuple[str, int, int, int]) -> bytes | None:
+        val = self._entries.get(key)
+        if val is not None:
+            self._entries.move_to_end(key)
+        return val
+
+    def put(self, key: tuple[str, int, int, int], data: bytes) -> None:
+        if self._max_bytes <= 0 or len(data) > self._max_bytes:
+            return
+        old = self._entries.pop(key, None)
+        if old is not None:
+            self._total -= len(old)
+        while self._entries and (self._total + len(data)) > self._max_bytes:
+            _, evicted = self._entries.popitem(last=False)
+            self._total -= len(evicted)
+        self._entries[key] = data
+        self._total += len(data)
+
+    def clear(self) -> None:
+        self._entries.clear()
+        self._total = 0
+
+    @property
+    def total_bytes(self) -> int:
+        return self._total
 
 
 def _dos_timestamp(mtime: float) -> tuple[int, int]:
@@ -212,6 +250,7 @@ class WebGuestHttpServer:
         self._sse_writers: set[asyncio.StreamWriter] = set()
         self._last_notified_clients: int = 0
         self._hub = WebHubState()
+        self._chunk_cache = _HostChunkCache()
         self._pending_uploads: dict[str, asyncio.Future[bool]] = {}
         self._closed = False
 
@@ -424,6 +463,7 @@ class WebGuestHttpServer:
                 await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
         self._active_connections.clear()
         self._sse_writers.clear()
+        self._chunk_cache.clear()
         self._hub.cleanup_all()
         self._notify_clients_changed()
 
@@ -1016,6 +1056,8 @@ class WebGuestHttpServer:
         inline: bool = False,
     ) -> None:
         """Phục vụ tải tệp xuống kèm hỗ trợ HTTP Range ngắt quãng."""
+        st = os.stat(path)
+        size = st.st_size
         range_header = headers.get("range", "")
         start = 0
         end = size - 1
@@ -1033,7 +1075,7 @@ class WebGuestHttpServer:
             except ValueError:
                 pass
 
-        content_length = end - start + 1
+        content_length = max(0, end - start + 1)
         mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
         ascii_filename = urllib.parse.quote(filename)
         disp = "inline" if inline else "attachment"
@@ -1056,20 +1098,35 @@ class WebGuestHttpServer:
         writer.write("\r\n".join(resp_headers).encode("latin1"))
         await writer.drain()
 
-        # Đọc theo khối 64 KiB và gửi ra socket (backpressure qua writer.drain)
-        with open(path, "rb") as f:
-            if start > 0:
-                f.seek(start)
-            remaining = content_length
-            while remaining > 0 and not self._closed:
-                to_read = min(CHUNK_SIZE, remaining)
-                chunk = f.read(to_read)
-                if not chunk:
+        # Đọc qua cache khối 256 KiB dùng chung (<= 8 MiB) và đẩy ra socket theo đoạn 64 KiB
+        path_key = str(path)
+        with contextlib.ExitStack() as stack:
+            fh = None
+            pos = start
+            while pos <= end and not self._closed:
+                chunk_idx = pos // _HOST_CACHE_CHUNK
+                cache_key = (path_key, st.st_mtime_ns, st.st_size, chunk_idx)
+                blk = self._chunk_cache.get(cache_key)
+                if blk is None:
+                    if fh is None:
+                        fh = stack.enter_context(open(path, "rb"))
+                    c_start = chunk_idx * _HOST_CACHE_CHUNK
+                    c_len = min(_HOST_CACHE_CHUNK, max(0, st.st_size - c_start))
+                    fh.seek(c_start)
+                    blk = fh.read(c_len)
+                    if not blk:
+                        break
+                    self._chunk_cache.put(cache_key, blk)
+                offset = pos - (chunk_idx * _HOST_CACHE_CHUNK)
+                take = min(len(blk) - offset, end - pos + 1)
+                if take <= 0:
                     break
-                writer.write(chunk)
-                await writer.drain()
-                self._last_activity = time.monotonic()
-                remaining -= len(chunk)
+                for sub in range(0, take, CHUNK_SIZE):
+                    sub_end = min(take, sub + CHUNK_SIZE)
+                    writer.write(blk[offset + sub : offset + sub_end])
+                    await writer.drain()
+                    self._last_activity = time.monotonic()
+                pos += take
 
     async def _serve_zip_stream(
         self,
@@ -1346,6 +1403,9 @@ class WebGuestHttpServer:
             return
         if path == "/api/relay/offer":
             await self._handle_relay_offer(client_ip, peer_id, headers, reader, writer)
+            return
+        if path == "/api/relay/offer-group":
+            await self._handle_relay_offer_group(client_ip, peer_id, headers, reader, writer)
             return
         if path.startswith("/api/relay/upload/"):
             relay_id = path.split("/api/relay/upload/", 1)[1].strip("/")
@@ -1734,6 +1794,54 @@ class WebGuestHttpServer:
             {"ok": True, "relay_id": entry.relay_id, "mode": entry.mode, "filename": entry.filename},
         )
 
+    async def _handle_relay_offer_group(
+        self,
+        client_ip: str,
+        peer_id: str,
+        headers: dict[str, str],
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        self._hub.ensure_peer(peer_id, client_ip)
+        body = await self._read_json_body(headers, reader, writer)
+        if body is None:
+            return
+        self._last_activity = time.monotonic()
+        target_ids = body.get("target_ids", [])
+        filename = body.get("filename", "")
+        size = body.get("size", 0)
+        if (
+            not isinstance(target_ids, list)
+            or not all(isinstance(t, str) for t in target_ids)
+            or not isinstance(filename, str)
+            or type(size) is not int
+        ):
+            await self._send_json(writer, 400, {"ok": False, "error": "Tham số offer-group không hợp lệ"})
+            return
+        try:
+            group = self._hub.create_group_offer(peer_id, target_ids, filename, size)
+        except PermissionError as e:
+            await self._send_json(writer, 403, {"ok": False, "error": str(e)})
+            return
+        except KeyError as e:
+            await self._send_json(writer, 404, {"ok": False, "error": str(e)})
+            return
+        except ValueError as e:
+            await self._send_json(writer, 400, {"ok": False, "error": str(e)})
+            return
+        await self._send_json(
+            writer,
+            200,
+            {
+                "ok": True,
+                "group_id": group.group_id,
+                "relay_id": group.group_id,
+                "mode": group.mode,
+                "filename": group.filename,
+                "to_ids": list(group.to_peers),
+            },
+        )
+
     async def _iter_request_body(
         self,
         headers: dict[str, str],
@@ -1781,6 +1889,57 @@ class WebGuestHttpServer:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
     ) -> None:
+        group = self._hub.get_group(relay_id)
+        if group is not None and not group.cancelled:
+            if group.from_peer != peer_id:
+                await self._send_json(writer, 403, {"ok": False, "error": "Không đúng thiết bị gửi"})
+                return
+            self._last_activity = time.monotonic()
+            if group.mode == "buffer":
+                buf = bytearray()
+                cap = self._hub._effective_ram_cap()
+                try:
+                    async for chunk in self._iter_request_body(headers, reader):
+                        if len(buf) + len(chunk) > cap:
+                            self._hub.cancel_relay(
+                                relay_id, actor_peer=peer_id, reason="Vượt ngưỡng bộ đệm RAM"
+                            )
+                            await self._send_json(writer, 507, {"ok": False, "error": "Bộ đệm RAM đã đầy"})
+                            return
+                        buf.extend(chunk)
+                    self._hub.store_group_buffered_upload(relay_id, peer_id, bytes(buf))
+                except MemoryError as e:
+                    await self._send_json(writer, 507, {"ok": False, "error": str(e)})
+                    return
+                except (asyncio.IncompleteReadError, ValueError) as e:
+                    await self._send_json(writer, 400, {"ok": False, "error": str(e)})
+                    return
+                except KeyError as e:
+                    await self._send_json(writer, 404, {"ok": False, "error": str(e)})
+                    return
+                await self._send_json(
+                    writer, 200, {"ok": True, "size": len(buf), "mode": "buffer", "group_id": relay_id}
+                )
+                return
+
+            try:
+                sent = await self._hub.pump_group_stream_upload(
+                    relay_id,
+                    peer_id,
+                    self._iter_request_body(headers, reader),
+                )
+                await self._send_json(
+                    writer, 200, {"ok": True, "size": sent, "mode": "stream", "group_id": relay_id}
+                )
+            except ConnectionAbortedError as e:
+                await self._send_json(writer, 410, {"ok": False, "error": str(e)})
+            except (asyncio.IncompleteReadError, ValueError) as e:
+                self._hub.cancel_relay(relay_id, actor_peer=peer_id, reason="Dữ liệu tải lên bị gián đoạn")
+                await self._send_json(writer, 400, {"ok": False, "error": str(e)})
+            except KeyError as e:
+                await self._send_json(writer, 404, {"ok": False, "error": str(e)})
+            return
+
         entry = self._hub.get_relay(relay_id)
         if entry is None or entry.cancelled:
             await self._send_json(writer, 404, {"ok": False, "error": "Phiên chuyển tiếp không tồn tại"})
@@ -1834,6 +1993,54 @@ class WebGuestHttpServer:
         peer_id: str,
         writer: asyncio.StreamWriter,
     ) -> None:
+        async def _send_stream_headers(filename: str, size: int) -> None:
+            ascii_filename = urllib.parse.quote(filename)
+            cd_val = f"attachment; filename=\"{ascii_filename}\"; filename*=UTF-8''{ascii_filename}"
+            lines = [
+                "HTTP/1.1 200 OK",
+                "Content-Type: application/octet-stream",
+                f"Content-Disposition: {cd_val}",
+                "Cache-Control: no-store",
+                "Connection: close",
+            ]
+            if size >= 0:
+                lines.append(f"Content-Length: {size}")
+            lines.append("\r\n")
+            writer.write("\r\n".join(lines).encode("latin1"))
+            await writer.drain()
+
+        group = self._hub.get_group(relay_id)
+        if group is not None and not group.cancelled:
+            if peer_id not in group.downloaders:
+                await self._send_json(writer, 403, {"ok": False, "error": "Không đúng thiết bị nhận"})
+                return
+            self._last_activity = time.monotonic()
+            if group.mode == "buffer":
+                try:
+                    filename, data = self._hub.pop_group_buffered_download(relay_id, peer_id)
+                except ValueError as e:
+                    await self._send_json(writer, 409, {"ok": False, "error": str(e)})
+                    return
+                ascii_filename = urllib.parse.quote(filename)
+                cd_val = f"attachment; filename=\"{ascii_filename}\"; filename*=UTF-8''{ascii_filename}"
+                await self._send_response(
+                    writer,
+                    200,
+                    "application/octet-stream",
+                    data,
+                    extra_headers={"Content-Disposition": cd_val, "Cache-Control": "no-store"},
+                )
+                return
+            try:
+                await self._hub.serve_group_stream_download(relay_id, peer_id, _send_stream_headers, writer)
+            except TimeoutError as e:
+                await self._send_json(writer, 504, {"ok": False, "error": str(e)})
+            except ConnectionAbortedError:
+                pass
+            except ValueError as e:
+                await self._send_json(writer, 409, {"ok": False, "error": str(e)})
+            return
+
         entry = self._hub.get_relay(relay_id)
         if entry is None or entry.cancelled:
             await self._send_json(writer, 404, {"ok": False, "error": "Phiên chuyển tiếp không tồn tại"})
@@ -1859,22 +2066,6 @@ class WebGuestHttpServer:
                 extra_headers={"Content-Disposition": cd_val, "Cache-Control": "no-store"},
             )
             return
-
-        async def _send_stream_headers(filename: str, size: int) -> None:
-            ascii_filename = urllib.parse.quote(filename)
-            cd_val = f"attachment; filename=\"{ascii_filename}\"; filename*=UTF-8''{ascii_filename}"
-            lines = [
-                "HTTP/1.1 200 OK",
-                "Content-Type: application/octet-stream",
-                f"Content-Disposition: {cd_val}",
-                "Cache-Control: no-store",
-                "Connection: close",
-            ]
-            if size >= 0:
-                lines.append(f"Content-Length: {size}")
-            lines.append("\r\n")
-            writer.write("\r\n".join(lines).encode("latin1"))
-            await writer.drain()
 
         try:
             await self._hub.serve_stream_download(relay_id, peer_id, _send_stream_headers, writer)

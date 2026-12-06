@@ -129,6 +129,7 @@ from teleport.core.links import (
     is_saveable,
 )
 from teleport.core.messages import (
+    CAP_SWARM_V1,
     MAX_CHAT_TEXT_BYTES,
     PROTOCOL_VERSION,
     ChatText,
@@ -813,6 +814,7 @@ class Node:
         enable_ipc: bool = False,
         suspend_sends: bool = False,
         delta_sync: bool | None = None,
+        swarm_enabled: bool = True,
         on_watch_event: Callable[[WatchPortalEvent], None] | None = None,
     ) -> None:
         """`name` sai → MessageError (lớp con ValueError); `port` không phải None hay 0–65535 → ValueError.
@@ -905,6 +907,8 @@ class Node:
             raise ValueError("suspend_sends phải là bool")
         if delta_sync is not None and type(delta_sync) is not bool:
             raise ValueError("delta_sync phải là bool")
+        if type(swarm_enabled) is not bool:
+            raise ValueError("swarm_enabled phải là bool")
         if on_watch_event is not None and not callable(on_watch_event):
             raise TypeError("on_watch_event phải là hàm")
         if on_clipboard_event is not None and not callable(on_clipboard_event):
@@ -937,6 +941,7 @@ class Node:
         self._enable_ipc = enable_ipc
         self._suspend_sends = suspend_sends
         self._delta_sync_arg = delta_sync
+        self._swarm_enabled = swarm_enabled
         self._on_watch_event = on_watch_event
         self._ipc: Any = None
         self._watch_portals: WatchPortalService | None = None
@@ -1043,7 +1048,14 @@ class Node:
                 # Lần chạy đầu: lưu tên người dùng chọn trước khi quảng bá nó.
                 self._save_settings(dataclasses.replace(self._settings, name=self._name_arg))
             name = self._name_arg or self._settings.name or default_device_name(identity)
-            hello = Hello(PROTOCOL_VERSION, identity.device_id, name, teleport.__version__, device_os())
+            hello = Hello(
+                PROTOCOL_VERSION,
+                identity.device_id,
+                name,
+                teleport.__version__,
+                device_os(),
+                capabilities=(CAP_SWARM_V1,) if self._swarm_enabled else (),
+            )
             pairing = PairingService(
                 identity=identity,
                 hello=hello,
@@ -1091,6 +1103,7 @@ class Node:
                 suspend_sends=self._suspend_sends,
                 delta_enabled=settings.delta_sync if self._delta_sync_arg is None else self._delta_sync_arg,
                 routing_rules=settings.routing_rules,
+                swarm_enabled=self._swarm_enabled,
             )
             if settings.temp_retention_days is not None:
                 transfers.set_temp_retention(settings.temp_retention_days * 86400.0)

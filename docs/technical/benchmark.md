@@ -3,7 +3,7 @@
 > **Vai trò:** số đo thực tế của các yêu cầu phi chức năng và kết quả kiểm tiêu chí MVP hackathon.
 > **Nguồn duy nhất cho:** định nghĩa từng phép đo, môi trường, kết quả từng lần đo và kết luận so với ngưỡng.
 > **Không chứa:** ngưỡng yêu cầu → [mvp.md](../product/mvp.md) mục 9 (tham chiếu theo mã `mvp N1`…, không chép số). Thiết kế khám phá, TTL, chu kỳ kiểm còn sống và cận trên đã tính → [protocol.md](protocol.md) mục 8. Trạng thái giai đoạn → [ke_hoach.md](../product/ke_hoach.md) mục 5.1.
-> **Cập nhật:** 2026-11-05
+> **Cập nhật:** 2026-12-06
 
 ## 1. Quy ước
 
@@ -31,6 +31,7 @@
 | mvp N11 | 2026-10-31: bộ cài Inno Setup thử (PR E2), cài/gỡ silent `/CURRENTUSER` 3 lần trên máy dev Windows 11 (mục 8.4); trước đó cỡ zip GUI trước/sau A2 (mục 8.2) | **CHƯA ĐỦ DỮ LIỆU**: cỡ bộ cài dưới trần theo cả hai cách hiểu “MB”, không cần khởi động lại và gỡ sạch thư mục cài, khóa gỡ cài đặt, lối tắt ở chế độ một người dùng; chế độ quản trị (rule tường lửa) và máy ảo sạch chưa đo (mục 8.3) |
 | mvp N12 | 2026-11-20: `bench_local_mvp.py` (336 cặp màu trên 6 bộ nhấn × Sáng/Tối) + `pytest tests/ui/test_tokens.py test_a11y.py test_shortcuts.py test_appearance.py` (mục 15) | **ĐẠT:** Tương phản chữ nhỏ nhất **5,05:1** ($\ge 4{,}5:1$), thành phần UI nhỏ nhất **3,93:1** ($\ge 3{,}0:1$); 479 test tự động UI/a11y/phím tắt đạt (86 skip theo nền tảng) |
 | mvp mục 4.1 (H1–H5) | 2026-11-05: zip RC1 `7824259`, hai máy Windows thật qua Wi-Fi 2,4 GHz (mục 6.1) | **ĐẠT** cả năm tiêu chí (mục 6) |
+| Chuyền tay nội bộ nhóm nhiều máy & Web LAN Hub 1→4 | 2026-12-06: 5 `Node` loopback (tệp 32 MiB, `K5`) và Web LAN Hub `1→4` (8 MiB, `_HostChunkCache`; mục 19) | **ĐẠT trên loopback:** máy gửi giảm phát từ **4,00×** xuống trung vị **1,094×** (**35,0 MiB** thay vì **128,0 MiB**, tiết kiệm **72,7%**), cache đỉnh **16,0 MiB/node**, cắt 1 máy giữa chừng vẫn hoàn tất **3/3** SHA-256 100%, Host cache hit **75,0%**; đo nhiều PC thật qua Wi-Fi để sau |
 
 ## 3. mvp N1: Khám phá
 
@@ -839,7 +840,7 @@ Script `n3_net_host.py` (host), `may2_nhan.py` và `may2_chuanbi.ps1` (máy th�
 
 ### 5.3. Việc còn lại
 
-- Lượt đầu (host Windows 11 → máy thứ hai Windows 10/11, **cả hai qua Wi-Fi**) theo phương pháp mục 5.1: **chưa đo**; đã có một lần đo tay chỉ để tham khảo (mục 5.4). Giới hạn đã biết trước: qua Wi-Fi, mỗi byte đi qua sóng hai lần và Wi-Fi là nút cổ chai cho cả hai cách, nên tỉ số đo được không cho biết Teleport có theo kịp SMB trên mạng dây gigabit (khi CPU và Python mới là giới hạn). Thuộc đợt đo trên thiết bị thật ([ke_hoach.md](../product/ke_hoach.md) mục 5.4, D2, D3).
+- Lượt đầu (host Windows 11 → máy thứ hai Windows 10/11, **cả hai qua Wi-Fi**) theo phương pháp mục 5.1: **chưa đo** (đã chuẩn hóa script tự động `tools/bench_d2_smb.py` cho `--sizes 100M,1G,5G`, `--rounds 5`, kiểm kích thước đích `robocopy` và xuất JSONL); đã có một lần đo tay chỉ để tham khảo (mục 5.4). Giới hạn đã biết trước: qua Wi-Fi, mỗi byte đi qua sóng hai lần và Wi-Fi là nút cổ chai cho cả hai cách, nên tỉ số đo được không cho biết Teleport có theo kịp SMB trên mạng dây gigabit (khi CPU và Python mới là giới hạn). Thuộc đợt đo trên thiết bị thật ([ke_hoach.md](../product/ke_hoach.md) mục 5.4, D2, D3).
 - Mạng dây gigabit giữa hai máy thật: **chưa đo**. Thuộc đợt đo trên thiết bị thật ([ke_hoach.md](../product/ke_hoach.md) mục 5.4, D2).
 
 ### 5.4. Lần đo 2026-10-29/30: đo tay qua giao diện, Wi-Fi 2,4 GHz (chỉ tham khảo)
@@ -1108,7 +1109,7 @@ Từ 2026-10-31 (mục 8.4, bộ cài thử của PR E2, chế độ `/CURRENTUS
 
 - Cỡ **sau khi cài** là 85 256 013 B = 81,31 MiB = 85,26 MB (10⁶), 151 file: **trên** con số 80 dù hiểu “MB” theo cách nào. mvp N11 chỉ đặt trần cho bộ cài, không cho cỡ sau khi cài; ghi lại để chủ của `mvp.md` quyết có cần trần cho cỡ này không. Riêng các file của app (không tính `unins000.*`) là 80 826 254 B = 77,08 MiB = 80,83 MB; trình gỡ của Inno thêm 4 429 759 B.
 - Cỡ zip ở mục 8.2 chỉ để so các bản build với nhau. Bộ cài (`lzma2/max`, nén khối) bằng 75 % zip “Sau A2” của mục 8.2 (26 078 484 / 34 601 261 B); hai bản build khác nhau (thư mục `dist` chênh 24 414 B) nên tỉ lệ này chỉ để tham khảo.
-- Còn **chưa đo**: (1) cài/gỡ ở chế độ quản trị (mặc định khi cài bằng tay, cần quyền quản trị): “không cần khởi động lại” và việc tạo/xóa hai rule tường lửa; (2) toàn bộ phép kiểm trên **máy ảo Windows sạch** như mvp N11 yêu cầu (máy dev đã có sẵn `%APPDATA%\Teleport`, Python, VC++ runtime…); (3) gỡ có giao diện với lựa chọn giữ/xóa cài đặt và thiết bị tin cậy. Thuộc Giai đoạn 6 ([ke_hoach.md](../product/ke_hoach.md) mục 5.2).
+- Còn **chưa đo**: (1) cài/gỡ ở chế độ quản trị (mặc định khi cài bằng tay, cần quyền quản trị): “không cần khởi động lại” và việc tạo/xóa hai rule tường lửa; (2) toàn bộ phép kiểm trên **máy ảo Windows sạch / Windows Sandbox** như mvp N11 yêu cầu (máy dev đã có sẵn `%APPDATA%\Teleport`, Python, VC++ runtime…); (3) gỡ có giao diện với lựa chọn giữ/xóa cài đặt và thiết bị tin cậy. Bộ script đo tự động đã chuẩn bị tại `tools/bench_n11_installer.ps1` và `tools/bench_n11_sandbox.wsb` để chạy ngay khi có bản build bộ cài và máy Sandbox sạch. Thuộc Giai đoạn 6 ([ke_hoach.md](../product/ke_hoach.md) mục 5.2).
 
 Trước 2026-10-31 (giữ nguyên):
 
@@ -1552,5 +1553,29 @@ Thay cho việc phải kiểm tra thủ công trên từng cặp máy vật lý 
   - RAM (Working Set): trung vị **146,12 MiB**, lớn nhất **146,12 MiB** (dưới ngưỡng 150 MiB).
   - CPU: trung vị **0,0%**, đỉnh tức thời 1 mẫu **3,12%** (đạt ngưỡng `~0%`).
 - **Kết luận: ĐẠT phần rảnh của tiêu chí mvp N3 trên phiên bản `1.8.0`.**
+
+---
+
+## 19. Chuyền tay nội bộ nhóm nhiều máy & Web LAN Hub 1→4 (2026-12-06)
+
+### 19.1. Môi trường & phương pháp đo
+
+- **Môi trường:** Windows 11, Python 3.14 (64-bit), loopback `127.0.0.1` với kịch bản tiến trình con tách biệt cho từng lượt chạy (`N = 5` `Node` kết nối đầy đủ `K5` trên tệp 32 MiB, và máy chủ `WebGuestHttpServer` với 5 trình duyệt Web LAN Hub trên tệp 8 MiB có `_threshold_override = 256 KiB` để ép chạy luồng vòng đệm RAM).
+- **Cách đọc chỉ số:** Lưu lượng phát của máy gốc tính trực tiếp từ tổng `TransferFinished.payload_sent`; bộ nhớ theo dõi bằng `tracemalloc` và đỉnh `SwarmBlockCache.cached_bytes` trên cả 5 node (lưu ý: vì script tạo/xóa buffer nguồn 32 MiB và nối đủ lưới `K5` trước khi lấy mốc `WorkingSetSize`, Win32 `PeakWorkingSetSize` không phản ánh mức tăng riêng của pha truyền và chỉ báo cáo phần đo tách được qua `py_peak_5nodes` + đỉnh cache từng node).
+
+### 19.2. Kết quả 5 node loopback (A → {B, C, D, E}, tệp 32 MiB, tổng nhận 128 MiB)
+
+| Kịch bản | Số lượt | Lưu lượng gốc `origin_sent` | Tỉ số phát gốc (`origin_sent / file_size`) | Thời gian (s) | Cache đỉnh mỗi node (`SwarmBlockCache`) | Đỉnh heap 5 node chung tiến trình (`tracemalloc`) | Toàn vẹn SHA-256 (mvp N5) |
+|---|---|---|---|---|---|---|---|
+| Phát 1-1 đối chứng (`use_swarm=False`) | 2 | **128,0 MiB** (2/2) | **4,000×** | 2,199–3,288 s | 0,0 MiB | 17,71–20,52 MiB | 8/8 (100%) |
+| Chuyền tay nội bộ (`use_swarm=True`) | 3 | **35,0 MiB** trung vị (lượt 1: 64,0 MiB; lượt 2–3: 35,0 MiB) | trung vị **1,094×** (giảm **72,7%**) | trung vị **4,801 s** (4,618–4,914 s) | **16,00 MiB** (đúng trần 16 khối) | 97,67–105,19 MiB (~20 MiB/node) | 12/12 (100%) |
+| Rớt 1 máy giữa chừng (cắt `Node-2` sau 0,15 s, mvp N4) | 1 | **48,0 MiB** | **1,500×** | **2,960 s** | **16,00 MiB** | 76,99 MiB | 3/3 máy còn lại (100%) |
+
+- **Giải thích kỹ thuật:** Trên một máy đơn dùng chung 1 CPU loopback, thời gian tuyệt đối của `use_swarm=True` dài hơn phát 1-1 (4,801 s so với 2,199–3,288 s) do 5 node tranh một event loop để mở 20 kết nối TLS và băm/điều phối lưới khối. Giá trị thực tế nằm ở việc máy gốc chỉ phải đẩy **35,0 MiB** (trung vị **1,094×** thay vì **4,000×**), nên khi chạy trên Wi-Fi thật nơi băng thông đường lên của máy gửi là nút cổ chai, tải đường lên của máy gửi giảm gần 4 lần. Dữ liệu trên 5 máy Windows/macOS/Linux vật lý qua Wi-Fi vẫn giữ ở trạng thái **chưa đo** do thiếu cụm máy vật lý rời.
+
+### 19.3. Kết quả Web LAN Hub 1→4 & Host `_HostChunkCache` (tệp 8 MiB)
+
+- **Phát tán nhóm `1→4` qua vòng đệm RAM (`POST /api/relay/offer-group`, 32 MiB giao nhận):** máy gửi tải lên **1 lần** (`8,0 MiB`), 4 khách tải song song hoàn tất trong **0,215 s** (tổng thông lượng **148,67 MiB/s**), đỉnh vòng đệm RAM đạt **0,25 MiB** (dưới ngưỡng **8,0 MiB** `STREAM_RING_MAX_BYTES`), toàn vẹn SHA-256 **4/4**.
+- **Bộ đệm Host dùng chung (`_HostChunkCache`, 4 khách tải cùng `/api/download/`):** hoàn tất trong **0,199 s**, bộ đệm giữ đúng trần **8,0 MiB** (`HOST_CHUNK_CACHE_MAX_BYTES`), ghi nhận **96 hit / 32 miss** (tỉ lệ trúng **75,0%**, giảm 3/4 lượt đọc đĩa lặp lại), toàn vẹn SHA-256 **4/4**.
 
 

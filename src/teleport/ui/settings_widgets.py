@@ -174,28 +174,40 @@ def name_invalid_text() -> str:
 
 
 def autostart_state_hint(state: autostart.AutostartState | None) -> str:
-    """Câu thêm của hàng khởi động theo trạng thái registry; None = đọc lỗi."""
+    """Câu thêm của hàng khởi động theo trạng thái cấu hình; None = đọc lỗi."""
     t = QCoreApplication.translate
+    os_name = autostart.os_display_name()
     if state is None:
-        return t("Settings", "Không đọc được cài đặt khởi động của Windows.")
+        return texts.fill(t("Settings", "Không đọc được cài đặt khởi động của {os}."), os=os_name)
     if state is autostart.AutostartState.BLOCKED:
-        return t(
-            "Settings",
-            "Windows đang tắt Teleport trong danh sách ứng dụng khởi động. Bật công tắc này để cho phép lại.",
+        return texts.fill(
+            t(
+                "Settings",
+                "{os} đang tắt Teleport trong danh sách ứng dụng khởi động. "
+                "Bật công tắc này để cho phép lại.",
+            ),
+            os=os_name,
         )
     if state is autostart.AutostartState.OTHER:
-        return t(
-            "Settings",
-            "Teleport đang được đặt khởi động cùng Windows từ một thư mục cài hoặc thư mục cấu hình "
-            "khác. Bật công tắc để dùng bản này.",
+        return texts.fill(
+            t(
+                "Settings",
+                "Teleport đang được đặt khởi động cùng {os} từ một thư mục cài hoặc thư mục cấu hình "
+                "khác. Bật công tắc để dùng bản này.",
+            ),
+            os=os_name,
         )
     return ""
 
 
 def autostart_write_error_text() -> str:
-    return QCoreApplication.translate(
-        "Settings",
-        "Chưa đổi được việc khởi động cùng Windows vì Windows không cho ghi cài đặt khởi động. Hãy thử lại.",
+    os_name = autostart.os_display_name()
+    return texts.fill(
+        QCoreApplication.translate(
+            "Settings",
+            "Chưa đổi được việc khởi động cùng {os} vì {os} không cho ghi cài đặt khởi động. Hãy thử lại.",
+        ),
+        os=os_name,
     )
 
 

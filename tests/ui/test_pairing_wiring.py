@@ -77,3 +77,43 @@ def test_quit_closes_pairing_dialogs(qapp, monkeypatch, tmp_path):
         gui._quit_timer.stop()
         gui.tray.dispose()
         gui.window.deleteLater()
+
+
+def test_on_paired_shows_cleanup_notice_for_duplicate_name(qapp, monkeypatch, tmp_path):
+    calls: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(PairingController, "request_unpair", lambda self, i, n: calls.append((i, n)))
+    gui = ui_app.GuiApp(qapp, tmp_path)
+    try:
+        old_id = "11" * 16
+        new_id = "22" * 16
+        old = DeviceView(
+            device_id=old_id,
+            name="Laptop Nhà",
+            os="windows",
+            paired=True,
+            online=False,
+            connected=False,
+            addresses=(),
+            port=None,
+        )
+        new = DeviceView(
+            device_id=new_id,
+            name="laptop nhà",
+            os="linux",
+            paired=True,
+            online=True,
+            connected=True,
+            addresses=("127.0.0.1",),
+            port=47474,
+        )
+        gui.window.devices.reset((old, new))
+        gui._on_paired(new_id)
+        bar = gui.transfers.view.info_bar
+        assert bar.isHidden() is False
+        assert old_id[:8] in (bar.title_label.text() + " " + bar.text_label.text())
+        assert bar.action_button.isHidden() is False
+        bar.action_button.click()
+        assert calls == [(old_id, "Laptop Nhà")]
+    finally:
+        gui.tray.dispose()
+        gui.window.deleteLater()

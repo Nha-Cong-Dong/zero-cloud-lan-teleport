@@ -140,6 +140,8 @@ class OutboxRecord:
         }
         if self.offer.delta:
             obj["delta"] = True
+        if self.offer.swarm is not None:
+            obj["swarm"] = self.offer.swarm.to_dict()
         if self.roots:
             obj["roots"] = {str(idx): digest for idx, digest in self.roots}
         return obj
@@ -207,9 +209,18 @@ def _record_from_dict(obj: object) -> OutboxRecord:
     delta_flag = obj.get("delta", False)
     if type(delta_flag) is not bool:
         raise OutboxError("trường delta phải là bool")
+    swarm_raw = obj.get("swarm", None)
+    if "swarm" in obj and swarm_raw is None:
+        raise OutboxError("trường swarm không được là null")
     try:
         validate_transfer_id(transfer_id)
-        offer = Offer(transfer_id=transfer_id, block_size=BLOCK_SIZE, files=obj["files"], delta=delta_flag)
+        offer = Offer(
+            transfer_id=transfer_id,
+            block_size=BLOCK_SIZE,
+            files=obj["files"],
+            delta=delta_flag,
+            swarm=swarm_raw,
+        )
         created_at = parse_time(obj["created_at"], "created_at")
     except (MessageError, StateError) as e:
         raise OutboxError(f"mục outbox không hợp lệ: {e}") from None

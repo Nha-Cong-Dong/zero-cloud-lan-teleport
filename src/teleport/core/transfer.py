@@ -170,6 +170,7 @@ from teleport.core.messages import (
     Reject,
     RejectReason,
     Resume,
+    SwarmOffer,
     Verified,
     validate_device_id,
     validate_transfer_id,
@@ -301,6 +302,8 @@ class TransferInfo:
     total_bytes: int
     unsynced_bytes: int = 0
     delta_reused_bytes: int = 0
+    swarm_group_id: str | None = None
+    swarm_peers: int = 0
 
 
 # ---- Sự kiện báo giao diện -------------------------------------------------------------------
@@ -978,6 +981,7 @@ class _Send:
     verified_count: int = 0
     verified_bytes: int = 0
     states: dict[int, _SendFile] = field(default_factory=dict)
+    swarm_bytes: dict[int, int] = field(default_factory=dict)
     served: bool = False  # đã từng cấp trạng thái file (đã phục vụ một `resume`)
     restored: bool = False
     expire_restored: bool = False
@@ -1039,6 +1043,7 @@ class _Recv:
     finalizing: bool = False
     delta_pending: bool = False
     delta_reused_bytes: int = 0
+    swarm_active: bool = False
     conn: _DataConn | None = None  # kết nối đang nhận
     reported: TransferStatus | None = None
 
@@ -1073,10 +1078,18 @@ class TransferEngine:
     trả `[]`: đó là chuyện đua bình thường. `restore` phải là lời gọi đầu tiên (hợp đồng mục 11).
     """
 
-    def __init__(self, own_device_id: str, *, receiving: bool, delta_enabled: bool = False) -> None:
+    def __init__(
+        self,
+        own_device_id: str,
+        *,
+        receiving: bool,
+        delta_enabled: bool = False,
+        swarm_enabled: bool = True,
+    ) -> None:
         self._own_id = validate_device_id(own_device_id)
         self._receiving = _check_bool("receiving", receiving)
         self._delta_enabled = _check_bool("delta_enabled", delta_enabled)
+        self._swarm_enabled = _check_bool("swarm_enabled", swarm_enabled)
         self._peers: dict[str, _Peer] = {}
         self._transfers: dict[TransferKey, _Transfer] = {}  # lượt chưa kết thúc, thứ tự tạo
         self._conns: dict[int, _DataConn] = {}  # mọi kết nối dữ liệu đang theo dõi
@@ -1109,6 +1122,15 @@ class TransferEngine:
     def delta_enabled(self, value: bool) -> None:
         self._delta_enabled = _check_bool("delta_enabled", value)
 
+    @property
+    def swarm_enabled(self) -> bool:
+        """Bật/tắt chế độ Chuyền tay nội bộ (LAN Swarm) cho lượt nhiều máy."""
+        return self._swarm_enabled
+
+    @swarm_enabled.setter
+    def swarm_enabled(self, value: bool) -> None:
+        self._swarm_enabled = _check_bool("swarm_enabled", value)
+
     def info(self, key: TransferKey) -> TransferInfo | None:
         """Bản chụp lượt `key`; None nếu không biết hoặc đã kết thúc."""
         if not isinstance(key, TransferKey):
@@ -1117,6 +1139,13 @@ class TransferEngine:
         if t is None:
             return None
         return self._info(t, self._status(t, self._has_older_send(t)))
+
+    def offer_of(self, key: TransferKey) -> Offer | None:
+        """`Offer` gốc của lượt chưa kết thúc `key`, hoặc None."""
+        if not isinstance(key, TransferKey):
+            return None
+        t = self._transfers.get(key)
+        return None if t is None else t.offer
 
     def transfers(self) -> tuple[TransferInfo, ...]:
         """Mọi lượt chưa kết thúc, theo thứ tự tạo."""
@@ -1302,6 +1331,7 @@ class TransferEngine:
                 have_count=have_count,
                 have_bytes=have_bytes,
                 hw=r.part_blocks - 1,
+                swarm_active=self._swarm_enabled and offer.swarm is not None,
             )
             self._add_transfer(peer, t)
             peer.running = t
@@ -1421,7 +1451,9 @@ class TransferEngine:
         running = peer.running
         if running is not None and running.created:
             self._send(peer, Accept(running.key.transfer_id))
-            if not running.delta_pending:
+            if not running.delta_pending and (
+                not running.swarm_active or running.n_f == 0 or running.have_count == running.n_f
+            ):
                 self._request_resume(peer, running, now)
         return self._finish()
 
@@ -1496,6 +1528,7 @@ class TransferEngine:
         now: float,
         *,
         delta: bool | None = None,
+        swarm: SwarmOffer | None = None,
     ) -> list[TransferAction]:
         """Tạo lượt gửi `files` tới `device_id` với mã `transfer_id` (do bên gọi sinh, UUID4).
 
@@ -1507,7 +1540,7 @@ class TransferEngine:
         if isinstance(files, str | bytes) or not isinstance(files, Sequence):
             raise MessageError("files phải là một dãy FileEntry")
         use_delta = self._delta_enabled if delta is None else _check_bool("delta", delta)
-        offer = Offer(transfer_id, BLOCK_SIZE, tuple(files), delta=use_delta)
+        offer = Offer(transfer_id, BLOCK_SIZE, tuple(files), delta=use_delta, swarm=swarm)
         now = self._check_now(now)
         if device_id == self._own_id:
             raise ValueError("không gửi file cho chính máy này")
@@ -1650,7 +1683,7 @@ class TransferEngine:
         t.created = True
         if peer.control is not None:
             self._send(peer, Accept(transfer_id))
-            if not t.delta_pending:
+            if not t.delta_pending and (not t.swarm_active or t.n_f == 0 or t.have_count == t.n_f):
                 self._request_resume(peer, t, now)
         return self._finish()
 
@@ -1730,7 +1763,8 @@ class TransferEngine:
                 t.have_count += 1
                 t.have_bytes += blen
                 t.delta_reused_bytes += blen
-        self._request_resume(peer, t, now)
+        if not t.swarm_active or t.n_f == 0 or t.have_count == t.n_f:
+            self._request_resume(peer, t, now)
         return self._finish()
 
     def delta_checked(
@@ -2156,7 +2190,129 @@ class TransferEngine:
         if t.verify_failures > MAX_VERIFY_FAILURES:
             self._fail(t, CancelReason.ERROR, FailureDetail.VERIFY_FAILED, now, file_index=file_index)
         else:
+            t.swarm_active = False
             self._request_resume(peer, t, now)
+        return self._finish()
+
+    def swarm_block_flushed(
+        self,
+        device_id: str,
+        transfer_id: str,
+        file_index: int,
+        index: int,
+        digest: bytes,
+        now: float,
+    ) -> list[TransferAction]:
+        """Khối `index` của lượt nhận nhóm đã được xếp tuần tự để ghi xuống `.part`."""
+        validate_device_id(device_id)
+        validate_transfer_id(transfer_id)
+        _check_range("file_index", file_index, MAX_OFFER_FILES - 1)
+        _check_range("index", index, MAX_BLOCKS - 1)
+        _check_digest("digest", digest)
+        now = self._check_now(now)
+        self._accept_now(now)
+        found = self._running_recv(device_id, transfer_id)
+        if found is None:
+            return []
+        peer, t = found
+        if file_index != t.file_index or index >= t.n_f:
+            return []
+        if index in t.bits or index in t.pending:
+            return []
+        if index > t.hw + 1:
+            raise ValueError(f"swarm_block_flushed nhận khối {index} vượt quá hw + 1 ({t.hw + 1})")
+        t.bad_count = 0
+        start = index * DIGEST_SIZE
+        t.leaves[start : start + DIGEST_SIZE] = digest
+        self._emit(WriteBlock(device_id, transfer_id, file_index, index))
+        t.pending.add(index)
+        t.pending_bytes += _block_len(t.size_f, index)
+        t.unbatched.append((index, digest))
+        t.hw = max(t.hw, index)
+        if len(t.unbatched) >= SYNC_EVERY or t.have_count + len(t.pending) == t.n_f:
+            self._push_batch(peer, t)
+        return self._finish()
+
+    def swarm_fallback_to_direct(self, device_id: str, transfer_id: str, now: float) -> list[TransferAction]:
+        """Rút khỏi chế độ nhóm cho lượt nhận `transfer_id` và quay về luồng `Resume` 1-1."""
+        validate_device_id(device_id)
+        validate_transfer_id(transfer_id)
+        now = self._check_now(now)
+        self._accept_now(now)
+        found = self._running_recv(device_id, transfer_id)
+        if found is None:
+            return []
+        peer, t = found
+        if not t.swarm_active:
+            return []
+        t.swarm_active = False
+        if t.created and not t.delta_pending and not t.rereading and not t.finalizing:
+            self._request_resume(peer, t, now)
+        return self._finish()
+
+    def swarm_send_progress(
+        self,
+        device_id: str,
+        transfer_id: str,
+        file_index: int,
+        sent_bytes: int,
+        now: float,
+    ) -> list[TransferAction]:
+        """Cập nhật tiến độ gửi ở nguồn gốc A theo dữ liệu peer đã nhận trong nhóm."""
+        validate_device_id(device_id)
+        validate_transfer_id(transfer_id)
+        _check_range("file_index", file_index, MAX_OFFER_FILES - 1)
+        _check_range("sent_bytes", sent_bytes, MAX_FILE_SIZE)
+        now = self._check_now(now)
+        self._accept_now(now)
+        found = self._lookup(device_id, Direction.SEND, transfer_id)
+        if found is None:
+            return []
+        _, t = found
+        assert isinstance(t, _Send)
+        if file_index >= len(t.offer.files) or t.verified[file_index]:
+            return []
+        size = t.offer.files[file_index].size
+        t.accepted = True
+        t.served = True
+        t.swarm_bytes[file_index] = max(t.swarm_bytes.get(file_index, 0), min(sent_bytes, size))
+        return self._finish()
+
+    def swarm_send_complete(
+        self,
+        device_id: str,
+        transfer_id: str,
+        file_index: int,
+        root: bytes,
+        now: float,
+    ) -> list[TransferAction]:
+        """Nguồn gốc A đã băm xong file và phát `Complete(merkle_root)` cho peer."""
+        validate_device_id(device_id)
+        validate_transfer_id(transfer_id)
+        _check_range("file_index", file_index, MAX_OFFER_FILES - 1)
+        _check_digest("root", root)
+        now = self._check_now(now)
+        self._accept_now(now)
+        found = self._lookup(device_id, Direction.SEND, transfer_id)
+        if found is None:
+            return []
+        peer, t = found
+        assert isinstance(t, _Send)
+        if file_index >= len(t.offer.files) or t.verified[file_index]:
+            return []
+        size = t.offer.files[file_index].size
+        n = block_count(size)
+        state = t.states.get(file_index)
+        if state is None:
+            state = _SendFile(n, Bitfield(n), bytearray(), root=root, seeded=False)
+            t.states[file_index] = state
+            t.served = True
+        else:
+            state.root = root
+        t.swarm_bytes[file_index] = size
+        t.accepted = True
+        if peer.control is not None:
+            self._send(peer, Complete(transfer_id, file_index, root.hex()))
         return self._finish()
 
     def finalized(
@@ -2586,11 +2742,21 @@ class TransferEngine:
         unsynced = 0
         if isinstance(t, _Send):
             file_index = t.verified_count
-            done = t.verified_bytes + sum(state.sent_bytes for state in t.states.values())
+            in_flight_indices = t.states.keys() | t.swarm_bytes.keys()
+            in_flight_done = sum(
+                max(
+                    t.states[idx].sent_bytes if idx in t.states else 0,
+                    t.swarm_bytes.get(idx, 0),
+                )
+                for idx in in_flight_indices
+                if not t.verified[idx]
+            )
+            done = t.verified_bytes + in_flight_done
         else:
             file_index = t.file_index
             done = t.verified_bytes + t.have_bytes
             unsynced = t.pending_bytes
+        swarm = t.offer.swarm
         return TransferInfo(
             t.key,
             status,
@@ -2601,6 +2767,8 @@ class TransferEngine:
             t.total_size,
             unsynced,
             t.delta_reused_bytes,
+            None if swarm is None else swarm.group_id,
+            0 if swarm is None else len(swarm.peers),
         )
 
     def _default_file_index(self, t: _Transfer) -> int | None:
@@ -2874,6 +3042,7 @@ class TransferEngine:
         t.verified_count += 1
         t.verified_bytes += t.offer.files[index].size
         t.states.pop(index, None)
+        t.swarm_bytes.pop(index, None)
         if t.conn is not None and t.conn.file_index == index:
             self._close_conn(t.conn)
         if t.latest is not None and t.latest.file_index == index:
@@ -2945,9 +3114,27 @@ class TransferEngine:
                 state.root = None
             state.seeded = True
         elif have_bits & ~int.from_bytes(state.sent.to_bytes(), "big"):
-            # Bên nhận khai có khối mà bên gửi chưa từng gửi.
-            self._fail(t, CancelReason.ERROR, FailureDetail.PROTOCOL, now, file_index=index)
-            return
+            if t.offer.swarm is not None:
+                # Chuyền tay nội bộ: bên nhận có thể đã nhận hợp lệ các khối từ peer khác trong
+                # nhóm rồi nối lại về A. Đánh dấu những khối đó là chưa băm tại nhánh 1-1 này để
+                # `CheckSource` tự băm bù từ file nguồn trước khi trả `Complete`, tuyệt đối không tin
+                # dữ liệu do bên nhận tự khai.
+                if len(state.leaves) != DIGEST_SIZE * n:
+                    state.leaves = bytearray(DIGEST_SIZE * n)
+                missing_hashes = state.unhashed if state.unhashed is not None else Bitfield(n)
+                for idx in range(n):
+                    if idx in have and idx not in state.sent:
+                        state.sent.set(idx)
+                        state.sent_count += 1
+                        state.sent_bytes += _block_len(size, idx)
+                        missing_hashes.set(idx)
+                state.unhashed = missing_hashes
+                if not full:
+                    state.root = None
+            else:
+                # Bên nhận khai có khối mà bên gửi chưa từng gửi.
+                self._fail(t, CancelReason.ERROR, FailureDetail.PROTOCOL, now, file_index=index)
+                return
         latest = _Latest(index, seq, have, full)
         t.latest = latest
         if full:
@@ -2998,7 +3185,13 @@ class TransferEngine:
         if isinstance(t, _Recv):
             if t.phase is _Phase.RUNNING and t.created:
                 self._send(peer, Accept(transfer_id))
-                if not t.delta_pending and not t.sent_resume and not t.want_resume and t.resume_at is None:
+                if (
+                    not t.delta_pending
+                    and not t.sent_resume
+                    and not t.want_resume
+                    and t.resume_at is None
+                    and (not t.swarm_active or t.n_f == 0 or t.have_count == t.n_f)
+                ):
                     self._request_resume(peer, t, now)
             return  # đang chờ người dùng, đang xếp hàng hay chưa `temp_created`: im lặng
         if isinstance(memo, _DoneMemo):
@@ -3023,6 +3216,7 @@ class TransferEngine:
             offer=msg,
             names=_clean_offer_names(msg.files),
             total_size=sum(entry.size for entry in msg.files),
+            swarm_active=self._swarm_enabled and msg.swarm is not None,
         )
         self._add_transfer(peer, new)
         becomes_head = peer.running is None and not peer.offers
@@ -3156,7 +3350,8 @@ class TransferEngine:
             self._emit(PrepareDelta(peer.device_id, t.key.transfer_id, index, entry))
         else:
             t.delta_pending = False
-            self._request_resume(peer, t, now)
+            if not t.swarm_active or n == 0 or t.have_count == n:
+                self._request_resume(peer, t, now)
 
     def _request_resume(self, peer: _Peer, t: _Recv, now: float) -> None:
         """Xin `resume` ngay: đóng kết nối dữ liệu của lượt, `fsync` phần còn lại rồi mới gửi.

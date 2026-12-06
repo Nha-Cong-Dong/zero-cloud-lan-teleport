@@ -696,6 +696,7 @@ WEB_HUB_JS = r"""(function(){
       reject: 'Từ chối',
       unpair: 'Hủy ghép đôi',
       attachTip: 'Chọn tệp để gửi',
+      groupTip: 'Gửi tệp cho tất cả máy đã ghép đôi',
       folderTip: 'Chọn thư mục để gửi',
       cameraTip: 'Chụp ảnh gửi ngay',
       msgPh: 'Nhập tin nhắn...',
@@ -736,6 +737,7 @@ WEB_HUB_JS = r"""(function(){
       reject: 'Decline',
       unpair: 'Unpair',
       attachTip: 'Choose files to send',
+      groupTip: 'Send files to all paired devices',
       folderTip: 'Choose folder to send',
       cameraTip: 'Take photo & send',
       msgPh: 'Type a message...',
@@ -1636,6 +1638,22 @@ WEB_HUB_JS = r"""(function(){
       att.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>';
       att.onclick = () => inpFile.click();
 
+      const inpGroup = document.createElement('input');
+      inpGroup.type = 'file';
+      inpGroup.multiple = true;
+      inpGroup.className = 'hidden';
+      inpGroup.onchange = () => { sendFilesToGroup(inpGroup.files); inpGroup.value = ''; };
+
+      const grpBtn = document.createElement('button');
+      grpBtn.type = 'button';
+      grpBtn.className = 'hub-attach-btn';
+      grpBtn.id = 'hubGroupSendBtn';
+      grpBtn.title = t.groupTip;
+      grpBtn.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>';
+      grpBtn.onclick = () => inpGroup.click();
+      const pairedOnlineCount = st.peers.filter((p) => p.paired && p.online !== false).length;
+      if (pairedOnlineCount < 2) grpBtn.classList.add('hidden');
+
       const msgInp = document.createElement('textarea');
       msgInp.id = 'hubMsgInput';
       msgInp.placeholder = t.msgPh;
@@ -1656,7 +1674,9 @@ WEB_HUB_JS = r"""(function(){
       sendBtn.onclick = doSendMsg;
 
       comp.appendChild(inpFile);
+      comp.appendChild(inpGroup);
       comp.appendChild(att);
+      comp.appendChild(grpBtn);
       comp.appendChild(msgInp);
       comp.appendChild(sendBtn);
       sec.appendChild(feed);
@@ -1761,6 +1781,42 @@ WEB_HUB_JS = r"""(function(){
     }
   }
 
+  async function sendFilesToGroup(files){
+    if (!files || !files.length) return;
+    const targets = st.peers.filter((p) => p.paired && p.online !== false).map((p) => p.id);
+    if (targets.length < 2) { await sendFiles(files); return; }
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      let resp;
+      try {
+        resp = await apiPost('/api/relay/offer-group', { target_ids: targets, filename: f.name, size: f.size || 0 });
+      } catch (_) {
+        resp = null;
+      }
+      if (!resp || !resp.ok) continue;
+      const d = await resp.json();
+      const rec = {
+        uid: 'relay:' + d.relay_id,
+        kind: 'relay',
+        relay_id: d.relay_id,
+        group_id: d.group_id,
+        from_id: st.myId,
+        to_id: targets[0],
+        to_ids: targets,
+        filename: f.name,
+        size: f.size || 0,
+        mode: d.mode,
+        status: d.mode === 'buffer' ? 'uploading' : 'waiting',
+        pct: 0,
+        file: f,
+      };
+      st.relays[d.relay_id] = rec;
+      targets.forEach((tid) => pushFeed(tid, rec));
+      renderPeerSection(false);
+      if (d.mode === 'buffer') startRelayUpload(d.relay_id);
+    }
+  }
+
   async function initFromInfo(data){
     if (!data) return;
     if (data.device_name) st.hostName = data.device_name;
@@ -1789,6 +1845,8 @@ WEB_HUB_JS = r"""(function(){
       st.peers = p.peers || [];
       syncHeader();
       renderSidebar();
+      const gbtn = document.getElementById('hubGroupSendBtn');
+      if (gbtn) gbtn.classList.toggle('hidden', st.peers.filter((x) => x.paired && x.online !== false).length < 2);
       if (st.selected !== 'host') renderPeerSection(false);
     } else if (type === 'pair_request') {
       sfx('msg');
@@ -1814,8 +1872,10 @@ WEB_HUB_JS = r"""(function(){
           uid: 'relay:' + p.relay_id,
           kind: 'relay',
           relay_id: p.relay_id,
+          group_id: p.group_id || null,
           from_id: p.from_id,
           to_id: p.to_id,
+          to_ids: p.to_ids || null,
           filename: p.filename,
           size: p.size,
           mode: p.mode,
@@ -1824,6 +1884,9 @@ WEB_HUB_JS = r"""(function(){
         };
         st.relays[p.relay_id] = rec;
         pushFeed(other, rec);
+        if (p.from_id === st.myId && Array.isArray(p.to_ids)) {
+          p.to_ids.forEach((tid) => pushFeed(tid, rec));
+        }
         if (p.from_id !== st.myId) {
           sfx('msg');
           if (st.selected !== other) st.unread[other] = (st.unread[other] || 0) + 1;

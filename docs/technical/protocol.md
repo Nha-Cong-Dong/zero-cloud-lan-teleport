@@ -126,7 +126,7 @@ Mọi message trong bảng đã có kiểu và kiểm tra hợp lệ (`teleport.
 
 | `type` | Hướng | Kết nối | Trường |
 |---|---|---|---|
-| `hello` | ↔ | mọi loại | `protocol` (int ≥ 1), `device_id`, `name`, `app_version`, `os` |
+| `hello` | ↔ | mọi loại | `protocol` (int ≥ 1), `device_id`, `name`, `app_version`, `os`, `capabilities` (tùy chọn, `"swarm-v1"` bật Chuyền tay nội bộ) |
 | `pair_request` | khởi xướng → trả lời | ghép đôi | `cert` (PEM) |
 | `pair_commit` | trả lời → khởi xướng | ghép đôi | `commitment` (64 hex) — cam kết cho n_B |
 | `pair_nonce` | khởi xướng → trả lời | ghép đôi | `nonce` (64 hex = 32 byte) — n_A; `signature` (128 hex = 64 byte) — chữ ký chứng minh giữ khóa (mục 5.2) |
@@ -135,7 +135,8 @@ Mọi message trong bảng đã có kiểu và kiểm tra hợp lệ (`teleport.
 | `pair_abort` | ↔ | ghép đôi | `reason` |
 | `control_open` | client → server | điều khiển | (không có trường) — mở đầu kết nối điều khiển |
 | `data_open` | client → server | dữ liệu | `transfer_id`, `file_index`, `resume_seq` — mở đầu kết nối dữ liệu phục vụ `resume` có `seq` này (mục 4.1) |
-| `offer` | gửi → nhận | điều khiển | `transfer_id` (32 hex thường, UUID4), `block_size` (= 1 048 576), `files`: `[{name, size, mtime}]` (1–1000 file; `mtime` tính bằng mili giây), `delta` (bool tùy chọn, mặc định `false`, chỉ gửi khi `true`) |
+| `swarm_data_open` | client → server | ống chuyền tay | `origin_id`, `group_id`, `puller_id`, `seq` — mở đầu ống truyền khối nhóm (`puller_id` phải là một trong hai đầu TLS trực tiếp) |
+| `offer` | gửi → nhận | điều khiển | `transfer_id` (32 hex thường, UUID4), `block_size` (= 1 048 576), `files`: `[{name, size, mtime}]` (1–1000 file; `mtime` tính bằng mili giây), `delta` (bool tùy chọn, mặc định `false`, chỉ gửi khi `true`), `swarm` (tùy chọn, `{"group_id": str, "peers": [...]}` khi phát nhóm Chuyền tay nội bộ) |
 | `delta_probe` | nhận → gửi | điều khiển | `transfer_id`, `file_index`, `seq` (số nguyên tăng dần trong phiên dò), `hashes`: `[[block_index, sha256_hex], ...]` (1–256 cặp kiểm tra khối nền cho Smart Delta) |
 | `delta_match` | gửi → nhận | điều khiển | `transfer_id`, `file_index`, `seq`, `matched`: `[block_index, ...]` — danh sách chỉ số khối trong `delta_probe` khớp `sha256` với tệp nguồn |
 | `accept` | nhận → gửi | điều khiển | `transfer_id` (nhận **tất cả** file trong `offer`). Ngay sau đó bên nhận gửi `resume` cho file đầu tiên; bên gửi phục vụ `resume` của lượt chưa kết thúc cả khi chưa nhận `accept` (mục 6.3) |
@@ -146,6 +147,13 @@ Mọi message trong bảng đã có kiểu và kiểm tra hợp lệ (`teleport.
 | `cancel` | ↔ | điều khiển | `transfer_id`, `reason`: `user` · `source_changed` · `unknown_transfer` · `error` · `expired` |
 | `clipboard` | ↔ | điều khiển | Một mảnh của một clip: `clip_id` (32 hex thường), `kind` (`text` · `image/png`; giá trị lạ đúng dạng vẫn hợp lệ), `sha256` (64 hex, của cả clip), `total` (byte cả clip), `index`, `count` (mảnh thứ `index` trong `count` mảnh), `data` (đoạn văn bản, hoặc base64 của một đoạn byte). Luật, cách chia, trần và cách ráp: mục 3.3 |
 | `chat_text` | ↔ | điều khiển | Tin nhắn văn bản trực tiếp giữa hai máy đã ghép đôi: `msg_id` (32 hex thường), `text` (chuỗi UTF-8 không rỗng, ≤ 16 KiB) |
+| `swarm_join` | nhận → nguồn | điều khiển | Tham gia nhóm Chuyền tay nội bộ: `origin_id`, `group_id`, `transfer_id` |
+| `swarm_leave` | ↔ | điều khiển | Rời hoặc hủy lượt trong nhóm chuyền tay: `origin_id`, `group_id`, `reason` |
+| `swarm_hashes` | nguồn → nhóm | điều khiển | Công bố lô SHA-256 tin cậy theo cửa sổ trượt (`SWARM_HASH_BATCH = 16`): `group_id`, `transfer_id`, `file_index`, `start_block`, `hashes` (base64 của chuỗi băm 32-byte liên tiếp; chỉ chấp nhận từ `origin_id`) |
+| `swarm_state` | nhận → nhóm | điều khiển | Thông báo tiến độ cửa sổ và khối ngoài thứ tự đang có: `origin_id`, `group_id`, `file_index`, `contiguous_end`, `extra_blocks` (tối đa `MAX_SWARM_BLOCK_LIST = 64`) |
+| `swarm_have` | thành viên → cặp tin cậy | điều khiển | Quảng bá khối vừa xác thực qua vòng tin cậy: `origin_id`, `group_id`, `file_index`, `blocks` |
+| `swarm_pull` | kéo → giữ khối | điều khiển | Yêu cầu kéo khối trong cửa sổ từ peer đã ghép đôi (hoặc lùi về `origin_id`): `origin_id`, `group_id`, `file_index`, `seq`, `blocks`, `urgent` (bool) |
+| `swarm_pull_reject` | giữ khối → kéo | điều khiển | Từ chối cấp khối (`busy` / `missing` / `unknown`): `origin_id`, `group_id`, `file_index`, `seq`, `blocks`, `reason` |
 | `ping` / `pong` | ↔ | điều khiển | `t` (số nguyên, mili giây, 0 … 2⁵³ − 1) |
 
 Hai bên gửi `hello` ngay sau khi bắt tay TLS, trên mọi loại kết nối (ngoại lệ: mục 2.3). Khác `protocol` thì đóng kết nối và báo người dùng cập nhật app.
@@ -262,6 +270,10 @@ Mọi luật của mục này ✅: chính sách ở `teleport.core.transfer`, th
   - khối bên nhận đã có (bit bật, hoặc đã ghi mà chưa `fsync`) bị bỏ qua, không ghi lại;
   - trong luật đếm ở gạch “Bên nhận đếm…”, “một khối khớp” là khối **mới** khớp hash: khối đã có không đặt lại bộ đếm;
   - trong một kết nối dữ liệu, khối có chỉ số không tăng ngặt, hay khối mới có chỉ số lớn hơn khối cao nhất bên nhận đã ghi của file cộng 1, bị tính là khối sai (đóng kết nối, đếm vào bộ đếm). Bên gửi đúng luật không bao giờ gửi như vậy. Luật này ngăn máy kia buộc bên nhận ghi số 0 cho cả khoảng trống của file.
+- **Chuyền tay nội bộ (`SWARM_BLOCK_TYPE = 0x03`, `swarm-v1`):**
+  - Mở ống bằng `swarm_data_open{origin_id, group_id, puller_id, seq}` (nằm hoàn toàn trên giao thức v1 qua `Hello.capabilities = ["swarm-v1"]`, máy chưa hỗ trợ tự lùi về gửi 1-1). Khung khối chuyền tay đóng gói bằng `struct.pack("!BIII32s", ...)` (**45 byte header**: `type = 0x03`, `file_index`, `block_index`, `length`, `sha256`).
+  - Máy nhận chỉ ghi khối vào bộ đệm RAM (`SwarmBlockCache`, trần node `16 MiB`) và xả tuần tự ra `.part` (`FlushSwarmBlock`) khi đã đối chiếu `sha256(payload)` khớp bảng băm gốc do `origin_id` gửi qua `swarm_hashes`; `swarm_hashes` từ bất kỳ máy nào khác đều bị bỏ qua, và máy trung gian gửi khối sai hash 3 lần (`SWARM_MAX_BAD_STRIKES = 3`) bị cấm trong nhóm đó.
+  - Máy nguồn chỉ chuyển tiếp `SendOriginComplete` cho từng máy nhận sau khi máy đó đã gửi `swarm_join` và theo kịp `file_index` tương ứng.
 
 ### 4.3. Ghi đĩa và trạng thái nối lại
 
@@ -497,7 +509,7 @@ Message điều khiển có thể mất khi kết nối đứt hoặc bị thay 
 - Kết nối đã bắt đầu bắt tay bằng context cũ vẫn bắt tay xong với context đó. Vì vậy khi nhận `control_open` (✅) hay `data_open` (✅; qua được thì kết nối dữ liệu được giao cho node, mục 3.2), node còn kiểm fingerprint của client có trong danh sách tin cậy **hiện tại** không; không có thì đóng.
 - **Máy kia từ chối máy này** (đã hủy ghép đôi, hoặc ghép đôi một phía): lần kết nối sau nhận EOF hoặc lỗi SSL trước `hello` (mục 2.2) → báo “*X* từ chối kết nối từ máy này” và gợi ý ghép đôi lại. Không đoán lý do, vì client không phân biệt được. ✅ (`teleport listen`, `send`, `receive` in thông báo)
 - **Cùng `device_id`, khác fingerprint** (mDNS, `hello` hay `pair_request` báo `device_id` của một máy tin cậy nhưng chứng chỉ khác): không có lý do hợp lệ, vì danh tính mới luôn có `device_id` mới (mục 1). Chặn kết nối, không cho ghép đôi đè (mục 5.1), cảnh báo có thể có giả mạo. Phần ghép đôi ✅ (từ chối trước khi hiện mã; ở bên trả lời, `pair_request` chưa được xác minh nên chỉ cảnh báo, không gợi ý hủy ghép đôi máy thật, mvp mục 8); phần kết nối điều khiển và mDNS ✅ (`IdentityMismatch` → cảnh báo một lần, không tự thử lại theo lịch). Muốn ghép đôi lại thì người dùng phải hủy ghép đôi mục cũ trước, và khi đó cài đặt theo thiết bị cũ (✅ `teleport.app.node`) cũng bị xóa, nên máy giả không thừa hưởng “Luôn nhận” hay “Đồng bộ clipboard”.
-- **Máy tin cậy xóa thư mục cấu hình** (cài lại sạch): xuất hiện như một thiết bị mới chưa ghép đôi, có thể trùng tên với mục cũ. App gợi ý ghép đôi lại ✅ (`teleport list`); 📝 ghép đôi xong thì đề nghị xóa mục cũ cùng tên (mục cũ không bao giờ kết nối lại được).
+- **Máy tin cậy xóa thư mục cấu hình** (cài lại sạch): xuất hiện như một thiết bị mới chưa ghép đôi, có thể trùng tên với mục cũ. App gợi ý ghép đôi lại ✅ (`teleport list`); ghép đôi xong thì đề nghị xóa mục cũ cùng tên (mục cũ không bao giờ kết nối lại được) ✅ (`teleport.trust.store.TrustStore.same_name_peers`, `teleport.cli`, `teleport.ui.app`).
 
 ## 8. Khám phá (mDNS) ✅
 
@@ -629,4 +641,15 @@ Khi một máy cài ZCL Teleport mở máy chủ Web, mọi trình duyệt trong
   - Kiểm tra ghép đôi trước khi nhận offer (`403` nếu chưa ghép), làm sạch tên tệp qua `teleport.core.filenames.sanitize_filename`.
   - **Tệp nhỏ (`<= 10 MiB`, `SMALL_FILE_THRESHOLD`):** Nếu tổng bộ đệm RAM hiện tại chưa vượt `32 MiB` (`RAM_BUFFER_CAP_BYTES`), dùng chế độ `"buffer"`: bên gửi tải lên xong ngay vào RAM máy chủ (`relay_ready`), bên nhận tải về thì giải phóng bộ nhớ ngay lập tức (hoặc tự hủy sau `300 s`, `RAM_BUFFER_TTL_SECONDS`). Nếu trần RAM `32 MiB` đang đầy, offer mới tự chuyển sang chế độ `"stream"`.
   - **Tệp lớn (`> 10 MiB`):** Dùng chế độ `"stream"` qua `asyncio.Queue(maxsize=4)` theo từng mảnh `256 KiB` (`STREAM_CHUNK_SIZE`) mà **không ghi ra đĩa**. Giới hạn tối đa `3` luồng tải lớn đồng thời qua `asyncio.Semaphore(3)` (`MAX_CONCURRENT_STREAMS`) để tránh nghẽn mạng Wi-Fi (luồng thứ 4 tự xếp hàng sạch sẽ, không chặn kênh tin nhắn/điều khiển SSE). Khi bên nhận mở `GET /api/relay/download/<id>`, máy chủ phát SSE `relay_ready` để bên gửi bắt đầu đẩy dữ liệu tới `POST /api/relay/upload/<id>` (hỗ trợ cả `Content-Length` và `Transfer-Encoding: chunked`). Nếu một đầu ngắt kết nối hoặc bấm hủy (`cancel`), cờ `cancel_event` giải phóng ngay đầu kia và đẩy SSE `relay_error`.
+- **Phát tán nhóm `1→N` qua RAM (`POST /api/relay/offer-group`, `SwarmRelayGroup`) và bộ đệm Host (`_HostChunkCache`):**
+  - Trình duyệt đã ghép đôi có thể gửi một tệp tới nhiều trình duyệt nhận đã ghép đôi cùng lúc qua `/api/relay/offer-group` (`403` nếu có bất kỳ máy nào trong `target_ids` chưa ghép đôi). Tệp nhỏ dùng chung đúng một bản đệm RAM (`<= 32 MiB`) và chỉ giải phóng khi máy nhận cuối cùng tải xong; tệp lớn dùng vòng đệm RAM chia sẻ `STREAM_RING_MAX_BYTES = 8 MiB`, máy nhận chậm quá `STREAM_SLOW_DROP_TIMEOUT = 2.0 s` bị ngắt riêng kèm SSE `relay_error` để các máy nhanh hoàn tất.
+  - Khi nhiều khách Web tải cùng một tệp do máy chạy ZCL Teleport chia sẻ (`GET /api/download/<id>`), `_HostChunkCache` (`HOST_CHUNK_CACHE_MAX_BYTES = 8 MiB`, từng đoạn `256 KiB`) giữ các khối vừa đọc theo LRU và tự làm mới khi `(path, st_mtime_ns, st_size)` thay đổi.
+
+## 11. Bộ vector kiểm thử giao thức độc lập (`protocol = 1`) ✅
+
+Toàn bộ định dạng khung, 30 loại message (bao gồm `hello` với `os: "android"`), khối nhị phân, Merkle root, bitfield, cam kết/mã ghép đôi, chứng minh giữ khóa ECDSA P-256, bản ghi mDNS TXT, chuẩn hóa tên tệp/đường dẫn, fingerprint clipboard và biên nhận `teleport-receipt-v1` được khóa bằng 10 tệp JSON tất định trong [`tests/vectors/protocol_v1/`](../../tests/vectors/protocol_v1/README.md).
+
+- Sinh lại hoặc kiểm tra byte-for-byte: `python tools/verify_vectors.py --check` (`--write` khi bổ sung ca kiểm mới mà giữ nguyên `PROTOCOL_VERSION = 1`).
+- Tự động xác thực qua pytest tại `tests/core/test_protocol_vectors.py` và `tests/trust/test_protocol_vectors_crypto.py`.
+
 

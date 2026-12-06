@@ -289,6 +289,7 @@ class IpcServer:
             paths = [Path(p) for p in cmd_obj.get("paths", [])]
             target_ids = cmd_obj.get("targets", [])
             rate_limit = cmd_obj.get("rate_limit")
+            use_swarm = bool(cmd_obj.get("use_swarm", True))
 
             if not paths or not target_ids:
                 writer.write(json.dumps({"error": "invalid_send_args"}).encode("utf-8") + b"\n")
@@ -296,7 +297,7 @@ class IpcServer:
                 return
 
             # Thực hiện gửi file qua Node và stream sự kiện về client
-            await self._handle_send_request(paths, target_ids, rate_limit, writer)
+            await self._handle_send_request(paths, target_ids, rate_limit, use_swarm, writer)
 
         elif cmd == "list_transfers":
             from teleport.app.transfers import Direction
@@ -425,6 +426,7 @@ class IpcServer:
         paths: list[Path],
         target_ids: list[str],
         rate_limit: int | None,
+        use_swarm: bool,
         writer: asyncio.StreamWriter,
     ) -> None:
         """Bắt đầu truyền file qua TransferManager của Node và stream tiến độ tới CLI."""
@@ -506,24 +508,50 @@ class IpcServer:
         self._node.transfers._on_event = wrapped_callback
 
         try:
-            for tid in target_ids:
+            if len(target_ids) >= 2:
                 try:
-                    await self._node.transfers.send(
-                        tid,
+                    await self._node.transfers.send_group(
+                        target_ids,
                         paths,
                         allow_dirs=True,
+                        use_swarm=use_swarm,
                     )
-                    writer.write(json.dumps({"event": "started", "device_id": tid}).encode("utf-8") + b"\n")
+                    for tid in target_ids:
+                        writer.write(
+                            json.dumps({"event": "started", "device_id": tid}).encode("utf-8") + b"\n"
+                        )
                     await writer.drain()
                 except Exception as e:
-                    writer.write(
-                        json.dumps({"event": "failed_to_start", "device_id": tid, "error": str(e)}).encode(
-                            "utf-8"
+                    for tid in target_ids:
+                        writer.write(
+                            json.dumps(
+                                {"event": "failed_to_start", "device_id": tid, "error": str(e)}
+                            ).encode("utf-8")
+                            + b"\n"
                         )
-                        + b"\n"
-                    )
+                        done_targets.add(tid)
                     await writer.drain()
-                    done_targets.add(tid)
+            else:
+                for tid in target_ids:
+                    try:
+                        await self._node.transfers.send(
+                            tid,
+                            paths,
+                            allow_dirs=True,
+                        )
+                        writer.write(
+                            json.dumps({"event": "started", "device_id": tid}).encode("utf-8") + b"\n"
+                        )
+                        await writer.drain()
+                    except Exception as e:
+                        writer.write(
+                            json.dumps(
+                                {"event": "failed_to_start", "device_id": tid, "error": str(e)}
+                            ).encode("utf-8")
+                            + b"\n"
+                        )
+                        await writer.drain()
+                        done_targets.add(tid)
 
             # Stream các sự kiện cho tới khi tất cả các target hoàn thành
             while len(done_targets) < len(target_ids):
@@ -611,6 +639,8 @@ class IpcClient:
         targets: list[str],
         rate_limit: int | None = None,
         on_event: Callable[[dict[str, Any]], None] | None = None,
+        *,
+        use_swarm: bool = True,
     ) -> bool:
         """Gửi yêu cầu truyền file qua daemon và stream sự kiện."""
         if self._reader is None or self._writer is None:
@@ -621,6 +651,7 @@ class IpcClient:
             "paths": [str(Path(p).resolve()) for p in paths],
             "targets": targets,
             "rate_limit": rate_limit,
+            "use_swarm": use_swarm,
         }
         self._writer.write(json.dumps(cmd).encode("utf-8") + b"\n")
         await self._writer.drain()

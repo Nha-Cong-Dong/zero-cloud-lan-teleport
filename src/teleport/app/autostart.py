@@ -1,30 +1,19 @@
-"""Khởi động cùng Windows (mvp F10): giá trị `Teleport` trong khóa Run của người dùng (HKCU).
+"""Khởi động cùng hệ thống (mvp F10): Windows Registry, Linux XDG autostart, macOS LaunchAgents.
 
-Không Qt, không node: hàm đồng bộ, gọi thẳng trên thread giao diện (HKCU nằm sẵn trong bộ nhớ).
-Hợp đồng với bộ cài ở docs/architecture.md mục 4 (“Bộ cài Windows”, gạch “Tự khởi động”).
+Không Qt, không node: các hàm đều đồng bộ, gọi thẳng trên thread giao diện hoặc CLI.
+Hợp đồng Windows giữ tại `docs/technical/architecture.md` mục 4:
 
-- **Lệnh** (`launch_command`, ghép bằng `subprocess.list2cmdline`): bản đóng gói
-  `"<exe>" --background --config-dir "<D>"`; bản mã nguồn `"<thư mục python>\\pythonw.exe" -m
-  teleport.ui --background --config-dir "<D>"` (không có `pythonw.exe` cạnh `sys.executable` thì
-  không hỗ trợ). `D` luôn tuyệt đối, lấy bằng `os.path.abspath` như `ui/app.py`.
-- **Một giá trị Run cho mọi thư mục cấu hình**: Windows chỉ có một giá trị `Teleport`, nên bật ở
-  bản/thư mục cấu hình này thì ghi đè giá trị của bản khác.
-- **“Của bản này”**: kiểu `REG_SZ` hay `REG_EXPAND_SZ` (mở biến môi trường trước), tách tham số
-  như Windows (`CommandLineToArgvW` trên win32, bộ tách cùng luật ở nơi khác) rồi so **từng tham
-  số** với `launch_command` sau `normpath` + `normcase` của Windows (không phân biệt hoa thường,
-  `/` như `\\`). Khác → `OTHER` (bản cài khác, bản zip đã dời chỗ, thư mục cấu hình khác).
-- **BLOCKED**: giá trị Run của bản này nhưng người dùng tắt Teleport trong danh sách ứng dụng
-  khởi động của Windows: giá trị `Teleport` trong `StartupApproved\\Run` có byte đầu lẻ (định
-  dạng không có tài liệu: chỉ đọc byte đầu, và chỉ xóa, không bao giờ tự ghi).
-- `enable` ghi `REG_SZ`, rồi xóa dấu chặn ở `StartupApproved` nếu có. `disable` chỉ xóa giá trị
-  Run khi là của bản này (và xóa luôn giá trị `StartupApproved`); của bản khác thì không đụng.
-- Registry thắng: giao diện đối chiếu `settings.autostart` theo `state()`, không bao giờ tự ghi
-  registry theo `settings.json`.
+- **Windows (`win32`):** giá trị `Teleport` trong `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run`
+  và cờ tắt tại `StartupApproved\\Run`.
+- **Linux (`linux*`):** tệp `$XDG_CONFIG_HOME/autostart/io.github.nhacongdong.teleport.desktop`
+  (mặc định `~/.config/autostart/...`). Khi chạy bản AppImage (`_frozen()`), ưu tiên `$APPIMAGE` tuyệt
+  đối thay vì đường dẫn gắn tạm `/tmp/.mount_*`.
+- **macOS (`darwin`):** tệp `~/Library/LaunchAgents/io.github.nhacongdong.teleport.plist` theo định dạng
+  LaunchAgent XML (`RunAtLoad = true`, `ProcessType = "Interactive"`).
 
-Seam cấp module, đọc lúc gọi: `registry` (`WinRegistry` trên win32, None nơi khác; test thay bằng
-bản giả và không bao giờ ghi registry thật), `_frozen`, `_executable`. Lỗi registry (`OSError`)
-thành `AutostartError` với `__cause__` là lỗi gốc; log chỉ ghi tên loại lỗi (mvp N9), không
-đường dẫn, không dữ liệu của giá trị.
+Seam cấp module, đọc lúc gọi: `registry`, `_frozen`, `_executable`, `_platform`, `_env`, `_home`,
+`_autostart_dir_override`. Lỗi đọc/ghi (`OSError`) đều chuyển thành `AutostartError` với `__cause__`
+là lỗi gốc; log chỉ ghi tên loại lỗi (mvp N9), không lộ đường dẫn hay nội dung.
 """
 
 from __future__ import annotations
@@ -32,15 +21,25 @@ from __future__ import annotations
 import logging
 import ntpath
 import os
+import plistlib
+import shlex
 import subprocess
 import sys
+from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
+
+from teleport.atomic import write_atomic
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 STARTUP_APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 VALUE_NAME = "Teleport"
+
+APP_ID = "io.github.nhacongdong.teleport"
+LINUX_DESKTOP_NAME = f"{APP_ID}.desktop"
+MACOS_PLIST_NAME = f"{APP_ID}.plist"
+MACOS_LABEL = APP_ID
 
 # Mã kiểu giá trị của registry (trùng `winreg.REG_*`, khai lại để chạy được ngoài Windows).
 REG_SZ = 1
@@ -52,18 +51,19 @@ PYTHONW = "pythonw.exe"
 log = logging.getLogger(__name__)
 
 registry: Registry | None  # seam, đọc lúc gọi; gán ở dưới theo hệ điều hành
+_autostart_dir_override: Path | None = None  # seam cho test cách ly khỏi ~/.config và ~/Library
 
 
 class AutostartState(StrEnum):
-    ON = "on"  # giá trị Run của bản này, Windows không chặn
-    OFF = "off"  # không có giá trị Run
-    BLOCKED = "blocked"  # của bản này nhưng bị tắt trong danh sách ứng dụng khởi động
-    OTHER = "other"  # có giá trị Run nhưng của bản/thư mục cấu hình khác
-    UNSUPPORTED = "unsupported"  # không phải Windows, hay bản mã nguồn thiếu `pythonw.exe`
+    ON = "on"  # đã đặt tự khởi động cho bản này và đang bật
+    OFF = "off"  # chưa đặt tự khởi động
+    BLOCKED = "blocked"  # của bản này nhưng đang bị người dùng/hệ điều hành tắt
+    OTHER = "other"  # thuộc bản cài khác hoặc thư mục cấu hình khác
+    UNSUPPORTED = "unsupported"  # hệ điều hành không hỗ trợ hoặc thiếu điều kiện dựng lệnh
 
 
 class AutostartError(Exception):
-    """Đọc/ghi registry lỗi; `__cause__` là `OSError` gốc."""
+    """Đọc/ghi cấu hình tự khởi động lỗi; `__cause__` là `OSError` gốc."""
 
 
 class AutostartUnsupported(AutostartError):
@@ -151,7 +151,7 @@ else:
 
 
 def _frozen() -> bool:
-    """Seam: đang chạy bản đóng gói (PyInstaller)."""
+    """Seam: đang chạy bản đóng gói."""
     return bool(getattr(sys, "frozen", False))
 
 
@@ -160,19 +160,123 @@ def _executable() -> str:
     return sys.executable
 
 
+def _platform() -> str:
+    """Seam: `sys.platform`."""
+    return sys.platform
+
+
+def _env() -> Mapping[str, str]:
+    """Seam: biến môi trường của tiến trình."""
+    return os.environ
+
+
+def _home() -> Path:
+    """Seam: thư mục gốc của người dùng."""
+    return Path.home()
+
+
+def _platform_kind() -> Literal["windows", "linux", "macos", "other"]:
+    plat = _platform()
+    if plat == "win32":
+        return "windows"
+    if plat == "darwin":
+        return "macos"
+    if plat.startswith("linux"):
+        return "linux"
+    return "other"
+
+
+def os_display_name() -> str:
+    """Tên hệ điều hành dùng cho chuỗi hiển thị giao diện."""
+    kind = _platform_kind()
+    if kind == "windows":
+        return "Windows"
+    if kind == "macos":
+        return "macOS"
+    if kind == "linux":
+        return "Linux"
+    return "hệ thống"
+
+
 def supported() -> bool:
-    """Có registry và dựng được lệnh khởi động (bản mã nguồn cần `pythonw.exe`)."""
-    return registry is not None and _program() is not None
+    """Có cơ chế tự khởi động trên nền tảng này và dựng được lệnh khởi động."""
+    kind = _platform_kind()
+    if kind == "windows":
+        return registry is not None and _program() is not None
+    if kind == "linux":
+        return _linux_autostart_dir() is not None and _program() is not None
+    if kind == "macos":
+        return _macos_autostart_dir() is not None and _program() is not None
+    return False
 
 
 def launch_command(config_dir: Path) -> str | None:
-    """Dòng lệnh ghi vào giá trị Run cho `config_dir`; None nếu bản này không dựng được lệnh."""
+    """Dòng lệnh đại diện ghi vào cấu hình tự khởi động cho `config_dir`; None nếu không hỗ trợ."""
     args = _launch_args(config_dir)
-    return None if args is None else subprocess.list2cmdline(args)
+    if args is None:
+        return None
+    kind = _platform_kind()
+    if kind == "windows":
+        return subprocess.list2cmdline(args)
+    if kind == "linux":
+        return _escape_desktop_string(_format_desktop_exec(args))
+    if kind == "macos":
+        return shlex.join(args)
+    return None
 
 
 def state(config_dir: Path) -> AutostartState:
-    """Trạng thái giá trị Run so với bản này và `config_dir`. Đọc registry lỗi → `AutostartError`."""
+    """Trạng thái tự khởi động so với bản này và `config_dir`. Đọc lỗi → `AutostartError`."""
+    kind = _platform_kind()
+    if kind == "windows":
+        return _windows_state(config_dir)
+    if kind == "linux":
+        return _linux_state(config_dir)
+    if kind == "macos":
+        return _macos_state(config_dir)
+    return AutostartState.UNSUPPORTED
+
+
+def enable(config_dir: Path) -> None:
+    """Bật tự khởi động cho bản này với `config_dir` (gỡ dấu tắt trước đó nếu có).
+
+    Không hỗ trợ → `AutostartUnsupported`; lỗi đọc/ghi → `AutostartError`.
+    """
+    kind = _platform_kind()
+    if kind == "windows":
+        _windows_enable(config_dir)
+        return
+    if kind == "linux":
+        _linux_enable(config_dir)
+        return
+    if kind == "macos":
+        _macos_enable(config_dir)
+        return
+    raise AutostartUnsupported("máy này không hỗ trợ khởi động cùng hệ thống")
+
+
+def disable(config_dir: Path) -> None:
+    """Tắt tự khởi động nếu mục đang cấu hình đúng là của bản này; của bản khác thì giữ nguyên.
+
+    Không hỗ trợ → `AutostartUnsupported`; lỗi đọc/ghi → `AutostartError`.
+    """
+    kind = _platform_kind()
+    if kind == "windows":
+        _windows_disable(config_dir)
+        return
+    if kind == "linux":
+        _linux_disable(config_dir)
+        return
+    if kind == "macos":
+        _macos_disable(config_dir)
+        return
+    raise AutostartUnsupported("máy này không hỗ trợ khởi động cùng hệ thống")
+
+
+# ---- Windows --------------------------------------------------------------------------------
+
+
+def _windows_state(config_dir: Path) -> AutostartState:
     reg = registry
     args = _launch_args(config_dir)
     if reg is None or args is None:
@@ -189,11 +293,7 @@ def state(config_dir: Path) -> AutostartState:
     return AutostartState.BLOCKED if _disabled(approved) else AutostartState.ON
 
 
-def enable(config_dir: Path) -> None:
-    """Ghi giá trị Run của bản này (`REG_SZ`), gỡ dấu chặn ở `StartupApproved` nếu có.
-
-    Không hỗ trợ → `AutostartUnsupported`; lỗi registry → `AutostartError`.
-    """
+def _windows_enable(config_dir: Path) -> None:
     reg = registry
     command = launch_command(config_dir)
     if reg is None or command is None:
@@ -206,11 +306,7 @@ def enable(config_dir: Path) -> None:
         raise _error("ghi", e) from e
 
 
-def disable(config_dir: Path) -> None:
-    """Xóa giá trị Run nếu là của bản này (kèm giá trị `StartupApproved`); của bản khác thì giữ.
-
-    Không hỗ trợ → `AutostartUnsupported`; lỗi registry → `AutostartError`.
-    """
+def _windows_disable(config_dir: Path) -> None:
     reg = registry
     args = _launch_args(config_dir)
     if reg is None or args is None:
@@ -225,17 +321,322 @@ def disable(config_dir: Path) -> None:
         raise _error("xóa", e) from e
 
 
+# ---- Linux (XDG Desktop Autostart) ---------------------------------------------------------
+
+
+def _is_abs_path(value: str) -> bool:
+    return bool(value) and "\x00" not in value and (os.path.isabs(value) or value.startswith("/"))
+
+
+def _linux_autostart_dir() -> Path | None:
+    if _autostart_dir_override is not None:
+        return _autostart_dir_override
+    xdg = _env().get("XDG_CONFIG_HOME", "").strip()
+    if xdg and _is_abs_path(xdg):
+        return Path(xdg) / "autostart"
+    return _home() / ".config" / "autostart"
+
+
+def _linux_desktop_path() -> Path | None:
+    directory = _linux_autostart_dir()
+    return None if directory is None else directory / LINUX_DESKTOP_NAME
+
+
+def _linux_state(config_dir: Path) -> AutostartState:
+    path = _linux_desktop_path()
+    args = _launch_args(config_dir)
+    if path is None or args is None:
+        return AutostartState.UNSUPPORTED
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return AutostartState.OFF
+    except (OSError, UnicodeDecodeError) as e:
+        if isinstance(e, UnicodeDecodeError):
+            return AutostartState.OTHER
+        raise _error("đọc", e, target="cấu hình khởi động cùng Linux") from e
+    return _evaluate_desktop_text(raw, args)
+
+
+def _linux_enable(config_dir: Path) -> None:
+    path = _linux_desktop_path()
+    command = launch_command(config_dir)
+    if path is None or command is None:
+        raise AutostartUnsupported("máy này không hỗ trợ khởi động cùng Linux")
+    content = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=ZCL Teleport\n"
+        "Comment=Chuyển file dung lượng lớn trong mạng nội bộ\n"
+        f"Exec={command}\n"
+        "Icon=teleport\n"
+        "Terminal=false\n"
+        "Categories=Network;FileTransfer;Utility;\n"
+        "StartupNotify=false\n"
+        "X-GNOME-Autostart-enabled=true\n"
+    )
+    try:
+        write_atomic(path, content.encode("utf-8"))
+    except OSError as e:
+        raise _error("ghi", e, target="cấu hình khởi động cùng Linux") from e
+
+
+def _linux_disable(config_dir: Path) -> None:
+    path = _linux_desktop_path()
+    args = _launch_args(config_dir)
+    if path is None or args is None:
+        raise AutostartUnsupported("máy này không hỗ trợ khởi động cùng Linux")
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return
+    except UnicodeDecodeError:
+        return
+    except OSError as e:
+        raise _error("đọc", e, target="cấu hình khởi động cùng Linux") from e
+    if _evaluate_desktop_text(raw, args) not in (AutostartState.ON, AutostartState.BLOCKED):
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as e:
+        raise _error("xóa", e, target="cấu hình khởi động cùng Linux") from e
+
+
+def _evaluate_desktop_text(text: str, args: list[str]) -> AutostartState:
+    entry = _parse_desktop_entry(text)
+    if entry is None:
+        return AutostartState.OTHER
+    exec_value = entry.get("Exec")
+    if not exec_value:
+        return AutostartState.OTHER
+    parsed_args = _parse_desktop_exec(exec_value)
+    if parsed_args is None or [_posix_key(p) for p in parsed_args] != [_posix_key(a) for a in args]:
+        return AutostartState.OTHER
+    hidden = entry.get("Hidden", "").strip().lower() == "true"
+    gnome_disabled = entry.get("X-GNOME-Autostart-enabled", "").strip().lower() == "false"
+    if hidden or gnome_disabled:
+        return AutostartState.BLOCKED
+    return AutostartState.ON
+
+
+def _parse_desktop_entry(text: str) -> dict[str, str] | None:
+    in_entry = False
+    found_entry = False
+    fields: dict[str, str] = {}
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            if found_entry:
+                break
+            in_entry = line == "[Desktop Entry]"
+            found_entry = found_entry or in_entry
+            continue
+        if not in_entry or "=" not in raw_line:
+            continue
+        key, val = raw_line.split("=", 1)
+        fields[key.strip()] = val.lstrip()
+    return fields if found_entry else None
+
+
+def _escape_desktop_string(text: str) -> str:
+    """Escape chuỗi giá trị khóa `Exec=` theo chuẩn XDG Desktop Entry."""
+    return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+
+
+_DESKTOP_QUOTE_CHARS = set(" \t\n\"'\\><~|&;$*?()`")
+
+
+def _format_desktop_exec(args: list[str]) -> str:
+    """Format danh sách tham số cho khóa `Exec=` theo chuẩn XDG Desktop Entry."""
+    parts: list[str] = []
+    for arg in args:
+        safe = arg.replace("%", "%%")
+        needs_quote = not safe or any(ch in _DESKTOP_QUOTE_CHARS for ch in safe)
+        if needs_quote:
+            escaped = safe.replace("\\", "\\\\").replace('"', '\\"').replace("`", "\\`").replace("$", "\\$")
+            parts.append(f'"{escaped}"')
+        else:
+            parts.append(safe)
+    return " ".join(parts)
+
+
+def _unescape_desktop_string(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    escapes = {"s": " ", "n": "\n", "t": "\t", "r": "\r", "\\": "\\"}
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n and text[i + 1] in escapes:
+            out.append(escapes[text[i + 1]])
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _parse_desktop_exec(value: str) -> list[str] | None:
+    text = _unescape_desktop_string(value)
+    args: list[str] = []
+    cur: list[str] = []
+    in_token = False
+    quoted = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quoted:
+            if ch == "\\" and i + 1 < n and text[i + 1] in ('"', "`", "$", "\\"):
+                cur.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                quoted = False
+                i += 1
+                continue
+            cur.append(ch)
+            i += 1
+            continue
+        if ch in (" ", "\t"):
+            if in_token:
+                args.append("".join(cur).replace("%%", "%"))
+                cur.clear()
+                in_token = False
+            i += 1
+            continue
+        in_token = True
+        if ch == '"':
+            quoted = True
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            cur.append(text[i + 1])
+            i += 2
+            continue
+        cur.append(ch)
+        i += 1
+    if quoted:
+        return None
+    if in_token:
+        args.append("".join(cur).replace("%%", "%"))
+    return args
+
+
+# ---- macOS (LaunchAgents plist) -------------------------------------------------------------
+
+
+def _macos_autostart_dir() -> Path | None:
+    if _autostart_dir_override is not None:
+        return _autostart_dir_override
+    return _home() / "Library" / "LaunchAgents"
+
+
+def _macos_plist_path() -> Path | None:
+    directory = _macos_autostart_dir()
+    return None if directory is None else directory / MACOS_PLIST_NAME
+
+
+def _macos_state(config_dir: Path) -> AutostartState:
+    path = _macos_plist_path()
+    args = _launch_args(config_dir)
+    if path is None or args is None:
+        return AutostartState.UNSUPPORTED
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return AutostartState.OFF
+    except OSError as e:
+        raise _error("đọc", e, target="cấu hình khởi động cùng macOS") from e
+    return _evaluate_plist_bytes(raw, args)
+
+
+def _macos_enable(config_dir: Path) -> None:
+    path = _macos_plist_path()
+    args = _launch_args(config_dir)
+    if path is None or args is None:
+        raise AutostartUnsupported("máy này không hỗ trợ khởi động cùng macOS")
+    payload = {
+        "Label": MACOS_LABEL,
+        "ProgramArguments": args,
+        "RunAtLoad": True,
+        "ProcessType": "Interactive",
+    }
+    try:
+        data = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
+        write_atomic(path, data)
+    except OSError as e:
+        raise _error("ghi", e, target="cấu hình khởi động cùng macOS") from e
+
+
+def _macos_disable(config_dir: Path) -> None:
+    path = _macos_plist_path()
+    args = _launch_args(config_dir)
+    if path is None or args is None:
+        raise AutostartUnsupported("máy này không hỗ trợ khởi động cùng macOS")
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        raise _error("đọc", e, target="cấu hình khởi động cùng macOS") from e
+    if _evaluate_plist_bytes(raw, args) not in (AutostartState.ON, AutostartState.BLOCKED):
+        return
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as e:
+        raise _error("xóa", e, target="cấu hình khởi động cùng macOS") from e
+
+
+def _evaluate_plist_bytes(raw: bytes, args: list[str]) -> AutostartState:
+    try:
+        doc = plistlib.loads(raw)
+    except Exception:
+        return AutostartState.OTHER
+    if not isinstance(doc, dict):
+        return AutostartState.OTHER
+    if doc.get("Label") != MACOS_LABEL:
+        return AutostartState.OTHER
+    prog = doc.get("ProgramArguments")
+    if not isinstance(prog, list) or not all(isinstance(p, str) for p in prog):
+        return AutostartState.OTHER
+    if [_posix_key(p) for p in prog] != [_posix_key(a) for a in args]:
+        return AutostartState.OTHER
+    if doc.get("Disabled") is True or doc.get("RunAtLoad") is False:
+        return AutostartState.BLOCKED
+    return AutostartState.ON
+
+
+# ---- Chung ----------------------------------------------------------------------------------
+
+
 def _program() -> list[str] | None:
     """Phần đầu của lệnh (chương trình và tham số chạy giao diện), chưa có cờ; None nếu không dựng được."""
     executable = _executable()
     if not executable:
         return None
-    if _frozen():
-        return [os.path.abspath(executable)]
-    pythonw = os.path.join(os.path.dirname(os.path.abspath(executable)), PYTHONW)
-    if not os.path.isfile(pythonw):
-        return None
-    return [pythonw, "-m", "teleport.ui"]
+    kind = _platform_kind()
+    if kind == "windows":
+        if _frozen():
+            return [os.path.abspath(executable)]
+        pythonw = os.path.join(os.path.dirname(os.path.abspath(executable)), PYTHONW)
+        if not os.path.isfile(pythonw):
+            return None
+        return [pythonw, "-m", "teleport.ui"]
+    if kind == "linux":
+        if _frozen():
+            appimage = _env().get("APPIMAGE", "").strip()
+            if _is_abs_path(appimage):
+                return [os.path.normpath(appimage)]
+            return [os.path.abspath(executable)]
+        return [os.path.abspath(executable), "-m", "teleport.ui"]
+    if kind == "macos":
+        if _frozen():
+            return [os.path.abspath(executable)]
+        return [os.path.abspath(executable), "-m", "teleport.ui"]
+    return None
 
 
 def _launch_args(config_dir: Path) -> list[str] | None:
@@ -246,8 +647,12 @@ def _launch_args(config_dir: Path) -> list[str] | None:
 
 
 def _part_key(text: str) -> str:
-    """Khóa so một tham số: `normpath` + `normcase` của Windows (cờ không đổi trừ chữ hoa/thường)."""
+    """Khóa so một tham số trên Windows: `normpath` + `normcase` (cờ không đổi trừ chữ hoa/thường)."""
     return ntpath.normcase(ntpath.normpath(text))
+
+
+def _posix_key(text: str) -> str:
+    return os.path.normpath(text)
 
 
 def _is_ours(current: tuple[object, int], args: list[str]) -> bool:
@@ -270,9 +675,14 @@ def _disabled(approved: tuple[object, int] | None) -> bool:
     return isinstance(value, bytes | bytearray) and len(value) > 0 and value[0] % 2 == 1
 
 
-def _error(action: str, e: OSError) -> AutostartError:
-    log.warning("không %s được registry khởi động cùng Windows: %s", action, type(e).__name__)
-    return AutostartError(f"không {action} được registry khởi động cùng Windows")
+def _error(
+    action: str,
+    e: OSError,
+    *,
+    target: str = "registry khởi động cùng Windows",
+) -> AutostartError:
+    log.warning("không %s được %s: %s", action, target, type(e).__name__)
+    return AutostartError(f"không {action} được {target}")
 
 
 def _split_windows(text: str) -> list[str]:

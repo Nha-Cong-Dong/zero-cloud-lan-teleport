@@ -137,6 +137,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="tắt chế độ truyền thông minh phần thay đổi (gửi đầy đủ mọi khối)",
     )
+    send.add_argument(
+        "--no-swarm",
+        action="store_true",
+        help="tắt Chuyền tay nội bộ khi gửi nhiều máy (gửi thẳng từng máy từ nguồn)",
+    )
     _add_node_options(send)
     send.set_defaults(handler=_cli.cmd_send)
 
@@ -156,6 +161,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-delta",
         action="store_true",
         help="tắt chế độ dò và tái sử dụng phần không đổi từ tệp cũ",
+    )
+    receive.add_argument(
+        "--no-swarm",
+        action="store_true",
+        help="tắt Chuyền tay nội bộ khi nhận theo nhóm (chỉ nhận trực tiếp từ máy gửi)",
     )
     _add_node_options(receive)
     receive.add_argument("--advertise-address", action="append", type=_ipv4_type, help=argparse.SUPPRESS)

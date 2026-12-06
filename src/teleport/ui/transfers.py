@@ -611,6 +611,50 @@ class TransfersController(QObject):
 
     # ---- Gửi ---------------------------------------------------------------------------------
 
+    def request_send_many(self, device_ids: Sequence[str], paths: Sequence[Path]) -> None:
+        """Gửi `paths` tới nhiều thiết bị tin cậy cùng lúc (hỗ trợ Chuyền tay nội bộ)."""
+        paths = list(paths)
+        if not paths:
+            return
+        error = send.selection_error(paths)
+        if error is not None:
+            self.view.show_notice(error, level=InfoLevel.ERROR)
+            return
+        model = self._window.devices
+        ready_ids: list[str] = []
+        seen: set[str] = set()
+        for did in device_ids:
+            if not did or did in seen:
+                continue
+            seen.add(did)
+            view = model.device(did)
+            peer = self._peer(did, view)
+            if view is not None and not view.paired:
+                self.view.show_notice(send.not_paired_message(peer))
+                continue
+            failure = model.failure(did)
+            if failure is not None:
+                blocked = send.blocked_message(failure, peer)
+                if blocked is not None:
+                    self._show_blocked(blocked, failure, did, view)
+                    continue
+            ready_ids.append(did)
+        if not ready_ids:
+            return
+        if len(ready_ids) == 1:
+            did = ready_ids[0]
+            self._submit_send(did, paths, self._peer(did, model.device(did)))
+            return
+        host = self._host
+        if host is None:
+            return
+        tokens = [self.view.add_pending(did, paths) for did in ready_ids]
+        first_peer = self._peer(ready_ids[0], model.device(ready_ids[0]))
+        host.submit(
+            lambda node: node.transfers.send_group(ready_ids, paths, allow_dirs=True),
+            functools.partial(self._on_send_many_done, host, first_peer, tuple(paths), tokens),
+        )
+
     def request_send(self, device_id: str, paths: Sequence[Path]) -> None:
         """Gửi `paths` tới `device_id` (kéo thả, “Gửi file…”). Không chạm đĩa trên thread Qt."""
         paths = list(paths)
@@ -942,23 +986,49 @@ class TransfersController(QObject):
         if host is not self._host:
             return
         if isinstance(result, TransferKey):
-            # Lượt đã có: nhớ đường dẫn cho “Gửi lại” (bỏ lượt đã gỡ vì bị chặn, không còn bong bóng,
-            # hay đã xong DONE / UNPAIRED: lượt đó không bao giờ có nút “Gửi lại”).
-            bubble = self.view.row(result)
-            if result in self._dropped or bubble is None:
-                return
-            if len(paths) == 1 and is_thumbnailable(paths[0]):
-                self.view.request_thumbnail_for(result, paths[0])
-            if bubble.result is not None and bubble.result.result in _NO_RESEND:
-                return
-            self._remember_sources(result, paths)
-            self.view.set_resendable(result, True)
+            self._finish_send_bubble(result, paths)
             return
         if not isinstance(result, BaseException):
             return
         message = send.send_error_message(result, peer)
         if message is not None:
             self.view.show_notice(message, level=InfoLevel.ERROR)
+
+    def _on_send_many_done(
+        self,
+        host: NodeHost,
+        first_peer: str,
+        paths: tuple[Path, ...],
+        tokens: list[int],
+        result: object,
+    ) -> None:
+        for token in tokens:
+            self.view.remove_pending(token)
+        if host is not self._host:
+            return
+        if isinstance(result, list | tuple):
+            for key in result:
+                if isinstance(key, TransferKey):
+                    self._finish_send_bubble(key, paths)
+            return
+        if not isinstance(result, BaseException):
+            return
+        message = send.send_error_message(result, first_peer)
+        if message is not None:
+            self.view.show_notice(message, level=InfoLevel.ERROR)
+
+    def _finish_send_bubble(self, key: TransferKey, paths: tuple[Path, ...]) -> None:
+        # Lượt đã có: nhớ đường dẫn cho “Gửi lại” (bỏ lượt đã gỡ vì bị chặn, không còn bong bóng,
+        # hay đã xong DONE / UNPAIRED: lượt đó không bao giờ có nút “Gửi lại”).
+        bubble = self.view.row(key)
+        if key in self._dropped or bubble is None:
+            return
+        if len(paths) == 1 and is_thumbnailable(paths[0]):
+            self.view.request_thumbnail_for(key, paths[0])
+        if bubble.result is not None and bubble.result.result in _NO_RESEND:
+            return
+        self._remember_sources(key, paths)
+        self.view.set_resendable(key, True)
 
     def _remember_sources(self, key: TransferKey, paths: tuple[Path, ...]) -> None:
         """Nhớ đường dẫn của `key`; quá `SOURCES_MAX_TRANSFERS` lượt hay `SOURCES_MAX_PATHS` đường dẫn

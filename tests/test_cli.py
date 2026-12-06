@@ -3714,3 +3714,57 @@ async def test_h1_pair_by_name_connecting_line_shows_name_through_display_name(
     expected = f"Đang kết nối tới “{WEIRD_SHOWN}” ({c.device_id[:8]}) tại 192.0.2.30:47474…"
     assert expected in pair.text().split("\n"), pair.text()
     assert fake_open_pairing == [(["192.0.2.30"], 47474)]
+
+
+def test_warn_same_name_peers_prints_unpair_hint():
+    from types import SimpleNamespace
+
+    from teleport.app.devices import DeviceView
+    from teleport.app.pairing import PairingFinished, PairingOutcome
+    from teleport.cli import _Output, _warn_same_name_peers
+    from teleport.core.pairing import Role
+
+    old_id = "11" * 16
+    new_id = "22" * 16
+    node = SimpleNamespace(
+        devices=lambda: (
+            DeviceView(
+                device_id=old_id,
+                name="May-Cong-Ty",
+                os="windows",
+                paired=True,
+                online=False,
+                connected=False,
+                addresses=(),
+                port=None,
+            ),
+            DeviceView(
+                device_id=new_id,
+                name="may-cong-ty",
+                os="linux",
+                paired=True,
+                online=True,
+                connected=True,
+                addresses=("127.0.0.1",),
+                port=47474,
+            ),
+        )
+    )
+    out, err = io.StringIO(), io.StringIO()
+    res = PairingFinished(
+        session_id=1,
+        role=Role.INITIATOR,
+        outcome=PairingOutcome.PAIRED,
+        peer_name="may-cong-ty",
+        peer_device_id=new_id,
+        address="127.0.0.1",
+        port=47474,
+        peer_reason=None,
+        known_name=None,
+        code_shown=True,
+        device=SimpleNamespace(device_id=new_id, name="may-cong-ty"),
+    )
+    _warn_same_name_peers(_Output(out, err, False), node, res)
+    text = out.getvalue()
+    assert f"teleport unpair {old_id[:8]}" in text
+    assert err.getvalue() == ""

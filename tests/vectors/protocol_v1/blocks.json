@@ -1,0 +1,116 @@
+{
+  "check_block_errors": [
+    {
+      "file_size": 11,
+      "header_hex": "02000000010000000b725c20214587b0dcd5fbf0dca637904a97a142e89f4a06f55f6b191e333f6b1c",
+      "name": "index_out_of_range"
+    },
+    {
+      "file_size": 11,
+      "header_hex": "02000000000000000c725c20214587b0dcd5fbf0dca637904a97a142e89f4a06f55f6b191e333f6b1c",
+      "name": "length_mismatch_for_tail"
+    }
+  ],
+  "constants": {
+    "BLOCK_HEADER_SIZE": 41,
+    "BLOCK_SIZE": 1048576,
+    "BLOCK_TYPE": 2,
+    "MAX_BLOCKS": 4194304,
+    "MAX_FILE_SIZE": 4398046511104,
+    "SWARM_BLOCK_HEADER_SIZE": 45,
+    "SWARM_BLOCK_TYPE": 3
+  },
+  "invalid_headers": [
+    {
+      "header_hex": "02000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "name": "too_short"
+    },
+    {
+      "header_hex": "010000000000000001725c20214587b0dcd5fbf0dca637904a97a142e89f4a06f55f6b191e333f6b1c",
+      "name": "wrong_type"
+    },
+    {
+      "header_hex": "020000000000000000725c20214587b0dcd5fbf0dca637904a97a142e89f4a06f55f6b191e333f6b1c",
+      "name": "zero_length"
+    },
+    {
+      "header_hex": "020000000000100001725c20214587b0dcd5fbf0dca637904a97a142e89f4a06f55f6b191e333f6b1c",
+      "name": "length_exceeds_block_size"
+    }
+  ],
+  "metrics": [
+    {
+      "block_count": 0,
+      "size": 0
+    },
+    {
+      "block_count": 1,
+      "block_length": 1,
+      "index": 0,
+      "size": 1
+    },
+    {
+      "block_count": 1,
+      "block_length": 1048575,
+      "index": 0,
+      "size": 1048575
+    },
+    {
+      "block_count": 1,
+      "block_length": 1048576,
+      "index": 0,
+      "size": 1048576
+    },
+    {
+      "block_count": 2,
+      "block_length": 1048576,
+      "index": 0,
+      "size": 1048577
+    },
+    {
+      "block_count": 2,
+      "block_length": 1,
+      "index": 1,
+      "size": 1048577
+    },
+    {
+      "block_count": 4194304,
+      "block_length": 1048576,
+      "index": 4194303,
+      "size": 4398046511104
+    }
+  ],
+  "schema": "teleport-vectors-blocks-v1",
+  "valid_headers": [
+    {
+      "file_size": 11,
+      "header_hex": "02000000000000000b725c20214587b0dcd5fbf0dca637904a97a142e89f4a06f55f6b191e333f6b1c",
+      "index": 0,
+      "length": 11,
+      "name": "single_small_block",
+      "sha256_hex": "725c20214587b0dcd5fbf0dca637904a97a142e89f4a06f55f6b191e333f6b1c"
+    },
+    {
+      "file_size": 2097152,
+      "header_hex": "020000000100100000e0e77a507412b120f6ede61f62295b1a7b2ff19d3dcc8f7253e51663470c888e",
+      "index": 1,
+      "length": 1048576,
+      "name": "second_full_block",
+      "sha256_hex": "e0e77a507412b120f6ede61f62295b1a7b2ff19d3dcc8f7253e51663470c888e"
+    }
+  ],
+  "valid_swarm_headers": [
+    {
+      "file_index": 1,
+      "file_sizes": [
+        1048576,
+        11
+      ],
+      "header_hex": "0300000001000000000000000b725c20214587b0dcd5fbf0dca637904a97a142e89f4a06f55f6b191e333f6b1c",
+      "index": 0,
+      "length": 11,
+      "name": "swarm_file_1_block_0",
+      "sha256_hex": "725c20214587b0dcd5fbf0dca637904a97a142e89f4a06f55f6b191e333f6b1c"
+    }
+  ]
+}

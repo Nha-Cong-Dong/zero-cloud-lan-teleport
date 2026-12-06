@@ -47,7 +47,12 @@ def test_unsynced_bytes_is_last_field_with_default_zero():
         "done_bytes",
         "total_bytes",
     ]
-    assert [f.name for f in fields[7:]] == ["unsynced_bytes", "delta_reused_bytes"]
+    assert [f.name for f in fields[7:]] == [
+        "unsynced_bytes",
+        "delta_reused_bytes",
+        "swarm_group_id",
+        "swarm_peers",
+    ]
 
 
 def test_receiver_counts_written_blocks_until_synced(tx):

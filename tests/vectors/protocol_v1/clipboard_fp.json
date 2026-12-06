@@ -1,0 +1,161 @@
+{
+  "constants": {
+    "MAX_CLIP_MESSAGE_SIZE": 786432,
+    "MAX_PNG_BYTES": 10485760,
+    "MAX_TEXT_BYTES": 1048576,
+    "PNG_FRAGMENT_BYTES": 524288
+  },
+  "image_fingerprint": {
+    "height": 2,
+    "pixel_format": "RGBA8888",
+    "pixels_hex": "ff0000ff00ff00ff0000ffffffffffff",
+    "sha256": "56856efb5b7bd0e7e9521d1a39bf525ca8e6980d50eed15825eee28305e6fa24",
+    "width": 2
+  },
+  "is_sensitive": [
+    {
+      "dword_values_hex": {
+        "CanIncludeInClipboardHistory": "00000000"
+      },
+      "expected": true,
+      "formats": [
+        "text/plain",
+        "CanIncludeInClipboardHistory"
+      ],
+      "name": "windows_history_zero"
+    },
+    {
+      "dword_values_hex": {
+        "CanIncludeInClipboardHistory": "01000000"
+      },
+      "expected": false,
+      "formats": [
+        "text/plain",
+        "CanIncludeInClipboardHistory"
+      ],
+      "name": "windows_history_one"
+    },
+    {
+      "dword_values_hex": {
+        "application/x-qt-windows-mime;value=\"CanUploadToCloudClipboard\"": "00000000"
+      },
+      "expected": true,
+      "formats": [
+        "application/x-qt-windows-mime;value=\"CanUploadToCloudClipboard\""
+      ],
+      "name": "qt_wrapped_windows_zero"
+    },
+    {
+      "dword_values_hex": {},
+      "expected": true,
+      "formats": [
+        "public.utf8-plain-text",
+        "org.nspasteboard.ConcealedType"
+      ],
+      "name": "macos_concealed"
+    },
+    {
+      "dword_values_hex": {},
+      "expected": true,
+      "formats": [
+        "text/plain;charset=utf-8",
+        "x-kde-passwordManagerHint"
+      ],
+      "name": "kde_wayland_hint"
+    }
+  ],
+  "normalize_text": [
+    {
+      "expected": "a\nb\n",
+      "input_codepoints": [
+        97,
+        13,
+        10,
+        98,
+        13,
+        10
+      ],
+      "name": "crlf_to_lf"
+    },
+    {
+      "expected": "a\rb",
+      "input_codepoints": [
+        97,
+        13,
+        98
+      ],
+      "name": "lone_cr_preserved"
+    },
+    {
+      "expected": "a\r\nb",
+      "input_codepoints": [
+        97,
+        13,
+        13,
+        10,
+        98
+      ],
+      "name": "non_idempotent_r_r_n"
+    },
+    {
+      "expected": "A😀�B",
+      "input_codepoints": [
+        65,
+        55357,
+        56832,
+        55296,
+        66
+      ],
+      "name": "surrogate_pair_and_lone"
+    }
+  ],
+  "schema": "teleport-vectors-clipboard-v1",
+  "split_clip": [
+    {
+      "chunks": [
+        {
+          "clip_id": "0123456789abcdef0123456789abcdef",
+          "count": 1,
+          "data": "Dòng 1\nDòng 2",
+          "index": 0,
+          "kind": "text",
+          "sha256": "7af2581d9e69b08c83e8a9390633cc580efd238fa8ba79c0966ed4b1ee018be6",
+          "total": 15,
+          "type": "clipboard"
+        }
+      ],
+      "clip_id": "0123456789abcdef0123456789abcdef",
+      "kind": "text",
+      "name": "text_crlf_normalized",
+      "text": "Dòng 1\r\nDòng 2"
+    },
+    {
+      "chunks": [
+        {
+          "clip_id": "54bdced00f05599a41ddf4d5feea7beb",
+          "count": 1,
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFdaGAAAADUlEQVQYV2NgYGAAAAAEAAEnNCcKAAAAAElFTkSuQmCC",
+          "index": 0,
+          "kind": "image/png",
+          "sha256": "bbe276af9682c6df16a6ad590abdf8f71faafe77f730df27d0840210fecfca06",
+          "total": 69,
+          "type": "clipboard"
+        }
+      ],
+      "clip_id": "54bdced00f05599a41ddf4d5feea7beb",
+      "kind": "image/png",
+      "name": "png_minimal",
+      "png_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFdaGAAAADUlEQVQYV2NgYGAAAAAEAAEnNCcKAAAAAElFTkSuQmCC"
+    }
+  ],
+  "text_fingerprints": [
+    {
+      "sha256": "b7d3a884d69aa9d4c70efece03870531e80fd5fa79a96d21e7601c2da334d073",
+      "text": "Xin chào\nThế giới"
+    },
+    {
+      "sha256": "b7d3a884d69aa9d4c70efece03870531e80fd5fa79a96d21e7601c2da334d073",
+      "text": "Xin chào\r\nThế giới"
+    }
+  ]
+}
