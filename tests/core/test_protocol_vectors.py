@@ -340,3 +340,14 @@ def test_receipts_and_delta_core_vectors() -> None:
         assert delta_lookup_key(item["name"], item["rel_path"]) == item["expected"]
     entries = decode_delta_index(delta["delta_index_json_utf8"].encode("utf-8"))
     assert len(entries) == 2
+
+
+def test_vector_files_use_lf_and_gitattributes_locks_eol() -> None:
+    repo_root = VECTOR_DIR.parents[2]
+    gitattributes = (repo_root / ".gitattributes").read_text(encoding="utf-8")
+    assert "tests/vectors/**/*.json text eol=lf" in gitattributes.splitlines()
+
+    json_files = sorted(VECTOR_DIR.glob("*.json"))
+    assert len(json_files) == 10
+    for path in json_files:
+        assert b"\r" not in path.read_bytes(), f"{path.name} phải dùng LF, không chứa CRLF"
