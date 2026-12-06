@@ -98,7 +98,6 @@ import asyncio
 import contextlib
 import datetime
 import functools
-import hashlib
 import logging
 import math
 import os
@@ -106,13 +105,11 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
-from enum import StrEnum
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from teleport.app import delta, diskio, outbox, receipts, routing, sources, storage, tombstones
+from teleport.app import delta, diskio, outbox, receipts, sources, storage, tombstones
 from teleport.app import swarm as swarm_helper
 from teleport.app.diskio import DiskExecutor, DiskJob, DiskTimeout
 from teleport.app.history import HistoryStore
@@ -124,7 +121,6 @@ from teleport.app.storage import (
     ReceiveDirMissingError,
     RereadStopped,
     ResumeHandle,
-    ResumeMode,
     StorageError,
     TempExistsError,
     TempKind,
@@ -139,6 +135,126 @@ from teleport.app.swarm import (
     SwarmPipeState,
     SwarmReadReq,
 )
+from teleport.app.transfer_types import (
+    _DISK_OPS as _DISK_OPS,
+)
+from teleport.app.transfer_types import (
+    _ERROR_RESULTS as _ERROR_RESULTS,
+)
+from teleport.app.transfer_types import (
+    _REJECT_RESULTS as _REJECT_RESULTS,
+)
+from teleport.app.transfer_types import (
+    FileDone as FileDone,
+)
+from teleport.app.transfer_types import (
+    OfferReceived as OfferReceived,
+)
+from teleport.app.transfer_types import (
+    ReceiveDirBusy as ReceiveDirBusy,
+)
+from teleport.app.transfer_types import (
+    TransferFinished as TransferFinished,
+)
+from teleport.app.transfer_types import (
+    TransferProgress as TransferProgress,
+)
+from teleport.app.transfer_types import (
+    TransferResult as TransferResult,
+)
+from teleport.app.transfer_types import (
+    TransferResumed as TransferResumed,
+)
+from teleport.app.transfer_types import (
+    TransferStatusChanged as TransferStatusChanged,
+)
+from teleport.app.transfer_types import (
+    TransferUpdate as TransferUpdate,
+)
+from teleport.app.transfer_types import (
+    _Control as _Control,
+)
+from teleport.app.transfer_types import (
+    _create_and_save_receipt as _create_and_save_receipt,
+)
+from teleport.app.transfer_types import (
+    _DataSlot as _DataSlot,
+)
+from teleport.app.transfer_types import (
+    _deliver_routed_and_prune as _deliver_routed_and_prune,
+)
+from teleport.app.transfer_types import (
+    _DeltaAborted as _DeltaAborted,
+)
+from teleport.app.transfer_types import (
+    _DirUse as _DirUse,
+)
+from teleport.app.transfer_types import (
+    _DiskLane as _DiskLane,
+)
+from teleport.app.transfer_types import (
+    _encode_and_save as _encode_and_save,
+)
+from teleport.app.transfer_types import (
+    _error_label as _error_label,
+)
+from teleport.app.transfer_types import (
+    _find_basis_with_size as _find_basis_with_size,
+)
+from teleport.app.transfer_types import (
+    _job_result as _job_result,
+)
+from teleport.app.transfer_types import (
+    _JobDropped as _JobDropped,
+)
+from teleport.app.transfer_types import (
+    _LaneAction as _LaneAction,
+)
+from teleport.app.transfer_types import (
+    _late_result as _late_result,
+)
+from teleport.app.transfer_types import (
+    _load_delta_index_store as _load_delta_index_store,
+)
+from teleport.app.transfer_types import (
+    _Outbox as _Outbox,
+)
+from teleport.app.transfer_types import (
+    _positive_seconds as _positive_seconds,
+)
+from teleport.app.transfer_types import (
+    _ProgressState as _ProgressState,
+)
+from teleport.app.transfer_types import (
+    _ReadJobs as _ReadJobs,
+)
+from teleport.app.transfer_types import (
+    _recency as _recency,
+)
+from teleport.app.transfer_types import (
+    _reread_compare as _reread_compare,
+)
+from teleport.app.transfer_types import (
+    _result_of as _result_of,
+)
+from teleport.app.transfer_types import (
+    _save_delta_index_store as _save_delta_index_store,
+)
+from teleport.app.transfer_types import (
+    _save_outbox_records as _save_outbox_records,
+)
+from teleport.app.transfer_types import (
+    _sha256 as _sha256,
+)
+from teleport.app.transfer_types import (
+    _verify_outbox_entry as _verify_outbox_entry,
+)
+from teleport.app.transfer_types import (
+    make_transfer_subfolder_name as make_transfer_subfolder_name,
+)
+from teleport.app.transfer_types import (
+    preview_sources as preview_sources,
+)
 from teleport.core import ratelimit
 from teleport.core import transfer as core_transfer
 from teleport.core.bitfield import Bitfield
@@ -149,7 +265,7 @@ from teleport.core.delta import (
     remaining_batches,
     sample_block_indices,
 )
-from teleport.core.filenames import fit_filename, sanitize_filename, sanitize_rel_path
+from teleport.core.filenames import sanitize_filename, sanitize_rel_path
 from teleport.core.history import HistoryEntry, HistoryError, entry_from_info
 from teleport.core.merkle import MerkleStream, merkle_root
 from teleport.core.messages import (
@@ -165,7 +281,6 @@ from teleport.core.messages import (
     Hello,
     Offer,
     Reject,
-    RejectReason,
     Resume,
     SwarmDataOpen,
     SwarmHashes,
@@ -216,7 +331,6 @@ from teleport.core.transfer import (
     Finalize,
     OpenData,
     OpenPart,
-    Outcome,
     PrepareDelta,
     ReceiveBlocks,
     RemoveTemp,
@@ -239,7 +353,6 @@ from teleport.core.transfer import (
     TransferIdInUse,
     TransferInfo,
     TransferKey,
-    TransferMessage,
     TransferStatus,
     WriteBlock,
 )
@@ -277,19 +390,6 @@ __all__ = [
     "make_transfer_subfolder_name",
     "preview_sources",
 ]
-
-
-def make_transfer_subfolder_name(
-    device_name: str | None,
-    timestamp: datetime.datetime | None = None,
-) -> str:
-    """Tạo tên thư mục con theo định dạng: `Tên thiết bị (YYYY-MM-DD HH-MM)`."""
-    ts = timestamp or datetime.datetime.now()
-    time_str = ts.strftime("%Y-%m-%d %H-%M")
-    base_name = device_name.strip() if device_name and device_name.strip() else "Thiết bị"
-    safe_name = fit_filename(base_name, 40)
-    return fit_filename(f"{safe_name} ({time_str})")
-
 
 # architecture §5 (bảng số của truyền file). Đọc lúc dùng: test vá bằng monkeypatch.
 # Hạn đĩa: danh sách đủ các thao tác ở bảng architecture §5.
@@ -359,569 +459,6 @@ _SWARM_MESSAGE_TYPES = (
 _Deferred = tuple[Callable[..., list[TransferAction]], tuple[Any, ...], dict[str, Any]]
 
 log = logging.getLogger(__name__)
-
-
-# ---- Kết quả và sự kiện cho giao diện ------------------------------------------------------
-
-
-class TransferResult(StrEnum):
-    """Kết quả cuối của một lượt (`TransferFinished.result`)."""
-
-    DONE = "done"
-    REJECTED_USER = "rejected_user"
-    REJECTED_NO_SPACE = "rejected_no_space"
-    REJECTED_FILE_TOO_LARGE = "rejected_file_too_large"
-    REJECTED_BUSY = "rejected_busy"
-    REJECTED_NOT_RECEIVING = "rejected_not_receiving"
-    REJECTED_OTHER = "rejected_other"
-    UNPAIRED = "unpaired"  # máy này hủy ghép đôi khi lượt chưa kết thúc
-    SUSPENDED = "suspended"  # lượt nhận tạm dừng khi node đóng có trật tự; khôi phục ở lần chạy sau
-    CANCELLED_USER = "cancelled_user"
-    SOURCE_CHANGED = "source_changed"
-    EXPIRED = "expired"  # mất kết nối điều khiển quá `RECONNECT_GRACE` (24 h, protocol §6.2)
-    DISK_FAILED = "disk_failed"
-    TEMP_EXISTS = "temp_exists"  # thư mục tạm của lượt đã có sẵn mà không dùng tiếp được
-    RECEIVE_DIR_MISSING = "receive_dir_missing"  # thư mục nhận đã mất và không tạo lại được
-    CORRUPT = "corrupt"  # khối sai quá trần, hoặc đọc lại / Merkle sai quá trần
-    PROTOCOL_ERROR = "protocol_error"
-    SOURCE_READ_FAILED = "source_read_failed"
-    PEER_ERROR = "peer_error"  # máy kia gửi `cancel{error}`
-    UNKNOWN_TRANSFER = "unknown_transfer"  # máy kia không biết lượt này (ví dụ đã khởi động lại)
-    CANCELLED_OTHER = "cancelled_other"
-
-
-@dataclass(frozen=True, slots=True)
-class OfferReceived:
-    """Có `offer` cần trả lời (`decide`), hoặc đã tự nhận (`auto_accepted`)."""
-
-    key: TransferKey
-    device_name: str | None  # tên trong trusted.json, chưa qua `display_name`
-    files: tuple[FileEntry, ...]
-    names: tuple[str, ...]  # đã làm sạch và khử trùng trong `offer`
-    total_bytes: int
-    auto_accepted: bool
-
-
-@dataclass(frozen=True, slots=True)
-class TransferStatusChanged:
-    info: TransferInfo
-
-
-@dataclass(frozen=True, slots=True)
-class TransferProgress:
-    """Tiến độ một lượt, xét mỗi `PROGRESS_INTERVAL`.
-
-    Phát khi `shown_bytes` hoặc `info.done_bytes` đổi so với lần phát trước của lượt (lần đầu thấy
-    lượt luôn phát), hoặc mỗi nhịp khi lượt đã được phát ít nhất một lần và đang TRANSFERRING /
-    RECONNECTING, kể cả khi đứng yên (để giao diện biết dữ liệu ngừng chảy). QUEUED / WAITING /
-    VERIFYING không đổi thì không phát.
-
-    - `info.done_bytes` vẫn là byte đã bền (`TransferInfo`); CLI, lịch sử và resume dùng nó.
-    - `shown_bytes`: byte để hiển thị, `min(total, max(lần trước, done_bytes + unsynced_bytes))`;
-      không bao giờ giảm trong một lượt, 0 ≤ `shown_bytes` ≤ `total_bytes`.
-    - `idle_seconds`: số giây từ nhịp cuối mà `done_bytes + unsynced_bytes` (chưa kẹp) khác nhịp
-      trước, tăng hay giảm đều tính (lần đầu thấy lượt là mốc); 0.0 nếu vừa đổi ở nhịp này. Nên dữ
-      liệu chảy lại cho byte đã tính (gửi lại khối sau nối lại) không bị báo là đứng yên dù
-      `shown_bytes` chưa tăng.
-    - `bytes_per_second`: theo `shown_bytes` trên các mẫu trong `SPEED_WINDOW` (đứng yên quá cửa
-      sổ thì 0.0); `eta` (giây) = (total − shown) / tốc độ, None khi tốc độ bằng 0.
-    """
-
-    info: TransferInfo
-    bytes_per_second: float
-    eta: float | None
-    shown_bytes: int
-    idle_seconds: float
-
-
-@dataclass(frozen=True, slots=True)
-class FileDone:
-    """Một file đã xong. `path`: bên nhận là đường dẫn file cuối; bên gửi là None."""
-
-    key: TransferKey
-    file_index: int
-    name: str
-    path: Path | None
-
-
-@dataclass(frozen=True, slots=True)
-class TransferFinished:
-    """Lượt kết thúc (đúng một lần mỗi lượt); `info` là bản chụp cuối.
-
-    `payload_sent` (bên gửi): tổng byte payload đã giao cho kết nối dữ liệu qua `write_block`,
-    mọi file, mọi kết nối, kể cả khung ghi dở, không tính header. Là cận trên: mỗi lần đứt có thể
-    tính thừa tối đa một đoạn `_SEND_CHUNK` của `teleport.net.connection` (đếm trước khi ghi đoạn
-    đó). Bên nhận: 0.
-    """
-
-    info: TransferInfo
-    result: TransferResult
-    by_peer: bool
-    reason: str | None
-    file_index: int | None
-    reject: Reject | None
-    payload_sent: int = 0
-    delta_reused_bytes: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class TransferResumed:
-    """Lượt nhận dở được khôi phục khi khởi động; đang chờ máy gửi nối lại."""
-
-    info: TransferInfo
-
-
-TransferUpdate = (
-    OfferReceived
-    | TransferStatusChanged
-    | TransferProgress
-    | FileDone
-    | TransferFinished
-    | TransferResumed
-    | DataUnreachable
-)
-
-_REJECT_RESULTS: dict[str, TransferResult] = {
-    RejectReason.USER: TransferResult.REJECTED_USER,
-    RejectReason.NO_SPACE: TransferResult.REJECTED_NO_SPACE,
-    RejectReason.FILE_TOO_LARGE: TransferResult.REJECTED_FILE_TOO_LARGE,
-    RejectReason.BUSY: TransferResult.REJECTED_BUSY,
-    RejectReason.NOT_RECEIVING: TransferResult.REJECTED_NOT_RECEIVING,
-}
-
-_ERROR_RESULTS: dict[FailureDetail | None, TransferResult] = {
-    FailureDetail.DISK: TransferResult.DISK_FAILED,
-    FailureDetail.TEMP_EXISTS: TransferResult.TEMP_EXISTS,
-    FailureDetail.RECEIVE_DIR_MISSING: TransferResult.RECEIVE_DIR_MISSING,
-    FailureDetail.CORRUPT_BLOCKS: TransferResult.CORRUPT,
-    FailureDetail.VERIFY_FAILED: TransferResult.CORRUPT,
-    FailureDetail.PROTOCOL: TransferResult.PROTOCOL_ERROR,
-    FailureDetail.SOURCE_READ: TransferResult.SOURCE_READ_FAILED,
-}
-
-
-def _result_of(ended: TransferEnded, unpaired: bool) -> TransferResult:
-    """`TransferEnded` → `TransferResult`. Lượt bị hủy vì hủy ghép đôi xét trước mọi thứ khác."""
-    if unpaired:
-        return TransferResult.UNPAIRED
-    if ended.outcome is Outcome.SUSPENDED:
-        return TransferResult.SUSPENDED
-    if ended.outcome is Outcome.DONE:
-        return TransferResult.DONE
-    reason = ended.reason or ""
-    if ended.outcome is Outcome.REJECTED:
-        return _REJECT_RESULTS.get(reason, TransferResult.REJECTED_OTHER)
-    if reason == CancelReason.USER:
-        return TransferResult.CANCELLED_USER
-    if reason == CancelReason.SOURCE_CHANGED:
-        return TransferResult.SOURCE_CHANGED
-    if reason == CancelReason.EXPIRED:
-        return TransferResult.EXPIRED
-    if reason == CancelReason.ERROR:
-        if ended.by_peer:
-            return TransferResult.PEER_ERROR
-        return _ERROR_RESULTS.get(ended.detail, TransferResult.CANCELLED_OTHER)
-    if reason == CancelReason.UNKNOWN_TRANSFER and ended.by_peer:
-        return TransferResult.UNKNOWN_TRANSFER
-    return TransferResult.CANCELLED_OTHER
-
-
-async def preview_sources(
-    paths: Sequence[str | os.PathLike[str]],
-    *,
-    allow_dirs: bool = False,
-) -> list[SourceFile]:
-    """Kiểm các file sẽ gửi như `TransferManager.send` (`sources.prepare_sources`), không cần node.
-
-    Chạy trên một `DiskExecutor` một thread dùng một lần (thread daemon), không hạn (ổ mạng có
-    thể treo: bên gọi hủy được). Lỗi như `send`: `SourceError`, ValueError (0 hoặc quá
-    `MAX_OFFER_FILES` file, một file chọn hai lần), TypeError. Bị hủy → bỏ việc nếu chưa chạy;
-    thread đang chạy thì chạy nốt rồi tự thoát. Không giữ handle nào sau khi trả về.
-    """
-    executor = DiskExecutor(1, name="teleport.preview")
-    try:
-        if allow_dirs:
-            job = executor.submit(sources.prepare_sources, paths, allow_dirs)
-        else:
-            job = executor.submit(sources.prepare_sources, paths)
-        try:
-            return await job.result(None)
-        except asyncio.CancelledError:
-            job.cancel()
-            raise
-    finally:
-        executor.shutdown()
-
-
-# ---- Việc đĩa --------------------------------------------------------------------------------
-
-
-class ReceiveDirBusy(Exception):
-    """Không đổi được thư mục nhận: còn lượt nhận đã chấp nhận (kể cả chờ nối lại, lượt khôi
-    phục), hàng đĩa còn sống, hay lượt thừa của khôi phục đang được xóa. `offer` chưa nhận
-    (xếp hàng, kiểm chỗ trống, chờ hỏi) không làm bận."""
-
-
-class _JobDropped(Exception):
-    """Việc đĩa bị `DiskExecutor.shutdown()` bỏ trước khi chạy (không phải task này bị hủy)."""
-
-
-async def _job_result[T](job: DiskJob[T], timeout: float | None) -> T:
-    """`job.result(timeout)`; việc bị bỏ khi shutdown → `_JobDropped` thay cho CancelledError.
-
-    Phân biệt bằng trạng thái của task đang chờ (`cancelling()`), không dựa vào CancelledError.
-    """
-    try:
-        return await job.result(timeout)
-    except asyncio.CancelledError:
-        task = asyncio.current_task()
-        if (task is not None and task.cancelling()) or job.started:
-            raise
-        raise _JobDropped("việc đĩa bị bỏ khi đóng") from None
-
-
-async def _late_result[T](job: DiskJob[T]) -> T | None:
-    """Kết quả của một việc đã `done` (kể cả việc đã quá hạn); lỗi hay bị bỏ → None."""
-    try:
-        return await job.result(None)
-    except asyncio.CancelledError:
-        task = asyncio.current_task()
-        if task is not None and task.cancelling():
-            raise
-        return None
-    except Exception:
-        return None
-
-
-def _sha256(data: bytes | bytearray) -> bytes:
-    return hashlib.sha256(data).digest()
-
-
-def _reread_compare(
-    part: PartFile, leaves: bytearray, stop: threading.Event
-) -> tuple[list[int], bytes | None]:
-    """(thread) Đọc lại `.part`, so hash từng khối với `leaves` → `(bad, root)` cho `reread_done`.
-
-    `leaves` là bytearray của engine: chỉ đọc (engine không sửa nó lúc VERIFYING). Lượt khôi phục
-    ở `VERIFY_TARGET` (đọc file đích thay `.part`) mà file đích không khớp: bỏ file đích (để
-    nguyên trên đĩa, `PartFile.drop_target`), mọi khối là sai, nhận lại vào `.part` mới và tên mới.
-    Lỗi (kể cả của `drop_target`) bay ra: bên gọi báo `storage_failed(REREAD)`.
-    """
-    digests = part.reread(stop=stop)
-    if digests == leaves:
-        return [], merkle_root(leaves)
-    n = len(leaves) // DIGEST_SIZE
-    if part.mode is ResumeMode.VERIFY_TARGET:
-        part.drop_target()
-        return list(range(n)), None
-    have, want = memoryview(digests), memoryview(leaves)
-    bad = [
-        i
-        for i in range(n)
-        if have[i * DIGEST_SIZE : (i + 1) * DIGEST_SIZE] != want[i * DIGEST_SIZE : (i + 1) * DIGEST_SIZE]
-    ]
-    if not bad:  # phòng thủ: độ dài khác nhau mà mọi khối so được đều khớp
-        bad = list(range(n))
-    return bad, None
-
-
-def _encode_and_save(config_dir: Path, items: tuple[RestoredTombstone, ...], wall_now: float) -> None:
-    """(thread) Đổi tuổi ra mốc giờ tường, mã hóa và ghi `tombstones.json` (qua thuộc tính module)."""
-    tombstones.save(config_dir, tombstones.to_records(items, wall_now))
-
-
-def _save_outbox_records(config_dir: Path, items: tuple[OutboxRecord, ...]) -> None:
-    """(thread) Mã hóa và ghi `outbox.json` (qua thuộc tính module)."""
-    outbox.save(config_dir, items)
-
-
-def _verify_outbox_entry(record: OutboxRecord) -> list[SourceFile] | None:
-    """(thread) Kiểm lại file nguồn của một `OutboxRecord` trên đĩa."""
-    return outbox.verify_record_sources(record)
-
-
-def _save_delta_index_store(config_dir: Path, store: delta.DeltaIndexStore) -> None:
-    """(thread) Ghi nguyên tử `delta_index.json`."""
-    store.save(config_dir)
-
-
-def _deliver_routed_and_prune(
-    src_path: Path,
-    dest_dir: Path,
-    *,
-    name: str,
-    rel_path: str,
-    mtime_ms: int,
-    is_dir: bool,
-    subfolder_dir: Path | None,
-) -> Path:
-    """(thread) Chuyển tệp nhận xong sang thư mục quy tắc và dọn thư mục con ngày-giờ nếu rỗng."""
-    routed = routing.deliver_to_routed_dir(
-        src_path,
-        dest_dir,
-        name=name,
-        rel_path=rel_path,
-        mtime_ms=mtime_ms,
-        is_dir=is_dir,
-    )
-    if subfolder_dir is not None and subfolder_dir.is_dir():
-        with contextlib.suppress(OSError):
-            for dirpath, _dirnames, _filenames in os.walk(subfolder_dir, topdown=False, followlinks=False):
-                with contextlib.suppress(OSError):
-                    os.rmdir(dirpath)
-    return routed
-
-
-def _load_delta_index_store(config_dir: Path) -> delta.DeltaIndexStore:
-    """(thread) Đọc `delta_index.json`."""
-    return delta.DeltaIndexStore.load(config_dir)
-
-
-def _find_basis_with_size(
-    entry: FileEntry,
-    dest_dir: Path | None,
-    index_store: delta.DeltaIndexStore,
-    subfolder: str | None,
-) -> tuple[Path, int] | None:
-    """(thread) Tìm bản nền cục bộ hợp lệ kèm kích thước theo byte."""
-    basis = delta.find_basis_file(entry, dest_dir, index_store, subfolder=subfolder)
-    if basis is None:
-        return None
-    try:
-        size = os.lstat(basis).st_size
-    except OSError:
-        return None
-    return (basis, size) if size > 0 else None
-
-
-def _create_and_save_receipt(
-    identity: Identity,
-    path: Path,
-    transfer_id: str,
-    direction: Direction,
-    completed_at: datetime.datetime,
-    peer_device_id: str,
-    peer_name: str,
-    files: tuple[ReceiptFile, ...],
-) -> Path:
-    """(thread) Ký và ghi nguyên tử biên lai truyền tệp."""
-    receipt = receipts.create_receipt(
-        identity,
-        transfer_id=transfer_id,
-        direction=direction,
-        completed_at=completed_at,
-        peer_device_id=peer_device_id,
-        peer_name=peer_name,
-        files=files,
-    )
-    return receipts.save_receipt(path, receipt)
-
-
-def _recency(scan: TempScan) -> tuple[bool, float, str]:
-    """Khóa so “gần nhất” giữa các lượt RUNNING cùng máy gửi.
-
-    Hoạt động cuối lớn hơn là gần hơn (None là cũ nhất); bằng nhau thì `transfer_id` lớn hơn.
-    """
-    last = scan.last_activity
-    return (last is not None, 0.0 if last is None else last, scan.transfer_id)
-
-
-def _positive_seconds(name: str, value: object) -> float:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise TypeError(f"{name} phải là số giây")
-    if not math.isfinite(value) or value <= 0:
-        raise ValueError(f"{name} phải là số hữu hạn > 0")
-    return float(value)
-
-
-def _error_label(e: BaseException) -> str:
-    """Loại lỗi cho log, kèm `errno` nếu có; không bao giờ `str(e)` (có thể mang đường dẫn, mvp N9)."""
-    number = getattr(e, "errno", None)
-    return type(e).__name__ if number is None else f"{type(e).__name__} errno={number}"
-
-
-_DISK_OPS: dict[type, DiskOp] = {
-    CreateTemp: DiskOp.CREATE_TEMP,
-    OpenPart: DiskOp.OPEN_PART,
-    PrepareDelta: DiskOp.OPEN_PART,
-    WriteBlock: DiskOp.WRITE,
-    SyncPart: DiskOp.SYNC,
-    ClearBlocks: DiskOp.SYNC,  # lỗi ghi `.state` như lỗi ghi `.state` khác (`ClearBlocks` docstring)
-    Reread: DiskOp.REREAD,
-    Finalize: DiskOp.FINALIZE,
-}
-
-_LaneAction = CreateTemp | OpenPart | PrepareDelta | WriteBlock | SyncPart | ClearBlocks | Reread | Finalize
-
-
-class _DeltaAborted(Exception):
-    """Mất kết nối điều khiển, đóng lane hoặc quá hạn khi đang dò khối delta."""
-
-
-@dataclass(eq=False)
-class _DiskLane:
-    """Hàng FIFO đĩa của một lượt nhận (hợp đồng `core/transfer.py` mục 5)."""
-
-    device_id: str
-    transfer_id: str
-    # Thư mục nhận chụp đồng bộ lúc dựng hàng; mọi việc đĩa của hàng dùng nó (không đọc lại
-    # `TransferManager._receive_dir`, có thể đã đổi). None: không có thư mục nhận (hàng lỗi ngay).
-    rd: ReceiveDir | None = None
-    ops: deque[tuple[_LaneAction, bytes | bytearray | None]] = field(default_factory=deque)
-    read_ops: deque[SwarmReadReq] = field(default_factory=deque)
-    wake: asyncio.Event = field(default_factory=asyncio.Event)
-    stop: threading.Event = field(default_factory=threading.Event)  # dừng `Reread` đang chạy
-    temp: TransferTemp | None = None
-    parts: dict[int, PartFile] = field(default_factory=dict)
-    pending_writes: int = 0  # `WriteBlock` đang giữ payload, chưa ghi xong (kể cả đang chạy)
-    failed: bool = False
-    closing: bool = False  # `RemoveTemp`, `SuspendTemp` hay lượt đã kết thúc: không báo engine nữa
-    # `SuspendTemp`: thao tác đứng trước (trừ `Finalize` / `Reread` chưa chạy) vẫn chạy để `MARK`
-    # bền, rồi chỉ đóng handle, không xóa.
-    suspended: bool = False
-    # Node đóng quá hạn hay bị hủy (`_close_lane(abandon=True)`): bỏ mọi thao tác chưa bắt đầu, dọn
-    # chỉ đóng handle (`close_temp`), không bao giờ xóa.
-    abandoned: bool = False
-    keep_record: bool = False  # `RemoveTemp(keep_record=True)` (lượt DONE): giữ `transfer.json`
-    jobs: set[DiskJob[Any]] = field(default_factory=set)  # việc đã giao mà chưa `done`
-    create_job: DiskJob[TransferTemp] | None = None
-    finalize_job: DiskJob[Path] | None = None  # `Finalize` đã giao cho executor, chưa xong
-    waiters: set[asyncio.Event] = field(default_factory=set)  # bên đọc khung chờ chỗ trong hàng ghi
-    delta_waiters: dict[tuple[int, int], asyncio.Future[tuple[int, ...] | None]] = field(default_factory=dict)
-    delta_pending_files: set[int] = field(default_factory=set)
-    swarm_origin: str | None = None
-    swarm_group: str | None = None
-    swarm_join_pending: tuple[str, str, Bitfield | None] | None = None
-    done: asyncio.Event = field(default_factory=asyncio.Event)  # đặt khi `_run_lane` kết thúc
-    subfolder: str = ""
-
-
-@dataclass(eq=False)
-class _DirUse:
-    """Ai đang dùng một `ReceiveDir` (`_retire_receive_dir` chỉ đóng nó khi không còn ai).
-
-    `users`: task đã chụp thư mục này (hàng đĩa, dọn tạm, kiểm chỗ trống, `discard_temp`, đóng
-    handle của khôi phục), đăng ký đồng bộ lúc chụp, trả khi task xong. `jobs`: việc đĩa đã giao
-    với thư mục này mà có thể chưa `settled` (task chờ nó có thể đã thôi chờ vì quá hạn).
-    """
-
-    users: int = 0
-    jobs: set[DiskJob[Any]] = field(default_factory=set)
-    idle: asyncio.Event = field(default_factory=asyncio.Event)  # đặt khi `users` về 0
-
-
-@dataclass(eq=False)
-class _ProgressState:
-    """Trạng thái báo tiến độ của một lượt (`_progress`)."""
-
-    shown: int  # `shown_bytes` hiện tại: không bao giờ giảm
-    raw: int  # `done_bytes + unsynced_bytes` ở nhịp trước (chưa kẹp, có thể giảm)
-    active_at: float  # `loop.time()` lần cuối `raw` đổi (lần đầu thấy lượt là mốc)
-    reported: tuple[int, int] | None = None  # (`shown`, `done_bytes`) lần phát gần nhất; None: chưa phát
-
-
-# ---- Kết nối ---------------------------------------------------------------------------------
-
-
-@dataclass(eq=False)
-class _DataSlot:
-    """Một kết nối dữ liệu engine đang theo dõi (`data_id`)."""
-
-    data_id: int
-    device_id: str
-    conn: Connection
-    task: asyncio.Task[None] | None = None  # `SendBlocks` / `ReceiveBlocks`
-    closed: bool = False
-    engine_closed: bool = False  # engine đã phát `CloseData` (đã quên kết nối): không báo lại
-    done: asyncio.Event = field(default_factory=asyncio.Event)
-    wake: asyncio.Event = field(default_factory=asyncio.Event)  # bên đọc khung đang chờ chỗ ghi
-
-
-class _Outbox:
-    """Hàng gửi FIFO có trần của một kết nối điều khiển, một task gửi.
-
-    Trần chỉ xét khi đang có message gửi dở (máy kia chưa đọc): loạt message của một lời gọi engine
-    xếp vào lúc hàng đang rảnh (ví dụ `offer` của mọi lượt khi đồng bộ lại, protocol §6.3) không bị
-    tính là tràn, nên số lượt dở với một thiết bị lớn hơn trần không làm kết nối mới bị cắt lặp mãi.
-    """
-
-    def __init__(self, device_id: str, conn: Connection) -> None:
-        self._device_id = device_id
-        self._conn = conn
-        self._queue: deque[TransferMessage | SwarmControlMessage] = deque()
-        self._wake = asyncio.Event()
-        self.idle = asyncio.Event()  # hàng rỗng và không có message đang gửi
-        self.idle.set()
-        self.closed = False
-        self._sending = False  # task gửi đang có một message gửi dở
-        self._task = asyncio.create_task(self._run(), name=f"{_TASK_NAME}.transfer-outbox {device_id[:8]}")
-
-    @property
-    def task(self) -> asyncio.Task[None]:
-        return self._task
-
-    def put(self, msg: TransferMessage | SwarmControlMessage) -> None:
-        if self.closed:
-            return
-        if self._sending and len(self._queue) >= CONTROL_SEND_QUEUE_MAX:
-            # Máy kia gửi liên tục mà không đọc: hàng phình mãi. Cắt kết nối → mất kết nối điều
-            # khiển, nối lại và đồng bộ lại như thường (architecture §5).
-            log.warning(
-                "hàng gửi tới %s quá %d message, cắt kết nối điều khiển",
-                self._device_id[:8],
-                CONTROL_SEND_QUEUE_MAX,
-            )
-            self._conn.abort()
-            self.close()
-            return
-        self._queue.append(msg)
-        self.idle.clear()
-        self._wake.set()
-
-    def close(self) -> None:
-        """Bỏ hàng, dừng task gửi (đổi hay mất kết nối điều khiển, hoặc node đóng)."""
-        self.closed = True
-        self._queue.clear()
-        self.idle.set()
-        self._task.cancel()
-
-    async def _run(self) -> None:
-        try:
-            while True:
-                while not self._queue:
-                    self.idle.set()
-                    self._wake.clear()
-                    await self._wake.wait()
-                msg = self._queue.popleft()
-                self._sending = True
-                try:
-                    await self._conn.send(msg)
-                except ConnectionLostError:
-                    return
-                except ValueError:
-                    log.exception("không gửi được message %s tới %s", type(msg).__name__, self._device_id[:8])
-                finally:
-                    self._sending = False
-        finally:
-            self.closed = True
-            self._queue.clear()
-            self.idle.set()
-
-
-@dataclass(eq=False)
-class _ReadJobs:
-    """Việc đĩa của một `SendBlocks` chưa chắc đã xong: mở file nguồn, khối đang chờ, khối đọc trước."""
-
-    open: DiskJob[SourceReader] | None = None
-    current: DiskJob[tuple[bytearray, bytes]] | None = None
-    ahead: DiskJob[tuple[bytearray, bytes]] | None = None
-
-
-@dataclass(eq=False)
-class _Control:
-    control_id: int
-    conn: Connection
-    outbox: _Outbox
 
 
 # ---- TransferManager -------------------------------------------------------------------------
@@ -2184,6 +1721,8 @@ class TransferManager:
                     with contextlib.suppress(TimeoutError):
                         async with asyncio.timeout(delay):
                             await self._timer_wake.wait()
+                else:
+                    await asyncio.sleep(0)
             self._timer_wake.clear()
             now = self._loop.time()
             eng_due = self._engine.next_wakeup()

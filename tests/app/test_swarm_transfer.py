@@ -375,5 +375,6 @@ async def test_corrupt_relay_block_is_rejected_and_delta_swarm_synergy_and_no_sw
     # `--no-swarm` (`use_swarm=False`): gửi 1-1 thuần không tạo group
     keys_nosw = await node_a.transfers.send_group([node_b.id, node_c.id], [src], use_swarm=False)
     for key in keys_nosw:
-        assert node_a.transfers.get(key).swarm_group_id is None
-        assert (await boxes["A"].wait_finished(key.transfer_id)).result is TransferResult.DONE
+        fin_a = await boxes["A"].wait_finished(key.transfer_id)
+        assert fin_a.info.swarm_group_id is None
+        assert fin_a.result is TransferResult.DONE

@@ -11,6 +11,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+import teleport.core.swarm as swarm_mod
 from teleport.core.bitfield import Bitfield
 from teleport.core.blocks import (
     BLOCK_SIZE,
@@ -50,8 +51,10 @@ from teleport.core.messages import (
     to_dict,
 )
 from teleport.core.swarm import (
+    SWARM_HOLE_URGENT_AFTER,
     SWARM_IDLE_DATA_CLOSE,
     SWARM_MAX_BAD_STRIKES,
+    SWARM_PULL_TIMEOUT,
     SWARM_WINDOW_BLOCKS,
     CloseSwarmData,
     FlushSwarmBlock,
@@ -547,3 +550,107 @@ def test_transfer_engine_swarm_flushed_and_fallback_resume() -> None:
     )
     assert acts_res is not None
     assert not any(isinstance(a, CheckSource) for a in acts_res)  # partial, sẽ mở OpenData 1-1
+
+
+def test_next_wakeup_clears_cursor_urgent_when_tick_cannot_schedule() -> None:
+    """`next_wakeup()` không quay vòng tại hạn khẩn cấp nếu `tick()` chưa xếp lịch được lỗ."""
+    files = _entries(3 * BLOCK_SIZE)
+    coord_c = SwarmCoordinator(DEV_C)
+    coord_c.control_up(DEV_A, client=True, now=2.0)
+    coord_c.register_receiver(DEV_A, GID, TID_C, files, (DEV_B, DEV_C), (DEV_A, DEV_B), now=2.0)
+    coord_c.join_receiver(DEV_A, GID, now=2.0)
+
+    # Chưa có `SwarmHashes` nên `_schedule_pulls()` thoát sớm
+    due = coord_c.next_wakeup()
+    assert due == pytest.approx(2.0 + SWARM_HOLE_URGENT_AFTER)
+    assert due is not None
+
+    coord_c.tick(due)
+    after = coord_c.next_wakeup()
+    assert after is None or after > due
+
+    # Khi hash tới sau đó, khối 0 vẫn được ưu tiên kéo khẩn cấp từ A
+    h = [hashlib.sha256(f"u{i}".encode()).digest() for i in range(3)]
+    acts = coord_c.on_message(
+        DEV_A,
+        SwarmHashes(GID, TID_C, 0, 0, base64.b64encode(b"".join(h)).decode("ascii")),
+        now=due + 0.05,
+    )
+    pulls_a = [
+        a.message
+        for a in acts
+        if isinstance(a, SendSwarmControl) and isinstance(a.message, SwarmPull) and a.device_id == DEV_A
+    ]
+    assert pulls_a and pulls_a[0].urgent and 0 in pulls_a[0].blocks
+
+
+def test_next_wakeup_ignores_idle_close_while_pull_in_flight(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`next_wakeup()` không trả hạn đóng kết nối nhàn rỗi khi provider vẫn còn khối `in_flight`."""
+    monkeypatch.setattr(swarm_mod, "SWARM_IDLE_DATA_CLOSE", 1.0)
+    assert SWARM_PULL_TIMEOUT > swarm_mod.SWARM_IDLE_DATA_CLOSE
+
+    files = _entries(2 * BLOCK_SIZE)
+    coord_c = SwarmCoordinator(DEV_C)
+    coord_c.control_up(DEV_A, client=True, now=1.0)
+    coord_c.control_up(DEV_B, client=True, now=1.0)
+    coord_c.register_receiver(DEV_A, GID, TID_C, files, (DEV_B, DEV_C), (DEV_A, DEV_B), now=2.0)
+    coord_c.join_receiver(DEV_A, GID, now=2.0)
+
+    h = [hashlib.sha256(f"f{i}".encode()).digest() for i in range(2)]
+    coord_c.on_message(DEV_B, SwarmHave(DEV_A, GID, 0, (0, 1)), now=2.0)
+    coord_c.on_message(
+        DEV_A,
+        SwarmHashes(GID, TID_C, 0, 0, base64.b64encode(b"".join(h)).decode("ascii")),
+        now=2.0,
+    )
+
+    # Tại 3.0s đã chạm mốc đóng nhàn rỗi 1.0s nhưng pull từ B và A còn hiệu lực tới 4.5s
+    check_at = 2.0 + 1.0
+    due_before = coord_c.next_wakeup()
+    assert due_before is not None and due_before > check_at
+
+    coord_c.tick(check_at)
+    due_after = coord_c.next_wakeup()
+    assert due_after is not None and due_after > check_at
+
+
+def test_tick_prunes_expired_origin_backoff_after_cursor_reaches_end() -> None:
+    """`tick()` vẫn dọn `origin_backoff` quá hạn kể cả khi `disk_cursor >= n_f`."""
+    files = _entries(2 * BLOCK_SIZE)
+    coord_c = SwarmCoordinator(DEV_C)
+    coord_c.control_up(DEV_A, client=True, now=1.0)
+    coord_c.control_up(DEV_B, client=True, now=1.0)
+    coord_c.register_receiver(DEV_A, GID, TID_C, files, (DEV_B, DEV_C), (DEV_A, DEV_B), now=2.0)
+    coord_c.join_receiver(DEV_A, GID, now=2.0)
+
+    h = [hashlib.sha256(f"b{i}".encode()).digest() for i in range(2)]
+    acts = coord_c.on_message(
+        DEV_A,
+        SwarmHashes(GID, TID_C, 0, 0, base64.b64encode(b"".join(h)).decode("ascii")),
+        now=2.0,
+    )
+    pulls_a = [
+        a.message
+        for a in acts
+        if isinstance(a, SendSwarmControl) and isinstance(a.message, SwarmPull) and a.device_id == DEV_A
+    ]
+    assert pulls_a
+
+    # Nguồn gốc A từ chối với `already_seeded` -> tạo `origin_backoff`
+    reject_at = 2.1
+    coord_c.on_message(
+        DEV_A,
+        SwarmPullReject(DEV_A, GID, 0, pulls_a[0].seq, pulls_a[0].blocks, "already_seeded"),
+        now=reject_at,
+    )
+    # Toàn bộ file nhận xong qua B trước khi backoff hết hạn -> `disk_cursor == n_f`
+    for idx in range(2):
+        coord_c.block_received(DEV_B, DEV_A, GID, 0, idx, h[idx], now=2.15)
+
+    due = coord_c.next_wakeup()
+    assert due == pytest.approx(reject_at + SWARM_HOLE_URGENT_AFTER)
+    assert due is not None
+
+    coord_c.tick(due)
+    after = coord_c.next_wakeup()
+    assert after is None or after > due

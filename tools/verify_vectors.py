@@ -1253,8 +1253,15 @@ def main(argv: list[str] | None = None) -> int:
         if not path.exists():
             mismatches.append(f"thiếu tệp {path}")
             continue
-        if path.read_bytes() != expected_bytes:
-            mismatches.append(f"lệch nội dung tại {path}")
+        actual_bytes = path.read_bytes()
+        if actual_bytes != expected_bytes:
+            if actual_bytes.replace(b"\r\n", b"\n") == expected_bytes:
+                mismatches.append(
+                    f"lệch kết thúc dòng CRLF/LF tại {path} "
+                    "(kiểm tra .gitattributes hoặc chạy git add --renormalize)"
+                )
+            else:
+                mismatches.append(f"lệch nội dung tại {path}")
 
     if mismatches:
         for msg in mismatches:
