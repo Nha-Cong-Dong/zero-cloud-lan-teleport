@@ -122,33 +122,6 @@ from teleport.app import (
     storage_recovery as _recovery,
 )
 from teleport.app.storage_fs import (
-    _FILE_ATTRIBUTE_TAG_INFO_CLASS as _FILE_ATTRIBUTE_TAG_INFO_CLASS,
-)
-from teleport.app.storage_fs import (
-    _FILE_FLAG_BACKUP_SEMANTICS as _FILE_FLAG_BACKUP_SEMANTICS,
-)
-from teleport.app.storage_fs import (
-    _FILE_FLAG_OPEN_REPARSE_POINT as _FILE_FLAG_OPEN_REPARSE_POINT,
-)
-from teleport.app.storage_fs import (
-    _FILE_LIST_DIRECTORY as _FILE_LIST_DIRECTORY,
-)
-from teleport.app.storage_fs import (
-    _FILE_SHARE_READ as _FILE_SHARE_READ,
-)
-from teleport.app.storage_fs import (
-    _FILE_SHARE_WRITE as _FILE_SHARE_WRITE,
-)
-from teleport.app.storage_fs import (
-    _FS_NAME_CHARS as _FS_NAME_CHARS,
-)
-from teleport.app.storage_fs import (
-    _INVALID_HANDLE_VALUE as _INVALID_HANDLE_VALUE,
-)
-from teleport.app.storage_fs import (
-    _OPEN_EXISTING as _OPEN_EXISTING,
-)
-from teleport.app.storage_fs import (
     _after_record as _after_record,
 )
 from teleport.app.storage_fs import (
@@ -182,12 +155,6 @@ from teleport.app.storage_fs import (
     _close_quietly as _close_quietly,
 )
 from teleport.app.storage_fs import (
-    _CloseHandle as _CloseHandle,
-)
-from teleport.app.storage_fs import (
-    _CreateFileW as _CreateFileW,
-)
-from teleport.app.storage_fs import (
     _DirRef as _DirRef,
 )
 from teleport.app.storage_fs import (
@@ -195,9 +162,6 @@ from teleport.app.storage_fs import (
 )
 from teleport.app.storage_fs import (
     _fchmod_tolerant as _fchmod_tolerant,
-)
-from teleport.app.storage_fs import (
-    _FileAttributeTagInfo as _FileAttributeTagInfo,
 )
 from teleport.app.storage_fs import (
     _fs_type_of as _fs_type_of,
@@ -209,15 +173,6 @@ from teleport.app.storage_fs import (
     _full_fsync as _full_fsync,
 )
 from teleport.app.storage_fs import (
-    _GetFileInformationByHandleEx as _GetFileInformationByHandleEx,
-)
-from teleport.app.storage_fs import (
-    _GetVolumeInformationW as _GetVolumeInformationW,
-)
-from teleport.app.storage_fs import (
-    _GetVolumePathNameW as _GetVolumePathNameW,
-)
-from teleport.app.storage_fs import (
     _guard as _guard,
 )
 from teleport.app.storage_fs import (
@@ -225,9 +180,6 @@ from teleport.app.storage_fs import (
 )
 from teleport.app.storage_fs import (
     _hash_blocks as _hash_blocks,
-)
-from teleport.app.storage_fs import (
-    _hold_dir as _hold_dir,
 )
 from teleport.app.storage_fs import (
     _identity as _identity,
@@ -240,15 +192,6 @@ from teleport.app.storage_fs import (
 )
 from teleport.app.storage_fs import (
     _is_transfer_id as _is_transfer_id,
-)
-from teleport.app.storage_fs import (
-    _kernel32 as _kernel32,
-)
-from teleport.app.storage_fs import (
-    _move_file_ex as _move_file_ex,
-)
-from teleport.app.storage_fs import (
-    _MoveFileExW as _MoveFileExW,
 )
 from teleport.app.storage_fs import (
     _open_dir_nofollow as _open_dir_nofollow,
@@ -278,13 +221,7 @@ from teleport.app.storage_fs import (
     _same_identity as _same_identity,
 )
 from teleport.app.storage_fs import (
-    _set_hidden as _set_hidden,
-)
-from teleport.app.storage_fs import (
     _set_mtime as _set_mtime,
-)
-from teleport.app.storage_fs import (
-    _SetFileAttributesW as _SetFileAttributesW,
 )
 from teleport.app.storage_fs import (
     _unescape_mount_field as _unescape_mount_field,
@@ -294,9 +231,6 @@ from teleport.app.storage_fs import (
 )
 from teleport.app.storage_fs import (
     _utc_now as _utc_now,
-)
-from teleport.app.storage_fs import (
-    _windows_fs_type as _windows_fs_type,
 )
 from teleport.app.storage_fs import (
     _write_all as _write_all,
@@ -490,6 +424,81 @@ from teleport.core.messages import validate_transfer_id
 from teleport.core.resume_state import COMPACT_WINDOW_BLOCKS as COMPACT_WINDOW_BLOCKS
 from teleport.core.resume_state import TransferRecord, encode_transfer_record
 from teleport.core.resume_state import encode_target as encode_target
+
+if sys.platform == "win32":
+    from teleport.app.storage_fs import (
+        _FILE_ATTRIBUTE_TAG_INFO_CLASS as _FILE_ATTRIBUTE_TAG_INFO_CLASS,
+    )
+    from teleport.app.storage_fs import (
+        _FILE_FLAG_BACKUP_SEMANTICS as _FILE_FLAG_BACKUP_SEMANTICS,
+    )
+    from teleport.app.storage_fs import (
+        _FILE_FLAG_OPEN_REPARSE_POINT as _FILE_FLAG_OPEN_REPARSE_POINT,
+    )
+    from teleport.app.storage_fs import (
+        _FILE_LIST_DIRECTORY as _FILE_LIST_DIRECTORY,
+    )
+    from teleport.app.storage_fs import (
+        _FILE_SHARE_READ as _FILE_SHARE_READ,
+    )
+    from teleport.app.storage_fs import (
+        _FILE_SHARE_WRITE as _FILE_SHARE_WRITE,
+    )
+    from teleport.app.storage_fs import (
+        _FS_NAME_CHARS as _FS_NAME_CHARS,
+    )
+    from teleport.app.storage_fs import (
+        _INVALID_HANDLE_VALUE as _INVALID_HANDLE_VALUE,
+    )
+    from teleport.app.storage_fs import (
+        _OPEN_EXISTING as _OPEN_EXISTING,
+    )
+    from teleport.app.storage_fs import (
+        _CloseHandle as _CloseHandle,
+    )
+    from teleport.app.storage_fs import (
+        _CreateFileW as _CreateFileW,
+    )
+    from teleport.app.storage_fs import (
+        _FileAttributeTagInfo as _FileAttributeTagInfo,
+    )
+    from teleport.app.storage_fs import (
+        _GetFileInformationByHandleEx as _GetFileInformationByHandleEx,
+    )
+    from teleport.app.storage_fs import (
+        _GetVolumeInformationW as _GetVolumeInformationW,
+    )
+    from teleport.app.storage_fs import (
+        _GetVolumePathNameW as _GetVolumePathNameW,
+    )
+    from teleport.app.storage_fs import (
+        _hold_dir as _hold_dir,
+    )
+    from teleport.app.storage_fs import (
+        _kernel32 as _kernel32,
+    )
+    from teleport.app.storage_fs import (
+        _move_file_ex as _move_file_ex,
+    )
+    from teleport.app.storage_fs import (
+        _MoveFileExW as _MoveFileExW,
+    )
+    from teleport.app.storage_fs import (
+        _set_hidden as _set_hidden,
+    )
+    from teleport.app.storage_fs import (
+        _SetFileAttributesW as _SetFileAttributesW,
+    )
+    from teleport.app.storage_fs import (
+        _windows_fs_type as _windows_fs_type,
+    )
+elif sys.platform == "darwin":
+    from teleport.app.storage_fs import (
+        _darwin_fs_type as _darwin_fs_type,
+    )
+    from teleport.app.storage_fs import (
+        _StatFs as _StatFs,
+    )
 
 log = logging.getLogger("teleport.app.storage")
 
