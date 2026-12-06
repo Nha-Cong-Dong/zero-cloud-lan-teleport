@@ -5,6 +5,9 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+### Changed
+- **Thu gọn mục Nâng cao trong Cài đặt (`ui/settings.py`, `ui/settings_controller.py`, `ui/i18n/`):** bỏ khung **Ủng hộ dự án** và khung **Giấy phép** riêng lẻ, gộp dòng thông tin giấy phép GNU GPL phiên bản 3 cùng nút **Thông báo bên thứ ba** (khi chạy bản đóng gói) vào chung khung **Phiên bản**.
+
 ## [1.9.0] - 2026-12-06
 
 ### Added

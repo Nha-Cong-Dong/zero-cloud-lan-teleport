@@ -1206,7 +1206,7 @@ def test_shortcuts_row_order_in_advanced(advanced):
     def y(widget: QWidget) -> int:
         return widget.mapTo(page, QPoint(0, 0)).y()
 
-    assert y(page.export_row) < y(page.shortcuts_row) < y(page.version_row) < y(page.license_row)
+    assert y(page.export_row) < y(page.shortcuts_row) < y(page.version_row) < y(page.update_row)
 
 
 def test_s18_tab_order_export_table_notices(with_notices, qtbot):
@@ -1220,16 +1220,14 @@ def test_s18_tab_order_export_table_notices(with_notices, qtbot):
     assert QApplication.focusWidget() is table
     QTest.keyClick(table, Qt.Key.Key_Tab)
     settle()
-    assert QApplication.focusWidget() is page.check_update_button, (
-        "S17b: Tab từ bảng ra nút kế, không đi qua ô"
-    )
-    QTest.keyClick(page.check_update_button, Qt.Key.Key_Tab)
-    settle()
-    assert QApplication.focusWidget() is page.notices_button
-    QTest.keyClick(page.notices_button, Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
+    assert QApplication.focusWidget() is page.notices_button, "S17b: Tab từ bảng ra nút kế, không đi qua ô"
+    QTest.keyClick(page.notices_button, Qt.Key.Key_Tab)
     settle()
     assert QApplication.focusWidget() is page.check_update_button
     QTest.keyClick(page.check_update_button, Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
+    settle()
+    assert QApplication.focusWidget() is page.notices_button
+    QTest.keyClick(page.notices_button, Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
     settle()
     assert QApplication.focusWidget() is table
     QTest.keyClick(table, Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
