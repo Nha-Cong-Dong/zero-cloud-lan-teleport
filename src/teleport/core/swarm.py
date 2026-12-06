@@ -324,6 +324,7 @@ class _RecvGroup:
     in_flight: dict[int, _InFlightPull] = field(default_factory=dict)
     origin_backoff: dict[int, float] = field(default_factory=dict)
     cursor_waiting_since: float | None = None
+    cursor_urgent_checked: bool = False
     next_pull_seq: int = 1
     # Kênh dữ liệu tới nguồn gốc A (nhận từ A)
     origin_data_open: bool = False
@@ -456,19 +457,24 @@ class SwarmCoordinator:
                 t = pull.requested_at + SWARM_PULL_TIMEOUT
                 if earliest is None or t < earliest:
                     earliest = t
-            if rg.cursor_waiting_since is not None and rg.disk_cursor not in rg.in_flight:
+            if (
+                rg.cursor_waiting_since is not None
+                and not rg.cursor_urgent_checked
+                and rg.disk_cursor < rg.n_f
+                and rg.disk_cursor not in rg.in_flight
+            ):
                 t = rg.cursor_waiting_since + SWARM_HOLE_URGENT_AFTER
                 if earliest is None or t < earliest:
                     earliest = t
             for until in rg.origin_backoff.values():
                 if earliest is None or until < earliest:
                     earliest = until
-            if rg.origin_data_open:
+            if rg.origin_data_open and not any(p.provider_id == rg.origin_id for p in rg.in_flight.values()):
                 t = rg.origin_last_at + SWARM_IDLE_DATA_CLOSE
                 if earliest is None or t < earliest:
                     earliest = t
-            for rp in rg.trusted_peers.values():
-                if rp.recv_data_open:
+            for pid, rp in rg.trusted_peers.items():
+                if rp.recv_data_open and not any(p.provider_id == pid for p in rg.in_flight.values()):
                     t = rp.recv_last_at + SWARM_IDLE_DATA_CLOSE
                     if earliest is None or t < earliest:
                         earliest = t
@@ -585,6 +591,7 @@ class SwarmCoordinator:
             del rg.in_flight[b]
         if dropped and rg.disk_cursor in dropped and rg.cursor_waiting_since is None:
             rg.cursor_waiting_since = now
+            rg.cursor_urgent_checked = False
 
     # ---- Khởi tạo & kết thúc nhóm ------------------------------------------------------------
 
@@ -746,6 +753,7 @@ class SwarmCoordinator:
         rg.staged.clear()
         rg.in_flight.clear()
         rg.cursor_waiting_since = None
+        rg.cursor_urgent_checked = False
         if file_index >= len(rg.files):
             rg.n_f = 0
             rg.disk_cursor = 0
@@ -770,6 +778,7 @@ class SwarmCoordinator:
         rg.local_extra[file_index] = extras
         if cursor < n_f:
             rg.cursor_waiting_since = now
+            rg.cursor_urgent_checked = False
 
     def _send_state_to(self, rg: _RecvGroup, target_id: str) -> None:
         if rg.active_file >= len(rg.files):
@@ -1325,6 +1334,7 @@ class SwarmCoordinator:
                 changed = True
                 if b == rg.disk_cursor and rg.cursor_waiting_since is None:
                     rg.cursor_waiting_since = now
+                    rg.cursor_urgent_checked = False
         if msg.reason == "already_seeded":
             until = now + SWARM_HOLE_URGENT_AFTER
             for b in msg.blocks:
@@ -1462,6 +1472,7 @@ class SwarmCoordinator:
                 rg.local_extra[file_index].discard(cur)
             self._emit(FlushSwarmBlock(origin_id, group_id, rg.transfer_id, file_index, cur, cur_digest))
             rg.cursor_waiting_since = now if rg.disk_cursor < rg.n_f else None
+            rg.cursor_urgent_checked = False
         # Dọn known_hashes đã flush quá lâu để giữ RAM phẳng
         fmap = rg.known_hashes.get(file_index)
         if fmap is not None and rg.disk_cursor > SWARM_HASH_BATCH:
@@ -1517,6 +1528,7 @@ class SwarmCoordinator:
                 and rg.cursor_waiting_since is None
             ):
                 rg.cursor_waiting_since = now
+                rg.cursor_urgent_checked = False
             self._schedule_pulls(rg, now)
         return self._drain()
 
@@ -1571,7 +1583,7 @@ class SwarmCoordinator:
             rg.disk_cursor in candidates
             and rg.cursor_waiting_since is not None
             and (
-                (now - rg.cursor_waiting_since) >= SWARM_HOLE_URGENT_AFTER
+                now >= rg.cursor_waiting_since + SWARM_HOLE_URGENT_AFTER
                 or len(rg.staged) >= max(1, SWARM_WINDOW_BLOCKS - 2)
                 or not active_paired
             )
@@ -1681,17 +1693,20 @@ class SwarmCoordinator:
             if rg.closed or rg.fallback or not rg.joined:
                 continue
             timed_out = [
-                b for b, pull in rg.in_flight.items() if now - pull.requested_at >= SWARM_PULL_TIMEOUT
+                b for b, pull in rg.in_flight.items() if now >= pull.requested_at + SWARM_PULL_TIMEOUT
             ]
             for b in timed_out:
                 del rg.in_flight[b]
             if timed_out and rg.disk_cursor in timed_out and rg.cursor_waiting_since is None:
                 rg.cursor_waiting_since = now
+                rg.cursor_urgent_checked = False
+            for b in [blk for blk, until in rg.origin_backoff.items() if now >= until]:
+                del rg.origin_backoff[b]
             # Đóng kết nối dữ liệu nhàn rỗi quá lâu trước khi chạm IDLE_TIMEOUT của lớp mạng
             if (
                 rg.origin_data_open
                 and not any(p.provider_id == rg.origin_id for p in rg.in_flight.values())
-                and now - rg.origin_last_at >= SWARM_IDLE_DATA_CLOSE
+                and now >= rg.origin_last_at + SWARM_IDLE_DATA_CLOSE
             ):
                 rg.origin_data_open = False
                 self._emit(CloseSwarmData(rg.origin_id, rg.origin_id, rg.group_id, self._own_id))
@@ -1699,24 +1714,29 @@ class SwarmCoordinator:
                 if (
                     rp.recv_data_open
                     and not any(p.provider_id == pid for p in rg.in_flight.values())
-                    and now - rp.recv_last_at >= SWARM_IDLE_DATA_CLOSE
+                    and now >= rp.recv_last_at + SWARM_IDLE_DATA_CLOSE
                 ):
                     rp.recv_data_open = False
                     self._emit(CloseSwarmData(pid, rg.origin_id, rg.group_id, self._own_id))
-                if rp.send_data_open and now - rp.send_last_at >= SWARM_IDLE_DATA_CLOSE:
+                if rp.send_data_open and now >= rp.send_last_at + SWARM_IDLE_DATA_CLOSE:
                     rp.send_data_open = False
                     self._emit(CloseSwarmData(pid, rg.origin_id, rg.group_id, pid))
             if rg.disk_cursor < rg.n_f:
                 self._schedule_pulls(rg, now)
+            if (
+                rg.cursor_waiting_since is not None
+                and now >= rg.cursor_waiting_since + SWARM_HOLE_URGENT_AFTER
+            ):
+                rg.cursor_urgent_checked = True
         for og in list(self._origins.values()):
             if og.closed:
                 continue
             for pid, op in og.peers.items():
-                if op.data_open and now - op.last_data_at >= SWARM_IDLE_DATA_CLOSE:
+                if op.data_open and now >= op.last_data_at + SWARM_IDLE_DATA_CLOSE:
                     op.data_open = False
                     self._emit(CloseSwarmData(pid, self._own_id, og.group_id, pid))
             for fs in og.file_states:
-                expired = [b for b, (_, ts) in fs.seeded.items() if now - ts >= SWARM_SEED_DEDUP_TTL]
+                expired = [b for b, (_, ts) in fs.seeded.items() if now >= ts + SWARM_SEED_DEDUP_TTL]
                 for b in expired:
                     del fs.seeded[b]
         return self._drain()

@@ -1721,6 +1721,8 @@ class TransferManager:
                     with contextlib.suppress(TimeoutError):
                         async with asyncio.timeout(delay):
                             await self._timer_wake.wait()
+                else:
+                    await asyncio.sleep(0)
             self._timer_wake.clear()
             now = self._loop.time()
             eng_due = self._engine.next_wakeup()
