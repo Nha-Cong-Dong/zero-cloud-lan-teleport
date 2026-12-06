@@ -435,8 +435,33 @@ class WebGuestHttpServer:
         if dead:
             self._notify_clients_changed()
 
-    async def _close_writer(self, writer: asyncio.StreamWriter, timeout: float = 0.5) -> None:
+    async def _close_writer(
+        self,
+        writer: asyncio.StreamWriter,
+        timeout: float = 0.5,
+        *,
+        reader: asyncio.StreamReader | None = None,
+    ) -> None:
         """Đóng StreamWriter có giới hạn thời gian; quá hạn thì abort transport."""
+        if reader is not None and not self._closed:
+            with contextlib.suppress(Exception):
+                if not writer.is_closing() and writer.can_write_eof():
+                    # RFC 9112 §9.6: đóng nửa ghi (FIN) trước rồi rút bớt byte client đang gửi dở
+                    # để tránh TCP RST xóa mất phản hồi HTTP khi từ chối sớm (vd: 403 upload).
+                    writer.write_eof()
+                    deadline = time.monotonic() + min(timeout, 0.5)
+                    drained = 0
+                    while drained < 65536:
+                        remain = deadline - time.monotonic()
+                        if remain <= 0:
+                            break
+                        try:
+                            chunk = await asyncio.wait_for(reader.read(4096), timeout=remain)
+                        except (TimeoutError, OSError):
+                            break
+                        if not chunk:
+                            break
+                        drained += len(chunk)
         with contextlib.suppress(Exception):
             writer.close()
             try:
@@ -601,7 +626,7 @@ class WebGuestHttpServer:
             log.error("Lỗi xử lý yêu cầu HTTP từ %s: %s", client_ip, e)
         finally:
             if writer not in self._sse_writers:
-                await self._close_writer(writer)
+                await self._close_writer(writer, reader=reader)
                 self._active_connections.discard(writer)
 
     _extract_cookie = staticmethod(_auth._extract_cookie)

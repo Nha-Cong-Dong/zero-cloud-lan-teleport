@@ -665,7 +665,7 @@ async def _handle_post(
                 ).encode("utf-8"),
                 extra_headers={"Connection": "close"},
             )
-            await self._close_writer(writer)
+            await self._close_writer(writer, reader=reader)
             return
 
         upload_id = secrets.token_hex(8)
@@ -689,7 +689,7 @@ async def _handle_post(
                 ).encode("utf-8"),
                 extra_headers={"Connection": "close"},
             )
-            await self._close_writer(writer)
+            await self._close_writer(writer, reader=reader)
             return
         finally:
             self._pending_uploads.pop(upload_id, None)
@@ -705,7 +705,7 @@ async def _handle_post(
                 ).encode("utf-8"),
                 extra_headers={"Connection": "close"},
             )
-            await self._close_writer(writer)
+            await self._close_writer(writer, reader=reader)
             return
 
     if self.on_upload_start:
