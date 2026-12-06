@@ -62,7 +62,7 @@ jobs:
         # lại thành phần lồng trong Qt (QT_LICENSE_VERSION). constraints.txt ghim bản dependency runtime
         # được đóng vào exe (cryptography, zeroconf, PySide6-Essentials, ...), nên PyPI ra bản PySide6 mới
         # không làm hỏng build.
-        run: uv pip install --system -e ".[dev]" -r packaging/pyinstaller/requirements.txt -c packaging/pyinstaller/constraints.txt
+        run: uv pip install --system -e ".[gui]" pytest pytest-asyncio -r packaging/pyinstaller/requirements.txt -c packaging/pyinstaller/constraints.txt
       - name: Build bằng PyInstaller
         env:
           PYTHONUTF8: "1"
@@ -94,7 +94,7 @@ jobs:
       - name: Test khói trên exe (pytest -m frozen)
         env:
           TELEPORT_FROZEN_GUI_EXE: ${{ github.workspace }}\dist\teleport-gui\Teleport.exe
-        run: pytest -m frozen -v
+        run: pytest tests/packaging/test_frozen_gui.py -m frozen -v
       - name: Kiểm nội dung dist và ghi kích thước
         # Artifact lấy cả dist/ để zip có thư mục bọc teleport-gui\ (giải nén ra một thư mục, không rải
         # file); vì vậy dist/ chỉ được có đúng thư mục đó, cạnh Teleport.exe phải có DOC-TRUOC.txt.

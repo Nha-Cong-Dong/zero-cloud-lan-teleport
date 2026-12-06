@@ -113,6 +113,7 @@ tmp_path_retention_policy = "failed"
 markers = [
     "integration: cần socket thật trên 127.0.0.1 (bỏ qua bằng -m 'not integration')",
     "slow: chạy quá 1 giây (vòng lặp nhanh: -m 'not slow'; CI vẫn chạy đủ)",
+    "heavy: test tải lớn / độ bền chạy rất lâu (1 GiB loopback, 100 lượt soak); tách riêng khỏi vòng lặp PR mặc định",
     "gui: test tầng ui, cần PySide6 và chạy với QT_QPA_PLATFORM=offscreen",
     "real_notify_delay: không ép hằng gộp bóng thoại “Đã nhận…” của teleport.ui.notify về 0 (fixture tự động notify_immediate của tests/ui/conftest.py)",
     "mdns: mDNS thật trên 127.0.0.1 (bỏ qua bằng TELEPORT_SKIP_MDNS=1; khi chạy song song dồn vào một worker)",

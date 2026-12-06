@@ -313,6 +313,7 @@ def test_killed_receive_mid_transfer_then_restarted_finishes(pair_dirs, procs, t
     # Có ít nhất một `MARK` bền (header `.state` 41 byte): một phần đã nhận sống qua lần giết.
     poll(lambda: state_size(net, tid) > 41, 30, "chưa có MARK nào trong .state")
     recv.kill()
+    proxy.target = None
     tdir = net.recv / ".teleport" / tid
     assert {"transfer.json", "0.part", "0.state"} <= set(os.listdir(tdir))
     wait_lock_free(net.R)
@@ -333,6 +334,7 @@ def test_killed_receive_during_reread_then_restarted_finishes(
     tid = wait_status(recv, "transferring")["transfer_id"]
     poll(lambda: HANG_MARK in recv.err_text(), 60, "tiến trình nhận chưa tới bước đọc lại")
     recv.kill()
+    proxy.target = None
     tdir = net.recv / ".teleport" / tid
     assert {"transfer.json", "0.part", "0.state"} <= set(os.listdir(tdir))
     assert not (net.recv / src.name).exists()
@@ -359,6 +361,7 @@ def test_ctrl_c_receive_mid_transfer_suspends_then_restarted_finishes(pair_dirs,
     assert "verifying" not in statuses_seen(recv), "lượt đã sang đọc lại trước khi Ctrl+C"
     recv.interrupt()
     assert recv.finish(30) == 0, recv.err_text()
+    proxy.target = None
     results = [e for e in recv.events() if e["event"] == "result"]
     assert [(r["result"], r["by_peer"]) for r in results] == [("suspended", False)], results
     assert results[0]["message"] == R_SUSPENDED.format(what="lon.bin", s=SENDER), results
@@ -652,6 +655,7 @@ def test_text_send_prints_not_reconnected_sentence_once_on_real_retry_schedule(p
     poll(lambda: state_size(net, tid) > 41, 30, "chưa có MARK nào trong .state")
     recv.interrupt()
     assert recv.finish(30) == 0, recv.err_text()
+    proxy.target = None
     assert [r["result"] for r in results_of(recv)] == ["suspended"], recv.out
 
     e_line = S_NOT_RECONNECTED_YET.format(p=RECEIVER)

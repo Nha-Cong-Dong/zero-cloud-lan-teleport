@@ -40,7 +40,7 @@ jobs:
             packaging/pyinstaller/constraints.txt
           cache-suffix: build-macos
       - name: Cài đặt dependencies Python
-        run: uv pip install --system -e ".[gui]" -r packaging/pyinstaller/requirements.txt
+        run: uv pip install --system -e ".[gui]" -r packaging/pyinstaller/requirements.txt -c packaging/pyinstaller/constraints.txt
       - name: Lấy phiên bản và commit
         id: meta
         shell: bash
