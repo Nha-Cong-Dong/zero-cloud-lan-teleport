@@ -33,6 +33,7 @@ from support import wait_until
 
 pytestmark = [
     pytest.mark.slow,
+    pytest.mark.heavy,
     pytest.mark.integration,
     pytest.mark.usefixtures("no_leaks"),
 ]

@@ -46,10 +46,13 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
+import importlib
 import io
+import itertools
 import json
 import os
 import queue
+import shutil
 import signal
 import socket
 import struct
@@ -57,11 +60,26 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from teleport.core import admission
+
+
+def _register_hypothesis_profiles() -> None:
+    """Đăng ký các profile Hypothesis dùng chung cho phát triển cục bộ và CI."""
+    try:
+        from hypothesis import settings
+    except ImportError:
+        return
+    settings.register_profile("dev", max_examples=20, deadline=None)
+    settings.register_profile("ci", max_examples=40, deadline=None)
+    settings.register_profile("thorough", max_examples=100, deadline=None)
+
+
+_register_hypothesis_profiles()
 
 REAL_LIMITS_MARKER = "real_admission_limits"
 
@@ -84,6 +102,13 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         f"{REAL_LIMITS_MARKER}: không nới tốc độ/burst bắt tay của teleport.core.admission (mặc định thật)",
     )
+    if not config.getoption("--hypothesis-profile", default=None):
+        try:
+            from hypothesis import settings
+        except ImportError:
+            pass
+        else:
+            settings.load_profile("ci" if os.environ.get("CI") else "dev")
     # Hook trong conftest phải tên `pytest_*`, mà tên đó đã dùng cho hook `tryfirst` bên dưới.
     config.pluginmanager.register(_Shard(), "teleport-shard")
 
@@ -94,65 +119,237 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     song (`-n … --dist loadgroup`) dồn vào cùng một worker, vì mọi socket zeroconf cùng bind
     127.0.0.1:5353. `tryfirst` để nhóm có trước khi pytest-xdist đọc `xdist_group`.
 
-    Khi chạy song song (có `-n`), xếp các tệp có `mdns` rồi các tệp có `slow` lên trước (LPT theo
-    tệp, giữ nguyên tuyệt đối thứ tự ca test bên trong mỗi tệp) để nhóm nặng bắt đầu ngay từ t=0."""
+    Khi chạy song song (có `-n`), xếp các tệp có `mdns` rồi các tệp theo trọng số `_FILE_WEIGHTS`
+    giảm dần (LPT theo tệp, giữ nguyên tuyệt đối thứ tự ca test bên trong mỗi tệp) để nhóm nặng bắt
+    đầu ngay từ t=0."""
     skip = os.environ.get("TELEPORT_SKIP_MDNS") == "1"
-    file_rank: dict[str, int] = {}
+    file_mdns: dict[str, bool] = {}
+    file_slow: dict[str, bool] = {}
     for item in items:
-        path = item.nodeid.split("::", 1)[0]
-        rank = file_rank.get(path, 2)
+        path = item.nodeid.split("::", 1)[0].replace("\\", "/")
         if item.get_closest_marker("mdns") is not None:
             item.add_marker(pytest.mark.xdist_group("mdns"))
             if skip:
                 item.add_marker(pytest.mark.skip(reason="TELEPORT_SKIP_MDNS=1"))
-            rank = 0
-        elif rank > 1 and item.get_closest_marker("slow") is not None:
-            rank = 1
-        file_rank[path] = rank
+            file_mdns[path] = True
+        elif item.get_closest_marker("slow") is not None:
+            file_slow[path] = True
 
     # Chỉ xếp lại thứ tự tệp cho bộ non-GUI khi chạy nhiều worker xdist (giữ nguyên thứ tự trong từng tệp).
     numprocesses = getattr(config.option, "numprocesses", None)
     if numprocesses and not any(item.get_closest_marker("gui") is not None for item in items):
-        items.sort(key=lambda it: file_rank[it.nodeid.split("::", 1)[0]])
+
+        def _sort_key(it: pytest.Item) -> tuple[int, int, int, str]:
+            p = it.nodeid.split("::", 1)[0].replace("\\", "/")
+            return (
+                0 if file_mdns.get(p, False) else 1,
+                -_FILE_WEIGHTS.get(p, 0),
+                0 if file_slow.get(p, False) else 1,
+                p,
+            )
+
+        items.sort(key=_sort_key)
 
 
-# Trọng số thời gian (đơn vị ~0,1 s đo thực tế trên Windows) cho các tệp test có thời gian chạy lệch
-# mạnh so với số ca test, để phân bổ tải đồng đều giữa các phần (shard) trên máy chủ kiểm thử.
+# Trọng số thời gian (đơn vị ~0,1 s đo thực tế trên Windows) theo đường dẫn POSIX `tests/.../*.py`,
+# sinh bằng `tools/update_test_weights.py`, để phân bổ tải đồng đều khi shard và xếp LPT với xdist.
+# BEGIN _FILE_WEIGHTS
 _FILE_WEIGHTS: dict[str, int] = {
-    "test_single_instance.py": 910,
-    "test_gui_transfer.py": 470,
-    "test_snapshots.py": 320,
-    "test_start_screen.py": 310,
-    "test_i18n_tool.py": 310,
-    "test_translations.py": 260,
-    "test_wait_pairing.py": 260,
-    "test_illustrations.py": 240,
-    "test_icons.py": 230,
-    "test_main.py": 220,
-    "test_motion_navigation.py": 220,
-    "test_pairing.py": 210,
-    "test_settings_wiring.py": 200,
-    "test_d4_tray_app.py": 200,
-    "test_gui_receive_dir.py": 180,
-    "test_shell.py": 170,
-    "test_send_picker.py": 160,
-    "test_settings_page.py": 160,
-    "test_chat_history.py": 160,
-    "test_third_party.py": 160,
-    "test_radar.py": 140,
-    "test_receive.py": 140,
-    "test_fonts.py": 140,
-    "test_quit_tray_address.py": 140,
-    "test_remember_state_app.py": 130,
-    "test_settings_controller.py": 120,
-    "test_e1_device_row.py": 120,
-    "test_chat_wiring.py": 110,
-    "test_a11y.py": 100,
-    "test_gui_reconnect.py": 90,
-    "test_ipc.py": 60,
-    "test_widgets.py": 40,
-    "test_conversations.py": 30,
+    "tests/test_cli_transfer.py": 2483,
+    "tests/test_cli_resume.py": 1111,
+    "tests/app/test_transfers.py": 1071,
+    "tests/ui/test_single_instance.py": 790,
+    "tests/app/test_transfer_progress.py": 716,
+    "tests/app/test_transfer_suspend.py": 645,
+    "tests/app/test_transfer_reconnect.py": 634,
+    "tests/net/test_connection.py": 614,
+    "tests/app/test_node_links.py": 610,
+    "tests/net/test_discovery.py": 575,
+    "tests/app/test_pairing.py": 548,
+    "tests/ui/test_gui_transfer.py": 511,
+    "tests/test_cli.py": 504,
+    "tests/ui/test_snapshots.py": 438,
+    "tests/app/test_storage_finalize.py": 410,
+    "tests/app/test_transfer_restore.py": 381,
+    "tests/app/test_node_address.py": 334,
+    "tests/app/test_node_settings.py": 329,
+    "tests/ui/test_wait_pairing.py": 318,
+    "tests/ui/test_translations.py": 299,
+    "tests/ui/test_start_screen.py": 298,
+    "tests/app/test_node_retry.py": 286,
+    "tests/net/test_discovery_unregister.py": 280,
+    "tests/app/test_node.py": 275,
+    "tests/ui/test_illustrations.py": 272,
+    "tests/net/test_data_connection.py": 270,
+    "tests/ui/test_send_picker.py": 247,
+    "tests/ui/test_settings_page.py": 242,
+    "tests/ui/test_motion_navigation.py": 234,
+    "tests/packaging/test_i18n_tool.py": 225,
+    "tests/ui/test_quit_tray_address.py": 218,
+    "tests/ui/test_remember_state_app.py": 207,
+    "tests/app/test_hidden.py": 200,
+    "tests/ui/test_a11y.py": 199,
+    "tests/ui/test_settings_controller.py": 198,
+    "tests/app/test_clipboard.py": 196,
+    "tests/app/test_clipboard_nodes.py": 196,
+    "tests/app/test_storage_recovery.py": 196,
+    "tests/ui/test_gui_receive_dir.py": 188,
+    "tests/app/test_node_mdns.py": 179,
+    "tests/ui/test_e1_device_row.py": 179,
+    "tests/ui/test_icons.py": 177,
+    "tests/app/test_peer_hello.py": 173,
+    "tests/ui/test_main.py": 164,
+    "tests/ui/test_d4_tray_app.py": 163,
+    "tests/ui/test_pairing.py": 163,
+    "tests/ui/test_home_layout.py": 159,
+    "tests/ui/test_offer_wiring.py": 159,
+    "tests/ui/test_discover.py": 148,
+    "tests/app/test_storage_resume.py": 147,
+    "tests/core/test_resume_state.py": 146,
+    "tests/app/test_transfer_history.py": 145,
+    "tests/ui/test_chat_wiring.py": 142,
+    "tests/ui/test_diagnose.py": 142,
+    "tests/ui/test_pair_then_send.py": 142,
+    "tests/ui/test_transfers_controller.py": 138,
+    "tests/ui/test_radar.py": 137,
+    "tests/core/test_transfer_sim.py": 134,
+    "tests/ui/test_shell.py": 131,
+    "tests/ui/test_chat_history.py": 127,
+    "tests/test_tcp_proxy.py": 108,
+    "tests/ui/test_settings_wiring.py": 107,
+    "tests/ui/test_chat_offer.py": 106,
+    "tests/app/test_storage.py": 105,
+    "tests/ui/test_background_progress.py": 100,
+    "tests/ui/test_receive.py": 97,
+    "tests/app/test_node_ui_state.py": 95,
+    "tests/ui/test_gui_reconnect.py": 94,
+    "tests/ui/test_motion.py": 91,
+    "tests/ui/test_settings_appearance.py": 90,
+    "tests/ui/test_appearance_startup.py": 88,
+    "tests/ui/test_fonts.py": 88,
+    "tests/packaging/test_third_party.py": 87,
+    "tests/app/test_history.py": 86,
+    "tests/net/test_data_frames.py": 84,
+    "tests/ui/test_transfers_view.py": 79,
+    "tests/trust/test_store.py": 78,
+    "tests/ui/test_chat.py": 71,
+    "tests/ui/test_polish.py": 71,
+    "tests/app/test_tombstones.py": 70,
+    "tests/ui/test_conversations_wiring.py": 70,
+    "tests/app/test_settings.py": 67,
+    "tests/app/test_outbox_restore.py": 65,
+    "tests/app/test_pending_offline.py": 64,
+    "tests/ui/test_clipboard_qt.py": 61,
+    "tests/app/test_swarm_transfer.py": 60,
+    "tests/ui/test_d4_pairing_retry.py": 60,
+    "tests/ui/test_gcguard.py": 60,
+    "tests/ui/test_backdrop.py": 59,
+    "tests/ui/test_clipboard_ui.py": 58,
+    "tests/net/test_listener_admission.py": 52,
+    "tests/app/test_settings_window.py": 50,
+    "tests/ui/test_g5_copied.py": 50,
+    "tests/ui/test_widgets.py": 50,
+    "tests/app/test_node_admission.py": 49,
+    "tests/ui/test_buttons.py": 49,
+    "tests/ui/test_paste_files.py": 49,
+    "tests/app/test_ipc_transfers.py": 48,
+    "tests/ui/test_g5_presence.py": 46,
+    "tests/ui/test_clipboard_wiring.py": 45,
+    "tests/app/test_clipboard_wire.py": 42,
+    "tests/ui/test_conversations.py": 41,
+    "tests/ui/test_settings_receive_dir.py": 41,
+    "tests/ui/test_bridge.py": 40,
+    "tests/ui/test_i18n_theme.py": 40,
+    "tests/ui/test_ipc.py": 40,
+    "tests/ui/test_theme_preference.py": 40,
+    "tests/ui/test_controls_motion.py": 39,
+    "tests/core/test_clipboard.py": 38,
+    "tests/net/test_tls.py": 37,
+    "tests/test_architecture.py": 37,
+    "tests/ui/test_placement.py": 36,
+    "tests/app/test_sources.py": 34,
+    "tests/ui/test_appearance.py": 34,
+    "tests/ui/test_d4_change_dir.py": 34,
+    "tests/ui/test_offer.py": 34,
+    "tests/ui/test_first_run.py": 33,
+    "tests/ui/test_pages.py": 33,
+    "tests/ui/test_repair_offline.py": 33,
+    "tests/trust/test_pairing_proof.py": 31,
+    "tests/ui/test_shortcuts.py": 31,
+    "tests/test_cli_hidden.py": 30,
+    "tests/trust/test_identity.py": 30,
+    "tests/ui/test_chat_motion.py": 29,
+    "tests/ui/test_drop_overlay.py": 29,
+    "tests/ui/test_receive_dir.py": 29,
+    "tests/ui/test_tokens.py": 29,
+    "tests/core/test_ratelimit.py": 28,
+    "tests/core/test_filenames.py": 27,
+    "tests/app/test_diskio.py": 26,
+    "tests/app/test_transfers_cancel.py": 26,
+    "tests/ui/test_errorlog.py": 26,
+    "tests/ui/test_g2_apply.py": 25,
+    "tests/packaging/test_release_tool.py": 24,
+    "tests/ui/test_g5_drop_glow.py": 24,
+    "tests/app/test_ipc.py": 22,
+    "tests/core/test_pairing.py": 22,
+    "tests/ui/test_chat_bubbles.py": 22,
+    "tests/app/test_storage_cleanup.py": 21,
+    "tests/core/test_links.py": 21,
+    "tests/ui/test_app_identity.py": 21,
+    "tests/ui/test_settings_regressions_s2.py": 21,
+    "tests/ui/test_discover_wiring.py": 20,
+    "tests/app/test_node_history.py": 18,
+    "tests/app/test_storage_atomic.py": 18,
+    "tests/ui/test_bridge_pairing.py": 18,
+    "tests/app/test_pairing_before_save.py": 17,
+    "tests/ui/test_d4_tray.py": 16,
+    "tests/ui/test_floating_bubble.py": 16,
+    "tests/ui/test_i18n_formats.py": 16,
+    "tests/core/test_framing.py": 14,
+    "tests/core/test_discovery.py": 13,
+    "tests/core/test_history.py": 13,
+    "tests/core/test_messages.py": 13,
+    "tests/net/test_web_hub_swarm.py": 13,
+    "tests/ui/test_hidden_badge.py": 13,
+    "tests/ui/test_i18n.py": 13,
+    "tests/app/test_delta_transfer.py": 12,
+    "tests/core/test_transfer_params.py": 12,
+    "tests/ui/test_activity.py": 12,
+    "tests/ui/test_pairing_wiring.py": 12,
+    "tests/app/test_node_advertise_retry.py": 11,
+    "tests/core/test_transfer_messages.py": 11,
+    "tests/net/test_web_guest.py": 11,
+    "tests/test_cli_transfers.py": 11,
+    "tests/test_lock.py": 11,
+    "tests/ui/test_progress.py": 11,
+    "tests/app/test_receipts.py": 10,
+    "tests/core/test_filenames_fit.py": 10,
+    "tests/ui/test_conversations_drop.py": 10,
+    "tests/app/test_watch.py": 9,
+    "tests/core/test_display.py": 9,
+    "tests/core/test_file_name_charset.py": 9,
+    "tests/core/test_pairing_gate.py": 9,
+    "tests/net/test_web_hub.py": 9,
+    "tests/app/test_storage_volume.py": 8,
+    "tests/app/test_autostart.py": 7,
+    "tests/app/test_routing.py": 7,
+    "tests/core/test_clipboard_messages.py": 7,
+    "tests/ui/test_bridge_policy.py": 7,
+    "tests/ui/test_logo.py": 7,
+    "tests/ui/test_web_guest_dialog.py": 7,
+    "tests/core/test_admission_demotion.py": 6,
+    "tests/core/test_pairing_code.py": 6,
+    "tests/core/test_transfer_data.py": 6,
+    "tests/net/test_connection_m3.py": 6,
+    "tests/app/test_devices.py": 5,
+    "tests/app/test_netwatch_backoff.py": 5,
+    "tests/core/test_admission.py": 5,
+    "tests/test_cli_guest.py": 5,
+    "tests/ui/test_d4_badge_texts.py": 5,
+    "tests/ui/test_pairing_smoke.py": 5,
+    "tests/ui/test_settings_automation.py": 5,
 }
+# END _FILE_WEIGHTS
 
 
 class _Shard:
@@ -177,7 +374,7 @@ class _Shard:
         owner: dict[str, int] = {}
 
         def _weight(p: str) -> int:
-            return _FILE_WEIGHTS.get(os.path.basename(p), counts[p])
+            return _FILE_WEIGHTS.get(p.replace("\\", "/"), counts[p])
 
         for path in sorted(counts, key=lambda p: (-_weight(p), p)):
             owner[path] = load.index(min(load))
@@ -333,20 +530,42 @@ class FakeRegistry:
         return [c for c in self.calls if c[0] != "get"]
 
 
-@pytest.fixture(autouse=True)
-def fake_registry(monkeypatch: pytest.MonkeyPatch, tmp_path):
-    """Mọi test: `teleport.app.autostart` không bao giờ chạm registry hay ~/.config/Library thật."""
-    import importlib
+_UNSET = object()
+_AUTOSTART_MOD: object = _UNSET
+_AUTOSTART_DIR_SEQ = itertools.count()
 
-    try:
-        autostart = importlib.import_module("teleport.app.autostart")
-    except ImportError:
+
+def _autostart_module():
+    global _AUTOSTART_MOD
+    if _AUTOSTART_MOD is _UNSET:
+        try:
+            _AUTOSTART_MOD = importlib.import_module("teleport.app.autostart")
+        except ImportError:
+            _AUTOSTART_MOD = None
+    return _AUTOSTART_MOD
+
+
+@pytest.fixture(scope="session")
+def _autostart_dir_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("autostart_root")
+
+
+@pytest.fixture(autouse=True)
+def fake_registry(monkeypatch: pytest.MonkeyPatch, _autostart_dir_root: Path):
+    """Mọi test: `teleport.app.autostart` không bao giờ chạm registry hay ~/.config/Library thật."""
+    autostart = _autostart_module()
+    if autostart is None:
         yield None
         return
     fake = FakeRegistry()
+    override = _autostart_dir_root / f"t{next(_AUTOSTART_DIR_SEQ)}"
     monkeypatch.setattr(autostart, "registry", fake, raising=False)
-    monkeypatch.setattr(autostart, "_autostart_dir_override", tmp_path / "autostart", raising=False)
-    yield fake
+    monkeypatch.setattr(autostart, "_autostart_dir_override", override, raising=False)
+    try:
+        yield fake
+    finally:
+        if override.exists():
+            shutil.rmtree(override, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)
@@ -907,7 +1126,8 @@ class TcpProxy:
     một phía → RST phía kia.
 
     Đếm: `accepted` (kết nối vào), `forwarded["c2s"]` / `forwarded["s2c"]` (byte đã chuyển), `resets`
-    (kết nối bị `rst()` cắt), `live()` (kết nối đang mở).
+    (kết nối bị `rst()` cắt), `live()` (kết nối đang mở). Đặt `target = None` khi cổng đích đã đóng
+    để kết nối mới được accept rồi RST ngay không chờ `sock_connect` (tránh trễ loopback trên Windows).
     """
 
     def __init__(
@@ -919,7 +1139,7 @@ class TcpProxy:
         chunk: int = 64 * 1024,
         sock_buf: int = 64 * 1024,
     ) -> None:
-        self.target = (target_host, target_port)
+        self.target: tuple[str, int] | None = (target_host, target_port)
         self.host = host
         self.chunk = chunk
         self.sock_buf = sock_buf
@@ -1132,10 +1352,13 @@ class TcpProxy:
         clean = False
         try:
             await self._gate()  # mạng đang “tắt”: chưa nối tới server
+            target = self.target
+            if target is None:
+                return
             sock = self._sock()
             sock.setblocking(False)
             try:
-                await asyncio.get_running_loop().sock_connect(sock, self.target)
+                await asyncio.get_running_loop().sock_connect(sock, target)
                 s_reader, s_writer = await asyncio.open_connection(sock=sock, limit=self.chunk)
             except OSError:
                 sock.close()

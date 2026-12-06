@@ -54,7 +54,7 @@ jobs:
           cache-suffix: build-gui
 
       - name: Cài đặt dependencies và công cụ build
-        run: uv pip install --system -e ".[dev]" -r packaging/pyinstaller/requirements.txt -c packaging/pyinstaller/constraints.txt
+        run: uv pip install --system -e ".[gui]" pytest pytest-asyncio -r packaging/pyinstaller/requirements.txt -c packaging/pyinstaller/constraints.txt
 
       - name: Lấy thông tin phiên bản
         id: info

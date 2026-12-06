@@ -48,7 +48,7 @@ jobs:
           cache-suffix: build-cli
       - name: Cài dependency và công cụ build
         # constraints.txt ghim bản dependency runtime được đóng vào exe (cryptography, zeroconf, ...).
-        run: uv pip install --system -e ".[dev]" -r packaging/pyinstaller/requirements.txt -c packaging/pyinstaller/constraints.txt
+        run: uv pip install --system -e "." pytest pytest-asyncio -r packaging/pyinstaller/requirements.txt -c packaging/pyinstaller/constraints.txt
       - name: Build bằng PyInstaller
         env:
           PYTHONUTF8: "1"
@@ -70,7 +70,7 @@ jobs:
       - name: Test khói trên exe (pytest -m frozen)
         env:
           TELEPORT_FROZEN_EXE: ${{ github.workspace }}\dist\teleport\teleport.exe
-        run: pytest -m frozen -v
+        run: pytest tests/packaging/test_frozen_cli.py -m frozen -v
       - uses: actions/upload-artifact@v4
         with:
           name: teleport-cli-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha7 }}-windows

@@ -41,6 +41,7 @@ def sha256_of(path: Path) -> str:
 
 
 @pytest.mark.slow
+@pytest.mark.heavy
 @pytest.mark.integration
 async def test_n7_soak_100_consecutive_transfers(transfer_nodes, tmp_path):
     """100 lượt truyền liên tiếp giữa hai node trên loopback (mvp N7)."""

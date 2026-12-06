@@ -2609,6 +2609,7 @@ async def test_text_ctrl_c_receive_suspends_then_rerun_resumes_without_asking(
     [tid] = await marked_transfers(net)
     recv.press()
     assert await recv.code(15) == 0
+    proxy.target = None
     lines = [line for line in recv.out.getvalue().splitlines() if line.strip()]
     a_line = R_SUSPENDED.format(what="lon.bin", s=SENDER)
     assert lines.count(a_line) == 1, lines
@@ -2668,6 +2669,7 @@ async def test_json_rerun_receive_emits_restored_and_send_reports_payload_sent(
     [tid] = await marked_transfers(net)
     recv.press()
     assert await recv.code(15) == 0
+    proxy.target = None
     [mine] = recv.events_of("result")
     assert (mine["result"], mine["transfer_id"], mine["by_peer"]) == ("suspended", tid, False), mine
     assert mine["message"] == R_SUSPENDED.format(what="lon.bin", s=SENDER)
@@ -2828,6 +2830,7 @@ async def test_rerun_receive_restores_one_transfer_per_sender(
     tids = await marked_transfers(net, 2)
     recv.press()
     assert await recv.code(15) == 0
+    proxy.target = None
     got = sorted((r["result"], r["device_name"], r["message"]) for r in recv.events_of("result"))
     assert got == [
         ("suspended", SENDER, R_SUSPENDED.format(what="lon.bin", s=SENDER)),
@@ -3160,6 +3163,7 @@ async def test_restored_done_bytes_is_verified_files_plus_marked_block_lengths(
         await wait_until(entered.is_set, 60, "file 1 chưa tới bước đọc lại")
     recv.press()
     assert await recv.code(15) == 0, recv.text()
+    proxy.target = None
     release.set()
     assert [r["result"] for r in recv.events_of("result")] == ["suspended"], recv.events_of("result")
 
@@ -3218,6 +3222,7 @@ async def test_not_reconnected_sentence_is_printed_once_per_outage(
         marks.append(len(send.text()))
         recv.press()
         assert await recv.code(15) == 0, recv.text()
+        proxy.target = None
         await send.wait_text(e_line, n=outage, timeout=30)
         tried = proxy.accepted
         await wait_until(lambda t=tried: proxy.accepted >= t + 1, 30, "send không thử nối lại thêm lần nào")
