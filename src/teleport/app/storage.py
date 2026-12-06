@@ -3421,6 +3421,32 @@ class PartFile:
                 if written:
                     self._end = max(self._end, offset + written)
 
+    def read_block(self, index: int) -> bytes:
+        """Đọc đúng khối `index` đã ghi trong `.part` (hoặc file đích ở chế độ `VERIFY_TARGET`)."""
+        if self._closed:
+            raise ValueError("PartFile đã đóng")
+        if type(index) is not int or not 0 <= index < self._block_count:
+            raise ValueError(f"index phải là số nguyên 0…{self._block_count - 1}")
+        length = block_length(self._size, index)
+        offset = index * BLOCK_SIZE
+        if self._mode is ResumeMode.VERIFY_TARGET:
+            fd = self._temp._owner._open_target_readonly(self)
+            if fd is None:
+                raise OSError(errno.ENOENT, "không mở được file đích")
+            try:
+                return _read_exact_at(fd, offset, length)
+            finally:
+                _close_quietly(fd)
+        fd = self._fd
+        if fd is None:
+            raise ValueError("PartFile đã đóng")
+        if offset + length > self._end:
+            raise OSError(
+                errno.ENODATA if hasattr(errno, "ENODATA") else errno.EIO,
+                "khối chưa được ghi vào .part",
+            )
+        return _read_exact_at(fd, offset, length)
+
     def sync(self) -> None:
         """Làm bền dữ liệu đã ghi (`_full_fsync`). Đã đóng → ValueError; lỗi `fsync` → OSError.
 
@@ -3621,6 +3647,51 @@ def _set_mtime(target: int | Path, mtime_ms: int, part: PartFile) -> None:
         os.utime(target, ns=(time.time_ns(), mtime_ms * 1_000_000))
     except (OSError, OverflowError, ValueError) as e:
         log.debug("%s: không đặt được mtime (%s)", part._label(), type(e).__name__)
+
+
+def _read_exact_at(fd: int, offset: int, length: int) -> bytes:
+    """Đọc đủ `length` byte tại `offset` của `fd`; thiếu byte thì ném `OSError`."""
+    buf = bytearray()
+    if sys.platform == "win32":
+        os.lseek(fd, offset, os.SEEK_SET)
+        while len(buf) < length:
+            chunk = os.read(fd, length - len(buf))
+            if not chunk:
+                raise OSError(errno.EIO, f"đọc thiếu khối: {len(buf)}/{length}")
+            buf.extend(chunk)
+    else:
+        while len(buf) < length:
+            chunk = os.pread(fd, length - len(buf), offset + len(buf))
+            if not chunk:
+                raise OSError(errno.EIO, f"đọc thiếu khối: {len(buf)}/{length}")
+            buf.extend(chunk)
+    return bytes(buf)
+
+
+def read_verified_file_block(path: Path, index: int, size: int, expected_digest: bytes) -> bytes | None:
+    """Đọc và đối chiếu SHA-256 khối `index` từ file đã hoàn tất `path`; lỗi/sai hash → None."""
+    if type(index) is not int or type(size) is not int:
+        raise ValueError("index và size phải là số nguyên")
+    length = block_length(size, index)
+    offset = index * BLOCK_SIZE
+    try:
+        if sys.platform == "win32" and not _is_plain_file(os.lstat(path)):
+            return None
+        fd = os.open(path, _READ_FLAGS)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not _is_plain_file(st) or st.st_size != size:
+            return None
+        data = _read_exact_at(fd, offset, length)
+    except OSError:
+        return None
+    finally:
+        _close_quietly(fd)
+    if hashlib.sha256(data).digest() != expected_digest:
+        return None
+    return data
 
 
 def _close_quietly(fd: int) -> None:

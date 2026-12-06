@@ -334,9 +334,8 @@ class FakeRegistry:
 
 
 @pytest.fixture(autouse=True)
-def fake_registry(monkeypatch: pytest.MonkeyPatch):
-    """Mọi test: `teleport.app.autostart.registry` là một `FakeRegistry` mới (không bao giờ registry
-    thật). Module chưa import được → None, không vá gì."""
+def fake_registry(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    """Mọi test: `teleport.app.autostart` không bao giờ chạm registry hay ~/.config/Library thật."""
     import importlib
 
     try:
@@ -346,6 +345,7 @@ def fake_registry(monkeypatch: pytest.MonkeyPatch):
         return
     fake = FakeRegistry()
     monkeypatch.setattr(autostart, "registry", fake, raising=False)
+    monkeypatch.setattr(autostart, "_autostart_dir_override", tmp_path / "autostart", raising=False)
     yield fake
 
 

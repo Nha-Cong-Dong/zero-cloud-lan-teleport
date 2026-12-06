@@ -216,6 +216,7 @@ def autostart_on(monkeypatch, fake_registry):
     """Tự khởi động được hỗ trợ trên mọi hệ điều hành (spec 7, 14.2)."""
     from teleport.app import autostart
 
+    monkeypatch.setattr(autostart, "_platform", lambda: "win32")
     monkeypatch.setattr(autostart, "_frozen", lambda: True)
     assert autostart.supported()
     return fake_registry
@@ -226,6 +227,7 @@ def autostart_off(monkeypatch, tmp_path, fake_registry):
     """Không hỗ trợ: bản mã nguồn không có `pythonw.exe` cạnh `sys.executable` (spec 14.2)."""
     from teleport.app import autostart
 
+    monkeypatch.setattr(autostart, "_platform", lambda: "win32")
     monkeypatch.setattr(autostart, "_frozen", lambda: False)
     monkeypatch.setattr(autostart, "_executable", lambda: str(tmp_path / "khong-co" / "python.exe"))
     assert not autostart.supported()

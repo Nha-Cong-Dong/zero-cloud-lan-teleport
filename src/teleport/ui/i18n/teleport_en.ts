@@ -1159,8 +1159,8 @@
     </message>
     <message>
         <location filename="../first_run.py"/>
-        <source>Chưa bật được khởi động cùng Windows vì Windows không cho ghi cài đặt khởi động. Bạn có thể bật lại trong Cài đặt.</source>
-        <translation>Couldn't turn on Start with Windows because Windows didn't allow the startup setting to be saved. You can turn it on again in Settings.</translation>
+        <source>Chưa bật được khởi động cùng {os} vì {os} không cho ghi cài đặt khởi động. Bạn có thể bật lại trong Cài đặt.</source>
+        <translation>Couldn't turn on Start with {os} because {os} didn't allow the startup setting to be saved. You can turn it on again in Settings.</translation>
     </message>
     <message>
         <location filename="../first_run.py"/>
@@ -1174,8 +1174,8 @@
     </message>
     <message>
         <location filename="../first_run.py"/>
-        <source>Khởi động cùng Windows</source>
-        <translation>Start with Windows</translation>
+        <source>Khởi động cùng {os}</source>
+        <translation>Start with {os}</translation>
     </message>
     <message>
         <location filename="../first_run.py"/>
@@ -1189,8 +1189,8 @@
     </message>
     <message>
         <location filename="../first_run.py"/>
-        <source>Teleport chạy ẩn ở khay hệ thống từ khi bạn đăng nhập Windows, để luôn sẵn sàng nhận file.</source>
-        <translation>Teleport runs in the system tray when you sign in to Windows, so it's always ready to receive files.</translation>
+        <source>Teleport chạy ẩn ở khay hệ thống từ khi bạn đăng nhập {os}, để luôn sẵn sàng nhận file.</source>
+        <translation>Teleport runs in the system tray when you sign in to {os}, so it's always ready to receive files.</translation>
     </message>
     <message>
         <location filename="../first_run.py"/>
@@ -1320,6 +1320,11 @@
     </message>
     <message>
         <location filename="../app.py"/>
+        <source>Có mục đã ghép đôi cũ trùng tên “{name}” ({id}). Nếu máy đó vừa cài lại, bạn có thể xóa mục cũ để tránh nhầm.</source>
+        <translation>There is an older paired entry named “{name}” ({id}). If that device was reinstalled, you can remove the old entry to avoid confusion.</translation>
+    </message>
+    <message>
+        <location filename="../app.py"/>
         <source>Gửi tới nhiều máy</source>
         <translation>Send to multiple devices</translation>
     </message>
@@ -1407,6 +1412,11 @@
         <location filename="../app.py"/>
         <source>Xóa lịch sử truyền với {name}? Các file đã lưu vẫn giữ nguyên.</source>
         <translation>Clear transfer history with {name}? Saved files are kept.</translation>
+    </message>
+    <message>
+        <location filename="../app.py"/>
+        <source>Xóa mục cũ…</source>
+        <translation>Remove old entry…</translation>
     </message>
     <message>
         <location filename="../app.py"/>
@@ -2403,8 +2413,8 @@
     </message>
     <message>
         <location filename="../settings_widgets.py"/>
-        <source>Chưa đổi được việc khởi động cùng Windows vì Windows không cho ghi cài đặt khởi động. Hãy thử lại.</source>
-        <translation>Starting with Windows wasn't changed because Windows didn't allow writing the startup setting. Please try again.</translation>
+        <source>Chưa đổi được việc khởi động cùng {os} vì {os} không cho ghi cài đặt khởi động. Hãy thử lại.</source>
+        <translation>Starting with {os} wasn't changed because {os} didn't allow writing the startup setting. Please try again.</translation>
     </message>
     <message>
         <location filename="../settings.py"/>
@@ -2630,13 +2640,13 @@
     </message>
     <message>
         <location filename="../settings_widgets.py"/>
-        <source>Không đọc được cài đặt khởi động của Windows.</source>
-        <translation>Couldn't read the Windows startup setting.</translation>
+        <source>Không đọc được cài đặt khởi động của {os}.</source>
+        <translation>Couldn't read the {os} startup setting.</translation>
     </message>
     <message>
         <location filename="../settings.py"/>
-        <source>Khởi động cùng Windows</source>
-        <translation>Start with Windows</translation>
+        <source>Khởi động cùng {os}</source>
+        <translation>Start with {os}</translation>
     </message>
     <message>
         <location filename="../settings.py"/>
@@ -2816,6 +2826,11 @@
     </message>
     <message>
         <location filename="../settings.py"/>
+        <source>Teleport chạy ở khay hệ thống khi bạn đăng nhập {os}, sẵn sàng nhận file.</source>
+        <translation>Teleport runs in the system tray when you sign in to {os}, ready to receive files.</translation>
+    </message>
+    <message>
+        <location filename="../settings.py"/>
         <source>Teleport chỉ lưu tên file, cỡ và kết quả của các lượt truyền trên máy này, không lưu nội dung.</source>
         <translation>Teleport only keeps file names, sizes and results of transfers on this device, never their contents.</translation>
     </message>
@@ -2826,8 +2841,8 @@
     </message>
     <message>
         <location filename="../settings_widgets.py"/>
-        <source>Teleport đang được đặt khởi động cùng Windows từ một thư mục cài hoặc thư mục cấu hình khác. Bật công tắc để dùng bản này.</source>
-        <translation>Teleport is set to start with Windows from another install folder or configuration folder. Turn on the switch to use this copy.</translation>
+        <source>Teleport đang được đặt khởi động cùng {os} từ một thư mục cài hoặc thư mục cấu hình khác. Bật công tắc để dùng bản này.</source>
+        <translation>Teleport is set to start with {os} from another install folder or configuration folder. Turn on the switch to use this copy.</translation>
     </message>
     <message>
         <location filename="../settings.py"/>
@@ -2913,6 +2928,11 @@
         <location filename="../settings.py"/>
         <source>Truyền thông minh phần thay đổi (Delta)</source>
         <translation>Smart delta transfer</translation>
+    </message>
+    <message>
+        <location filename="../settings.py"/>
+        <source>Trên môi trường hiển thị hiện tại, máy chỉ tự gửi nội dung vừa sao chép khi cửa sổ ZCL Teleport đang mở hoặc vừa được bấm chọn.</source>
+        <translation>On this display environment, your device only auto-sends newly copied items when the ZCL Teleport window is open or focused.</translation>
     </message>
     <message>
         <location filename="../settings_widgets.py"/>
@@ -3010,11 +3030,6 @@
         <translation>Example: Screenshots, Work documents</translation>
     </message>
     <message>
-        <location filename="../settings_widgets.py"/>
-        <source>Windows đang tắt Teleport trong danh sách ứng dụng khởi động. Bật công tắc này để cho phép lại.</source>
-        <translation>Windows has turned off Teleport in its list of startup apps. Turn on this switch to allow it again.</translation>
-    </message>
-    <message>
         <location filename="../settings.py"/>
         <source>Xuất log</source>
         <translation>Export logs</translation>
@@ -3088,6 +3103,11 @@
         <location filename="../settings_widgets.py"/>
         <source>{option}: {name}</source>
         <translation>{option}: {name}</translation>
+    </message>
+    <message>
+        <location filename="../settings_widgets.py"/>
+        <source>{os} đang tắt Teleport trong danh sách ứng dụng khởi động. Bật công tắc này để cho phép lại.</source>
+        <translation>{os} has turned off Teleport in its list of startup apps. Turn on this switch to allow it again.</translation>
     </message>
     <message>
         <location filename="../settings.py"/>
@@ -3607,6 +3627,14 @@
 </context>
 <context>
     <name>Transfers</name>
+    <message numerus="yes">
+        <location filename="../transfers_view.py"/>
+        <source>Chuyền tay nhóm %n máy</source>
+        <translation>
+            <numerusform>Group relay (%n device)</numerusform>
+            <numerusform>Group relay (%n devices)</numerusform>
+        </translation>
+    </message>
     <message>
         <location filename="../transfers.py"/>
         <source>Chọn file gửi tới {name}</source>

@@ -28,7 +28,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from PySide6.QtCore import QByteArray, QCoreApplication, QEvent, QPoint, Qt, QTimer
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QApplication, QFrame, QMainWindow
+from PySide6.QtWidgets import QApplication, QFrame, QLabel, QMainWindow
 
 # ---- Hằng của spec (mục 2.1, 2.2) ----------------------------------------------------------------
 MICA_MIN_BUILD = 22621
@@ -1001,12 +1001,14 @@ def test_t10_palette_change_when_solid_calls_no_dwm(qtbot, mica_env, ui_theme):
 
 
 def self_painted_at(window, point: QPoint) -> bool:
-    """Điểm `point` (tọa độ cửa sổ) nằm trong một widget của app tự vẽ (`paintEvent` viết trong
-    `teleport.*`, ví dụ RadarCanvas): màu ở đó là nội dung của widget, không phải nền cửa sổ. Tính động
-    từ cây widget lúc chụp, không ghim tọa độ của từng trang. (`autoFillBackground` không tính: nó tô
-    `Window` của palette, tức chính `surface`.)"""
+    """Điểm `point` (tọa độ cửa sổ) nằm trong một widget có nội dung vẽ đè (`paintEvent` viết trong
+    `teleport.*` như RadarCanvas, hoặc `QLabel` đang hiện chữ/ảnh): màu ở đó là nội dung của widget,
+    không phải nền cửa sổ. Tính động từ cây widget lúc chụp, không ghim tọa độ của từng trang.
+    (`autoFillBackground` không tính: nó tô `Window` của palette, tức chính `surface`.)"""
     w = window.childAt(point)
     while w is not None and w is not window:
+        if isinstance(w, QLabel) and (bool(w.text()) or not w.pixmap().isNull()):
+            return True
         for cls in type(w).__mro__:
             if "paintEvent" in vars(cls):
                 if cls.__module__.startswith("teleport."):

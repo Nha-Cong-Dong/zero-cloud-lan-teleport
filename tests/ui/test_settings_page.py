@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sys
 import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
@@ -56,16 +57,25 @@ OPEN = "Mở"
 CHANGE = "Đổi…"
 LANGUAGE = "Ngôn ngữ"
 SYSTEM_LANGUAGE = "Theo hệ điều hành"
-AUTOSTART = "Khởi động cùng Windows"
-AUTOSTART_HINT = "Teleport chạy ở khay hệ thống khi bạn đăng nhập Windows, sẵn sàng nhận file."
+_OS_NAME = (
+    "Windows"
+    if sys.platform == "win32"
+    else "macOS"
+    if sys.platform == "darwin"
+    else "Linux"
+    if sys.platform.startswith("linux")
+    else "hệ thống"
+)
+AUTOSTART = f"Khởi động cùng {_OS_NAME}"
+AUTOSTART_HINT = f"Teleport chạy ở khay hệ thống khi bạn đăng nhập {_OS_NAME}, sẵn sàng nhận file."
 AUTOSTART_BLOCKED = (
-    "Windows đang tắt Teleport trong danh sách ứng dụng khởi động. Bật công tắc này để cho phép lại."
+    f"{_OS_NAME} đang tắt Teleport trong danh sách ứng dụng khởi động. Bật công tắc này để cho phép lại."
 )
 AUTOSTART_OTHER = (
-    "Teleport đang được đặt khởi động cùng Windows từ một thư mục cài hoặc thư mục cấu hình khác. "
+    f"Teleport đang được đặt khởi động cùng {_OS_NAME} từ một thư mục cài hoặc thư mục cấu hình khác. "
     "Bật công tắc để dùng bản này."
 )
-AUTOSTART_READ_ERROR = "Không đọc được cài đặt khởi động của Windows."
+AUTOSTART_READ_ERROR = f"Không đọc được cài đặt khởi động của {_OS_NAME}."
 VISIBLE = "Cho máy chưa ghép đôi thấy máy này"
 HIDDEN_LINE = (
     "Đang ẩn: máy chưa ghép đôi không thấy máy này và không gửi được yêu cầu ghép đôi tới. Muốn ghép đôi "

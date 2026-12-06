@@ -1055,3 +1055,169 @@ def test_application_active_triggers_on_change(env):
     assert len(env.changes) == before
     env.backend._on_app_state_changed(Qt.ApplicationState.ApplicationActive)
     assert len(env.changes) == before + 1
+
+
+def test_macos_poll_timer_runs_only_when_monitoring_active(monkeypatch, qtbot):
+    from teleport.ui import clipboard_qt
+    from teleport.ui.clipboard_qt import ClipboardPlatformMode, QtClipboardBackend
+
+    count = 10
+    monkeypatch.setattr(clipboard_qt, "_platform", lambda: "darwin")
+    monkeypatch.setattr(clipboard_qt, "_macos_change_count_fn", lambda: lambda: count)
+    monkeypatch.setattr(clipboard_qt, "MACOS_POLL_INTERVAL_MS", 20)
+
+    backend = QtClipboardBackend()
+    assert backend.platform_mode is ClipboardPlatformMode.MACOS_POLL
+    assert backend.background_limited is False
+    assert backend._macos_timer is not None
+    assert backend._macos_timer.isActive() is False
+
+    changes: list[int] = []
+    backend.start(lambda: changes.append(count))
+    backend.set_monitoring(True)
+    qtbot.waitUntil(lambda: backend._macos_timer.isActive(), timeout=2000)
+
+    # Không đổi changeCount → không báo
+    qtbot.wait(60)
+    assert changes == []
+
+    # Đổi changeCount → báo đúng 1 lần
+    count = 11
+    qtbot.waitUntil(lambda: len(changes) == 1, timeout=2000)
+
+    backend.set_monitoring(False)
+    qtbot.waitUntil(lambda: not backend._macos_timer.isActive(), timeout=2000)
+    count = 12
+    qtbot.wait(60)
+    assert changes == [11]
+    backend.dispose()
+    qtbot.wait(10)
+
+
+def test_wayland_data_control_sensitive_read_write_and_watcher(monkeypatch, qtbot):
+    import subprocess
+
+    from teleport.app.clipboard import ReadStatus, WriteStatus
+    from teleport.core.messages import ClipKind
+    from teleport.ui import clipboard_qt
+    from teleport.ui.clipboard_qt import ClipboardPlatformMode, QtClipboardBackend
+
+    monkeypatch.setattr(clipboard_qt, "_platform", lambda: "linux")
+    monkeypatch.setattr(clipboard_qt, "_qt_platform_name", lambda _app: "wayland")
+    monkeypatch.setattr(clipboard_qt, "_which", lambda cmd: f"/usr/bin/{cmd}")
+
+    state = {
+        "types": b"text/plain;charset=utf-8\n",
+        "text": b"Xin ch\xc3\xa0o",
+        "writes": [],
+        "terminated": 0,
+    }
+
+    def fake_run(args, *, input_bytes=None, timeout=3.0):
+        if args == ["wl-paste", "--list-types"]:
+            return subprocess.CompletedProcess(args, 0, stdout=state["types"], stderr=b"")
+        if args[:2] == ["wl-paste", "--no-newline"]:
+            return subprocess.CompletedProcess(args, 0, stdout=state["text"], stderr=b"")
+        if args[0] == "wl-copy":
+            state["writes"].append((args, input_bytes))
+            return subprocess.CompletedProcess(args, 0, stdout=b"", stderr=b"")
+        return subprocess.CompletedProcess(args, 1, stdout=b"", stderr=b"unexpected")
+
+    class FakeStdout:
+        def __init__(self) -> None:
+            self._lines = [b"1\n"]
+            self._lock = threading.Lock()
+            self._closed = False
+
+        def readline(self) -> bytes:
+            with self._lock:
+                if self._closed or not self._lines:
+                    return b""
+                return self._lines.pop(0)
+
+        def close(self) -> None:
+            with self._lock:
+                self._closed = True
+
+    class FakeProc:
+        def __init__(self) -> None:
+            self.stdout = FakeStdout()
+
+        def poll(self):
+            return None if not self.stdout._closed else 0
+
+        def terminate(self) -> None:
+            state["terminated"] += 1
+            self.stdout.close()
+
+    monkeypatch.setattr(clipboard_qt, "_run_cmd", fake_run)
+    monkeypatch.setattr(clipboard_qt, "_spawn_watcher", lambda _args: FakeProc())
+
+    backend = QtClipboardBackend()
+    assert backend.platform_mode is ClipboardPlatformMode.WAYLAND_DATA_CONTROL
+    assert backend.background_limited is False
+
+    changes: list[int] = []
+    backend.start(lambda: changes.append(1))
+    backend.set_monitoring(True)
+    qtbot.waitUntil(lambda: len(changes) == 1, timeout=2000)
+
+    # Đọc nhạy cảm → SENSITIVE mà không đọc payload
+    state["types"] = b"text/plain;charset=utf-8\nx-kde-passwordManagerHint\n"
+
+    def run_in_loop(coro_fn):
+        done = {}
+
+        def runner():
+            loop = asyncio.new_event_loop()
+            try:
+                done["val"] = loop.run_until_complete(coro_fn())
+            finally:
+                loop.close()
+
+        t = threading.Thread(target=runner, daemon=True)
+        t.start()
+        qtbot.waitUntil(lambda: "val" in done, timeout=3000)
+        return done["val"]
+
+    res_sens = run_in_loop(backend.read)
+    assert res_sens.status is ReadStatus.SENSITIVE
+
+    # Đọc text thường → OK
+    state["types"] = b"text/plain;charset=utf-8\n"
+    res_txt = run_in_loop(backend.read)
+    assert res_txt.status is ReadStatus.OK and res_txt.content.data == "Xin chào"
+
+    # Ghi text → gọi wl-copy
+    res_wr = run_in_loop(lambda: backend.write(ClipKind.TEXT, "ABC"))
+    assert res_wr.status is WriteStatus.OK
+    assert state["writes"][-1][1] == b"ABC"
+
+    backend.set_monitoring(False)
+    qtbot.waitUntil(lambda: state["terminated"] >= 1, timeout=2000)
+    backend.dispose()
+    qtbot.wait(10)
+
+
+def test_wayland_fallback_to_foreground_only_when_data_control_unsupported(monkeypatch, qtbot):
+    import subprocess
+
+    from teleport.ui import clipboard_qt
+    from teleport.ui.clipboard_qt import ClipboardPlatformMode, QtClipboardBackend
+
+    monkeypatch.setattr(clipboard_qt, "_platform", lambda: "linux")
+    monkeypatch.setattr(clipboard_qt, "_qt_platform_name", lambda _app: "wayland")
+    monkeypatch.setattr(clipboard_qt, "_which", lambda cmd: f"/usr/bin/{cmd}")
+    monkeypatch.setattr(
+        clipboard_qt,
+        "_run_cmd",
+        lambda args, **_kw: subprocess.CompletedProcess(
+            args, 1, stdout=b"", stderr=b"compositor doesn't support wlr-data-control"
+        ),
+    )
+
+    backend = QtClipboardBackend()
+    assert backend.platform_mode is ClipboardPlatformMode.WAYLAND_FOREGROUND_ONLY
+    assert backend.background_limited is True
+    backend.dispose()
+    qtbot.wait(10)

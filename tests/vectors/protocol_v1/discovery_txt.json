@@ -1,0 +1,170 @@
+{
+  "build_txt": [
+    {
+      "device_id": "54bdced00f05599a41ddf4d5feea7beb",
+      "name": "MayBanLamViec",
+      "os": "linux",
+      "stealth": false,
+      "txt": {
+        "id": "54bdced00f05599a41ddf4d5feea7beb",
+        "name": "MayBanLamViec",
+        "os": "linux",
+        "proto": "1"
+      }
+    },
+    {
+      "device_id": "54bdced00f05599a41ddf4d5feea7beb",
+      "name": "MayBanLamViec",
+      "os": "macos",
+      "stealth": true,
+      "txt": {
+        "id": "54bdced00f05599a41ddf4d5feea7beb",
+        "name": "Teleport-54bdce",
+        "os": "macos",
+        "proto": "1"
+      }
+    }
+  ],
+  "constants": {
+    "MAX_ADDRESSES": 16,
+    "PROTOCOL_VERSION": 1,
+    "TXT_NAME_MAX_BYTES": 200
+  },
+  "filter_addresses": [
+    {
+      "expected": [
+        "10.0.0.2",
+        "172.16.0.9",
+        "192.168.1.50"
+      ],
+      "input": [
+        "127.0.0.1",
+        "169.254.10.20",
+        "8.8.8.8",
+        "224.0.0.251",
+        "0.0.0.5",
+        "192.168.1.50",
+        "10.0.0.2",
+        "192.168.1.50",
+        "172.16.0.9"
+      ],
+      "lan_only": true,
+      "name": "lan_only_filters_non_lan"
+    }
+  ],
+  "parse_service_invalid": [
+    {
+      "addresses": [
+        "192.168.1.10"
+      ],
+      "name": "uppercase_ID_key",
+      "port": 45678,
+      "service_name": "54bdced00f05599a41ddf4d5feea7beb._teleport._tcp.local.",
+      "txt": {
+        "ID": "54bdced00f05599a41ddf4d5feea7beb",
+        "name": "PC",
+        "os": "linux",
+        "proto": "1"
+      }
+    },
+    {
+      "addresses": [
+        "192.168.1.10"
+      ],
+      "name": "missing_value_none",
+      "port": 45678,
+      "service_name": "54bdced00f05599a41ddf4d5feea7beb._teleport._tcp.local.",
+      "txt": {
+        "id": "54bdced00f05599a41ddf4d5feea7beb",
+        "name": null,
+        "os": "linux",
+        "proto": "1"
+      }
+    },
+    {
+      "addresses": [
+        "192.168.1.10"
+      ],
+      "name": "mismatched_id_vs_instance",
+      "port": 45678,
+      "service_name": "54bdced00f05599a41ddf4d5feea7beb._teleport._tcp.local.",
+      "txt": {
+        "id": "9e615753209e73a06d94e2aa60f96ede",
+        "name": "PC",
+        "os": "linux",
+        "proto": "1"
+      }
+    },
+    {
+      "addresses": [
+        "192.168.1.10"
+      ],
+      "name": "leading_zero_proto",
+      "port": 45678,
+      "service_name": "54bdced00f05599a41ddf4d5feea7beb._teleport._tcp.local.",
+      "txt": {
+        "id": "54bdced00f05599a41ddf4d5feea7beb",
+        "name": "PC",
+        "os": "linux",
+        "proto": "01"
+      }
+    },
+    {
+      "addresses": [
+        "127.0.0.1",
+        "8.8.8.8"
+      ],
+      "name": "only_public_and_loopback_ips",
+      "port": 45678,
+      "service_name": "54bdced00f05599a41ddf4d5feea7beb._teleport._tcp.local.",
+      "txt": {
+        "id": "54bdced00f05599a41ddf4d5feea7beb",
+        "name": "PC",
+        "os": "linux",
+        "proto": "1"
+      }
+    }
+  ],
+  "parse_service_valid": [
+    {
+      "addresses": [
+        "192.168.1.10",
+        "8.8.4.4"
+      ],
+      "expected": {
+        "addresses": [
+          "192.168.1.10"
+        ],
+        "device_id": "54bdced00f05599a41ddf4d5feea7beb",
+        "name": "MayBanLamViec",
+        "os": "linux",
+        "port": 45678,
+        "proto": 1
+      },
+      "name": "valid_service",
+      "port": 45678,
+      "service_name": "54bdced00f05599a41ddf4d5feea7beb._teleport._tcp.local.",
+      "txt": {
+        "id": "54bdced00f05599a41ddf4d5feea7beb",
+        "name": "MayBanLamViec",
+        "os": "linux",
+        "proto": "1"
+      }
+    }
+  ],
+  "schema": "teleport-vectors-discovery-v1",
+  "truncate_txt_name": [
+    {
+      "expected": "Laptop-Cua-Tung",
+      "input": "Laptop-Cua-Tung"
+    },
+    {
+      "expected": "Máy-ễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễ",
+      "input": "Máy-ễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễễ"
+    },
+    {
+      "expected": "ThiếtBị‍ 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "input": "ThiếtBị‍ 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    }
+  ]
+}

@@ -22,6 +22,7 @@ Tài liệu hướng dẫn chi tiết cách cài đặt, kết nối và sử d�
 Tải bản phát hành mới nhất từ trang dự án:
 - **Bản cài đặt tự động (`teleport-setup-x64.exe`):** Bấm đúp vào tệp và làm theo các bước hướng dẫn trên màn hình. Bản cài đặt sẽ tự động tạo biểu tượng trên màn hình chính và cấu hình cho phép kết nối trong mạng.
 - **Bản chạy ngay dạng nén (`teleport-gui-windows-x64.zip`):** Giải nén vào một thư mục trên máy (ví dụ `C:\Teleport\`) và mở trực tiếp tệp `Teleport.exe`.
+- **Trên macOS và Linux:** Mở trực tiếp gói `.dmg` (macOS) hoặc tệp `.AppImage` / `.deb` (Linux). Khi bật **Khởi động cùng hệ thống** trong Cài đặt hoặc ở lần chạy đầu, ứng dụng sẽ tự đăng ký chạy ngầm khi bạn đăng nhập trên cả Windows, macOS và Linux.
 
 ### 2.2. Xử lý cảnh báo mở lần đầu trên Windows
 
@@ -64,7 +65,7 @@ Tải bản phát hành mới nhất từ trang dự án:
 Có 3 cách đơn giản để gửi:
 - **Kéo thả:** Kéo một hoặc nhiều tệp từ cửa sổ thư mục của bạn và thả trực tiếp vào tên máy nhận ở danh sách bên trái hoặc vào khung gửi.
 - **Bấm nút gửi:** Chọn máy nhận trong danh sách, bấm nút **Gửi file** (hoặc nhấn phím tắt `Ctrl + O`) rồi chọn tệp cần gửi.
-- **Chuột phải:** Nhấn chuột phải vào tên máy nhận và chọn **Gửi file...**.
+- **Chuột phải:** Nhấn chuột phải vào tên máy nhận và chọn **Gửi file...**, hoặc chọn **Gửi tới nhiều máy...** khi cần phát cùng lúc một bộ tệp dung lượng lớn cho cả nhóm (các máy đã ghép đôi với nhau sẽ tự chia sẻ phụ giúp máy gửi để giảm nghẽn mạng mà không cần thao tác thêm).
 
 ### 4.2. Cách nhận tệp tin
 
@@ -86,7 +87,7 @@ ZCL Teleport hỗ trợ tính năng chia sẻ nội dung sao chép giữa các m
 - **Văn bản:** Sao chép một đoạn văn bản ở máy này, bạn có thể dán ngay sang máy kia.
 - **Hình ảnh:** Chụp ảnh màn hình ở máy này, bạn có thể dán ngay vào trình soạn thảo ở máy kia.
 
-> **Lưu ý bảo mật:** Để bảo vệ tối đa quyền riêng tư của bạn, tính năng đồng bộ nội dung sao chép **mặc định được tắt**. Bạn chỉ bật lên trong phần Cài đặt khi có nhu cầu sử dụng. Ứng dụng cũng được thiết kế tự động phát hiện và bỏ qua các nội dung nhạy cảm từ các trình quản lý mật khẩu.
+> **Lưu ý bảo mật và hoạt động nền:** Để bảo vệ tối đa quyền riêng tư của bạn, tính năng đồng bộ nội dung sao chép **mặc định được tắt**. Bạn chỉ bật lên trong phần Cài đặt khi có nhu cầu sử dụng. Ứng dụng cũng tự động phát hiện và bỏ qua các nội dung nhạy cảm từ trình quản lý mật khẩu. Trên một số môi trường màn hình Linux không hỗ trợ đọc clipboard khi ẩn, tính năng tự gửi nội dung mới chỉ chạy khi cửa sổ ZCL Teleport đang mở hoặc vừa được bấm chọn (ứng dụng sẽ hiện nhắc nhẹ ngay trong phần Cài đặt Thiết bị tin cậy).
 
 ---
 

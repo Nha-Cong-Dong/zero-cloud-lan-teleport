@@ -1,0 +1,133 @@
+{
+  "constants": {
+    "MAX_BITFIELD_BASE64_LEN": 699052,
+    "MAX_BITFIELD_BYTES": 524288
+  },
+  "invalid": [
+    {
+      "base64": "QA==",
+      "n": 1,
+      "name": "nonzero_padding_bits"
+    },
+    {
+      "base64": "AB==",
+      "n": 1,
+      "name": "non_canonical_base64"
+    },
+    {
+      "base64": "gAA=",
+      "n": 8,
+      "name": "wrong_length"
+    },
+    {
+      "base64": "gA==\n",
+      "n": 8,
+      "name": "whitespace_in_base64"
+    },
+    {
+      "base64": "gA=á",
+      "n": 8,
+      "name": "non_ascii"
+    }
+  ],
+  "schema": "teleport-vectors-bitfield-v1",
+  "valid": [
+    {
+      "all_set": true,
+      "base64": "",
+      "bytes_hex": "",
+      "missing": [],
+      "n": 0,
+      "name": "empty_0",
+      "set_bits": []
+    },
+    {
+      "all_set": true,
+      "base64": "gA==",
+      "bytes_hex": "80",
+      "missing": [],
+      "n": 1,
+      "name": "single_set_1",
+      "set_bits": [
+        0
+      ]
+    },
+    {
+      "all_set": false,
+      "base64": "AA==",
+      "bytes_hex": "00",
+      "missing": [
+        0
+      ],
+      "n": 1,
+      "name": "single_clear_1",
+      "set_bits": []
+    },
+    {
+      "all_set": false,
+      "base64": "gQ==",
+      "bytes_hex": "81",
+      "missing": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "n": 8,
+      "name": "msb_order_8",
+      "set_bits": [
+        0,
+        7
+      ]
+    },
+    {
+      "all_set": false,
+      "base64": "gUA=",
+      "bytes_hex": "8140",
+      "missing": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        8
+      ],
+      "n": 10,
+      "name": "ten_blocks_sparse",
+      "set_bits": [
+        0,
+        7,
+        9
+      ]
+    },
+    {
+      "all_set": true,
+      "base64": "//8=",
+      "bytes_hex": "ffff",
+      "missing": [],
+      "n": 16,
+      "name": "sixteen_all_set",
+      "set_bits": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ]
+    }
+  ]
+}

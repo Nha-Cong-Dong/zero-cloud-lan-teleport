@@ -454,7 +454,7 @@ def test_ask_off_auto_accepts_next_offer(gui, gui_wait, pair, peer, tmp_path, ui
         seen["before"] = row.ask_checkbox.isChecked()
         row.ask_checkbox.click()
         yield gui_wait(
-            lambda: isinstance(on_disk(a), dict) and "devices" in on_disk(a),
+            lambda: isinstance((data := on_disk(a)), dict) and "devices" in data,
             5,
             "settings.json có mục thiết bị",
         )

@@ -1,0 +1,177 @@
+{
+  "constants": {
+    "FALLBACK_MAX_BYTES": 64,
+    "FALLBACK_NAME": "file",
+    "MAX_NAME_BYTES": 255,
+    "MAX_PATH_DEPTH": 32
+  },
+  "dedupe_offer_names": {
+    "expected": [
+      "BaoCao.pdf",
+      "baocao (2).pdf",
+      "BaoCao (1).pdf"
+    ],
+    "input": [
+      "BaoCao.pdf",
+      "baocao.pdf",
+      "BaoCao (1).pdf"
+    ]
+  },
+  "dedupe_offer_paths": {
+    "expected": [
+      "docs/Note.md",
+      "docs/note (1).md",
+      "note.md",
+      "Note (1).md"
+    ],
+    "input": [
+      "docs/Note.md",
+      "docs/note.md",
+      "note.md",
+      "Note.md"
+    ]
+  },
+  "fit_and_fallback": [
+    {
+      "fit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt",
+      "max_bytes": 64
+    },
+    {
+      "fallback": "T_i li_u r_t d_i v_i t_n ti_ng Vi_t.tar.gz",
+      "input": "Tài liệu rất dài với tên tiếng Việt.tar.gz"
+    }
+  ],
+  "is_device_name": [
+    {
+      "expected": true,
+      "input": "CON"
+    },
+    {
+      "expected": true,
+      "input": "con .txt"
+    },
+    {
+      "expected": true,
+      "input": "COM¹"
+    },
+    {
+      "expected": false,
+      "input": ".teleport"
+    },
+    {
+      "expected": false,
+      "input": "console.txt"
+    }
+  ],
+  "prepare_outgoing_invalid": [
+    {
+      "input": "",
+      "kind": "name"
+    },
+    {
+      "input": "bad\nname.txt",
+      "kind": "name"
+    },
+    {
+      "input": "dir/../secret.txt",
+      "kind": "rel_path"
+    }
+  ],
+  "prepare_outgoing_valid": [
+    {
+      "expected": "hello.txt",
+      "name": "hello.txt"
+    },
+    {
+      "expected": "dir/sub/a.txt",
+      "rel_path": "dir\\sub\\a.txt"
+    }
+  ],
+  "sanitize_filename": [
+    {
+      "expected": "report.pdf",
+      "input": "report.pdf"
+    },
+    {
+      "expected": "evil.txt",
+      "input": "../../evil.txt"
+    },
+    {
+      "expected": "drivers.sys",
+      "input": "C:\\Windows\\System32\\drivers.sys"
+    },
+    {
+      "expected": "secret.txt",
+      "input": "\\\\?\\C:\\secret.txt"
+    },
+    {
+      "expected": "a_b_c_d_e_f_g_h.txt",
+      "input": "a<b>c:d\"e|f?g*h.txt"
+    },
+    {
+      "expected": "trailing",
+      "input": "trailing. . "
+    },
+    {
+      "expected": "_CON",
+      "input": "CON"
+    },
+    {
+      "expected": "_NUL.txt",
+      "input": "NUL.txt"
+    },
+    {
+      "expected": "_COM¹",
+      "input": "COM¹"
+    },
+    {
+      "expected": "_.teleport",
+      "input": ".teleport"
+    },
+    {
+      "expected": "anhgpj.exe",
+      "input": "anh‮gpj.exe"
+    },
+    {
+      "expected": "Tiếng Việt.txt",
+      "input": "Tiếng Việt.txt"
+    },
+    {
+      "expected": "file",
+      "input": "a/b/"
+    },
+    {
+      "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt",
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt"
+    }
+  ],
+  "sanitize_rel_path": [
+    {
+      "expected": "docs/readme.md",
+      "input": "docs/readme.md",
+      "max_depth": 32
+    },
+    {
+      "expected": "a/b/c.txt",
+      "input": "a\\b\\c.txt",
+      "max_depth": 32
+    },
+    {
+      "expected": "x/y/file.bin",
+      "input": "../../x/./y/file.bin",
+      "max_depth": 32
+    },
+    {
+      "expected": "_CON/nested/file.txt",
+      "input": "CON/nested/file.txt",
+      "max_depth": 32
+    },
+    {
+      "expected": "a/b/c/d",
+      "input": "a/b/c/d/e",
+      "max_depth": 4
+    }
+  ],
+  "schema": "teleport-vectors-filenames-v1"
+}

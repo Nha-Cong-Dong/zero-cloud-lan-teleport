@@ -62,15 +62,32 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ctypes
 import functools
+import hashlib
 import logging
+import shutil
 import struct
+import subprocess
+import sys
 import threading
 import zlib
 from collections.abc import Callable
-from typing import cast
+from enum import StrEnum
+from typing import Any, cast
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QThreadPool, QTimer, Signal, Slot
+from PySide6.QtCore import (
+    QBuffer,
+    QByteArray,
+    QIODevice,
+    QObject,
+    Qt,
+    QThread,
+    QThreadPool,
+    QTimer,
+    Signal,
+    Slot,
+)
 from PySide6.QtGui import QClipboard, QGuiApplication, QImage, QImageReader, QImageWriter
 
 from teleport.app.clipboard import (
@@ -103,9 +120,115 @@ FAST_PNG_PIXELS = 4096 * 4096  # ngưỡng số điểm ảnh dùng bộ mã hó
 FAST_PNG_CHUNK_ROWS = 64
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 DISPOSE_RETRY_MS = 100  # `dispose()`: pool còn việc đang chạy thì hẹn lại sau chừng này
+MACOS_POLL_INTERVAL_MS = 500  # chu kỳ kiểm tra `NSPasteboard.changeCount` khi có thiết bị bật đồng bộ
+WL_PROBE_TIMEOUT = 1.0  # giây thăm dò `wl-paste --list-types` trên Wayland
+WL_CMD_TIMEOUT = 3.0  # giây tối đa cho mỗi lệnh `wl-paste` / `wl-copy`
 
 _Result = ClipRead | ClipWrite
 _Cancelled = Callable[[], bool]
+
+
+class ClipboardPlatformMode(StrEnum):
+    """Cơ chế theo dõi clipboard chạy nền theo hệ điều hành / display server."""
+
+    QT_NATIVE = "qt_native"
+    MACOS_POLL = "macos_poll"
+    WAYLAND_DATA_CONTROL = "wayland_data_control"
+    WAYLAND_FOREGROUND_ONLY = "wayland_foreground_only"
+
+
+def _platform() -> str:
+    """Seam kiểm thử: trả về `sys.platform`."""
+    return sys.platform
+
+
+def _qt_platform_name(app: QGuiApplication | None) -> str:
+    """Seam kiểm thử: tên backend Qt đang chạy (ví dụ `windows`, `wayland`, `cocoa`)."""
+    return app.platformName() if app is not None else ""
+
+
+def _which(cmd: str) -> str | None:
+    """Seam kiểm thử: `shutil.which`."""
+    return shutil.which(cmd)
+
+
+def _run_cmd(
+    args: list[str],
+    *,
+    input_bytes: bytes | None = None,
+    timeout: float = WL_CMD_TIMEOUT,
+) -> subprocess.CompletedProcess[bytes]:
+    """Seam kiểm thử: chạy công cụ clipboard Wayland đồng bộ trong worker."""
+    return subprocess.run(args, input=input_bytes, capture_output=True, timeout=timeout, check=False)
+
+
+def _spawn_watcher(args: list[str]) -> subprocess.Popen[bytes]:
+    """Seam kiểm thử: khởi chạy tiến trình con `wl-paste --watch`."""
+    return subprocess.Popen(
+        args,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,
+    )
+
+
+def _macos_change_count_fn() -> Callable[[], int] | None:
+    """Seam kiểm thử: đọc `[NSPasteboard generalPasteboard].changeCount` qua `libobjc.dylib`.
+
+    Chỉ tải `libobjc.dylib` khi thực sự chạy ở chế độ `MACOS_POLL` để không ảnh hưởng Windows/Linux.
+    """
+    try:
+        libobjc = ctypes.CDLL("/usr/lib/libobjc.dylib")
+    except OSError:
+        return None
+    libobjc.objc_getClass.argtypes = [ctypes.c_char_p]
+    libobjc.objc_getClass.restype = ctypes.c_void_p
+    libobjc.sel_registerName.argtypes = [ctypes.c_char_p]
+    libobjc.sel_registerName.restype = ctypes.c_void_p
+    send_id = ctypes.cast(
+        libobjc.objc_msgSend,
+        ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p),
+    )
+    send_int = ctypes.cast(
+        libobjc.objc_msgSend,
+        ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p),
+    )
+    cls = libobjc.objc_getClass(b"NSPasteboard")
+    sel_general = libobjc.sel_registerName(b"generalPasteboard")
+    sel_count = libobjc.sel_registerName(b"changeCount")
+    if not cls or not sel_general or not sel_count:
+        return None
+
+    def read_count() -> int:
+        pb = send_id(cls, sel_general)
+        if not pb:
+            return -1
+        return int(send_int(pb, sel_count))
+
+    return read_count
+
+
+def _wayland_data_control_supported() -> bool:
+    if not _which("wl-paste") or not _which("wl-copy"):
+        return False
+    try:
+        proc = _run_cmd(["wl-paste", "--list-types"], timeout=WL_PROBE_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if proc.returncode == 0:
+        return True
+    stderr = proc.stderr.decode("utf-8", "ignore").casefold()
+    return "nothing is copied" in stderr or "no selection" in stderr
+
+
+def _detect_platform_mode(app: QGuiApplication | None) -> ClipboardPlatformMode:
+    if _platform() == "darwin":
+        return ClipboardPlatformMode.MACOS_POLL
+    if _qt_platform_name(app).casefold().startswith("wayland"):
+        if _wayland_data_control_supported():
+            return ClipboardPlatformMode.WAYLAND_DATA_CONTROL
+        return ClipboardPlatformMode.WAYLAND_FOREGROUND_ONLY
+    return ClipboardPlatformMode.QT_NATIVE
 
 
 class _Reply:
@@ -363,9 +486,11 @@ class QtClipboardBackend(QObject):
         self._guard = threading.Lock()
         self._on_change: Callable[[], None] | None = None  # đọc/ghi khi giữ `_guard`
         self._stopped = False  # đọc/ghi khi giữ `_guard`
+        self._monitoring_active = False  # trạng thái theo dõi nền hiện tại; giữ `_guard`
         self._in_pool: dict[object, _Reply] = {}  # việc đã đưa vào pool, chưa xong; giữ `_guard`
         # Ảnh vừa ghi còn trên clipboard: (`QImage.cacheKey()` đọc lại, fingerprint); giữ `_guard`.
         self._echo: tuple[int, str] | None = None
+        self._wl_echo: tuple[str, str] | None = None  # (sha256_png, pixel_fingerprint) trên Wayland
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
         self._request.connect(self._on_request, Qt.ConnectionType.QueuedConnection)
@@ -374,6 +499,24 @@ class QtClipboardBackend(QObject):
         self._app = app if isinstance(app, QGuiApplication) else None
         if self._app is not None:
             self._app.applicationStateChanged.connect(self._on_app_state_changed)
+        self.platform_mode = _detect_platform_mode(self._app)
+        self._macos_timer: QTimer | None = None
+        self._macos_count_reader: Callable[[], int] | None = None
+        self._macos_last_count: int | None = None
+        if self.platform_mode is ClipboardPlatformMode.MACOS_POLL:
+            self._macos_count_reader = _macos_change_count_fn()
+            timer = QTimer(self)
+            timer.setTimerType(Qt.TimerType.CoarseTimer)
+            timer.setInterval(MACOS_POLL_INTERVAL_MS)
+            timer.timeout.connect(self._on_macos_poll)
+            self._macos_timer = timer
+        self._wl_proc: Any = None
+        self._wl_thread: threading.Thread | None = None
+
+    @property
+    def background_limited(self) -> bool:
+        """True trên Wayland không có `data-control` (chỉ đọc đổi mới khi cửa sổ hoạt động)."""
+        return self.platform_mode is ClipboardPlatformMode.WAYLAND_FOREGROUND_ONLY
 
     # ---- Hợp đồng `ClipboardBackend` (loop của node) ---------------------------------------------
 
@@ -382,12 +525,31 @@ class QtClipboardBackend(QObject):
             if not self._stopped:
                 self._on_change = on_change
 
+    def set_monitoring(self, active: bool) -> None:
+        """Bật/tắt theo dõi chạy nền (macOS poll / Wayland watch) theo thiết bị đang bật đồng bộ."""
+        want = bool(active)
+        if self.stopped:
+            want = False
+        with contextlib.suppress(RuntimeError):
+            self._request.emit(lambda: self._set_monitoring_on_qt(want))
+
     def stop(self) -> None:
         """Chỉ đổi cờ (có khóa); việc pool chưa chạy tự thoát khi tới lượt (không `QThreadPool.clear()`)."""
         with self._guard:
             self._stopped = True
+            self._monitoring_active = False
             self._on_change = None
             self._echo = None
+            self._wl_echo = None
+        self._stop_wayland_watcher()
+        if self._macos_timer is not None:
+            try:
+                if QThread.currentThread() == self.thread():
+                    self._macos_timer.stop()
+                else:
+                    self._request.emit(self._stop_monitoring_on_qt)
+            except RuntimeError:
+                pass
 
     async def read(self) -> ClipRead:
         result = await self._run(lambda reply: self._read_on_qt(reply, ignore_echo=False))
@@ -508,6 +670,96 @@ class QtClipboardBackend(QObject):
         except Exception as e:
             log.warning("clipboard Qt lỗi: %s", type(e).__name__)
 
+    def _stop_monitoring_on_qt(self) -> None:
+        with self._guard:
+            self._monitoring_active = False
+        if self._macos_timer is not None:
+            self._macos_timer.stop()
+        self._stop_wayland_watcher()
+
+    def _set_monitoring_on_qt(self, active: bool) -> None:
+        if self.stopped or not active:
+            self._stop_monitoring_on_qt()
+            return
+        with self._guard:
+            self._monitoring_active = True
+        if self.platform_mode is ClipboardPlatformMode.MACOS_POLL:
+            if self._macos_count_reader is not None:
+                with contextlib.suppress(Exception):
+                    self._macos_last_count = self._macos_count_reader()
+            if self._macos_timer is not None and not self._macos_timer.isActive():
+                self._macos_timer.start()
+        elif self.platform_mode is ClipboardPlatformMode.WAYLAND_DATA_CONTROL:
+            self._start_wayland_watcher()
+
+    def _on_macos_poll(self) -> None:
+        if self.stopped or self._macos_count_reader is None:
+            return
+        with self._guard:
+            if not self._monitoring_active:
+                return
+        try:
+            count = self._macos_count_reader()
+        except Exception as e:
+            log.debug("đọc changeCount macOS lỗi: %s", type(e).__name__)
+            return
+        if self._macos_last_count is None:
+            self._macos_last_count = count
+            return
+        if count != self._macos_last_count:
+            self._macos_last_count = count
+            self._on_data_changed()
+
+    def _start_wayland_watcher(self) -> None:
+        with self._guard:
+            if self._stopped or not self._monitoring_active:
+                return
+            if self._wl_proc is not None and self._wl_proc.poll() is None:
+                return
+        try:
+            proc = _spawn_watcher(["wl-paste", "--watch", "echo", "1"])
+        except OSError as e:
+            log.debug("không chạy được wl-paste --watch: %s", type(e).__name__)
+            return
+
+        def watch_stdout() -> None:
+            stdout = getattr(proc, "stdout", None)
+            if stdout is None:
+                return
+            try:
+                for line in iter(stdout.readline, b""):
+                    if not line:
+                        break
+                    with self._guard:
+                        active = not self._stopped and self._monitoring_active
+                    if not active:
+                        break
+                    self._on_data_changed()
+            except OSError:
+                pass
+
+        thread = threading.Thread(target=watch_stdout, name="teleport-wl-watch", daemon=True)
+        with self._guard:
+            if self._stopped or not self._monitoring_active:
+                with contextlib.suppress(OSError):
+                    proc.terminate()
+                return
+            self._wl_proc = proc
+            self._wl_thread = thread
+        thread.start()
+
+    def _stop_wayland_watcher(self) -> None:
+        with self._guard:
+            proc, self._wl_proc = self._wl_proc, None
+            self._wl_thread = None
+        if proc is not None:
+            with contextlib.suppress(OSError):
+                proc.terminate()
+            stdout = getattr(proc, "stdout", None)
+            if stdout is not None:
+                with contextlib.suppress(OSError):
+                    stdout.close()
+
     def _on_app_state_changed(self, state: Qt.ApplicationState) -> None:
         if state == Qt.ApplicationState.ApplicationActive:
             self._on_data_changed()
@@ -525,6 +777,9 @@ class QtClipboardBackend(QObject):
     # ---- Nội bộ: đọc ------------------------------------------------------------------------------
 
     def _read_on_qt(self, reply: _Reply, *, ignore_echo: bool = False) -> None:
+        if self.platform_mode is ClipboardPlatformMode.WAYLAND_DATA_CONTROL:
+            self._pool_start(lambda: self._wayland_read_job(reply, ignore_echo=ignore_echo), reply)
+            return
         mime = self._clipboard.mimeData()
         if mime is None:
             reply(ClipRead(ReadStatus.EMPTY))
@@ -579,7 +834,111 @@ class QtClipboardBackend(QObject):
         with self._guard:
             self._echo = None if self._stopped else echo
 
+    def _set_wl_echo(self, echo: tuple[str, str] | None) -> None:
+        with self._guard:
+            self._wl_echo = None if self._stopped else echo
+
+    def _wayland_read_job(self, reply: _Reply, *, ignore_echo: bool) -> None:
+        try:
+            listed = _run_cmd(["wl-paste", "--list-types"], timeout=WL_CMD_TIMEOUT)
+        except (OSError, subprocess.SubprocessError):
+            reply(ClipRead(ReadStatus.FAILED))
+            return
+        if listed.returncode != 0:
+            stderr = listed.stderr.decode("utf-8", "ignore").casefold()
+            if "nothing is copied" in stderr or "no selection" in stderr:
+                reply(ClipRead(ReadStatus.EMPTY))
+            else:
+                reply(ClipRead(ReadStatus.FAILED))
+            return
+        mime_types = [
+            line.strip() for line in listed.stdout.decode("utf-8", "ignore").splitlines() if line.strip()
+        ]
+        if not mime_types:
+            reply(ClipRead(ReadStatus.EMPTY))
+            return
+
+        def wl_value(fmt: str) -> bytes | None:
+            try:
+                res = _run_cmd(["wl-paste", "--type", fmt], timeout=WL_CMD_TIMEOUT)
+            except (OSError, subprocess.SubprocessError):
+                return None
+            return res.stdout if res.returncode == 0 else None
+
+        if is_sensitive(mime_types, wl_value):
+            reply(ClipRead(ReadStatus.SENSITIVE))
+            return
+
+        mime_map = {m.casefold(): m for m in mime_types}
+        text_mime = (
+            mime_map.get("text/plain;charset=utf-8")
+            or mime_map.get("text/plain")
+            or mime_map.get("utf8_string")
+        )
+        if text_mime is not None:
+            try:
+                txt_proc = _run_cmd(["wl-paste", "--no-newline", "--type", text_mime], timeout=WL_CMD_TIMEOUT)
+            except (OSError, subprocess.SubprocessError):
+                reply(ClipRead(ReadStatus.FAILED))
+                return
+            if txt_proc.returncode == 0:
+                text = txt_proc.stdout.decode("utf-8", "replace")
+                if text:
+                    if len(text) > 2 * MAX_TEXT_BYTES:
+                        reply(ClipRead(ReadStatus.TOO_LARGE, size=len(text)))
+                    else:
+                        reply(ClipRead(ReadStatus.OK, ClipContent(ClipKind.TEXT, text, ""), len(text)))
+                    return
+
+        png_mime = mime_map.get("image/png")
+        if png_mime is not None:
+            try:
+                png_proc = _run_cmd(["wl-paste", "--type", png_mime], timeout=WL_CMD_TIMEOUT)
+            except (OSError, subprocess.SubprocessError):
+                reply(ClipRead(ReadStatus.FAILED))
+                return
+            if png_proc.returncode != 0:
+                reply(ClipRead(ReadStatus.FAILED))
+                return
+            raw_png = png_proc.stdout
+            if not raw_png:
+                reply(ClipRead(ReadStatus.EMPTY))
+                return
+            if len(raw_png) > MAX_PNG_BYTES:
+                reply(ClipRead(ReadStatus.TOO_LARGE, size=len(raw_png)))
+                return
+            sha = hashlib.sha256(raw_png).hexdigest()
+            with self._guard:
+                echo = self._wl_echo
+            if not ignore_echo and echo is not None and echo[0] == sha:
+                reply(ClipRead(ReadStatus.OK, ClipContent(ClipKind.PNG, b"", echo[1])))
+                return
+            reply(encode_raw_png(raw_png, lambda: reply.dead))
+            return
+
+        reply(ClipRead(ReadStatus.UNSUPPORTED))
+
     def _write_text_on_qt(self, text: str, reply: _Reply, attempt: int = 0) -> None:
+        if self.platform_mode is ClipboardPlatformMode.WAYLAND_DATA_CONTROL:
+            self._set_wl_echo(None)
+
+            def job() -> None:
+                try:
+                    proc = _run_cmd(
+                        ["wl-copy", "--type", "text/plain;charset=utf-8"],
+                        input_bytes=text.encode("utf-8"),
+                        timeout=WL_CMD_TIMEOUT,
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    reply(ClipWrite(WriteStatus.FAILED))
+                    return
+                if proc.returncode == 0:
+                    reply(ClipWrite(WriteStatus.OK, (text_fingerprint(text),)))
+                else:
+                    reply(ClipWrite(WriteStatus.FAILED))
+
+            self._pool_start(job, reply)
+            return
         self._set_echo(None)
         self._clipboard.setText(text)
         back = self._clipboard.text()
@@ -596,7 +955,7 @@ class QtClipboardBackend(QObject):
         self._pool_start(lambda: self._decode_job(png, reply), reply)
 
     def _decode_job(self, png: bytes, reply: _Reply) -> None:
-        """Pool: giải mã PNG nhận được rồi về thread Qt để ghi."""
+        """Pool: giải mã PNG nhận được rồi về thread Qt để ghi (hoặc ghi thẳng qua wl-copy)."""
         decoded = decode_png(png, lambda: reply.dead)
         if reply.dead:
             return
@@ -604,6 +963,18 @@ class QtClipboardBackend(QObject):
             reply(ClipWrite(WriteStatus.REJECTED))
             return
         image, fingerprint = decoded
+        if self.platform_mode is ClipboardPlatformMode.WAYLAND_DATA_CONTROL:
+            self._set_wl_echo((hashlib.sha256(png).hexdigest(), fingerprint))
+            try:
+                proc = _run_cmd(["wl-copy", "--type", "image/png"], input_bytes=png, timeout=WL_CMD_TIMEOUT)
+            except (OSError, subprocess.SubprocessError):
+                reply(ClipWrite(WriteStatus.FAILED))
+                return
+            if proc.returncode == 0:
+                reply(ClipWrite(WriteStatus.OK, (fingerprint,), (image.width(), image.height())))
+            else:
+                reply(ClipWrite(WriteStatus.FAILED))
+            return
         self._post(lambda: self._set_image_on_qt(image, fingerprint, reply), reply)
 
     def _set_image_on_qt(self, image: QImage, fingerprint: str, reply: _Reply) -> None:

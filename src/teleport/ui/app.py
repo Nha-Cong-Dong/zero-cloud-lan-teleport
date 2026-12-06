@@ -301,6 +301,7 @@ import signal
 import sys
 import threading
 import time
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -913,6 +914,7 @@ class GuiApp(QObject):
         self.pairing.paired.connect(self._on_paired)
         self.pairing.notice.connect(self.transfers.view.show_notice)
         settings_page = SettingsPage(self._device_model(), self.window.pages)
+        self._settings_page = settings_page
         self.window.add_page(Page.SETTINGS, settings_page)
         settings_page.header.back_requested.connect(self.window.go_back)
         self.settings = SettingsController(
@@ -1023,6 +1025,9 @@ class GuiApp(QObject):
         if options.clipboard is None and self._clipboard_factory is not None:
             backend = self._clipboard_factory(self)
             options = replace(options, clipboard=backend)
+        self._settings_page.set_clipboard_background_limited(
+            bool(getattr(options.clipboard, "background_limited", False))
+        )
         self.send_picker.set_ready(False)  # node mới: hộp gửi chờ ảnh chụp `devices()` của nó
         host = NodeHost(options, self)
         if isinstance(backend, QtClipboardBackend):  # backend riêng của host này: dọn khi host dừng
@@ -1493,7 +1498,11 @@ class GuiApp(QObject):
         try:
             current = autostart.state(config_dir)
         except Exception as e:  # `autostart` đã ghi WARNING
-            log.debug("không đọc được trạng thái khởi động cùng Windows: %s", type(e).__name__)
+            log.debug(
+                "không đọc được trạng thái khởi động cùng %s: %s",
+                autostart.os_display_name(),
+                type(e).__name__,
+            )
             current = autostart.AutostartState.OFF
         if enabled:
             if current is autostart.AutostartState.ON:
@@ -1501,14 +1510,22 @@ class GuiApp(QObject):
             try:
                 autostart.enable(config_dir)
             except Exception as e:
-                log.warning("không bật được khởi động cùng Windows: %s", type(e).__name__)
+                log.warning(
+                    "không bật được khởi động cùng %s: %s",
+                    autostart.os_display_name(),
+                    type(e).__name__,
+                )
                 return True
             return False
         if current is autostart.AutostartState.ON:
             try:
                 autostart.disable(config_dir)
             except Exception as e:
-                log.warning("không tắt được khởi động cùng Windows: %s", type(e).__name__)
+                log.warning(
+                    "không tắt được khởi động cùng %s: %s",
+                    autostart.os_display_name(),
+                    type(e).__name__,
+                )
         return False
 
     def _show_autostart_failed(self) -> None:
@@ -2081,6 +2098,32 @@ class GuiApp(QObject):
         self.transfers.on_pairing_finished(device_id, True)
         if self.window.current_page in (Page.DISCOVER, Page.WAIT_PAIRING):
             self.window.open_conversation(device_id)
+        view = self.window.devices.device(device_id)
+        if view is None or not view.name.strip():
+            return
+        target_key = _peer_name_key(view.name)
+        stale = [
+            other
+            for other in self.window.devices.devices()
+            if other.paired and other.device_id != device_id and _peer_name_key(other.name) == target_key
+        ]
+        if stale:
+            old = stale[0]
+            label = texts.peer_label(view.name, view.device_id)
+            old_short = old.device_id[:8]
+            self.transfers.view.show_notice(
+                lambda: texts.fill(
+                    QCoreApplication.translate(
+                        "GuiApp",
+                        "Có mục đã ghép đôi cũ trùng tên “{name}” ({id}). Nếu máy đó vừa cài lại, "
+                        "bạn có thể xóa mục cũ để tránh nhầm.",
+                    ),
+                    name=label,
+                    id=old_short,
+                ),
+                lambda: QCoreApplication.translate("GuiApp", "Xóa mục cũ…"),
+                functools.partial(self.pairing.request_unpair, old.device_id, old.name),
+            )
 
     def _on_unpair_requested(self, device_id: str) -> None:
         view = self.window.devices.device(device_id)
@@ -2172,7 +2215,7 @@ class GuiApp(QObject):
         self.transfers.request_send(device_id, list(paths))
 
     def _on_picker_send_many(self, device_ids: object, paths: object) -> None:
-        """Bấm Gửi tới nhiều máy: gửi lần lượt qua `request_send` cho các máy còn ghép đôi."""
+        """Bấm Gửi tới nhiều máy: điều phối qua `request_send_many` (tự bật Chuyền tay nhóm)."""
         if (
             self._quitting
             or not isinstance(device_ids, tuple)
@@ -2191,9 +2234,7 @@ class GuiApp(QObject):
             self.transfers.view.show_notice(send.not_paired_message(self._peer_label(first)))
             return
         self.window.open_conversation(valid_ids[0])
-        path_list = list(paths)
-        for device_id in valid_ids:
-            self.transfers.request_send(device_id, path_list)
+        self.transfers.request_send_many(valid_ids, list(paths))
 
     def _on_picker_web_guest(self, paths: object) -> None:
         if self._quitting or not isinstance(paths, tuple):
@@ -2668,7 +2709,11 @@ def _first_run_autostart(config_dir: Path) -> tuple[bool | None, TextSource]:
     except autostart.AutostartUnsupported:
         return None, ""
     except Exception as e:  # đọc lỗi: bật sẵn, không câu thêm (Cài đặt sẽ báo)
-        log.debug("không đọc được trạng thái khởi động cùng Windows: %s", type(e).__name__)
+        log.debug(
+            "không đọc được trạng thái khởi động cùng %s: %s",
+            autostart.os_display_name(),
+            type(e).__name__,
+        )
         return True, ""
     if state is autostart.AutostartState.UNSUPPORTED:
         return None, ""
@@ -2681,6 +2726,10 @@ def _set_receiving_paused(node: app_node.Node, paused: bool) -> bool:
     """Thread node: tạm dừng (True) hay nhận lại (False) `offer` mới; trả giá trị node đang giữ."""
     node.transfers.pause_receiving(paused)
     return node.transfers.receiving_paused
+
+
+def _peer_name_key(name: str) -> str:
+    return unicodedata.normalize("NFC", name).strip().casefold()
 
 
 def _qt_clipboard(parent: QObject) -> ClipboardBackend:

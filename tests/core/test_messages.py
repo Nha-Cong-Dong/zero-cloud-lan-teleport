@@ -1237,6 +1237,13 @@ CONTROL_TYPES = frozenset(
         "delta_match",
         "clipboard",
         "chat_text",
+        "swarm_join",
+        "swarm_leave",
+        "swarm_hashes",
+        "swarm_state",
+        "swarm_have",
+        "swarm_pull",
+        "swarm_pull_reject",
     }
 )
 EXPECTED_ALLOWED = {"pairing": PAIRING_TYPES, "control": CONTROL_TYPES, "data": frozenset()}
@@ -1264,7 +1271,7 @@ def test_allowed_types_match_spec_table(kind):
 
 
 @pytest.mark.parametrize("kind", list(ConnectionKind))
-@pytest.mark.parametrize("type_name", ["hello", "control_open", "data_open"])
+@pytest.mark.parametrize("type_name", ["hello", "control_open", "data_open", "swarm_data_open"])
 def test_opening_and_hello_types_are_never_allowed_after_opening(kind, type_name):
     assert type_name not in allowed_types(kind)
 

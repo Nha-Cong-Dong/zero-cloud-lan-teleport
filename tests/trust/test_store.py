@@ -1201,3 +1201,18 @@ def test_s9_store_accepts_global_loopback_and_link_local_addresses(cfg, peer, ip
     assert caplog.records == []
     store.set_last_address(peer.device_id, ip, 50123)
     assert TrustStore.load(cfg).get(peer.device_id).last_address == (ip, 50123)
+
+
+def test_same_name_peers_matches_case_and_nfc_excluding_new_id(cfg, make_peer):
+    old_peer = make_peer()
+    other_peer = make_peer()
+    new_peer = make_peer()
+    store = TrustStore.load(cfg)
+    store.add(old_peer, "Máy Văn Phòng", now=NOW)
+    store.add(other_peer, "Laptop Khác", now=NOW)
+    # NFD + khác hoa thường
+    store.add(new_peer, "Ma\u0301y Va\u0306n Pho\u0300ng", now=NOW)
+
+    found = store.same_name_peers("  máy văn phòng ", exclude_id=new_peer.device_id)
+    assert [d.device_id for d in found] == [old_peer.device_id]
+    assert store.same_name_peers("Laptop Khác", exclude_id=other_peer.device_id) == []

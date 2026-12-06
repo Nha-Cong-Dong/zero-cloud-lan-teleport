@@ -2287,3 +2287,41 @@ async def test_same_text_sent_again_after_failed_write_is_written(make):
     h.feed(D2, text_msgs("X"), 2)  # đã ghi thành công: lần sau đúng là “clipboard đã có X”
     await asyncio.sleep(SETTLE)
     assert h.backend.texts() == ["X"]
+
+
+async def test_monitoring_toggles_only_when_targets_exist():
+    from teleport.app.clipboard import FakeClipboard
+
+    backend = FakeClipboard()
+    enabled = {D1: False}
+    events: list[ClipboardEvent] = []
+    sync = ClipboardSync(
+        backend=backend,
+        enabled=lambda did: enabled.get(did, False),
+        paused=lambda: False,
+        on_event=events.append,
+    )
+    sync.start()
+    assert backend.monitoring_states == []
+
+    # Chưa bật cho D1 → chưa theo dõi
+    c1 = FakeConn("1")
+    sync.link_up(D1, 1, c1)
+    assert backend.monitoring_states == []
+
+    # Bật cho D1 → bật theo dõi (1 lần duy nhất)
+    enabled[D1] = True
+    sync.set_enabled(D1, True)
+    sync.set_enabled(D1, True)
+    assert backend.monitoring_states == [True]
+
+    # Tắt đồng bộ hoặc mất kết nối → tắt theo dõi
+    enabled[D1] = False
+    sync.set_enabled(D1, False)
+    assert backend.monitoring_states == [True, False]
+
+    enabled[D1] = True
+    sync.set_enabled(D1, True)
+    assert backend.monitoring_states == [True, False, True]
+    sync.close()
+    assert backend.monitoring_states == [True, False, True, False]

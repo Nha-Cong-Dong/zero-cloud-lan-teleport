@@ -46,18 +46,23 @@ import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Self, cast
+from typing import Self, TypeVar, cast
 
 from teleport.core.admission import AdmissionGate, Refusal, Ticket
 from teleport.core.blocks import (
     BLOCK_HEADER,
     BLOCK_SIZE,
     MAX_FILE_SIZE,
+    SWARM_BLOCK_HEADER,
     BlockError,
     BlockHeader,
+    SwarmBlockHeader,
     check_block,
+    check_swarm_block,
     pack_header,
+    pack_swarm_header,
     parse_header,
+    parse_swarm_header,
 )
 from teleport.core.framing import (
     HEADER,
@@ -81,6 +86,7 @@ from teleport.core.messages import (
     PairRequest,
     Ping,
     Pong,
+    SwarmDataOpen,
     UnknownMessageType,
     allowed_types,
     check_message_kind,
@@ -404,6 +410,9 @@ def _max_size(kind: ConnectionKind) -> int:
     return MAX_MESSAGE_SIZE if kind is ConnectionKind.CONTROL else MAX_PAIRING_MESSAGE_SIZE
 
 
+_H = TypeVar("_H", BlockHeader, SwarmBlockHeader)
+
+
 class Connection:
     """Một kết nối đã trao `hello` và đã biết loại (ghép đôi, điều khiển hoặc dữ liệu).
 
@@ -424,7 +433,7 @@ class Connection:
         kind: ConnectionKind,
         peer: PeerInfo,
         is_server: bool,
-        opening: PairRequest | ControlOpen | DataOpen | None,
+        opening: PairRequest | ControlOpen | DataOpen | SwarmDataOpen | None,
         opened_at: float,
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
@@ -476,8 +485,8 @@ class Connection:
         return self._is_server
 
     @property
-    def opening(self) -> PairRequest | ControlOpen | DataOpen | None:
-        """Phía server: message mở đầu client đã gửi (`PairRequest` / `ControlOpen` / `DataOpen`).
+    def opening(self) -> PairRequest | ControlOpen | DataOpen | SwarmDataOpen | None:
+        """Phía server: message mở đầu client gửi (`PairRequest`/`ControlOpen`/`DataOpen`/`SwarmDataOpen`).
 
         Phía client: None (kể cả kết nối do `open_data` mở).
         """
@@ -748,6 +757,27 @@ class Connection:
         finally:
             view.release()
 
+    async def write_swarm_block(
+        self,
+        file_index: int,
+        index: int,
+        sha256: bytes,
+        payload: bytes | bytearray | memoryview,
+        *,
+        before_chunk: BeforeChunk | None = None,
+    ) -> None:
+        """Ghi một khung khối swarm (`file_index`, `index`, `length`, `sha256`)."""
+        self._require_data("write_swarm_block")
+        _check_before_chunk(before_chunk)
+        view = _byte_view(payload, "payload")
+        try:
+            header = pack_swarm_header(file_index, index, view.nbytes, sha256)
+            if self._closed:
+                raise ConnectionLostError("kết nối đã đóng")
+            await self._write_frame(header, view, before_chunk)
+        finally:
+            view.release()
+
     async def _write_frame(
         self, header: bytes | None, view: memoryview, before_chunk: BeforeChunk | None
     ) -> None:
@@ -870,22 +900,56 @@ class Connection:
         self._require_data("read_block")
         if type(size) is not int or not 0 <= size <= MAX_FILE_SIZE:
             raise ValueError(f"size phải là số nguyên 0…{MAX_FILE_SIZE}")
+
+        def _parse_and_check(raw: bytearray) -> tuple[BlockHeader, int]:
+            header = parse_header(raw)
+            check_block(header, size)
+            return header, header.length
+
+        return await self._read_checked_block(BLOCK_HEADER.size, _parse_and_check, idle_timeout)
+
+    async def read_swarm_block(
+        self, *, file_sizes: Sequence[int], idle_timeout: float | None = None
+    ) -> tuple[SwarmBlockHeader, bytearray] | None:
+        """Đọc một khung khối swarm (header 45 byte + payload) đối chiếu bảng `file_sizes`."""
+        self._require_data("read_swarm_block")
+        if isinstance(file_sizes, (str, bytes, bytearray)) or not isinstance(file_sizes, Sequence):
+            raise ValueError("file_sizes phải là danh sách kích thước file")
+        sizes = list(file_sizes)
+        if not sizes:
+            raise ValueError("file_sizes không được rỗng")
+        for s in sizes:
+            if type(s) is not int or not 0 <= s <= MAX_FILE_SIZE:
+                raise ValueError(f"size phải là số nguyên 0…{MAX_FILE_SIZE}")
+
+        def _parse_and_check(raw: bytearray) -> tuple[SwarmBlockHeader, int]:
+            header = parse_swarm_header(raw)
+            check_swarm_block(header, sizes)
+            return header, header.length
+
+        return await self._read_checked_block(SWARM_BLOCK_HEADER.size, _parse_and_check, idle_timeout)
+
+    async def _read_checked_block(
+        self,
+        header_size: int,
+        parse_and_check: Callable[[bytearray], tuple[_H, int]],
+        idle_timeout: float | None,
+    ) -> tuple[_H, bytearray] | None:
         timeout = _idle_timeout(idle_timeout)
         self._start_reading()
         idle = asyncio.timeout(timeout)
         try:
             async with idle:
-                raw = await self._read_data(BLOCK_HEADER.size, at_boundary=True, idle=idle, timeout=timeout)
+                raw = await self._read_data(header_size, at_boundary=True, idle=idle, timeout=timeout)
                 if raw is None:
                     return None
                 try:
-                    header = parse_header(raw)
-                    check_block(header, size)
+                    header, length = parse_and_check(raw)
                 except BlockError:
                     log.debug("%r: header khối sai, cắt", self)  # không ghi nội dung header
                     self._abort()
                     raise
-                payload = await self._read_data(header.length, at_boundary=False, idle=idle, timeout=timeout)
+                payload = await self._read_data(length, at_boundary=False, idle=idle, timeout=timeout)
                 assert payload is not None
                 return header, payload
         except TimeoutError as e:
@@ -1641,7 +1705,7 @@ class Listener:
 
     async def _handshake(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, ticket: Ticket
-    ) -> tuple[ConnectionKind, PeerCert | None, Hello, PairRequest | ControlOpen | DataOpen]:
+    ) -> tuple[ConnectionKind, PeerCert | None, Hello, PairRequest | ControlOpen | DataOpen | SwarmDataOpen]:
         """Bắt tay TLS, trao `hello`, đọc message mở đầu.
 
         Kết nối không có chứng chỉ client còn tin cậy (ẩn danh, hay chứng chỉ vừa thôi tin cậy):
@@ -1702,7 +1766,7 @@ class Listener:
             # Bắt tay có thể đã dùng context cũ, trước khi máy này bị hủy ghép đôi (protocol mục 7).
             if not self._still_trusted(cert.fingerprint):
                 raise _Refused(f"{cert.fingerprint} không còn trong danh sách tin cậy")
-        return kind, cert, hello, cast(PairRequest | ControlOpen | DataOpen, opening)
+        return kind, cert, hello, cast(PairRequest | ControlOpen | DataOpen | SwarmDataOpen, opening)
 
     def _anonymous_allowed(self, ip: str) -> bool:
         """`allow_anonymous(ip)` là đúng `True`; None → True; raise → False (log DEBUG, tránh ngập log)."""
@@ -1909,7 +1973,12 @@ async def _send_opening(conn: Connection, frame: bytes, deadline: float) -> None
 
 
 async def open_data(
-    address: str, port: int, identity: Identity, hello: Hello, expected_cert_pem: str, opening: DataOpen
+    address: str,
+    port: int,
+    identity: Identity,
+    hello: Hello,
+    expected_cert_pem: str,
+    opening: DataOpen | SwarmDataOpen,
 ) -> Connection:
     """Mở kết nối dữ liệu (mTLS) tới một thiết bị tin cậy: đúng một địa chỉ, một lần thử.
 
@@ -1948,8 +2017,8 @@ async def open_data(
         expected = peer_cert_from_pem(expected_cert_pem)
     except InvalidCertificate as e:
         raise ValueError(f"expected_cert_pem không phải chứng chỉ thiết bị hợp lệ: {e}") from e
-    if not isinstance(opening, DataOpen):
-        raise ValueError("opening phải là DataOpen")
+    if not isinstance(opening, (DataOpen, SwarmDataOpen)):
+        raise ValueError("opening phải là DataOpen hoặc SwarmDataOpen")
     opening_frame = encode_message(to_dict(opening))
     # PEM đã chuẩn hóa: đúng một chứng chỉ làm anchor, fingerprint không lệch PEM.
     ctx = tls.trusted_client_context(identity, expected.pem)

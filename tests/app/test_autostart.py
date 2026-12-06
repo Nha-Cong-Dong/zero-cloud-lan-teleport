@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+import plistlib
 import subprocess
 import sys
 from pathlib import Path
@@ -67,6 +68,14 @@ def argv_of(command: str) -> list[str]:
         return [argv[i] for i in range(n.value)]
     finally:
         kernel32.LocalFree(ctypes.cast(argv, wintypes.HLOCAL))
+
+
+@pytest.fixture(autouse=True)
+def _pin_win32_default(monkeypatch: pytest.MonkeyPatch):
+    """Mặc định ghim `_platform` về Windows cho các test nhánh Windows khi chạy trên Linux/macOS."""
+    from teleport.app import autostart
+
+    monkeypatch.setattr(autostart, "_platform", lambda: "win32")
 
 
 @pytest.fixture
@@ -415,3 +424,222 @@ def test_autouse_fixture_replaces_real_registry(mod, fake_registry, frozen, cfg)
         assert real_value() == before, "enable() trong test đã ghi registry thật"
         assert run_value(fake_registry) is not None
         assert type(mod.registry).__name__ != "WinRegistry"
+
+
+# =================================================================================================
+# Linux (XDG Desktop Autostart) và macOS (LaunchAgents)
+# =================================================================================================
+
+
+def test_os_display_name_and_supported_platforms(monkeypatch, mod):
+    monkeypatch.setattr(mod, "_executable", lambda: "/usr/bin/python3")
+    monkeypatch.setattr(mod, "_frozen", lambda: False)
+
+    monkeypatch.setattr(mod, "_platform", lambda: "win32")
+    assert mod.os_display_name() == "Windows"
+
+    monkeypatch.setattr(mod, "_platform", lambda: "darwin")
+    assert mod.os_display_name() == "macOS"
+    assert mod.supported() is True
+
+    monkeypatch.setattr(mod, "_platform", lambda: "linux")
+    assert mod.os_display_name() == "Linux"
+    assert mod.supported() is True
+
+    monkeypatch.setattr(mod, "_platform", lambda: "freebsd14")
+    assert mod.os_display_name() == "hệ thống"
+    assert mod.supported() is False
+    assert mod.state(Path("/tmp/cfg")) is mod.AutostartState.UNSUPPORTED
+    with pytest.raises(mod.AutostartUnsupported):
+        mod.enable(Path("/tmp/cfg"))
+    with pytest.raises(mod.AutostartUnsupported):
+        mod.disable(Path("/tmp/cfg"))
+
+
+def test_linux_xdg_and_home_autostart_dir_selection(monkeypatch, tmp_path, mod):
+    monkeypatch.setattr(mod, "_platform", lambda: "linux")
+    monkeypatch.setattr(mod, "_autostart_dir_override", None)
+    monkeypatch.setattr(mod, "_home", lambda: tmp_path / "home")
+
+    xdg_dir = tmp_path / "xdg-cfg"
+    monkeypatch.setattr(mod, "_env", lambda: {"XDG_CONFIG_HOME": str(xdg_dir)})
+    assert mod._linux_autostart_dir() == xdg_dir / "autostart"
+
+    monkeypatch.setattr(mod, "_env", lambda: {"XDG_CONFIG_HOME": "relative/path"})
+    assert mod._linux_autostart_dir() == tmp_path / "home" / ".config" / "autostart"
+
+
+def test_linux_frozen_prefers_appimage_env(monkeypatch, tmp_path, cfg, mod):
+    monkeypatch.setattr(mod, "_platform", lambda: "linux")
+    monkeypatch.setattr(mod, "_frozen", lambda: True)
+    monkeypatch.setattr(mod, "_executable", lambda: "/tmp/.mount_Teleport123/usr/bin/teleport")
+
+    appimage_path = "/opt/apps/ZCL Teleport.AppImage"
+    monkeypatch.setattr(mod, "_env", lambda: {"APPIMAGE": appimage_path})
+    cmd = mod.launch_command(cfg)
+    assert cmd is not None
+    parsed = mod._parse_desktop_exec(cmd)
+    assert parsed is not None
+    assert parsed[0] == os.path.normpath(appimage_path)
+    assert parsed[1:] == ["--background", "--config-dir", os.path.abspath(cfg)]
+
+    monkeypatch.setattr(mod, "_env", lambda: {"APPIMAGE": "relative.AppImage"})
+    cmd_rel = mod.launch_command(cfg)
+    parsed_rel = mod._parse_desktop_exec(cmd_rel or "")
+    assert parsed_rel is not None
+    assert parsed_rel[0] == os.path.abspath("/tmp/.mount_Teleport123/usr/bin/teleport")
+
+
+def test_linux_enable_state_blocked_other_disable_roundtrip(monkeypatch, tmp_path, cfg, mod):
+    monkeypatch.setattr(mod, "_platform", lambda: "linux")
+    monkeypatch.setattr(mod, "_frozen", lambda: False)
+    exe = tmp_path / "bin dir" / "python3"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    monkeypatch.setattr(mod, "_executable", lambda: str(exe))
+
+    # Kiểm tra escape với đường dẫn chứa ký tự đặc biệt (\t, dấu cách)
+    monkeypatch.setattr(mod, "_executable", lambda: "/opt/bin dir/py\tthon")
+    assert mod.state(cfg) is mod.AutostartState.OFF
+    mod.enable(cfg)
+    assert mod.state(cfg) is mod.AutostartState.ON
+    mod.disable(cfg)
+    assert mod.state(cfg) is mod.AutostartState.OFF
+
+    monkeypatch.setattr(mod, "_executable", lambda: str(exe))
+
+    autostart_dir = mod._linux_autostart_dir()
+    assert autostart_dir is not None
+    desktop = autostart_dir / mod.LINUX_DESKTOP_NAME
+
+    assert mod.state(cfg) is mod.AutostartState.OFF
+    mod.enable(cfg)
+    assert desktop.is_file()
+    assert mod.state(cfg) is mod.AutostartState.ON
+
+    # Khác thư mục cấu hình → OTHER; disable của cfg kia không xóa mục của cfg hiện tại
+    other_cfg = tmp_path / "other cfg"
+    other_cfg.mkdir()
+    assert mod.state(other_cfg) is mod.AutostartState.OTHER
+    mod.disable(other_cfg)
+    assert desktop.is_file()
+
+    # Tắt trong desktop entry → BLOCKED; enable bật lại ON
+    text = desktop.read_text(encoding="utf-8")
+    disabled_text = text.replace(
+        "X-GNOME-Autostart-enabled=true",
+        "X-GNOME-Autostart-enabled=false",
+    )
+    desktop.write_text(disabled_text, encoding="utf-8")
+    assert mod.state(cfg) is mod.AutostartState.BLOCKED
+
+    desktop.write_text(text + "Hidden=true\n", encoding="utf-8")
+    assert mod.state(cfg) is mod.AutostartState.BLOCKED
+
+    mod.enable(cfg)
+    assert mod.state(cfg) is mod.AutostartState.ON
+
+    mod.disable(cfg)
+    assert not desktop.exists()
+    assert mod.state(cfg) is mod.AutostartState.OFF
+    mod.disable(cfg)  # idempotent
+
+
+def test_linux_oserror_raises_autostart_error_without_leaking_paths(monkeypatch, tmp_path, cfg, mod, caplog):
+    monkeypatch.setattr(mod, "_platform", lambda: "linux")
+    monkeypatch.setattr(mod, "_executable", lambda: "/usr/bin/python3")
+
+    def boom(*_args, **_kwargs):
+        raise PermissionError(13, f"Denied at {cfg}")
+
+    monkeypatch.setattr(mod, "write_atomic", boom)
+    caplog.set_level(logging.WARNING)
+    with pytest.raises(mod.AutostartError) as info:
+        mod.enable(cfg)
+    assert isinstance(info.value.__cause__, PermissionError)
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    assert str(cfg) not in logged
+    assert "PermissionError" in logged
+
+
+def test_macos_enable_state_blocked_other_disable_roundtrip(monkeypatch, tmp_path, cfg, mod):
+    monkeypatch.setattr(mod, "_platform", lambda: "darwin")
+    monkeypatch.setattr(mod, "_frozen", lambda: True)
+    app_exe = tmp_path / "ZCL Teleport.app" / "Contents" / "MacOS" / "Teleport"
+    monkeypatch.setattr(mod, "_executable", lambda: str(app_exe))
+
+    autostart_dir = mod._macos_autostart_dir()
+    assert autostart_dir is not None
+    plist_path = autostart_dir / mod.MACOS_PLIST_NAME
+
+    assert mod.state(cfg) is mod.AutostartState.OFF
+    mod.enable(cfg)
+    assert plist_path.is_file()
+    doc = plistlib.loads(plist_path.read_bytes())
+    assert doc["Label"] == mod.MACOS_LABEL
+    assert doc["RunAtLoad"] is True
+    assert doc["ProcessType"] == "Interactive"
+    assert doc["ProgramArguments"] == [
+        os.path.abspath(app_exe),
+        "--background",
+        "--config-dir",
+        os.path.abspath(cfg),
+    ]
+    assert mod.state(cfg) is mod.AutostartState.ON
+
+    other_cfg = tmp_path / "khác"
+    other_cfg.mkdir()
+    assert mod.state(other_cfg) is mod.AutostartState.OTHER
+    mod.disable(other_cfg)
+    assert plist_path.is_file()
+
+    # Disabled = True hoặc RunAtLoad = False → BLOCKED
+    doc["Disabled"] = True
+    plist_path.write_bytes(plistlib.dumps(doc))
+    assert mod.state(cfg) is mod.AutostartState.BLOCKED
+
+    doc["Disabled"] = False
+    doc["RunAtLoad"] = False
+    plist_path.write_bytes(plistlib.dumps(doc))
+    assert mod.state(cfg) is mod.AutostartState.BLOCKED
+
+    mod.enable(cfg)
+    assert mod.state(cfg) is mod.AutostartState.ON
+
+    mod.disable(cfg)
+    assert not plist_path.exists()
+    assert mod.state(cfg) is mod.AutostartState.OFF
+
+
+def test_macos_invalid_plist_or_wrong_label_is_other_and_not_deleted(monkeypatch, cfg, mod):
+    monkeypatch.setattr(mod, "_platform", lambda: "darwin")
+    monkeypatch.setattr(mod, "_executable", lambda: "/usr/bin/python3")
+
+    autostart_dir = mod._macos_autostart_dir()
+    assert autostart_dir is not None
+    autostart_dir.mkdir(parents=True, exist_ok=True)
+    plist_path = autostart_dir / mod.MACOS_PLIST_NAME
+
+    plist_path.write_bytes(b"not a valid plist")
+    assert mod.state(cfg) is mod.AutostartState.OTHER
+    mod.disable(cfg)
+    assert plist_path.exists()
+
+    wrong_label = plistlib.dumps(
+        {
+            "Label": "com.other.app",
+            "ProgramArguments": [
+                os.path.abspath("/usr/bin/python3"),
+                "-m",
+                "teleport.ui",
+                "--background",
+                "--config-dir",
+                os.path.abspath(cfg),
+            ],
+            "RunAtLoad": True,
+        }
+    )
+    plist_path.write_bytes(wrong_label)
+    assert mod.state(cfg) is mod.AutostartState.OTHER
+    mod.disable(cfg)
+    assert plist_path.exists()

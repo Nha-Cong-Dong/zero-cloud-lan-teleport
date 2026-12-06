@@ -787,9 +787,14 @@ class SettingsPage(QWidget):
     def _build_devices(self) -> None:
         content = self._section_contents[Section.DEVICES]
         layout = self._section_layouts[Section.DEVICES]
+        self._clipboard_background_limited = False
         self.devices_intro = _plain(content, object_name="trustedIntro")
         self.devices_intro.setProperty(theme.TONE_PROPERTY, "muted")
         layout.addWidget(self.devices_intro)
+        self.clipboard_limit_hint = _plain(content, object_name="clipboardBackgroundHint")
+        self.clipboard_limit_hint.setProperty(theme.TONE_PROPERTY, "muted")
+        self.clipboard_limit_hint.setVisible(False)
+        layout.addWidget(self.clipboard_limit_hint)
         self.device_list = QWidget(content)
         self.device_list.setObjectName("trustedDeviceList")
         self._device_layout = QVBoxLayout(self.device_list)
@@ -981,6 +986,11 @@ class SettingsPage(QWidget):
 
     def _clipboard_of(self, device_id: str) -> bool:
         return self._device_settings.get(device_id, DeviceSettings()).clipboard
+
+    def set_clipboard_background_limited(self, limited: bool) -> None:
+        """Hiện/ẩn ghi chú khi hệ thống hiển thị giới hạn đọc clipboard ở nền."""
+        self._clipboard_background_limited = bool(limited)
+        self.clipboard_limit_hint.setVisible(self._clipboard_background_limited and bool(self._order))
 
     def set_loaded(self, loaded: bool) -> None:
         """Đã có ảnh chụp cài đặt: bật các control đọc/ghi node.
@@ -1236,9 +1246,13 @@ class SettingsPage(QWidget):
             t("Settings", "Tạo thư mục con cho mỗi lần nhận"),
             t("Settings", "Tự động gom tệp vào thư mục riêng theo tên máy gửi và thời gian nhận."),
         )
+        os_name = autostart.os_display_name()
         self.autostart_row.set_text(
-            t("Settings", "Khởi động cùng Windows"),
-            t("Settings", "Teleport chạy ở khay hệ thống khi bạn đăng nhập Windows, sẵn sàng nhận file."),
+            texts.fill(t("Settings", "Khởi động cùng {os}"), os=os_name),
+            texts.fill(
+                t("Settings", "Teleport chạy ở khay hệ thống khi bạn đăng nhập {os}, sẵn sàng nhận file."),
+                os=os_name,
+            ),
         )
         self.visible_row.set_text(
             t("Settings", "Cho máy chưa ghép đôi thấy máy này"),
@@ -1272,6 +1286,13 @@ class SettingsPage(QWidget):
             "quản lý mật khẩu không được gửi.",
         )
         self.devices_intro.setText(intro)
+        self.clipboard_limit_hint.setText(
+            t(
+                "Settings",
+                "Trên môi trường hiển thị hiện tại, máy chỉ tự gửi nội dung vừa sao chép "
+                "khi cửa sổ ZCL Teleport đang mở hoặc vừa được bấm chọn.",
+            )
+        )
         self.device_list.setAccessibleName(section_title(Section.DEVICES))
         empty_action = t("Settings", "Tìm máy mới")
         self.devices_empty.set_content(
@@ -1824,6 +1845,7 @@ class SettingsPage(QWidget):
         empty = not new_order
         self.device_list.setVisible(not empty)
         self.devices_intro.setVisible(not empty)
+        self.clipboard_limit_hint.setVisible(self._clipboard_background_limited and not empty)
         self.devices_empty.setVisible(empty)
         self._update_tab_order()
         if move_focus:

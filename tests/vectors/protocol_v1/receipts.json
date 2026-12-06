@@ -1,0 +1,84 @@
+{
+  "delta": {
+    "constants": {
+      "DELTA_BATCH_SIZE": 128,
+      "DELTA_SAMPLE_THRESHOLD": 4
+    },
+    "delta_index_json_utf8": "{\n  \"version\": 1,\n  \"entries\": [\n    {\n      \"key\": \"docs/hello.txt\",\n      \"path\": \"C:/Users/Test/Downloads/docs/hello.txt\",\n      \"size\": 12,\n      \"mtime_ns\": 1700000000000000000,\n      \"merkle_root\": \"6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d\"\n    },\n    {\n      \"key\": \"archive.zip\",\n      \"path\": \"C:/Users/Test/Downloads/archive.zip\",\n      \"size\": 2097152,\n      \"mtime_ns\": 1700000005000000000\n    }\n  ]\n}\n",
+    "delta_lookup_key": [
+      {
+        "expected": "a/b/file.txt",
+        "name": "file.txt",
+        "rel_path": "a\\.\\b\\file.txt"
+      },
+      {
+        "expected": "root.bin",
+        "name": "root.bin",
+        "rel_path": ""
+      }
+    ],
+    "remaining_batches": [
+      {
+        "batch_size": 2,
+        "expected": [
+          [
+            1,
+            2
+          ],
+          [
+            4,
+            5
+          ],
+          [
+            7,
+            8
+          ]
+        ],
+        "probed": [
+          0,
+          3,
+          6,
+          9
+        ],
+        "total_blocks": 10
+      }
+    ],
+    "sample_block_indices": [
+      {
+        "expected": [],
+        "total_blocks": 0
+      },
+      {
+        "expected": [
+          0,
+          1,
+          2
+        ],
+        "total_blocks": 3
+      },
+      {
+        "expected": [
+          0,
+          3,
+          6,
+          9
+        ],
+        "total_blocks": 10
+      },
+      {
+        "expected": [
+          0,
+          33,
+          66,
+          99
+        ],
+        "total_blocks": 100
+      }
+    ]
+  },
+  "receipt": {
+    "canonical_payload_hex": "74656c65706f72742d726563656970742d76310a7b22636f6d706c657465645f6174223a22323032362d31322d30315431303a33303a30305a222c22646972656374696f6e223a2272656365697665222c2266696c6573223a5b7b226d65726b6c655f726f6f74223a2236653334306239636666623337613938396361353434653662623738306132633738393031643366623333373338373638353131613330363137616661303164222c226e616d65223a22646f63732f68656c6c6f2e747874222c2273697a65223a31327d5d2c22706565725f6465766963655f6964223a223534626463656430306630353539396134316464663464356665656137626562222c22706565725f6e616d65223a22566563746f725065657241222c22736368656d61223a2274656c65706f72742d726563656970742d7631222c227369676e65725f6465766963655f6964223a223965363135373533323039653733613036643934653261613630663936656465222c227369676e65725f66696e6765727072696e74223a2237303366346534643564613739646333626239316464316464656338313366373436353230363831663235316363333936646165303865313338313536306432222c22746f74616c5f6279746573223a31322c227472616e736665725f6964223a226131623263336434653566363037313832393361346235633664376538663930227d",
+    "encoded_json_utf8": "{\n  \"schema\": \"teleport-receipt-v1\",\n  \"transfer_id\": \"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\n  \"direction\": \"receive\",\n  \"completed_at\": \"2026-12-01T10:30:00Z\",\n  \"signer_device_id\": \"9e615753209e73a06d94e2aa60f96ede\",\n  \"signer_fingerprint\": \"703f4e4d5da79dc3bb91dd1ddec813f746520681f251cc396dae08e1381560d2\",\n  \"peer_device_id\": \"54bdced00f05599a41ddf4d5feea7beb\",\n  \"peer_name\": \"VectorPeerA\",\n  \"total_bytes\": 12,\n  \"files\": [\n    {\n      \"name\": \"docs/hello.txt\",\n      \"size\": 12,\n      \"merkle_root\": \"6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d\"\n    }\n  ],\n  \"signer_cert_pem\": \"-----BEGIN CERTIFICATE-----\\nMIIBZTCCAQqgAwIBAgIQMMcfkBkgnIkG6S8Xwt8ALDAKBggqhkjOPQQDAjA0MTIw\\nMAYDVQQDDCl0ZWxlcG9ydC05ZTYxNTc1MzIwOWU3M2EwNmQ5NGUyYWE2MGY5NmVk\\nZTAeFw0yNjAxMDEwMDAwMDBaFw0zNjAxMDEwMDAwMDBaMDQxMjAwBgNVBAMMKXRl\\nbGVwb3J0LTllNjE1NzUzMjA5ZTczYTA2ZDk0ZTJhYTYwZjk2ZWRlMFkwEwYHKoZI\\nzj0CAQYIKoZIzj0DAQcDQgAEmlMYiXyJZ2fIZUebD4CZt83no0vrBw9RgZdi8QEH\\nzv4ks2DnDKaVPt4lF1PcCZoP0Y535/VuAzkzPXpX8gLFDDAKBggqhkjOPQQDAgNJ\\nADBGAiEAw+Nw2iv8mxssFaA10vahtpRQCOMFh3709XTptyz3lK0CIQCIRvZDSdLj\\nOEzD6WUJOeWY8XVwZfe6TkQZVd1rHlMDgA==\\n-----END CERTIFICATE-----\\n\",\n  \"signature_hex\": \"d02e8828c7e70041e0c7577e5cf1fcef16cf0129a19a4c24c075ba9593e61398200bb85b83f8541752e41dd48d29943956f8a82402ac8504a091131d198f6e86\"\n}\n"
+  },
+  "schema": "teleport-vectors-receipts-delta-v1"
+}

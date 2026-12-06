@@ -113,6 +113,7 @@ from typing import Any
 from uuid import uuid4
 
 from teleport.app import delta, diskio, outbox, receipts, routing, sources, storage, tombstones
+from teleport.app import swarm as swarm_helper
 from teleport.app.diskio import DiskExecutor, DiskJob, DiskTimeout
 from teleport.app.history import HistoryStore
 from teleport.app.sources import SourceChanged, SourceError, SourceErrorKind, SourceFile, SourceReader
@@ -130,8 +131,17 @@ from teleport.app.storage import (
     TempScan,
     TransferTemp,
 )
+from teleport.app.swarm import (
+    SWARM_CACHE_MAX_BLOCKS,
+    OriginGroupState,
+    PipeKey,
+    SwarmBlockCache,
+    SwarmPipeState,
+    SwarmReadReq,
+)
 from teleport.core import ratelimit
 from teleport.core import transfer as core_transfer
+from teleport.core.bitfield import Bitfield
 from teleport.core.blocks import BLOCK_SIZE, DIGEST_SIZE, BlockError, block_count
 from teleport.core.delta import (
     DELTA_SAMPLE_THRESHOLD,
@@ -141,8 +151,9 @@ from teleport.core.delta import (
 )
 from teleport.core.filenames import fit_filename, sanitize_filename, sanitize_rel_path
 from teleport.core.history import HistoryEntry, HistoryError, entry_from_info
-from teleport.core.merkle import merkle_root
+from teleport.core.merkle import MerkleStream, merkle_root
 from teleport.core.messages import (
+    CAP_SWARM_V1,
     Accept,
     Cancel,
     CancelReason,
@@ -156,6 +167,15 @@ from teleport.core.messages import (
     Reject,
     RejectReason,
     Resume,
+    SwarmDataOpen,
+    SwarmHashes,
+    SwarmHave,
+    SwarmJoin,
+    SwarmLeave,
+    SwarmOffer,
+    SwarmPull,
+    SwarmPullReject,
+    SwarmState,
     Verified,
     validate_device_id,
 )
@@ -164,6 +184,21 @@ from teleport.core.ratelimit import TokenBucket
 from teleport.core.receipts import ReceiptFile
 from teleport.core.resume_state import TombstoneRecord, TransferRecord
 from teleport.core.routing import RoutingRule, match_routing_rule
+from teleport.core.swarm import (
+    CloseSwarmData,
+    FlushSwarmBlock,
+    OpenSwarmData,
+    OriginPeerProgress,
+    PrefetchOrigin,
+    SendOriginComplete,
+    SendSwarmControl,
+    ServeSwarmBlock,
+    SwarmAction,
+    SwarmControlMessage,
+    SwarmCoordinator,
+    SwarmFallbackDirect,
+    SwarmOriginFileComplete,
+)
 from teleport.core.transfer import (
     AskUser,
     CheckDelta,
@@ -273,6 +308,7 @@ PROGRESS_INTERVAL = 1.0  # giây giữa hai lần báo tiến độ
 SPEED_WINDOW = 5.0  # tốc độ tính trên các mẫu trong 5 s gần nhất
 WRITE_QUEUE_BLOCKS = 8  # protocol §4.3: khối đã nhận chờ ghi đĩa tối đa
 DELTA_PROBE_TIMEOUT = 15.0  # giây chờ phản hồi `delta_match` cho mỗi lô dò delta
+SWARM_MIN_BYTES = 16 * 1024 * 1024  # kích hoạt Chuyền tay nội bộ khi tổng cỡ >= 16 MiB và >= 2 peer hỗ trợ
 
 _TASK_NAME = "teleport.node"
 
@@ -308,6 +344,15 @@ _TRANSFER_MESSAGE_TYPES = (
     Cancel,
     DeltaProbe,
     DeltaMatch,
+)
+_SWARM_MESSAGE_TYPES = (
+    SwarmJoin,
+    SwarmLeave,
+    SwarmHashes,
+    SwarmState,
+    SwarmHave,
+    SwarmPull,
+    SwarmPullReject,
 )
 
 # Lời gọi engine bị hoãn (phương thức, đối số, đối số từ khóa); `now` thêm lúc thật sự gọi.
@@ -548,7 +593,7 @@ async def _late_result[T](job: DiskJob[T]) -> T | None:
         return None
 
 
-def _sha256(data: bytearray) -> bytes:
+def _sha256(data: bytes | bytearray) -> bytes:
     return hashlib.sha256(data).digest()
 
 
@@ -722,7 +767,8 @@ class _DiskLane:
     # Thư mục nhận chụp đồng bộ lúc dựng hàng; mọi việc đĩa của hàng dùng nó (không đọc lại
     # `TransferManager._receive_dir`, có thể đã đổi). None: không có thư mục nhận (hàng lỗi ngay).
     rd: ReceiveDir | None = None
-    ops: deque[tuple[_LaneAction, bytearray | None]] = field(default_factory=deque)
+    ops: deque[tuple[_LaneAction, bytes | bytearray | None]] = field(default_factory=deque)
+    read_ops: deque[SwarmReadReq] = field(default_factory=deque)
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     stop: threading.Event = field(default_factory=threading.Event)  # dừng `Reread` đang chạy
     temp: TransferTemp | None = None
@@ -742,6 +788,10 @@ class _DiskLane:
     finalize_job: DiskJob[Path] | None = None  # `Finalize` đã giao cho executor, chưa xong
     waiters: set[asyncio.Event] = field(default_factory=set)  # bên đọc khung chờ chỗ trong hàng ghi
     delta_waiters: dict[tuple[int, int], asyncio.Future[tuple[int, ...] | None]] = field(default_factory=dict)
+    delta_pending_files: set[int] = field(default_factory=set)
+    swarm_origin: str | None = None
+    swarm_group: str | None = None
+    swarm_join_pending: tuple[str, str, Bitfield | None] | None = None
     done: asyncio.Event = field(default_factory=asyncio.Event)  # đặt khi `_run_lane` kết thúc
     subfolder: str = ""
 
@@ -798,7 +848,7 @@ class _Outbox:
     def __init__(self, device_id: str, conn: Connection) -> None:
         self._device_id = device_id
         self._conn = conn
-        self._queue: deque[TransferMessage] = deque()
+        self._queue: deque[TransferMessage | SwarmControlMessage] = deque()
         self._wake = asyncio.Event()
         self.idle = asyncio.Event()  # hàng rỗng và không có message đang gửi
         self.idle.set()
@@ -810,7 +860,7 @@ class _Outbox:
     def task(self) -> asyncio.Task[None]:
         return self._task
 
-    def put(self, msg: TransferMessage) -> None:
+    def put(self, msg: TransferMessage | SwarmControlMessage) -> None:
         if self.closed:
             return
         if self._sending and len(self._queue) >= CONTROL_SEND_QUEUE_MAX:
@@ -899,6 +949,7 @@ class TransferManager:
         suspend_sends: bool = False,
         delta_enabled: bool = True,
         routing_rules: Sequence[RoutingRule] = (),
+        swarm_enabled: bool = True,
     ) -> None:
         """Gọi trong event loop. `new_id` cấp `data_id`; `set_hold(device_id, held)` → `LinkTracker.hold`.
 
@@ -910,6 +961,8 @@ class TransferManager:
             raise TypeError("suspend_sends phải là bool")
         if type(delta_enabled) is not bool:
             raise TypeError("delta_enabled phải là bool")
+        if type(swarm_enabled) is not bool:
+            raise TypeError("swarm_enabled phải là bool")
         self._identity = identity
         self._hello = hello
         self._store = store
@@ -929,6 +982,7 @@ class TransferManager:
             identity.device_id,
             receiving=receive_dir is not None,
             delta_enabled=delta_enabled,
+            swarm_enabled=swarm_enabled,
         )
         self._paused = False  # `pause_receiving`: chỉ trong phiên, không lưu
         self._retention: float | None = None  # `set_temp_retention`; None: `storage.TEMP_RETENTION`
@@ -949,7 +1003,18 @@ class TransferManager:
         self._sources: dict[tuple[str, str], list[SourceFile]] = {}
         self._payload_sent: dict[tuple[str, str], int] = {}  # lượt gửi → byte payload đã giao
         self._final_paths: dict[tuple[str, str, int], Path] = {}
-        self._payloads: dict[tuple[str, str, int, int], bytearray] = {}
+        self._payloads: dict[tuple[str, str, int, int], bytes | bytearray] = {}
+        self._swarm = SwarmCoordinator(identity.device_id)
+        self._swarm_dispatching = False
+        self._swarm_deferred: deque[
+            tuple[Callable[..., list[SwarmAction]], tuple[Any, ...], dict[str, Any]]
+        ] = deque()
+        self._peer_caps: dict[str, frozenset[str]] = {}
+        self._swarm_cache = SwarmBlockCache(SWARM_CACHE_MAX_BLOCKS)
+        self._origin_groups: dict[str, OriginGroupState] = {}
+        self._origin_transfer_to_group: dict[tuple[str, str], str] = {}
+        self._recv_groups: dict[tuple[str, str], tuple[str, str]] = {}
+        self._swarm_pipes: dict[PipeKey, SwarmPipeState] = {}
         self._unpaired: set[TransferKey] = set()
         self._held: set[str] = set()
         self._hold_dirty = False
@@ -1145,6 +1210,17 @@ class TransferManager:
         self._engine.delta_enabled = value
 
     @property
+    def swarm_enabled(self) -> bool:
+        """Bật/tắt chế độ Chuyền tay nội bộ (LAN Swarm) cho lượt nhiều máy."""
+        return self._engine.swarm_enabled
+
+    @swarm_enabled.setter
+    def swarm_enabled(self, value: bool) -> None:
+        if type(value) is not bool:
+            raise TypeError("swarm_enabled phải là bool")
+        self._engine.swarm_enabled = value
+
+    @property
     def routing_rules(self) -> tuple[RoutingRule, ...]:
         """Danh sách quy tắc phân loại thư mục nhận tự động."""
         return self._routing_rules
@@ -1225,6 +1301,113 @@ class TransferManager:
         self._dispatch_now(actions)
         self._drain_deferred()
         return key
+
+    async def send_group(
+        self,
+        device_ids: Sequence[str],
+        paths: Sequence[str | os.PathLike[str]],
+        *,
+        allow_dirs: bool = False,
+        use_swarm: bool = True,
+    ) -> list[TransferKey]:
+        """Gửi `paths` tới nhiều thiết bị `device_ids`, tự bật Chuyền tay nội bộ khi đủ điều kiện."""
+        if type(use_swarm) is not bool:
+            raise TypeError("use_swarm phải là bool")
+        if isinstance(device_ids, str | bytes):
+            raise TypeError("device_ids phải là dãy mã thiết bị")
+        targets = list(device_ids)
+        if not targets:
+            raise ValueError("cần ít nhất một thiết bị nhận")
+        if len(set(targets)) != len(targets):
+            raise ValueError("danh sách thiết bị nhận bị trùng")
+        for did in targets:
+            self._check_send_target(did)
+        if allow_dirs:
+            job = self._executor.submit(sources.prepare_sources, paths, allow_dirs)
+        else:
+            job = self._executor.submit(sources.prepare_sources, paths)
+        try:
+            files = await _job_result(job, None)
+        except _JobDropped:
+            raise RuntimeError("node đang đóng") from None
+        except asyncio.CancelledError:
+            job.cancel()
+            raise
+        for did in targets:
+            self._check_send_target(did)
+        if self._dispatching or self._swarm_dispatching:
+            raise RuntimeError("send_group() không được gọi trong lúc đang thực hiện hành động")
+        entries = [f.entry for f in files]
+        use_delta = self._delta_enabled
+        total_bytes = sum(f.entry.size for f in files)
+        swarm_peers = [did for did in targets if CAP_SWARM_V1 in self._peer_caps.get(did, ())]
+        swarm_active = (
+            use_swarm
+            and self._engine.swarm_enabled
+            and len(swarm_peers) >= 2
+            and total_bytes >= SWARM_MIN_BYTES
+        )
+        group_id: str | None = None
+        swarm_offer: SwarmOffer | None = None
+        swarm_peer_set: set[str] = set()
+        if swarm_active:
+            group_id = uuid4().hex
+            while group_id in self._origin_groups:
+                group_id = uuid4().hex
+            swarm_offer = SwarmOffer(group_id, tuple(swarm_peers))
+            swarm_peer_set = set(swarm_peers)
+        now = self._loop.time()
+        all_actions: list[TransferAction] = []
+        keys: list[TransferKey] = []
+        origin_targets: list[tuple[str, str]] = []
+        peer_transfers: dict[str, str] = {}
+        for did in targets:
+            did_swarm = swarm_offer if did in swarm_peer_set else None
+            while True:
+                transfer_id = uuid4().hex
+                try:
+                    actions = self._engine.send(
+                        did,
+                        transfer_id,
+                        entries,
+                        now,
+                        delta=use_delta,
+                        swarm=did_swarm,
+                    )
+                except TransferIdInUse:
+                    continue
+                break
+            all_actions.extend(actions)
+            key = TransferKey(did, Direction.SEND, transfer_id)
+            keys.append(key)
+            self._sources[(did, transfer_id)] = files
+            if self._suspend_sends:
+                record = OutboxRecord(
+                    device_id=did,
+                    offer=Offer(transfer_id, BLOCK_SIZE, tuple(entries), delta=use_delta, swarm=did_swarm),
+                    paths=tuple(str(f.path) for f in files),
+                    created_at=datetime.datetime.fromtimestamp(math.floor(_wall_time()), datetime.UTC),
+                )
+                self._outbox_records[(did, transfer_id)] = record
+                self._outbox_dirty = True
+                self._schedule_outbox_save()
+            if did_swarm is not None and group_id is not None:
+                origin_targets.append((did, transfer_id))
+                peer_transfers[did] = transfer_id
+                self._origin_transfer_to_group[(did, transfer_id)] = group_id
+        swarm_actions: list[SwarmAction] = []
+        if swarm_active and group_id is not None:
+            self._origin_groups[group_id] = OriginGroupState(
+                group_id=group_id,
+                files=files,
+                peer_transfers=peer_transfers,
+            )
+            swarm_actions = self._swarm.start_origin(group_id, entries, origin_targets, now)
+        self._dispatch_now(all_actions)
+        if swarm_actions:
+            self._swarm_dispatch_now(swarm_actions)
+        self._drain_deferred()
+        return keys
 
     def decide(self, key: TransferKey, accept: bool) -> None:
         """Trả lời `OfferReceived`. Sai kiểu → TypeError; lượt không biết hay sai pha → bỏ qua."""
@@ -1454,40 +1637,67 @@ class TransferManager:
             for (dev, _tid), lane in list(self._lanes.items()):
                 if dev == device_id:
                     self._cancel_delta_waiters(lane)
+        self._peer_caps[device_id] = frozenset(conn.peer.hello.capabilities)
         outbox = _Outbox(device_id, conn)
         self._tasks.add(outbox.task)
         outbox.task.add_done_callback(self._tasks.discard)
         self._controls[device_id] = _Control(control_id, conn, outbox)
         self._call(self._engine.control_up, device_id, control_id, client)
+        self._swarm_call(self._swarm.control_up, device_id, client=client)
 
     def control_lost(self, device_id: str, control_id: int) -> None:
         """Kết nối điều khiển `control_id` đã mất (`LinkDown`)."""
         ctl = self._controls.get(device_id)
-        if ctl is not None and ctl.control_id == control_id:
+        lost_active = ctl is not None and ctl.control_id == control_id
+        if lost_active and ctl is not None:
             del self._controls[device_id]
             ctl.outbox.close()
         for (dev, _tid), lane in list(self._lanes.items()):
             if dev == device_id:
                 self._cancel_delta_waiters(lane)
         self._call(self._engine.control_lost, device_id, control_id)
+        if lost_active:
+            for pkey in [k for k in self._swarm_pipes if k[0] == device_id]:
+                self._close_swarm_pipe(pkey, abort=True)
+            self._swarm_call(self._swarm.control_lost, device_id)
 
     def on_message(self, device_id: str, control_id: int, msg: object) -> None:
-        """Message tới trên kết nối điều khiển `control_id`; loại không phải truyền file bị bỏ qua."""
+        """Message tới trên kết nối điều khiển `control_id`; loại không thuộc phạm vi bị bỏ qua."""
         if isinstance(msg, _TRANSFER_MESSAGE_TYPES):
             self._call(self._engine.message, device_id, control_id, msg)
+            if (
+                isinstance(msg, Offer)
+                and msg.swarm is not None
+                and self._engine.swarm_enabled
+                and not self._closing
+            ):
+                ctl = self._controls.get(device_id)
+                if ctl is not None and ctl.control_id == control_id:
+                    self._maybe_register_swarm_offer(device_id, msg)
+        elif isinstance(msg, _SWARM_MESSAGE_TYPES):
+            ctl = self._controls.get(device_id)
+            if ctl is not None and ctl.control_id == control_id:
+                self._swarm_call(self._swarm.on_message, device_id, msg)
 
     def forget_device(self, device_id: str) -> None:
         """Hủy ghép đôi (đồng bộ, trong `Node.unpair`): hủy mọi lượt của thiết bị, kết quả `UNPAIRED`."""
+        self._peer_caps.pop(device_id, None)
         for info in self._engine.transfers():
             if info.key.device_id == device_id:
                 # Thêm trước lời gọi: `TransferEnded` được báo ngay trong lời gọi đó.
                 self._unpaired.add(info.key)
                 if not self._call(self._engine.cancel, info.key):
                     self._unpaired.discard(info.key)
+        for pkey in [k for k in self._swarm_pipes if k[0] == device_id]:
+            self._close_swarm_pipe(pkey, abort=True)
+        self._swarm_call(self._swarm.forget_device, device_id)
 
     async def serve_data(self, conn: Connection) -> None:
         """Kết nối dữ liệu vào (đã qua kiểm tin cậy): báo engine trước `await` đầu, giữ tới khi xong."""
         opening = conn.opening
+        if isinstance(opening, SwarmDataOpen):
+            await self._serve_swarm_data(conn, opening)
+            return
         if self._closing or conn.peer.cert is None or not isinstance(opening, DataOpen):
             conn.abort()
             return
@@ -1523,6 +1733,7 @@ class TransferManager:
             self._call(self._engine.suspend_sends)
         self._apply_receiving()  # `_closing`: không nhận nữa
         self._cancel_every()
+        self._close_all_swarm()
 
     def control_idle(self, device_id: str, control_id: int) -> asyncio.Event | None:
         """Sự kiện “hàng gửi điều khiển trống” của kết nối `control_id` với thiết bị (đặt khi hàng
@@ -1629,6 +1840,7 @@ class TransferManager:
                 task.cancel()
         for slot in list(self._data.values()):
             self._finish_slot(slot, abort=True)
+        self._close_all_swarm()
         self._abandon_lanes()
         self._shutdown_disk()
 
@@ -1704,9 +1916,47 @@ class TransferManager:
         return ok
 
     def _drain_deferred(self) -> None:
-        while self._deferred and not self._dispatching:
-            method, args, kwargs = self._deferred.popleft()
-            self._run(method, args, kwargs)
+        while (not self._dispatching and not self._swarm_dispatching) and (
+            self._deferred or self._swarm_deferred
+        ):
+            if self._deferred:
+                method, args, kwargs = self._deferred.popleft()
+                self._run(method, args, kwargs)
+            elif self._swarm_deferred:
+                sw_method, args, kwargs = self._swarm_deferred.popleft()
+                self._swarm_run(sw_method, args, kwargs)
+
+    def _swarm_call(self, method: Callable[..., list[SwarmAction]], *args: Any, **kwargs: Any) -> bool:
+        """Gọi `SwarmCoordinator` với `now` đọc lúc gọi; đang thực hiện thì hoãn."""
+        if self._swarm_dispatching:
+            self._swarm_deferred.append((method, args, kwargs))
+            return True
+        ok = self._swarm_run(method, args, kwargs)
+        self._drain_deferred()
+        return ok
+
+    def _swarm_run(
+        self, method: Callable[..., list[SwarmAction]], args: tuple[Any, ...], kwargs: dict[str, Any]
+    ) -> bool:
+        try:
+            actions = method(*args, now=self._loop.time(), **kwargs)
+        except Exception:
+            log.exception("SwarmCoordinator.%s ném lỗi", getattr(method, "__name__", "?"))
+            return False
+        self._swarm_dispatch_now(actions)
+        return True
+
+    def _swarm_dispatch_now(self, actions: list[SwarmAction]) -> None:
+        self._swarm_dispatching = True
+        try:
+            for action in actions:
+                try:
+                    self._swarm_execute(action)
+                except Exception:
+                    log.exception("thực hiện %s lỗi", type(action).__name__)
+        finally:
+            self._swarm_dispatching = False
+        self._wake_timer()
 
     def _run(
         self, method: Callable[..., list[TransferAction]], args: tuple[Any, ...], kwargs: dict[str, Any]
@@ -1908,14 +2158,23 @@ class TransferManager:
                 log.exception("không đổi được hold của %s", device_id[:8])
 
     def _wake_timer(self) -> None:
-        wake = self._engine.next_wakeup()
+        wake = self._next_wakeup_time()
         if wake is not None and (self._timer_deadline is None or wake < self._timer_deadline):
             self._timer_wake.set()
 
+    def _next_wakeup_time(self) -> float | None:
+        w1 = self._engine.next_wakeup()
+        w2 = self._swarm.next_wakeup()
+        if w1 is None:
+            return w2
+        if w2 is None:
+            return w1
+        return min(w1, w2)
+
     async def _timer(self) -> None:
-        """Gọi `engine.tick` lúc `next_wakeup()`."""
+        """Gọi `engine.tick` và `swarm.tick` lúc `next_wakeup()`."""
         while True:
-            wake = self._engine.next_wakeup()
+            wake = self._next_wakeup_time()
             self._timer_deadline = wake
             if wake is None:
                 await self._timer_wake.wait()
@@ -1926,9 +2185,13 @@ class TransferManager:
                         async with asyncio.timeout(delay):
                             await self._timer_wake.wait()
             self._timer_wake.clear()
-            due = self._engine.next_wakeup()
-            if due is not None and due <= self._loop.time():
+            now = self._loop.time()
+            eng_due = self._engine.next_wakeup()
+            if eng_due is not None and eng_due <= now:
                 self._call(self._engine.tick)
+            sw_due = self._swarm.next_wakeup()
+            if sw_due is not None and sw_due <= now:
+                self._swarm_call(self._swarm.tick)
 
     # ---- Sự kiện ----------------------------------------------------------------------------
 
@@ -1964,6 +2227,27 @@ class TransferManager:
                     del self._outbox_records[pair]
                     self._outbox_dirty = True
                     self._schedule_outbox_save()
+                group_id = self._origin_transfer_to_group.pop(pair, None)
+                if group_id is not None:
+                    reason = _swarm_origin_end_reason(result)
+                    self._swarm_call(self._swarm.end_origin_peer, group_id, event.key.device_id, reason)
+                    if not self._swarm.is_origin(group_id):
+                        self._close_origin_group(group_id)
+            else:
+                pair = (event.key.device_id, event.key.transfer_id)
+                recv_grp = self._recv_groups.pop(pair, None)
+                if recv_grp is not None:
+                    origin_id, group_id = recv_grp
+                    reason = _swarm_recv_end_reason(result)
+                    notify = not (event.by_peer and result is not TransferResult.DONE)
+                    self._swarm_cache.clear_group(origin_id, group_id)
+                    self._swarm_call(
+                        self._swarm.close_receiver,
+                        origin_id,
+                        group_id,
+                        reason,
+                        notify=notify,
+                    )
             if result is not TransferResult.SUSPENDED:
                 if result is TransferResult.DONE:
                     self._record_receipt(event.info)
@@ -2487,6 +2771,13 @@ class TransferManager:
             self._call(self._engine.storage_failed, a.device_id, a.transfer_id, DiskOp.CREATE_TEMP)
             return
         lane = _DiskLane(a.device_id, a.transfer_id, rd=self._receive_dir)
+        if a.offer.swarm is not None and self._engine.swarm_enabled:
+            self._recv_groups[pair] = (a.device_id, a.offer.swarm.group_id)
+            lane.swarm_origin = a.device_id
+            lane.swarm_group = a.offer.swarm.group_id
+            lane.swarm_join_pending = (a.device_id, a.offer.swarm.group_id, None)
+            if not self._swarm.is_receiver(a.device_id, a.offer.swarm.group_id):
+                self._register_swarm_offer(a.device_id, a.offer)
         if self._create_subfolder and os.environ.get("TELEPORT_DISABLE_SUBFOLDER") != "1":
             dev = self._store.get(a.device_id)
             dname = dev.name if dev and dev.name else None
@@ -2528,6 +2819,8 @@ class TransferManager:
         lane = self._lane_for(action)
         if lane is None or lane.failed or lane.closing:
             return
+        if isinstance(action, PrepareDelta):
+            lane.delta_pending_files.add(action.file_index)
         lane.ops.append((action, None))
         lane.wake.set()
 
@@ -2549,6 +2842,10 @@ class TransferManager:
         dropped = sum(isinstance(action, WriteBlock) for action, _ in lane.ops)
         lane.ops.clear()
         lane.pending_writes -= dropped
+        while lane.read_ops:
+            req = lane.read_ops.popleft()
+            if not req.fut.done():
+                req.fut.set_result(None)
 
     @staticmethod
     def _drop_suspended_ops(lane: _DiskLane) -> None:
@@ -2560,6 +2857,10 @@ class TransferManager:
         lane.ops = deque(
             item for item in lane.ops if not isinstance(item[0], Finalize | Reread | PrepareDelta)
         )
+        while lane.read_ops:
+            req = lane.read_ops.popleft()
+            if not req.fut.done():
+                req.fut.set_result(None)
 
     def _close_lane(self, lane: _DiskLane, *, abandon: bool = False) -> None:
         """`RemoveTemp`, `SuspendTemp` hay lượt đã kết thúc: dừng `Reread`, gỡ hàng, thôi báo engine.
@@ -2618,20 +2919,28 @@ class TransferManager:
     async def _run_lane(self, lane: _DiskLane) -> None:
         try:
             # Lane tạm dừng chạy nốt các thao tác đã xếp hàng rồi mới dọn (`_close_lane`).
+            # Thao tác ghi (`lane.ops`) luôn ưu tiên tuyệt đối hơn `lane.read_ops`.
             while not (lane.closing and (not lane.suspended or not lane.ops)):
-                if not lane.ops:
+                if not lane.ops and (lane.closing or not lane.read_ops):
                     lane.wake.clear()
                     await lane.wake.wait()
                     continue
-                action, payload = lane.ops.popleft()
-                try:
+                if lane.ops:
+                    action, payload = lane.ops.popleft()
+                    try:
+                        if not lane.failed:
+                            await self._lane_op(lane, action, payload)
+                    finally:
+                        del payload
+                        if isinstance(action, WriteBlock):
+                            lane.pending_writes -= 1
+                            self._notify_lane(lane)
+                else:
+                    req = lane.read_ops.popleft()
                     if not lane.failed:
-                        await self._lane_op(lane, action, payload)
-                finally:
-                    del payload
-                    if isinstance(action, WriteBlock):
-                        lane.pending_writes -= 1
-                        self._notify_lane(lane)
+                        await self._run_swarm_read(lane, req)
+                    elif not req.fut.done():
+                        req.fut.set_result(None)
             await self._cleanup_lane(lane)
         finally:
             self._live_lanes.discard(lane)
@@ -2646,7 +2955,7 @@ class TransferManager:
             if job.done:
                 lane.jobs.discard(job)
 
-    async def _lane_op(self, lane: _DiskLane, action: _LaneAction, payload: bytearray | None) -> None:
+    async def _lane_op(self, lane: _DiskLane, action: _LaneAction, payload: bytes | bytearray | None) -> None:
         device_id, transfer_id = lane.device_id, lane.transfer_id
         rd = lane.rd
         assert rd is not None
@@ -2677,6 +2986,16 @@ class TransferManager:
                 # Quá hạn thì `DiskTimeout` đã bay ra ở trên: xong muộn cũng không báo.
                 if not lane.closing:
                     self._call(self._engine.temp_created, device_id, transfer_id)
+                    if lane.swarm_join_pending is not None and 0 not in lane.delta_pending_files:
+                        origin_id, group_id, init_bits = lane.swarm_join_pending
+                        lane.swarm_join_pending = None
+                        self._swarm_call(
+                            self._swarm.join_receiver,
+                            origin_id,
+                            group_id,
+                            file_index=0,
+                            have_bits=init_bits,
+                        )
             elif isinstance(action, OpenPart):
                 if lane.temp is None:
                     raise ValueError("chưa có thư mục tạm")
@@ -2684,6 +3003,7 @@ class TransferManager:
                 lane.parts[action.file_index] = await self._lane_job(lane, job, DISK_OP_TIMEOUT)
             elif isinstance(action, PrepareDelta):
                 committed, part_blocks = await self._prepare_delta_op(lane, action, submit)
+                lane.delta_pending_files.discard(action.file_index)
                 if not lane.closing:
                     self._call(
                         self._engine.delta_done,
@@ -2693,6 +3013,28 @@ class TransferManager:
                         committed,
                         part_blocks,
                     )
+                    if lane.swarm_origin is not None and lane.swarm_group is not None:
+                        delta_bits = Bitfield(block_count(action.entry.size))
+                        for idx, _ in committed:
+                            delta_bits.set(idx)
+                        if lane.swarm_join_pending is not None:
+                            origin_id, group_id, _ = lane.swarm_join_pending
+                            lane.swarm_join_pending = None
+                            self._swarm_call(
+                                self._swarm.join_receiver,
+                                origin_id,
+                                group_id,
+                                file_index=action.file_index,
+                                have_bits=delta_bits,
+                            )
+                        else:
+                            self._swarm_call(
+                                self._swarm.receiver_start_file,
+                                lane.swarm_origin,
+                                lane.swarm_group,
+                                action.file_index,
+                                delta_bits,
+                            )
             elif isinstance(action, WriteBlock):
                 part = self._part(lane, action.file_index)
                 await self._lane_job(lane, submit(part.write_at, action.index, payload), DISK_OP_TIMEOUT)
@@ -2786,6 +3128,22 @@ class TransferManager:
                         self._schedule_delta_index_save()
                     self._final_paths[(device_id, transfer_id, action.file_index)] = path
                     self._call(self._engine.finalized, device_id, transfer_id, action.file_index, path.name)
+                    if lane.swarm_origin is not None and lane.swarm_group is not None:
+                        next_index = action.file_index + 1
+                        offer = self._engine.offer_of(TransferKey(device_id, Direction.RECEIVE, transfer_id))
+                        if (
+                            offer is not None
+                            and next_index < len(offer.files)
+                            and next_index not in lane.delta_pending_files
+                            and self._swarm.is_receiver(lane.swarm_origin, lane.swarm_group)
+                        ):
+                            self._swarm_call(
+                                self._swarm.receiver_start_file,
+                                lane.swarm_origin,
+                                lane.swarm_group,
+                                next_index,
+                                None,
+                            )
         except RereadStopped:
             return
         except _JobDropped:
@@ -3218,6 +3576,10 @@ class TransferManager:
             lane = _DiskLane(
                 sender, transfer_id, rd=rd, temp=handle.temp, parts={handle.file_index: handle.part}
             )
+            if self._engine.swarm_enabled and record.offer.swarm is not None:
+                self._recv_groups[pair] = (sender, record.offer.swarm.group_id)
+                lane.swarm_origin = sender
+                lane.swarm_group = record.offer.swarm.group_id
             if self._create_subfolder and os.environ.get("TELEPORT_DISABLE_SUBFOLDER") != "1":
                 dev = self._store.get(sender)
                 dname = dev.name if dev and dev.name else None
@@ -3262,6 +3624,9 @@ class TransferManager:
                 info = self._engine.info(key)
                 if info is not None and r.age < grace:
                     self._emit(TransferResumed(info))
+            restored_origin_groups: dict[
+                str, tuple[tuple[FileEntry, ...], list[SourceFile], dict[str, str]]
+            ] = {}
             if sends_ok:
                 for item, rec in send_entries:
                     pair = (rec.device_id, rec.offer.transfer_id)
@@ -3278,9 +3643,55 @@ class TransferManager:
                             self._file_roots[(Direction.SEND, rec.device_id, rec.offer.transfer_id, fidx)] = (
                                 root_hex
                             )
+                        if rec.offer.swarm is not None and self._engine.swarm_enabled:
+                            gid = rec.offer.swarm.group_id
+                            self._origin_transfer_to_group[pair] = gid
+                            grp = restored_origin_groups.setdefault(
+                                gid, (rec.offer.files, list(self._sources[pair]), {})
+                            )
+                            grp[2][rec.device_id] = rec.offer.transfer_id
         finally:
             self._dispatching = False
         self._dispatch_now(actions)
+        now = self._loop.time()
+        swarm_restore_actions: list[SwarmAction] = []
+        for r in receives:
+            rkey = TransferKey(r.device_id, Direction.RECEIVE, r.offer.transfer_id)
+            if (
+                self._engine.info(rkey) is not None
+                and r.offer.swarm is not None
+                and self._engine.swarm_enabled
+            ):
+                sw = r.offer.swarm
+                self._swarm.register_receiver(
+                    r.device_id,
+                    sw.group_id,
+                    r.offer.transfer_id,
+                    r.offer.files,
+                    sw.peers,
+                    tuple(trusted),
+                    now,
+                )
+                swarm_restore_actions.extend(
+                    self._swarm.join_receiver(
+                        r.device_id,
+                        sw.group_id,
+                        now,
+                        file_index=r.file_index,
+                        have_bits=r.bits,
+                    )
+                )
+        for gid, (files_tuple, src_files, peer_map) in restored_origin_groups.items():
+            self._origin_groups[gid] = OriginGroupState(
+                group_id=gid,
+                files=src_files,
+                peer_transfers=peer_map,
+            )
+            swarm_restore_actions.extend(
+                self._swarm.start_origin(gid, files_tuple, list(peer_map.items()), now)
+            )
+        if swarm_restore_actions:
+            self._swarm_dispatch_now(swarm_restore_actions)
         self._drain_deferred()
         if restored and kept_extra:
             self._tomb_dirty = True
@@ -3715,3 +4126,605 @@ class TransferManager:
             for task in list(self._receipt_tasks):
                 task.cancel()
             log.warning("ghi biên lai chưa xong sau %g s khi đóng", TOMBSTONE_FLUSH_TIMEOUT)
+
+    # ---- Chuyền tay nội bộ (LAN Swarm) -------------------------------------------------------
+
+    def _maybe_register_swarm_offer(self, device_id: str, msg: Offer) -> None:
+        key = TransferKey(device_id, Direction.RECEIVE, msg.transfer_id)
+        if self._engine.info(key) is not None and msg.swarm is not None:
+            self._register_swarm_offer(device_id, msg)
+
+    def _register_swarm_offer(self, device_id: str, offer: Offer) -> None:
+        assert offer.swarm is not None
+        self._recv_groups[(device_id, offer.transfer_id)] = (device_id, offer.swarm.group_id)
+        self._swarm_call(
+            self._swarm.register_receiver,
+            device_id,
+            offer.swarm.group_id,
+            offer.transfer_id,
+            offer.files,
+            offer.swarm.peers,
+            tuple(self._trusted_ids()),
+        )
+
+    def _send_swarm_ctrl(self, device_id: str, msg: SwarmControlMessage) -> None:
+        ctl = self._controls.get(device_id)
+        if ctl is not None:
+            ctl.outbox.put(msg)
+
+    def _swarm_execute(self, action: SwarmAction) -> None:
+        if isinstance(action, SendSwarmControl):
+            self._send_swarm_ctrl(action.device_id, action.message)
+        elif isinstance(action, OpenSwarmData):
+            self._open_swarm_data(action)
+        elif isinstance(action, CloseSwarmData):
+            pkey = (action.device_id, action.origin_id, action.group_id, action.puller_id)
+            self._close_swarm_pipe(pkey, abort=False)
+        elif isinstance(action, PrefetchOrigin):
+            self._spawn(
+                self._run_origin_prefetch(action),
+                f"swarm-prefetch {action.group_id[:8]}",
+            )
+        elif isinstance(action, ServeSwarmBlock):
+            pkey = (action.device_id, action.origin_id, action.group_id, action.puller_id)
+            pipe = self._swarm_pipes.get(pkey)
+            if pipe is None:
+                pipe = SwarmPipeState(key=pkey, is_writer=True)
+                self._swarm_pipes[pkey] = pipe
+            pipe.send_queue.append(action)
+            pipe.send_wake.set()
+        elif isinstance(action, FlushSwarmBlock):
+            ckey = (action.origin_id, action.group_id, action.file_index, action.block_index)
+            data = self._swarm_cache.pop_staged(ckey)
+            if data is None:
+                data = self._swarm_cache.get(ckey)
+            if data is None:
+                return
+            payload_key = (action.origin_id, action.transfer_id, action.file_index, action.block_index)
+            self._payloads[payload_key] = data
+            try:
+                self._call(
+                    self._engine.swarm_block_flushed,
+                    action.origin_id,
+                    action.transfer_id,
+                    action.file_index,
+                    action.block_index,
+                    action.digest,
+                )
+            finally:
+                self._payloads.pop(payload_key, None)
+        elif isinstance(action, SendOriginComplete):
+            self._call(
+                self._engine.swarm_send_complete,
+                action.device_id,
+                action.transfer_id,
+                action.file_index,
+                action.root,
+            )
+        elif isinstance(action, OriginPeerProgress):
+            self._call(
+                self._engine.swarm_send_progress,
+                action.device_id,
+                action.transfer_id,
+                action.file_index,
+                action.sent_bytes,
+            )
+        elif isinstance(action, SwarmFallbackDirect):
+            self._swarm_cache.clear_staged_group(action.origin_id, action.group_id)
+            self._recv_groups.pop((action.origin_id, action.transfer_id), None)
+            lane = self._lanes.get((action.origin_id, action.transfer_id))
+            if lane is not None:
+                lane.swarm_join_pending = None
+            self._call(self._engine.swarm_fallback_to_direct, action.origin_id, action.transfer_id)
+        elif isinstance(action, SwarmOriginFileComplete):
+            pass
+
+    def _close_swarm_pipe(self, pkey: PipeKey, *, abort: bool) -> None:
+        pipe = self._swarm_pipes.pop(pkey, None)
+        if pipe is None:
+            return
+        pipe.closed = True
+        pipe.send_wake.set()
+        if pipe.conn is not None and (abort or not pipe.is_writer or self._closing):
+            pipe.conn.abort()
+
+    def _open_swarm_data(self, a: OpenSwarmData) -> None:
+        pkey: PipeKey = (a.device_id, a.origin_id, a.group_id, a.puller_id)
+        ctl = self._controls.get(a.device_id)
+        device = self._store.get(a.device_id)
+        if self._closing or ctl is None or device is None:
+            self._swarm_call(self._swarm.data_closed, a.device_id, a.origin_id, a.group_id, a.puller_id)
+            return
+        old = self._swarm_pipes.get(pkey)
+        if old is not None and old.is_writer and a.puller_id == a.device_id and old.conn is None:
+            pipe = old
+            pipe.connecting = True
+        else:
+            if old is not None:
+                self._close_swarm_pipe(pkey, abort=True)
+            pipe = SwarmPipeState(
+                key=pkey,
+                is_writer=(a.puller_id == a.device_id),
+                connecting=True,
+            )
+            self._swarm_pipes[pkey] = pipe
+        peer = ctl.conn.peer
+        opening = SwarmDataOpen(a.origin_id, a.group_id, a.puller_id, a.seq)
+        self._spawn(
+            self._open_swarm_data_task(pipe, opening, peer.address, peer.port, device.cert_pem),
+            f"swarm-open {a.group_id[:8]}",
+        )
+
+    async def _open_swarm_data_task(
+        self,
+        pipe: SwarmPipeState,
+        opening: SwarmDataOpen,
+        address: str,
+        port: int,
+        cert_pem: str,
+    ) -> None:
+        peer_id, origin_id, group_id, puller_id = pipe.key
+        try:
+            conn = await open_data(address, port, self._identity, self._hello, cert_pem, opening)
+        except Exception as e:
+            log.debug("không mở được kết nối chuyền tay tới %s: %s", peer_id[:8], type(e).__name__)
+            if self._swarm_pipes.get(pipe.key) is pipe:
+                self._swarm_pipes.pop(pipe.key, None)
+                pipe.closed = True
+                if not self._closing:
+                    self._swarm_call(self._swarm.data_closed, peer_id, origin_id, group_id, puller_id)
+            return
+        pipe.connecting = False
+        if self._closing or pipe.closed or self._swarm_pipes.get(pipe.key) is not pipe:
+            conn.abort()
+            return
+        pipe.conn = conn
+        self._swarm.data_opened(peer_id, origin_id, group_id, puller_id, opening.seq, self._loop.time())
+        if pipe.is_writer:
+            pipe.task = self._spawn(
+                self._swarm_write_loop(pipe.key, pipe, conn),
+                f"swarm-send {group_id[:8]}",
+            )
+        else:
+            pipe.task = self._spawn(
+                self._swarm_read_loop(pipe.key, pipe, conn),
+                f"swarm-recv {group_id[:8]}",
+            )
+
+    async def _serve_swarm_data(self, conn: Connection, opening: SwarmDataOpen) -> None:
+        if self._closing or conn.peer.cert is None:
+            conn.abort()
+            return
+        device_id = conn.peer.cert.device_id
+        origin_id, group_id, puller_id = opening.origin_id, opening.group_id, opening.puller_id
+        own_id = self._identity.device_id
+        if puller_id == own_id:
+            is_writer = False
+            allowed = self._swarm.peer_allows_receive(origin_id, group_id, device_id)
+        elif puller_id == device_id:
+            is_writer = True
+            allowed = self._swarm.peer_allows_serve(origin_id, group_id, device_id)
+        else:
+            conn.abort()
+            return
+        if not allowed:
+            conn.abort()
+            return
+        pkey: PipeKey = (device_id, origin_id, group_id, puller_id)
+        old = self._swarm_pipes.get(pkey)
+        if is_writer and old is not None and not old.closed and old.conn is None and not old.connecting:
+            pipe = old
+            pipe.conn = conn
+        else:
+            if old is not None:
+                self._close_swarm_pipe(pkey, abort=True)
+            pipe = SwarmPipeState(key=pkey, is_writer=is_writer, conn=conn)
+            self._swarm_pipes[pkey] = pipe
+        self._swarm.data_opened(device_id, origin_id, group_id, puller_id, opening.seq, self._loop.time())
+        if is_writer:
+            await self._swarm_write_loop(pkey, pipe, conn)
+        else:
+            await self._swarm_read_loop(pkey, pipe, conn)
+
+    async def _wait_write_room_swarm(self, pair: tuple[str, str], pipe: SwarmPipeState) -> None:
+        while not pipe.closed and not self._closing:
+            lane = self._lanes.get(pair)
+            if lane is None or lane.failed or lane.closing or lane.pending_writes < WRITE_QUEUE_BLOCKS:
+                return
+            wake = asyncio.Event()
+            lane.waiters.add(wake)
+            try:
+                await wake.wait()
+            finally:
+                lane.waiters.discard(wake)
+
+    async def _swarm_read_loop(self, pkey: PipeKey, pipe: SwarmPipeState, conn: Connection) -> None:
+        peer_id, origin_id, group_id, puller_id = pkey
+        bad_block: tuple[int, int] | None = None
+        try:
+            while not pipe.closed and not conn.closed and not self._closing:
+                file_sizes = self._swarm.receiver_file_sizes(origin_id, group_id)
+                transfer_id = self._swarm.receiver_transfer_id(origin_id, group_id)
+                if file_sizes is None or transfer_id is None:
+                    break
+                await self._wait_write_room_swarm((origin_id, transfer_id), pipe)
+                if pipe.closed or conn.closed or self._closing:
+                    break
+                try:
+                    frame = await conn.read_swarm_block(file_sizes=file_sizes)
+                except BlockError:
+                    bad_block = (0, 0)
+                    break
+                if frame is None:
+                    break
+                header, payload = frame
+                expected = self._swarm.expected_digest(origin_id, group_id, header.file_index, header.index)
+                digest = await asyncio.to_thread(_sha256, payload)
+                if pipe.closed or self._closing:
+                    break
+                if digest != header.sha256 or (expected is not None and digest != expected):
+                    bad_block = (header.file_index, header.index)
+                    break
+                if expected is None:
+                    active = self._swarm.receiver_active_file(origin_id, group_id)
+                    if active == header.file_index:
+                        bad_block = (header.file_index, header.index)
+                        break
+                    del frame, payload
+                    continue
+                data = bytes(payload)
+                del frame, payload
+                ckey = (origin_id, group_id, header.file_index, header.index)
+                self._swarm_cache.set_max_blocks(SWARM_CACHE_MAX_BLOCKS)
+                self._swarm_cache.stage_and_cache(ckey, data)
+                self._swarm_call(
+                    self._swarm.block_received,
+                    peer_id,
+                    origin_id,
+                    group_id,
+                    header.file_index,
+                    header.index,
+                    digest,
+                )
+                if not self._swarm.has_staged_block(origin_id, group_id, header.file_index, header.index):
+                    self._swarm_cache.unstage(ckey)
+        except ConnectionLostError:
+            pass
+        except Exception:
+            log.exception("lỗi khi đọc khối chuyền tay từ %s", peer_id[:8])
+        finally:
+            conn.abort()
+            if self._swarm_pipes.get(pkey) is pipe:
+                del self._swarm_pipes[pkey]
+            pipe.closed = True
+            if not self._closing:
+                if bad_block is not None:
+                    self._swarm_call(
+                        self._swarm.block_bad,
+                        peer_id,
+                        origin_id,
+                        group_id,
+                        bad_block[0],
+                        bad_block[1],
+                    )
+                self._swarm_call(self._swarm.data_closed, peer_id, origin_id, group_id, puller_id)
+
+    async def _swarm_write_loop(self, pkey: PipeKey, pipe: SwarmPipeState, conn: Connection) -> None:
+        peer_id, origin_id, group_id, puller_id = pkey
+        graceful = False
+        try:
+            while not self._closing and not conn.closed:
+                if not pipe.send_queue:
+                    if pipe.closed:
+                        graceful = True
+                        break
+                    pipe.send_wake.clear()
+                    if not pipe.send_queue and not pipe.closed:
+                        await pipe.send_wake.wait()
+                    continue
+                if pipe.closed:
+                    break
+                req = pipe.send_queue.popleft()
+                digest = self._swarm.expected_digest(
+                    req.origin_id, req.group_id, req.file_index, req.block_index
+                )
+                if digest is None:
+                    continue
+                self._swarm_cache.set_max_blocks(SWARM_CACHE_MAX_BLOCKS)
+                data = self._swarm_cache.get((req.origin_id, req.group_id, req.file_index, req.block_index))
+                if data is None:
+                    data = await self._fetch_swarm_block_from_disk(
+                        req.origin_id, req.group_id, req.file_index, req.block_index, digest
+                    )
+                if pipe.closed or conn.closed or self._closing:
+                    break
+                if data is None:
+                    self._send_swarm_ctrl(
+                        peer_id,
+                        SwarmPullReject(
+                            req.origin_id,
+                            req.group_id,
+                            req.file_index,
+                            req.seq,
+                            (req.block_index,),
+                            "unavailable",
+                        ),
+                    )
+                    continue
+                before_chunk: Callable[[int], Any] = self._before_chunk
+                if req.origin_id == self._identity.device_id:
+                    og = self._origin_groups.get(req.group_id)
+                    tid = None if og is None else og.peer_transfers.get(peer_id)
+                    if tid is not None:
+                        before_chunk = functools.partial(self._count_chunk, (peer_id, tid))
+                await conn.write_swarm_block(
+                    req.file_index,
+                    req.block_index,
+                    digest,
+                    data,
+                    before_chunk=before_chunk,
+                )
+            if graceful and not conn.closed:
+                await conn.close()
+        except ConnectionLostError:
+            pass
+        except Exception:
+            log.exception("lỗi khi gửi khối chuyền tay tới %s", peer_id[:8])
+        finally:
+            if not graceful or not conn.closed:
+                conn.abort()
+            if self._swarm_pipes.get(pkey) is pipe:
+                del self._swarm_pipes[pkey]
+            pipe.closed = True
+            if not self._closing:
+                self._swarm_call(self._swarm.data_closed, peer_id, origin_id, group_id, puller_id)
+
+    async def _run_origin_prefetch(self, a: PrefetchOrigin) -> None:
+        og = self._origin_groups.get(a.group_id)
+        if og is None or og.closed or self._closing or not 0 <= a.file_index < len(og.files):
+            return
+        sf = og.files[a.file_index]
+        job: DiskJob[list[tuple[int, bytes, bytes]]] | None = None
+        try:
+            async with og.io_lock:
+                if og.closed or self._closing:
+                    return
+                try:
+                    job = self._executor.submit(
+                        swarm_helper.prefetch_origin_blocks,
+                        og.readers,
+                        sf,
+                        a.file_index,
+                        a.start_block,
+                        a.count,
+                    )
+                except RuntimeError:
+                    return
+                blocks = await _job_result(job, DISK_OP_TIMEOUT)
+        except asyncio.CancelledError:
+            if job is not None:
+                job.cancel()
+            raise
+        except SourceChanged:
+            peer_items = list(og.peer_transfers.items())
+            self._close_origin_group(a.group_id)
+            self._swarm_call(self._swarm.close_origin, a.group_id, "source_changed")
+            for pid, tid in peer_items:
+                self._call(self._engine.source_failed, pid, tid, a.file_index, True)
+            return
+        except _JobDropped:
+            return
+        except Exception as e:
+            log.warning(
+                "đọc trước nhóm %s file %d lỗi: %s",
+                a.group_id[:8],
+                a.file_index,
+                _error_label(e),
+            )
+            peer_items = list(og.peer_transfers.items())
+            self._close_origin_group(a.group_id)
+            self._swarm_call(self._swarm.close_origin, a.group_id, "error")
+            for pid, tid in peer_items:
+                self._call(self._engine.source_failed, pid, tid, a.file_index, False)
+            return
+        if og.closed or self._closing:
+            return
+        stream = og.streams.setdefault(a.file_index, MerkleStream())
+        if stream.count != a.start_block:
+            return
+        self._swarm_cache.set_max_blocks(SWARM_CACHE_MAX_BLOCKS)
+        own_id = self._identity.device_id
+        digest_chunks: list[bytes] = []
+        for idx, data, digest in blocks:
+            stream.feed(digest)
+            digest_chunks.append(digest)
+            self._swarm_cache.put_lru((own_id, a.group_id, a.file_index, idx), data)
+        total_blocks = block_count(sf.entry.size)
+        root = stream.root() if stream.count == total_blocks else None
+        self._swarm_call(
+            self._swarm.origin_prefetched,
+            a.group_id,
+            a.file_index,
+            a.start_block,
+            b"".join(digest_chunks),
+            root,
+        )
+
+    async def _fetch_swarm_block_from_disk(
+        self,
+        origin_id: str,
+        group_id: str,
+        file_index: int,
+        block_index: int,
+        expected_digest: bytes,
+    ) -> bytes | None:
+        if origin_id == self._identity.device_id:
+            og = self._origin_groups.get(group_id)
+            if og is None or og.closed or self._closing or not 0 <= file_index < len(og.files):
+                return None
+            sf = og.files[file_index]
+            job: DiskJob[tuple[bytes, bytes]] | None = None
+            try:
+                async with og.io_lock:
+                    if og.closed or self._closing:
+                        return None
+                    job = self._executor.submit(
+                        swarm_helper.read_origin_block,
+                        og.readers,
+                        sf,
+                        file_index,
+                        block_index,
+                    )
+                    data, digest = await _job_result(job, DISK_OP_TIMEOUT)
+            except asyncio.CancelledError:
+                if job is not None:
+                    job.cancel()
+                raise
+            except SourceChanged:
+                peer_items = list(og.peer_transfers.items())
+                self._close_origin_group(group_id)
+                self._swarm_call(self._swarm.close_origin, group_id, "source_changed")
+                for pid, tid in peer_items:
+                    self._call(self._engine.source_failed, pid, tid, file_index, True)
+                return None
+            except Exception:
+                return None
+            if digest != expected_digest:
+                peer_items = list(og.peer_transfers.items())
+                self._close_origin_group(group_id)
+                self._swarm_call(self._swarm.close_origin, group_id, "source_changed")
+                for pid, tid in peer_items:
+                    self._call(self._engine.source_failed, pid, tid, file_index, True)
+                return None
+            self._swarm_cache.set_max_blocks(SWARM_CACHE_MAX_BLOCKS)
+            self._swarm_cache.put_lru((origin_id, group_id, file_index, block_index), data)
+            return data
+
+        transfer_id = self._swarm.receiver_transfer_id(origin_id, group_id)
+        if transfer_id is None:
+            return None
+        lane = self._lanes.get((origin_id, transfer_id))
+        if lane is not None and not lane.failed and not lane.closing and file_index in lane.parts:
+            fut: asyncio.Future[bytes | None] = self._loop.create_future()
+            lane.read_ops.append(SwarmReadReq(file_index, block_index, fut))
+            lane.wake.set()
+            part_data = await fut
+            if part_data is not None:
+                digest = await asyncio.to_thread(_sha256, part_data)
+                if digest == expected_digest:
+                    self._swarm_cache.set_max_blocks(SWARM_CACHE_MAX_BLOCKS)
+                    self._swarm_cache.put_lru((origin_id, group_id, file_index, block_index), part_data)
+                    return part_data
+        final_path = self._final_paths.get((origin_id, transfer_id, file_index))
+        file_sizes = self._swarm.receiver_file_sizes(origin_id, group_id)
+        if final_path is None or file_sizes is None or not 0 <= file_index < len(file_sizes):
+            return None
+        try:
+            fjob = self._executor.submit(
+                storage.read_verified_file_block,
+                final_path,
+                block_index,
+                file_sizes[file_index],
+                expected_digest,
+            )
+            verified = await _job_result(fjob, DISK_OP_TIMEOUT)
+        except Exception:
+            return None
+        if verified is not None:
+            self._swarm_cache.set_max_blocks(SWARM_CACHE_MAX_BLOCKS)
+            self._swarm_cache.put_lru((origin_id, group_id, file_index, block_index), verified)
+        return verified
+
+    async def _run_swarm_read(self, lane: _DiskLane, req: SwarmReadReq) -> None:
+        if req.fut.done():
+            return
+        if lane.closing or lane.failed:
+            req.fut.set_result(None)
+            return
+        part = lane.parts.get(req.file_index)
+        if part is None or part.closed:
+            req.fut.set_result(None)
+            return
+        try:
+            job = self._executor.submit(part.read_block, req.block_index)
+            lane.jobs.add(job)
+            try:
+                data = await _job_result(job, DISK_OP_TIMEOUT)
+            finally:
+                if job.done:
+                    lane.jobs.discard(job)
+            if not req.fut.done():
+                req.fut.set_result(data)
+        except asyncio.CancelledError:
+            if not req.fut.done():
+                req.fut.set_result(None)
+            raise
+        except Exception:
+            if not req.fut.done():
+                req.fut.set_result(None)
+
+    def _close_origin_group(self, group_id: str) -> None:
+        og = self._origin_groups.pop(group_id, None)
+        if og is None or og.closed:
+            return
+        og.closed = True
+        for k in [key for key, gid in self._origin_transfer_to_group.items() if gid == group_id]:
+            del self._origin_transfer_to_group[k]
+        self._swarm_cache.clear_group(self._identity.device_id, group_id)
+        self._spawn(self._close_origin_readers(og), f"swarm-src-close {group_id[:8]}", disk=True)
+
+    async def _close_origin_readers(self, og: OriginGroupState) -> None:
+        async with og.io_lock:
+            readers = list(og.readers.values())
+            og.readers.clear()
+        if not readers:
+            return
+        try:
+            job = self._executor.submit(swarm_helper.close_origin_readers, readers)
+        except RuntimeError:
+            swarm_helper.close_origin_readers(readers)
+            return
+        await job.settled()
+        if not job.started:
+            swarm_helper.close_origin_readers(readers)
+
+    def _close_all_swarm(self) -> None:
+        for pkey in list(self._swarm_pipes):
+            self._close_swarm_pipe(pkey, abort=True)
+        for gid in list(self._origin_groups):
+            self._close_origin_group(gid)
+            self._swarm_call(self._swarm.close_origin, gid, "user")
+        for origin_id, gid in list(self._recv_groups.values()):
+            self._swarm_call(self._swarm.close_receiver, origin_id, gid, "suspended", notify=True)
+        self._recv_groups.clear()
+        self._swarm_cache.clear()
+
+
+def _swarm_origin_end_reason(result: TransferResult) -> str:
+    if result is TransferResult.DONE:
+        return "done"
+    if result is TransferResult.SOURCE_CHANGED:
+        return "source_changed"
+    if result is TransferResult.SUSPENDED:
+        return "suspended"
+    if result in (TransferResult.CANCELLED_USER, TransferResult.REJECTED_USER):
+        return "user"
+    return "error"
+
+
+def _swarm_recv_end_reason(result: TransferResult) -> str:
+    if result is TransferResult.DONE:
+        return "done"
+    if result is TransferResult.SUSPENDED:
+        return "suspended"
+    if result in (
+        TransferResult.CANCELLED_USER,
+        TransferResult.REJECTED_USER,
+        TransferResult.REJECTED_NO_SPACE,
+        TransferResult.REJECTED_FILE_TOO_LARGE,
+        TransferResult.REJECTED_BUSY,
+        TransferResult.REJECTED_NOT_RECEIVING,
+        TransferResult.REJECTED_OTHER,
+    ):
+        return "cancelled"
+    return "error"

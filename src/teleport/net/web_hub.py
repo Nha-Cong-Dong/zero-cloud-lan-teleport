@@ -14,13 +14,14 @@ import logging
 import secrets
 import time
 import unicodedata
+from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from teleport.core.filenames import sanitize_filename
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Sequence
 
 log = logging.getLogger("teleport.net.web_hub")
 
@@ -29,6 +30,8 @@ RAM_BUFFER_CAP_BYTES = 32 * 1024 * 1024  # 32 MiB trần bộ đệm RAM toàn m
 RAM_BUFFER_TTL_SECONDS = 300.0  # 5 phút tự hủy bộ đệm chưa tải
 STREAM_CHUNK_SIZE = 256 * 1024  # 256 KiB mỗi khung luồng
 STREAM_QUEUE_MAXSIZE = 4  # tối đa ~1 MiB RAM đang chờ trên mỗi luồng
+STREAM_RING_MAX_BYTES = 8 * 1024 * 1024  # 8 MiB trần vòng đệm cho phát 1→N trực tiếp
+STREAM_SLOW_DROP_TIMEOUT = 2.0  # giây chờ máy chậm đọc trước khi ngắt khỏi vòng đệm nhóm
 MAX_CONCURRENT_STREAMS = 3  # tối đa 3 luồng tệp lớn đồng thời chống nghẽn Wi-Fi
 STREAM_WAIT_TIMEOUT = 30.0  # chờ bên kia kết nối luồng trước khi hủy
 
@@ -108,6 +111,49 @@ class RelayEntry:
     error: str | None = None
 
 
+@dataclass
+class _GroupDownloader:
+    """Trạng thái đọc vòng đệm RAM của một máy nhận trong nhóm 1→N."""
+
+    peer_id: str
+    cursor: int = 0
+    started: bool = False
+    done: bool = False
+    dropped: bool = False
+
+
+@dataclass
+class SwarmRelayGroup:
+    """Phiên chuyển tiếp nhóm 1 tải lên -> N tải xuống chỉ giữ một bản trong RAM."""
+
+    group_id: str
+    from_peer: str
+    to_peers: tuple[str, ...]
+    filename: str
+    size: int
+    mode: Literal["buffer", "stream"]
+    created_at: float
+    pending_peers: set[str] = field(default_factory=set)
+    data: bytes | None = None
+    ttl_task: asyncio.Task[None] | None = None
+    chunks: deque[tuple[int, bytes]] = field(default_factory=deque)
+    next_index: int = 0
+    ring_bytes: int = 0
+    upload_started: bool = False
+    upload_completed: bool = False
+    upload_eof: bool = False
+    ready_sent: bool = False
+    downloaders: dict[str, _GroupDownloader] = field(default_factory=dict)
+    data_event: asyncio.Event = field(default_factory=asyncio.Event)
+    space_event: asyncio.Event = field(default_factory=asyncio.Event)
+    cancelled: bool = False
+    error: str | None = None
+
+    @property
+    def base_index(self) -> int:
+        return self.chunks[0][0] if self.chunks else self.next_index
+
+
 class WebHubState:
     """Bộ điều phối trạng thái máy khách, ghép đôi và chuyển tiếp RAM của Web LAN Hub."""
 
@@ -133,6 +179,7 @@ class WebHubState:
         self._pair_requests: dict[str, PairRequest] = {}
         self._paired_edges: set[frozenset[str]] = set()
         self._relays: dict[str, RelayEntry] = {}
+        self._groups: dict[str, SwarmRelayGroup] = {}
         self._text_rate: dict[str, list[float]] = {}
         self._text_seq: int = 0
         self._closed: bool = False
@@ -448,13 +495,23 @@ class WebHubState:
         for relay_id, entry in list(self._relays.items()):
             if entry.mode == "buffer" and (now - entry.created_at) >= ttl:
                 self._discard_relay(relay_id)
+        for gid, grp in list(self._groups.items()):
+            if grp.mode == "buffer" and grp.pending_peers and (now - grp.created_at) >= ttl:
+                self._discard_group(gid)
 
     def current_buffered_bytes(self) -> int:
-        """Tổng dung lượng RAM đang giữ hoặc đặt chỗ cho bộ đệm tệp nhỏ."""
+        """Tổng dung lượng RAM đang giữ hoặc đặt chỗ cho bộ đệm tệp nhỏ và vòng đệm nhóm."""
         total = 0
         for entry in self._relays.values():
             if entry.mode == "buffer" and not entry.cancelled and not entry.downloaded:
                 total += len(entry.data) if entry.data is not None else entry.size
+        for grp in self._groups.values():
+            if grp.cancelled:
+                continue
+            if grp.mode == "buffer" and grp.pending_peers:
+                total += len(grp.data) if grp.data is not None else grp.size
+            elif grp.mode == "stream":
+                total += grp.ring_bytes
         return total
 
     def create_offer(
@@ -538,7 +595,7 @@ class WebHubState:
         """Hủy một lượt chuyển tệp đang chờ hoặc đang truyền."""
         entry = self._relays.get(relay_id)
         if entry is None:
-            return False
+            return self._cancel_group_relay(relay_id, actor_peer=actor_peer, reason=reason)
         if actor_peer not in (entry.from_peer, entry.to_peer):
             raise PermissionError("Không có quyền hủy lượt truyền này")
         entry.error = reason
@@ -549,6 +606,421 @@ class WebHubState:
         self.send_to_peer(from_p, "relay_error", payload)
         self.send_to_peer(to_p, "relay_error", payload)
         return True
+
+    def get_group(self, group_id: str) -> SwarmRelayGroup | None:
+        return self._groups.get(group_id)
+
+    def create_group_offer(
+        self,
+        from_peer: str,
+        to_peers: Sequence[str],
+        filename: str,
+        size: int,
+    ) -> SwarmRelayGroup:
+        """Tạo phiên truyền nhóm 1→N sau khi kiểm tra từng máy nhận đều đã ghép đôi."""
+        targets = list(to_peers)
+        if not targets or len(set(targets)) != len(targets):
+            raise ValueError("Danh sách thiết bị nhận không hợp lệ")
+        for to_peer in targets:
+            if to_peer == from_peer or not self.is_paired(from_peer, to_peer):
+                raise PermissionError("Có thiết bị nhận chưa ghép đôi trực tiếp")
+            dst = self._peers.get(to_peer)
+            if dst is None or not dst.is_online:
+                raise KeyError("Có thiết bị nhận hiện không trực tuyến")
+        if size < 0:
+            raise ValueError("Kích thước tệp không hợp lệ")
+
+        self._prune_expired_buffers()
+        clean_name = sanitize_filename(filename or "file.bin")
+        threshold = self._effective_threshold()
+        ram_cap = self._effective_ram_cap()
+        use_buffer = size <= threshold and (self.current_buffered_bytes() + size) <= ram_cap
+        mode: Literal["buffer", "stream"] = "buffer" if use_buffer else "stream"
+
+        gid = secrets.token_hex(12)
+        group = SwarmRelayGroup(
+            group_id=gid,
+            from_peer=from_peer,
+            to_peers=tuple(targets),
+            filename=clean_name,
+            size=size,
+            mode=mode,
+            created_at=time.monotonic(),
+            pending_peers=set(targets),
+            downloaders={pid: _GroupDownloader(peer_id=pid) for pid in targets},
+        )
+        self._groups[gid] = group
+
+        src = self._peers.get(from_peer)
+        from_name = src.name if src else "Thiết bị"
+        for to_peer in targets:
+            self.send_to_peer(
+                to_peer,
+                "relay_offer",
+                {
+                    "relay_id": gid,
+                    "group_id": gid,
+                    "from_id": from_peer,
+                    "to_id": to_peer,
+                    "to_ids": targets,
+                    "from_name": from_name,
+                    "filename": clean_name,
+                    "size": size,
+                    "mode": mode,
+                },
+            )
+        self.send_to_peer(
+            from_peer,
+            "relay_offer",
+            {
+                "relay_id": gid,
+                "group_id": gid,
+                "from_id": from_peer,
+                "to_id": targets[0],
+                "to_ids": targets,
+                "from_name": from_name,
+                "filename": clean_name,
+                "size": size,
+                "mode": mode,
+            },
+        )
+        return group
+
+    def _discard_group(self, group_id: str) -> None:
+        group = self._groups.pop(group_id, None)
+        if group is None:
+            return
+        group.cancelled = True
+        group.data = None
+        group.chunks.clear()
+        group.ring_bytes = 0
+        if group.ttl_task is not None and not group.ttl_task.done():
+            group.ttl_task.cancel()
+        group.data_event.set()
+        group.space_event.set()
+
+    def _cancel_group_relay(
+        self,
+        group_id: str,
+        *,
+        actor_peer: str,
+        reason: str = "Đã hủy",
+    ) -> bool:
+        group = self._groups.get(group_id)
+        if group is None:
+            return False
+        if actor_peer != group.from_peer and actor_peer not in group.downloaders:
+            raise PermissionError("Không có quyền hủy lượt truyền nhóm này")
+        if actor_peer == group.from_peer:
+            group.error = reason
+            peers = (group.from_peer, *group.to_peers)
+            self._discard_group(group_id)
+            payload = {"relay_id": group_id, "group_id": group_id, "reason": reason}
+            for pid in peers:
+                self.send_to_peer(pid, "relay_error", payload)
+            return True
+
+        dl = group.downloaders[actor_peer]
+        dl.dropped = True
+        group.pending_peers.discard(actor_peer)
+        self.send_to_peer(
+            actor_peer,
+            "relay_error",
+            {"relay_id": group_id, "group_id": group_id, "reason": reason},
+        )
+        group.data_event.set()
+        group.space_event.set()
+        if not group.pending_peers:
+            from_p = group.from_peer
+            self._discard_group(group_id)
+            self.send_to_peer(
+                from_p,
+                "relay_error",
+                {"relay_id": group_id, "group_id": group_id, "reason": reason},
+            )
+        return True
+
+    def store_group_buffered_upload(self, group_id: str, from_peer: str, data: bytes) -> SwarmRelayGroup:
+        """Lưu đúng 1 bản dữ liệu tệp nhỏ vào RAM cho cả nhóm tải xuống."""
+        self._prune_expired_buffers()
+        group = self._groups.get(group_id)
+        if group is None or group.cancelled:
+            raise KeyError("Phiên chuyển tiếp nhóm không tồn tại hoặc đã bị hủy")
+        if group.from_peer != from_peer:
+            raise PermissionError("Không đúng thiết bị gửi")
+        if group.mode != "buffer":
+            raise ValueError("Phiên nhóm này dùng chế độ luồng vòng đệm")
+        if (
+            self.current_buffered_bytes() - (group.size if group.pending_peers else 0) + len(data)
+        ) > self._effective_ram_cap():
+            self._discard_group(group_id)
+            raise MemoryError("Bộ đệm RAM tạm thời trên máy chủ đang đầy")
+
+        group.data = data
+        group.size = len(data)
+        self._schedule_group_buffer_ttl(group)
+        ready_payload = {
+            "relay_id": group_id,
+            "group_id": group_id,
+            "mode": "buffer",
+            "size": group.size,
+            "filename": group.filename,
+        }
+        self.send_to_peer(group.from_peer, "relay_ready", ready_payload)
+        for pid in group.to_peers:
+            if not group.downloaders[pid].dropped:
+                self.send_to_peer(pid, "relay_ready", ready_payload)
+        return group
+
+    def _schedule_group_buffer_ttl(self, group: SwarmRelayGroup) -> None:
+        if group.ttl_task is not None and not group.ttl_task.done():
+            group.ttl_task.cancel()
+        ttl = self._effective_ram_ttl()
+
+        async def _expire() -> None:
+            try:
+                await asyncio.sleep(ttl)
+                if group.group_id in self._groups and group.pending_peers:
+                    self._cancel_group_relay(
+                        group.group_id,
+                        actor_peer=group.from_peer,
+                        reason="Hết thời gian chờ tải",
+                    )
+            except asyncio.CancelledError:
+                pass
+
+        with contextlib.suppress(RuntimeError):
+            group.ttl_task = asyncio.create_task(_expire())
+
+    def pop_group_buffered_download(self, group_id: str, to_peer: str) -> tuple[str, bytes]:
+        """Trả dữ liệu RAM dùng chung cho từng máy nhận; giải phóng khi máy cuối tải xong."""
+        group = self._groups.get(group_id)
+        if group is None or group.cancelled:
+            raise KeyError("Phiên chuyển tiếp nhóm không tồn tại hoặc đã bị hủy")
+        dl = group.downloaders.get(to_peer)
+        if dl is None:
+            raise PermissionError("Không đúng thiết bị nhận")
+        if dl.done or dl.dropped:
+            raise ValueError("Tệp đã tải xong hoặc phiên đã kết thúc")
+        if group.mode != "buffer" or group.data is None:
+            raise ValueError("Tệp chưa sẵn sàng trong bộ đệm")
+
+        filename = group.filename
+        data = group.data
+        dl.done = True
+        group.pending_peers.discard(to_peer)
+        done_payload = {"relay_id": group_id, "group_id": group_id, "bytes": len(data)}
+        self.send_to_peer(to_peer, "relay_done", done_payload)
+        if not group.pending_peers:
+            from_p = group.from_peer
+            self._discard_group(group_id)
+            self.send_to_peer(from_p, "relay_done", done_payload)
+        return filename, data
+
+    def _evict_consumed_group_chunks(self, group: SwarmRelayGroup) -> None:
+        active = [d for d in group.downloaders.values() if not d.done and not d.dropped]
+        if not active or not group.chunks:
+            return
+        min_cursor = min(d.cursor for d in active)
+        while group.chunks and group.chunks[0][0] < min_cursor:
+            _, chunk = group.chunks.popleft()
+            group.ring_bytes -= len(chunk)
+
+    def _drop_lagging_downloaders(self, group: SwarmRelayGroup) -> None:
+        if not group.chunks:
+            return
+        oldest_idx = group.chunks[0][0]
+        lagging = [
+            d
+            for d in group.downloaders.values()
+            if not d.done and not d.dropped and (not d.started or d.cursor <= oldest_idx)
+        ]
+        for dl in lagging:
+            dl.dropped = True
+            group.pending_peers.discard(dl.peer_id)
+            self.send_to_peer(
+                dl.peer_id,
+                "relay_error",
+                {
+                    "relay_id": group.group_id,
+                    "group_id": group.group_id,
+                    "reason": "Kết nối tải quá chậm, vui lòng thử tải lại",
+                },
+            )
+        if lagging:
+            self._evict_consumed_group_chunks(group)
+            if group.chunks and group.chunks[0][0] == oldest_idx:
+                _, evicted = group.chunks.popleft()
+                group.ring_bytes -= len(evicted)
+            group.data_event.set()
+
+    async def pump_group_stream_upload(
+        self,
+        group_id: str,
+        from_peer: str,
+        chunk_iter: AsyncIterator[bytes],
+    ) -> int:
+        """Nhận luồng tải lên một lần và đưa vào vòng đệm RAM chia sẻ cho N máy nhận."""
+        group = self._groups.get(group_id)
+        if group is None or group.cancelled:
+            raise KeyError("Phiên chuyển tiếp nhóm không tồn tại hoặc đã bị hủy")
+        if group.from_peer != from_peer:
+            raise PermissionError("Không đúng thiết bị gửi")
+        if group.mode != "stream":
+            raise ValueError("Phiên nhóm này không ở chế độ luồng")
+        if group.upload_started:
+            raise ValueError("Luồng tải lên đã bắt đầu")
+        group.upload_started = True
+        ring_cap = min(STREAM_RING_MAX_BYTES, max(STREAM_CHUNK_SIZE * 2, self._effective_ram_cap()))
+        sent_total = 0
+
+        await self._stream_semaphore.acquire()
+        try:
+            async for raw in chunk_iter:
+                if not raw:
+                    continue
+                chunk = bytes(raw)
+                if group.cancelled or self._closed or not group.pending_peers:
+                    raise ConnectionAbortedError("Các bên nhận đã hủy hoặc ngắt kết nối")
+                while (group.ring_bytes + len(chunk)) > ring_cap:
+                    self._evict_consumed_group_chunks(group)
+                    if (group.ring_bytes + len(chunk)) <= ring_cap:
+                        break
+                    group.space_event.clear()
+                    try:
+                        await asyncio.wait_for(
+                            group.space_event.wait(),
+                            timeout=STREAM_SLOW_DROP_TIMEOUT,
+                        )
+                    except TimeoutError:
+                        self._drop_lagging_downloaders(group)
+                    if group.cancelled or self._closed or not group.pending_peers:
+                        raise ConnectionAbortedError("Không còn máy nhận nào trong phiên")
+                    if (group.ring_bytes + len(chunk)) <= ring_cap:
+                        break
+                group.chunks.append((group.next_index, chunk))
+                group.next_index += 1
+                group.ring_bytes += len(chunk)
+                sent_total += len(chunk)
+                group.data_event.set()
+
+            if not group.cancelled and not self._closed:
+                group.upload_eof = True
+                group.upload_completed = True
+                group.data_event.set()
+            return sent_total
+        except Exception as exc:
+            if not group.cancelled and group.group_id in self._groups:
+                self._cancel_group_relay(
+                    group_id,
+                    actor_peer=from_peer,
+                    reason=f"Ngắt kết nối từ bên gửi: {exc}",
+                )
+            raise
+        finally:
+            self._stream_semaphore.release()
+
+    async def serve_group_stream_download(
+        self,
+        group_id: str,
+        to_peer: str,
+        send_headers: Any,
+        writer: asyncio.StreamWriter,
+    ) -> int:
+        """Phục vụ một máy nhận đọc trực tiếp từ vòng đệm RAM của phiên nhóm."""
+        group = self._groups.get(group_id)
+        if group is None or group.cancelled:
+            raise KeyError("Phiên chuyển tiếp nhóm không tồn tại hoặc đã bị hủy")
+        dl = group.downloaders.get(to_peer)
+        if dl is None:
+            raise PermissionError("Không đúng thiết bị nhận")
+        if group.mode != "stream":
+            raise ValueError("Phiên nhóm này không ở chế độ luồng")
+        if dl.started or dl.dropped or dl.done:
+            raise ValueError("Luồng tải xuống đã mở hoặc kết thúc")
+        dl.started = True
+
+        transferred = 0
+        headers_sent = False
+        try:
+            if not group.ready_sent:
+                group.ready_sent = True
+                self.send_to_peer(
+                    group.from_peer,
+                    "relay_ready",
+                    {
+                        "relay_id": group_id,
+                        "group_id": group_id,
+                        "mode": "stream",
+                        "filename": group.filename,
+                    },
+                )
+
+            while True:
+                if group.cancelled or self._closed or dl.dropped:
+                    raise ConnectionAbortedError("Phiên tải xuống bị ngắt hoặc rớt do quá chậm")
+                if dl.cursor < group.base_index:
+                    dl.dropped = True
+                    group.pending_peers.discard(to_peer)
+                    self.send_to_peer(
+                        to_peer,
+                        "relay_error",
+                        {
+                            "relay_id": group_id,
+                            "group_id": group_id,
+                            "reason": "Kết nối tải quá chậm, vui lòng thử tải lại",
+                        },
+                    )
+                    raise ConnectionAbortedError("Quá chậm so với vòng đệm")
+
+                if dl.cursor < group.next_index:
+                    chunk = group.chunks[dl.cursor - group.base_index][1]
+                    if not headers_sent:
+                        await send_headers(group.filename, group.size)
+                        headers_sent = True
+                    writer.write(chunk)
+                    await writer.drain()
+                    transferred += len(chunk)
+                    dl.cursor += 1
+                    self._evict_consumed_group_chunks(group)
+                    group.space_event.set()
+                    continue
+
+                if group.upload_eof:
+                    if not headers_sent:
+                        await send_headers(group.filename, group.size)
+                        headers_sent = True
+                    break
+
+                group.data_event.clear()
+                if dl.cursor < group.next_index or group.upload_eof or group.cancelled or dl.dropped:
+                    continue
+                await asyncio.wait_for(group.data_event.wait(), timeout=STREAM_WAIT_TIMEOUT)
+
+            dl.done = True
+            group.pending_peers.discard(to_peer)
+            done_payload = {"relay_id": group_id, "group_id": group_id, "bytes": transferred}
+            self.send_to_peer(to_peer, "relay_done", done_payload)
+            if not group.pending_peers:
+                from_p = group.from_peer
+                self._discard_group(group_id)
+                self.send_to_peer(from_p, "relay_done", done_payload)
+            return transferred
+        except Exception:
+            if not dl.done:
+                dl.dropped = True
+                group.pending_peers.discard(to_peer)
+                group.space_event.set()
+                if not group.cancelled and not group.pending_peers and group.group_id in self._groups:
+                    self._cancel_group_relay(
+                        group_id,
+                        actor_peer=to_peer,
+                        reason="Không còn máy nhận nào",
+                    )
+            if headers_sent:
+                with contextlib.suppress(Exception):
+                    writer.close()
+            raise
 
     def store_buffered_upload(self, relay_id: str, from_peer: str, data: bytes) -> RelayEntry:
         """Lưu dữ liệu tệp nhỏ vào bộ đệm RAM và báo sẵn sàng tải về cho bên nhận."""
@@ -799,6 +1271,8 @@ class WebHubState:
         self._closed = True
         for relay_id in list(self._relays.keys()):
             self._discard_relay(relay_id)
+        for group_id in list(self._groups.keys()):
+            self._discard_group(group_id)
         self._pair_requests.clear()
         self._paired_edges.clear()
         for peer in self._peers.values():

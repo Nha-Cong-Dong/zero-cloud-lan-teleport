@@ -74,6 +74,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from teleport.app import autostart
 from teleport.app.autostart import AutostartState
 from teleport.core.messages import validate_device_name
 from teleport.ui import icons, texts, theme
@@ -160,13 +161,19 @@ def dir_description_text(path: Path) -> str:
 
 
 def autostart_label_text() -> str:
-    return QCoreApplication.translate("FirstRun", "Khởi động cùng Windows")
+    return texts.fill(
+        QCoreApplication.translate("FirstRun", "Khởi động cùng {os}"),
+        os=autostart.os_display_name(),
+    )
 
 
 def autostart_hint_text() -> str:
-    return QCoreApplication.translate(
-        "FirstRun",
-        "Teleport chạy ẩn ở khay hệ thống từ khi bạn đăng nhập Windows, để luôn sẵn sàng nhận file.",
+    return texts.fill(
+        QCoreApplication.translate(
+            "FirstRun",
+            "Teleport chạy ẩn ở khay hệ thống từ khi bạn đăng nhập {os}, để luôn sẵn sàng nhận file.",
+        ),
+        os=autostart.os_display_name(),
     )
 
 
@@ -178,11 +185,14 @@ def consent_text() -> str:
 
 
 def autostart_failed_text() -> str:
-    """Dải thông báo khi lần chạy đầu không bật được khởi động cùng Windows."""
-    return QCoreApplication.translate(
-        "FirstRun",
-        "Chưa bật được khởi động cùng Windows vì Windows không cho ghi cài đặt khởi động. "
-        "Bạn có thể bật lại trong Cài đặt.",
+    """Dải thông báo khi lần chạy đầu không bật được khởi động cùng hệ thống."""
+    return texts.fill(
+        QCoreApplication.translate(
+            "FirstRun",
+            "Chưa bật được khởi động cùng {os} vì {os} không cho ghi cài đặt khởi động. "
+            "Bạn có thể bật lại trong Cài đặt.",
+        ),
+        os=autostart.os_display_name(),
     )
 
 

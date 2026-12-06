@@ -248,6 +248,11 @@ def delta_saved_text(saved_bytes: int) -> str:
     )
 
 
+def swarm_group_text(peer_count: int) -> str:
+    """Nhãn gọn báo lượt truyền đang chạy Chuyền tay nội bộ trong nhóm nhiều máy."""
+    return QCoreApplication.translate("Transfers", "Chuyền tay nhóm %n máy", None, max(1, peer_count))
+
+
 def routed_to_text(folder_name: str) -> str:
     """Cho biết file vừa nhận được tự động phân loại vào thư mục con nào."""
     return _fill(

@@ -200,6 +200,8 @@ class ClipboardBackend(Protocol):
 
     def stop(self) -> None: ...
 
+    def set_monitoring(self, active: bool) -> None: ...
+
     async def read(self) -> ClipRead: ...
 
     async def write(self, kind: ClipKind, data: str | bytes) -> ClipWrite: ...
@@ -279,6 +281,7 @@ class FakeClipboard:
         self.delay = 0.0
         self.writes: list[tuple[float, ClipContent]] = []
         self.reads = 0
+        self.monitoring_states: list[bool] = []
         self._content: ClipContent | None = None
         self._sensitive = False
         self._on_change: Callable[[], None] | None = None
@@ -293,6 +296,9 @@ class FakeClipboard:
 
     def stop(self) -> None:
         self._on_change = None
+
+    def set_monitoring(self, active: bool) -> None:
+        self.monitoring_states.append(bool(active))
 
     def set_text(self, text: str, *, sensitive: bool = False) -> None:
         """Giả người dùng sao chép văn bản (`sensitive`: có định dạng của trình quản lý mật khẩu)."""
@@ -517,6 +523,7 @@ class ClipboardSync:
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="teleport-clip")
         self._loop: asyncio.AbstractEventLoop | None = None
         self._closed = False
+        self._monitoring = False
         self._links: dict[str, tuple[int, Connection]] = {}  # device_id → kết nối điều khiển hiện tại
         self._senders: dict[str, _ClipSender] = {}
         self._retired: set[_ClipSender] = set()  # hàng đã đóng, đã rời `_senders`, task chưa dừng
@@ -549,6 +556,7 @@ class ClipboardSync:
             self._backend.start(self._on_change)
         except Exception as e:
             log.warning("không theo dõi được clipboard (%s)", type(e).__name__)
+        self._sync_monitoring()
 
     def close(self) -> None:
         """Dừng (đồng bộ, không chờ backend): `backend.stop()`, hủy hẹn giờ và thao tác đang chạy,
@@ -556,6 +564,8 @@ class ClipboardSync:
         if self._closed:
             return
         self._closed = True
+        self._links.clear()
+        self._sync_monitoring()
         if self._loop is not None:
             try:
                 self._backend.stop()
@@ -572,7 +582,6 @@ class ClipboardSync:
         self._failed_fp = None
         for sender in self._senders.values():
             sender.close()
-        self._links.clear()
         self._executor.shutdown(wait=False, cancel_futures=True)
 
     async def drain(self, timeout: float) -> None:
@@ -604,6 +613,7 @@ class ClipboardSync:
         self._links[device_id] = (conn_id, conn)
         if old is not None and old[0] != conn_id:
             self._lost(device_id)
+        self._sync_monitoring()
 
     def link_down(self, device_id: str, conn_id: int) -> None:
         """Mất kết nối điều khiển `conn_id` (`LinkDown`); kết nối khác kết nối hiện tại thì bỏ qua."""
@@ -614,6 +624,7 @@ class ClipboardSync:
             return
         del self._links[device_id]
         self._lost(device_id)
+        self._sync_monitoring()
 
     def _lost(self, device_id: str) -> None:
         self._log_drops(self._assembler.link_lost(device_id))
@@ -633,9 +644,11 @@ class ClipboardSync:
         Tắt: đóng gọn hàng gửi, bỏ clip đang ráp, clip chờ ghi và clip lỗi của máy đó. Bật: không
         gửi bù.
         """
-        if self._closed or enabled:
+        if self._closed:
             return
-        self._forget(device_id)
+        if not enabled:
+            self._forget(device_id)
+        self._sync_monitoring()
 
     def forget_device(self, device_id: str) -> None:
         """Hủy ghép đôi (đồng bộ, trong `Node.unpair`): như tắt, và quên bucket của thiết bị."""
@@ -646,6 +659,19 @@ class ClipboardSync:
         self._budget_logged.pop(device_id, None)
         self._abandoned.pop(device_id, None)
         self._open_clip.pop(device_id, None)
+        self._sync_monitoring()
+
+    def _sync_monitoring(self) -> None:
+        active = (not self._closed) and (self._loop is not None) and bool(self._targets())
+        if active == self._monitoring:
+            return
+        self._monitoring = active
+        set_monitoring = getattr(self._backend, "set_monitoring", None)
+        if callable(set_monitoring):
+            try:
+                set_monitoring(active)
+            except Exception as e:
+                log.warning("lỗi đặt theo dõi clipboard (%s)", type(e).__name__)
 
     def _forget(self, device_id: str) -> None:
         sender = self._senders.pop(device_id, None)

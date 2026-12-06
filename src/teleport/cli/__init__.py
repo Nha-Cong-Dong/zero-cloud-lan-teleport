@@ -548,6 +548,8 @@ class _Prompter:
         if not self._listening:
             return
         _emit_result(self._output, result)
+        if self.node is not None:
+            _warn_same_name_peers(self._output, self.node, result)
         if not self.stopping and result.outcome is not PairingOutcome.CANCELLED:
             self._output.text("Tiếp tục chờ ghép đôi… (Ctrl+C để dừng)")
 
@@ -824,6 +826,32 @@ async def run_pair(
     return await _pair_by_name(args, lines, output, target, state=state)
 
 
+def _same_name_key(name: str) -> str:
+    return unicodedata.normalize("NFC", name).strip().casefold()
+
+
+def _warn_same_name_peers(output: _Output, node: Node, result: PairingFinished) -> None:
+    """Sau khi ghép đôi thành công, gợi ý xóa mục tin cậy cũ trùng tên (protocol §7)."""
+    if result.outcome is not _PAIRED or result.device is None:
+        return
+    new_dev = result.device
+    target_key = _same_name_key(new_dev.name)
+    if not target_key:
+        return
+    stale = [
+        d
+        for d in node.devices()
+        if d.paired and d.device_id != new_dev.device_id and _same_name_key(d.name) == target_key
+    ]
+    if not stale:
+        return
+    ids = ", ".join(d.device_id[:8] for d in stale)
+    output.text(
+        f"Gợi ý: đã có mục ghép đôi cũ trùng tên “{_name_label(new_dev.name)}” ({ids}). "
+        f"Chạy `teleport unpair {stale[0].device_id[:8]}` để xóa nếu máy đó vừa cài lại."
+    )
+
+
 async def _pair_by_address(
     args: argparse.Namespace, lines: Lines, output: _Output, ip: str, port: int, *, state: _PairState
 ) -> int:
@@ -838,6 +866,7 @@ async def _pair_by_address(
         output.text(f"Đang kết nối tới {ip}:{port}…")
         result = await _pair_with(node, lines, prompter, [ip], port, state=state)
         _emit_result(output, result)
+        _warn_same_name_peers(output, node, result)
         state.emitted = True
         return 0 if result.outcome is _PAIRED else 1
     finally:
@@ -908,6 +937,7 @@ async def _pair_by_name(
         )
         result = await _pair_with(node, lines, prompter, view.addresses, view.port, state=state)
         _emit_result(output, result, seen_name=view.name)
+        _warn_same_name_peers(output, node, result)
         state.emitted = True
         return 0 if result.outcome is _PAIRED else 1
     finally:
@@ -1904,11 +1934,13 @@ async def _run_send_ipc(
                 err_text = ev.get("error", ev.get("message", "unknown_error"))
                 output.error("send_error", f"Lỗi gửi file qua tiến trình nền: {err_text}")
 
+        use_swarm = not bool(getattr(args, "no_swarm", False))
         success = await ipc_client.send(
             paths=paths,
             targets=[dev.device_id for dev in devices],
             rate_limit=rate,
             on_event=on_ipc_event,
+            use_swarm=use_swarm,
         )
         return 0 if success else 1
     finally:
@@ -2012,6 +2044,7 @@ async def _send_main(args: argparse.Namespace, output: _Output, session: _SendSe
     port = getattr(args, "port", None)
     stealth = True if getattr(args, "stealth", False) else None
     delta_sync = False if getattr(args, "no_delta", False) else None
+    swarm_enabled = not bool(getattr(args, "no_swarm", False))
     node = Node(
         _config(args),
         name=getattr(args, "name", None),
@@ -2023,6 +2056,7 @@ async def _send_main(args: argparse.Namespace, output: _Output, session: _SendSe
         auto_connect_to={dev.device_id for dev in devices},
         stealth=stealth,
         delta_sync=delta_sync,
+        swarm_enabled=swarm_enabled,
         on_event=session.on_event,
         rate_limit=rate,
         on_transfer_event=session.on_transfer_event,
@@ -2085,6 +2119,34 @@ async def _send_main(args: argparse.Namespace, output: _Output, session: _SendSe
     for res in wait_results:
         if res is not None:
             return res
+
+    if len(devices) >= 2:
+        for dev in devices:
+            d_name = _name_label(dev.name)
+            output.text(f"Đã kết nối với “{d_name}”. Gửi {len(files)} file ({format_size(total)}).")
+            session.sending_ids.add(dev.device_id)
+        try:
+            await node.transfers.send_group(
+                [dev.device_id for dev in devices],
+                paths,
+                allow_dirs=True,
+                use_swarm=swarm_enabled,
+            )
+        except SourceError as e:
+            return _source_error(output, e)
+        except ValueError:
+            return _duplicate_error(output)
+        except (RuntimeError, KeyError):
+            return 1
+        for dev in devices:
+            dev_done = session.done_events.get(dev.device_id)
+            if dev_done:
+                await dev_done.wait()
+        for dev in devices:
+            fin_res = session.results.get(dev.device_id)
+            if not (fin_res and fin_res.result is TransferResult.DONE):
+                return 1
+        return 0
 
     async def _send_to(dev: TrustedDevice) -> int:
         d_name = _name_label(dev.name)
@@ -2477,6 +2539,7 @@ async def _receive_main(
     mdns = _mdns_options(args, advertise=True)
     stealth = True if getattr(args, "stealth", False) else None
     delta_sync = False if getattr(args, "no_delta", False) else None
+    swarm_enabled = not bool(getattr(args, "no_swarm", False))
     node = Node(
         _config(args),
         name=getattr(args, "name", None),
@@ -2487,6 +2550,7 @@ async def _receive_main(
         auto_connect=True,
         stealth=stealth,
         delta_sync=delta_sync,
+        swarm_enabled=swarm_enabled,
         on_event=session.on_event,
         receive_dir=receive_dir,
         auto_accept=auto_accept,

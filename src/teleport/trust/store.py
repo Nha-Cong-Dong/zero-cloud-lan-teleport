@@ -18,6 +18,7 @@ import dataclasses
 import datetime
 import json
 import logging
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -99,6 +100,13 @@ class TrustStore:
             return []
         key = name.casefold()
         return [d for d in self.devices() if d.name.casefold() == key]
+
+    def same_name_peers(self, name: str, *, exclude_id: str) -> list[TrustedDevice]:
+        """Các mục tin cậy khác `exclude_id` nhưng trùng tên hiển thị (sau chuẩn hóa NFC)."""
+        if not isinstance(name, str) or not name.strip():
+            return []
+        key = _name_key(name)
+        return [d for d in self.devices() if d.device_id != exclude_id and _name_key(d.name) == key]
 
     def is_trusted(self, fingerprint: str) -> bool:
         return self.by_fingerprint(fingerprint) is not None
@@ -300,3 +308,7 @@ def _parse_device(entry: object, index: int) -> TrustedDevice:
         paired_at=paired_at,
         last_address=_parse_last_address(entry.get("last_address"), index),
     )
+
+
+def _name_key(name: str) -> str:
+    return unicodedata.normalize("NFC", name).strip().casefold()

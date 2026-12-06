@@ -423,6 +423,7 @@ def env(qtbot, tmp_path, monkeypatch, fake_registry):
     exe = tmp_path / "app" / "Teleport.exe"
     exe.parent.mkdir()
     exe.write_bytes(b"")
+    monkeypatch.setattr(autostart, "_platform", lambda: "win32")
     monkeypatch.setattr(autostart, "_frozen", lambda: True)
     monkeypatch.setattr(autostart, "_executable", lambda: str(exe))
     monkeypatch.setattr(ui_settings, "read_snapshot", lambda node: node.snapshot())
