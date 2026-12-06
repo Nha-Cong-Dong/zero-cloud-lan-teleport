@@ -1731,6 +1731,12 @@ class TransferManager:
             sw_due = self._swarm.next_wakeup()
             if sw_due is not None and sw_due <= now:
                 self._swarm_call(self._swarm.tick)
+            # Phòng vệ: nếu tick không đẩy hạn vượt quá hiện tại, nhường nhịp ngắn thay vì quay nóng.
+            still_due = self._next_wakeup_time()
+            if still_due is not None and still_due <= self._loop.time():
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(0.01):
+                        await self._timer_wake.wait()
 
     # ---- Sự kiện ----------------------------------------------------------------------------
 
