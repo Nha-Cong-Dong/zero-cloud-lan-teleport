@@ -2,16 +2,37 @@
 
 from __future__ import annotations
 
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType
+
 import pytest
 
-from tools.bench_d2_smb import (
-    GiB,
-    MiB,
-    parse_size,
-    parse_sizes,
-    summarize_rounds,
-    verify_robocopy_result,
-)
+_SCRIPT = Path(__file__).resolve().parents[1] / "tools" / "bench_d2_smb.py"
+
+
+def _load_bench_d2_smb() -> ModuleType:
+    name = "teleport_tools_bench_d2_smb_under_test"
+    saved_path = list(sys.path)
+    spec = importlib.util.spec_from_file_location(name, _SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path[:] = saved_path
+    return module
+
+
+_bench = _load_bench_d2_smb()
+GiB = _bench.GiB
+MiB = _bench.MiB
+parse_size = _bench.parse_size
+parse_sizes = _bench.parse_sizes
+summarize_rounds = _bench.summarize_rounds
+verify_robocopy_result = _bench.verify_robocopy_result
 
 
 def test_parse_size_and_parse_sizes():
