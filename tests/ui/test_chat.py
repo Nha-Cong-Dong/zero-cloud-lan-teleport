@@ -954,7 +954,9 @@ def test_d1_only_remote_urls_are_refused(h):
     v.set_device(PEER_ID)
     data = mime(QUrl("https://example.com/x.zip"))
     assert not drag_enter(v, data)
-    QApplication.sendEvent(v, QDropEvent(QPointF(v.rect().center()), _COPY, data, _LEFT, _NOMOD))
+    drop_ev = QDropEvent(QPointF(v.rect().center()), _COPY, data, _LEFT, _NOMOD)
+    v.dropEvent(drop_ev)
+    assert not drop_ev.isAccepted()
     assert h.sends == [] and h.hints == []
 
 

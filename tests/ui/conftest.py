@@ -108,6 +108,51 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         item.add_marker("gui")
 
 
+_DRAG_RESET_SINK_CLS: type | None = None
+
+
+def _reset_drag_target(app) -> None:
+    """Xóa `QDragManager::m_currentDropTarget` trước khi giải phóng widget.
+
+    `QApplication::notify` lưu con trỏ thô tới widget chấp nhận `QDragEnterEvent`; nếu test kết thúc
+    trước khi gửi `QDragLeaveEvent` / `QDropEvent`, teardown giải phóng widget sẽ để lại con trỏ treo
+    trong `QDragManager` và làm `QApplication.sendEvent(..., QDropEvent(...))` ở test sau segfault.
+    """
+    from PySide6.QtCore import QMimeData, QPointF, Qt
+    from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    if not isinstance(app, QApplication):
+        return
+    global _DRAG_RESET_SINK_CLS
+    if _DRAG_RESET_SINK_CLS is None:
+
+        class _DragResetSink(QWidget):
+            def __init__(self) -> None:
+                super().__init__()
+                self.setAcceptDrops(True)
+
+            def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+                event.acceptProposedAction()
+
+        _DRAG_RESET_SINK_CLS = _DragResetSink
+
+    sink = _DRAG_RESET_SINK_CLS()
+    mime = QMimeData()
+    QApplication.sendEvent(
+        sink,
+        QDragEnterEvent(
+            QPointF(0.0, 0.0),
+            Qt.DropAction.CopyAction,
+            mime,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        ),
+    )
+    QApplication.sendEvent(sink, QDragLeaveEvent())
+    sink.deleteLater()
+
+
 def _flush_deferred_deletes(app) -> None:
     """Xả ngay các đối tượng Qt đã gọi `deleteLater()`.
 
@@ -117,6 +162,7 @@ def _flush_deferred_deletes(app) -> None:
     """
     from PySide6.QtCore import QCoreApplication, QEvent
 
+    _reset_drag_target(app)
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()
 

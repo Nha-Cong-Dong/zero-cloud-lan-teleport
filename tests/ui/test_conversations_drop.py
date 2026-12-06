@@ -185,6 +185,7 @@ def test_drag_enter_accepts_local_files_and_refuses_web_links(conv, tmp_path):
     vp = conv.lst.viewport()
     pos = conv.pos(device_id("May-X"))
     assert drag_enter(vp, pos, mime(*urls(tmp_path / "a.txt")))
+    drag_leave(vp)
     assert not drag_enter(vp, pos, mime(QUrl("https://example.com/x.zip")))
 
 
