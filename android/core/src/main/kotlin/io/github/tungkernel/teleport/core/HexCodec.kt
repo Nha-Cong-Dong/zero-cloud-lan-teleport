@@ -28,7 +28,10 @@ fun String.hexToBytesStrict(requireLowercase: Boolean = false): ByteArray {
     return out
 }
 
-private fun hexNibble(ch: Char, requireLowercase: Boolean): Int {
+private fun hexNibble(
+    ch: Char,
+    requireLowercase: Boolean,
+): Int {
     val digit =
         when (ch) {
             in '0'..'9' -> ch - '0'

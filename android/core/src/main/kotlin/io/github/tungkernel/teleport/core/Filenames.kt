@@ -37,8 +37,7 @@ object Filenames {
         return RESERVED_STEM_REGEX.matches(beforeDot)
     }
 
-    private fun isReserved(name: String): Boolean =
-        name.lowercase(Locale.ROOT) == TEMP_DIR_NAME || isDeviceName(name)
+    private fun isReserved(name: String): Boolean = name.lowercase(Locale.ROOT) == TEMP_DIR_NAME || isDeviceName(name)
 
     fun sanitizeFilename(name: String): String {
         var kept = stripDroppedChars(name)
@@ -58,13 +57,20 @@ object Filenames {
         return kept
     }
 
-    fun numbered(name: String, n: Int, maxBytes: Int = MAX_NAME_BYTES): String {
+    fun numbered(
+        name: String,
+        n: Int,
+        maxBytes: Int = MAX_NAME_BYTES,
+    ): String {
         require(n >= 1) { "n phải >= 1" }
         val limit = checkMaxBytes(maxBytes)
         return fitInternal(sanitizeFilename(name), limit, " ($n)")
     }
 
-    fun fitFilename(name: String, maxBytes: Int = MAX_NAME_BYTES): String {
+    fun fitFilename(
+        name: String,
+        maxBytes: Int = MAX_NAME_BYTES,
+    ): String {
         val limit = checkMaxBytes(maxBytes)
         var fitted = sanitizeFilename(name)
         repeat(FIT_ROUNDS) {
@@ -76,7 +82,10 @@ object Filenames {
         throw IllegalArgumentException("không cắt được tên còn <= $limit byte")
     }
 
-    fun fallbackFilename(name: String, maxBytes: Int = FALLBACK_MAX_BYTES): String {
+    fun fallbackFilename(
+        name: String,
+        maxBytes: Int = FALLBACK_MAX_BYTES,
+    ): String {
         val limit = checkMaxBytes(maxBytes)
         val clean = sanitizeFilename(name)
         val ascii = StringBuilder(clean.length)
@@ -116,7 +125,10 @@ object Filenames {
         return result
     }
 
-    fun sanitizeRelPath(path: String, maxDepth: Int = MAX_PATH_DEPTH): String {
+    fun sanitizeRelPath(
+        path: String,
+        maxDepth: Int = MAX_PATH_DEPTH,
+    ): String {
         val segments = path.split(SEPARATORS_REGEX)
         val clean = ArrayList<String>()
         var i = 0
@@ -176,7 +188,10 @@ object Filenames {
         return fitInternal(name, MAX_NAME_BYTES)
     }
 
-    fun prepareOutgoingRelPath(relPath: String, maxDepth: Int = MAX_PATH_DEPTH): String {
+    fun prepareOutgoingRelPath(
+        relPath: String,
+        maxDepth: Int = MAX_PATH_DEPTH,
+    ): String {
         if (relPath.isEmpty()) {
             return ""
         }
@@ -264,7 +279,10 @@ object Filenames {
         return out.toString()
     }
 
-    private fun nextValidCodePointOrNull(text: String, index: Int): Int? {
+    private fun nextValidCodePointOrNull(
+        text: String,
+        index: Int,
+    ): Int? {
         val ch = text[index]
         if (ch.isHighSurrogate()) {
             val validPair = index + 1 < text.length && text[index + 1].isLowSurrogate()
@@ -292,8 +310,7 @@ object Filenames {
         return maxBytes
     }
 
-    private fun utf8Len(text: String): Int =
-        text.toByteArray(Charsets.UTF_8).size
+    private fun utf8Len(text: String): Int = text.toByteArray(Charsets.UTF_8).size
 
     private fun splitExt(name: String): Pair<String, String> {
         var start = 0
@@ -311,7 +328,11 @@ object Filenames {
         return name.substring(0, dot) to ext
     }
 
-    private fun fitInternal(name: String, maxBytes: Int, suffix: String = ""): String {
+    private fun fitInternal(
+        name: String,
+        maxBytes: Int,
+        suffix: String = "",
+    ): String {
         val (stem, ext) = splitExt(name)
         if (utf8Len(name) + utf8Len(suffix) <= maxBytes) {
             return stem + suffix + ext
@@ -327,7 +348,10 @@ object Filenames {
         throw IllegalArgumentException("maxBytes = $maxBytes không đủ chỗ cho tên và hậu tố '$suffix'")
     }
 
-    private fun cutUtf8(text: String, maxBytes: Int): String {
+    private fun cutUtf8(
+        text: String,
+        maxBytes: Int,
+    ): String {
         if (maxBytes <= 0) {
             return ""
         }

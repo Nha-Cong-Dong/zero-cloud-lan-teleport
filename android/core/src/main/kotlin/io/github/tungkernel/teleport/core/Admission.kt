@@ -27,18 +27,30 @@ sealed interface AdmitResult {
 
 class AdmissionGate {
     private class Bucket(var tokens: Double, var stamp: Double) {
-        fun available(now: Double, rate: Double, burst: Double): Double {
+        fun available(
+            now: Double,
+            rate: Double,
+            burst: Double,
+        ): Double {
             val elapsed = now - stamp
             val refill = if (elapsed > 0.0) elapsed * rate else 0.0
             return minOf(burst, tokens + refill)
         }
 
-        fun take(now: Double, rate: Double, burst: Double) {
+        fun take(
+            now: Double,
+            rate: Double,
+            burst: Double,
+        ) {
             tokens = available(now, rate, burst) - 1.0
             stamp = now
         }
 
-        fun giveBack(now: Double, rate: Double, burst: Double) {
+        fun giveBack(
+            now: Double,
+            rate: Double,
+            burst: Double,
+        ) {
             tokens = minOf(burst, available(now, rate, burst) + 1.0)
             stamp = now
         }
@@ -106,7 +118,10 @@ class AdmissionGate {
         }
     }
 
-    fun admit(ip: String, now: Double): AdmitResult {
+    fun admit(
+        ip: String,
+        now: Double,
+    ): AdmitResult {
         checkNow(now)
         val pool = if (ip in priorityIps) Pool.PRIORITY else Pool.GENERAL
         val cfg = poolConfig(pool)
@@ -146,7 +161,10 @@ class AdmissionGate {
         }
     }
 
-    fun anonymous(ticket: Ticket, now: Double): Boolean {
+    fun anonymous(
+        ticket: Ticket,
+        now: Double,
+    ): Boolean {
         checkNow(now)
         val entry = live[ticket.id] ?: return false
         if (entry.anonymous) return true
@@ -160,7 +178,10 @@ class AdmissionGate {
         return true
     }
 
-    fun trusted(ticket: Ticket, now: Double) {
+    fun trusted(
+        ticket: Ticket,
+        now: Double,
+    ) {
         checkNow(now)
         val entry = live[ticket.id] ?: return
         if (entry.refunded) return
@@ -175,7 +196,10 @@ class AdmissionGate {
         totalBuckets[pool]?.giveBack(now, rateTotal, burstTotal.toDouble())
     }
 
-    fun finish(ticket: Ticket, now: Double) {
+    fun finish(
+        ticket: Ticket,
+        now: Double,
+    ) {
         checkNow(now)
         val entry = live.remove(ticket.id) ?: return
         val table = if (ticket.pool == Pool.PRIORITY) priorityEntries else generalEntries

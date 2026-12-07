@@ -19,12 +19,18 @@ class TokenBucket(
         return minOf(burst, tokens + rate * (now - last))
     }
 
-    fun delay(n: Long, now: Double): Double {
+    fun delay(
+        n: Long,
+        now: Double,
+    ): Double {
         checkN(n)
         return maxOf(0.0, (n.toDouble() - available(now)) / rate)
     }
 
-    fun take(n: Long, now: Double) {
+    fun take(
+        n: Long,
+        now: Double,
+    ) {
         checkN(n)
         val updated = available(now) - n.toDouble()
         tokens = updated

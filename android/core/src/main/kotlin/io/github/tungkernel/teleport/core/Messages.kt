@@ -315,7 +315,10 @@ data class Reject(
         }
     }
 
-    private fun checkOptionalLong(value: Long?, field: String) {
+    private fun checkOptionalLong(
+        value: Long?,
+        field: String,
+    ) {
         if (value != null && value !in 0L..MessageRules.MAX_SAFE_INTEGER) {
             throw MessageError("$field phải trong 0..${MessageRules.MAX_SAFE_INTEGER}")
         }
@@ -744,8 +747,7 @@ data class ChatText(
         }
     }
 
-    override fun toString(): String =
-        "ChatText(msgId=$msgId)"
+    override fun toString(): String = "ChatText(msgId=$msgId)"
 
     companion object {
         const val TYPE: String = "chat_text"
@@ -801,8 +803,7 @@ object Messages {
             appendMessageFields(msg)
         }
 
-    fun encodeWire(msg: WireMessage): ByteArray =
-        Framing.encodeMessage(toJsonObject(msg))
+    fun encodeWire(msg: WireMessage): ByteArray = Framing.encodeMessage(toJsonObject(msg))
 
     fun allowedTypes(kind: ConnectionKind): Set<String> =
         when (kind) {
@@ -811,8 +812,11 @@ object Messages {
             ConnectionKind.DATA -> emptySet()
         }
 
-    fun openingKind(msg: WireMessage, hasClientCert: Boolean): ConnectionKind =
-        when {
+    fun openingKind(
+        msg: WireMessage,
+        hasClientCert: Boolean,
+    ): ConnectionKind {
+        return when {
             msg is PairRequest && !hasClientCert -> ConnectionKind.PAIRING
             msg is ControlOpen && hasClientCert -> ConnectionKind.CONTROL
             (msg is DataOpen || msg is SwarmDataOpen) && hasClientCert -> ConnectionKind.DATA
@@ -822,8 +826,12 @@ object Messages {
                 throw WrongConnectionKind(kindMsg)
             }
         }
+    }
 
-    fun checkMessageKind(kind: ConnectionKind, msg: WireMessage) {
+    fun checkMessageKind(
+        kind: ConnectionKind,
+        msg: WireMessage,
+    ) {
         if (msg.type !in allowedTypes(kind)) {
             throw WrongConnectionKind("${msg.type} không hợp lệ trên kết nối ${kind.wire}")
         }
@@ -1122,16 +1130,39 @@ object Messages {
         )
     }
 
-    private fun reqString(obj: JsonObject, key: String, msgType: String): String =
-        MessageRules.requireString(MessageRules.requireNonNullField(obj, key, msgType), key)
+    private fun reqString(
+        obj: JsonObject,
+        key: String,
+        msgType: String,
+    ): String {
+        return MessageRules.requireString(MessageRules.requireNonNullField(obj, key, msgType), key)
+    }
 
-    private fun reqLong(obj: JsonObject, key: String, msgType: String, lo: Long, hi: Long): Long =
-        MessageRules.requireIntInRange(MessageRules.requireNonNullField(obj, key, msgType), key, lo, hi)
+    private fun reqLong(
+        obj: JsonObject,
+        key: String,
+        msgType: String,
+        lo: Long,
+        hi: Long,
+    ): Long {
+        return MessageRules.requireIntInRange(MessageRules.requireNonNullField(obj, key, msgType), key, lo, hi)
+    }
 
-    private fun reqInt(obj: JsonObject, key: String, msgType: String, lo: Int, hi: Int): Int =
-        reqLong(obj, key, msgType, lo.toLong(), hi.toLong()).toInt()
+    private fun reqInt(
+        obj: JsonObject,
+        key: String,
+        msgType: String,
+        lo: Int,
+        hi: Int,
+    ): Int {
+        return reqLong(obj, key, msgType, lo.toLong(), hi.toLong()).toInt()
+    }
 
-    private fun reqIntList(obj: JsonObject, key: String, msgType: String): List<Int> {
+    private fun reqIntList(
+        obj: JsonObject,
+        key: String,
+        msgType: String,
+    ): List<Int> {
         val arr = MessageRules.requireArray(MessageRules.requireNonNullField(obj, key, msgType), key)
         return arr.map {
             MessageRules.requireIntInRange(it, key, 0L, (Blocks.MAX_BLOCKS - 1).toLong()).toInt()

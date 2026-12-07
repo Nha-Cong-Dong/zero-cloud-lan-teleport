@@ -26,7 +26,10 @@ object PairingCode {
     private const val LAST_HEAD_BYTE = 3
 
     /** Cam kết `SHA-256("teleport-commit-v1" || fp_responder || nonce)` dạng 64 hex thường. */
-    fun makeCommitment(fpResponder: String, nonce: ByteArray): String {
+    fun makeCommitment(
+        fpResponder: String,
+        nonce: ByteArray,
+    ): String {
         val fp = fingerprintBytes(fpResponder, "fpResponder")
         checkNonce(nonce, "nonce")
         val digest = MessageDigest.getInstance("SHA-256")
@@ -37,7 +40,11 @@ object PairingCode {
     }
 
     /** Kiểm tra cam kết bằng so sánh thời gian hằng. */
-    fun checkCommitment(fpResponder: String, nonce: ByteArray, commitment: String): Boolean {
+    fun checkCommitment(
+        fpResponder: String,
+        nonce: ByteArray,
+        commitment: String,
+    ): Boolean {
         val expected = makeCommitment(fpResponder, nonce)
         if (!HEX_64_REGEX.matches(commitment)) {
             return false
@@ -107,12 +114,18 @@ object PairingCode {
         return "${code.substring(0, CODE_GROUP_SPLIT)} ${code.substring(CODE_GROUP_SPLIT)}"
     }
 
-    private fun fingerprintBytes(fp: String, field: String): ByteArray {
+    private fun fingerprintBytes(
+        fp: String,
+        field: String,
+    ): ByteArray {
         require(HEX_64_REGEX.matches(fp)) { "$field phải là đúng 64 ký tự hex thường" }
         return fp.hexToBytesStrict(requireLowercase = true)
     }
 
-    private fun checkNonce(nonce: ByteArray, field: String) {
+    private fun checkNonce(
+        nonce: ByteArray,
+        field: String,
+    ) {
         require(nonce.size == NONCE_SIZE) { "$field phải là đúng $NONCE_SIZE byte" }
     }
 }

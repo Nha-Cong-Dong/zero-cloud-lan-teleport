@@ -35,8 +35,7 @@ data class ClipReady(
     val binaryContent: ByteArray?,
     val sha256: String,
 ) : ClipEvent {
-    override fun toString(): String =
-        "ClipReady(deviceId=$deviceId, clipId=$clipId, kind=$kind, sha256=$sha256)"
+    override fun toString(): String = "ClipReady(deviceId=$deviceId, clipId=$clipId, kind=$kind, sha256=$sha256)"
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -175,7 +174,12 @@ object ClipboardCodec {
             .digest(normalizeText(text).toByteArray(Charsets.UTF_8))
             .toHexLower()
 
-    fun imageFingerprint(width: Int, height: Int, pixelFormat: String, pixels: ByteArray): String {
+    fun imageFingerprint(
+        width: Int,
+        height: Int,
+        pixelFormat: String,
+        pixels: ByteArray,
+    ): String {
         require(width in 1..MAX_IMAGE_SIDE) { "width phải trong 1..$MAX_IMAGE_SIDE" }
         require(height in 1..MAX_IMAGE_SIDE) { "height phải trong 1..$MAX_IMAGE_SIDE" }
         require(pixelFormat.isNotEmpty() && '\u0000' !in pixelFormat && pixelFormat.all { it.code < ASCII_LIMIT }) {
@@ -191,7 +195,10 @@ object ClipboardCodec {
         return digest.digest().toHexLower()
     }
 
-    fun isSensitive(formats: Iterable<String>, valueOf: (String) -> ByteArray?): Boolean {
+    fun isSensitive(
+        formats: Iterable<String>,
+        valueOf: (String) -> ByteArray?,
+    ): Boolean {
         val dwordNames = ArrayList<String>()
         for (name in formats) {
             val folded = name.lowercase(Locale.ROOT)
@@ -221,7 +228,10 @@ object ClipboardCodec {
         return false
     }
 
-    fun splitTextClip(clipId: String, content: String): List<Clipboard> {
+    fun splitTextClip(
+        clipId: String,
+        content: String,
+    ): List<Clipboard> {
         MessageRules.validateDeviceId(clipId)
         if (content.length > 2 * MAX_TEXT_BYTES) {
             throw ClipTooLarge(ClipKind.TEXT.wire, content.length.toLong(), MAX_TEXT_BYTES.toLong())
@@ -235,7 +245,10 @@ object ClipboardCodec {
         return buildChunks(clipId, ClipKind.TEXT.wire, raw, pieces)
     }
 
-    fun splitPngClip(clipId: String, raw: ByteArray): List<Clipboard> {
+    fun splitPngClip(
+        clipId: String,
+        raw: ByteArray,
+    ): List<Clipboard> {
         MessageRules.validateDeviceId(clipId)
         require(raw.isNotEmpty()) { "clip rỗng" }
         if (raw.size > MAX_PNG_BYTES) {
@@ -356,7 +369,11 @@ class ClipAssembler(
         }
     }
 
-    fun feed(deviceId: String, msg: Clipboard, now: Double): List<ClipEvent> {
+    fun feed(
+        deviceId: String,
+        msg: Clipboard,
+        now: Double,
+    ): List<ClipEvent> {
         val clamped = clampNow(now)
         val events = ArrayList<ClipEvent>()
         var dev = devices[deviceId]
@@ -405,11 +422,9 @@ class ClipAssembler(
         devices.remove(deviceId)
     }
 
-    fun bufferedBytes(): Long =
-        devices.values.sumOf { it.partial?.received ?: 0L }
+    fun bufferedBytes(): Long = devices.values.sumOf { it.partial?.received ?: 0L }
 
-    fun reservedBytes(): Long =
-        devices.values.sumOf { it.partial?.total ?: 0L }
+    fun reservedBytes(): Long = devices.values.sumOf { it.partial?.total ?: 0L }
 
     fun partials(): List<PartialClipInfo> =
         devices.entries.mapNotNull { (id, dev) ->
@@ -528,7 +543,10 @@ class ClipAssembler(
         events.add(ready)
     }
 
-    private fun combineChunks(chunks: List<ByteArray>, total: Int): ByteArray {
+    private fun combineChunks(
+        chunks: List<ByteArray>,
+        total: Int,
+    ): ByteArray {
         val out = ByteArray(total)
         var pos = 0
         for (chunk in chunks) {
@@ -542,19 +560,31 @@ class ClipAssembler(
         raw.size >= ClipboardCodec.PNG_SIGNATURE.size &&
             raw.copyOfRange(0, ClipboardCodec.PNG_SIGNATURE.size).contentEquals(ClipboardCodec.PNG_SIGNATURE)
 
-    private fun drop(deviceId: String, dev: DeviceState, reason: DropReason): ClipDropped {
+    private fun drop(
+        deviceId: String,
+        dev: DeviceState,
+        reason: DropReason,
+    ): ClipDropped {
         val p = checkNotNull(dev.partial)
         dev.partial = null
         dev.lastDropped = p.clipId
         return ClipDropped(deviceId, p.clipId, p.kind, reason)
     }
 
-    private fun reject(dev: DeviceState, deviceId: String, msg: Clipboard, reason: DropReason): ClipDropped {
+    private fun reject(
+        dev: DeviceState,
+        deviceId: String,
+        msg: Clipboard,
+        reason: DropReason,
+    ): ClipDropped {
         dev.lastDropped = msg.clipId
         return ClipDropped(deviceId, msg.clipId, msg.kind, reason)
     }
 
-    private fun isExpired(partial: Partial, now: Double): Boolean = now >= partial.startedAt + timeout
+    private fun isExpired(
+        partial: Partial,
+        now: Double,
+    ): Boolean = now >= partial.startedAt + timeout
 
     private fun clampNow(now: Double): Double {
         require(now.isFinite()) { "now phải là số hữu hạn" }
@@ -583,8 +613,7 @@ class LoopGuard {
         current = fingerprints.toSet()
     }
 
-    fun isCurrent(fingerprint: String): Boolean =
-        fingerprint in current
+    fun isCurrent(fingerprint: String): Boolean = fingerprint in current
 
     fun reset() {
         current = emptySet()

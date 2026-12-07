@@ -81,8 +81,7 @@ object Receipts {
             prettyPrintIndent = "  "
         }
 
-    fun formatUtcSeconds(instant: Instant): String =
-        UTC_FORMATTER.format(Instant.ofEpochSecond(instant.epochSecond))
+    fun formatUtcSeconds(instant: Instant): String = UTC_FORMATTER.format(Instant.ofEpochSecond(instant.epochSecond))
 
     fun parseUtcSeconds(raw: String): Instant {
         if (!UTC_FORMAT_REGEX.matches(raw)) {
@@ -263,15 +262,22 @@ object Receipts {
         )
     }
 
-    private fun strField(obj: JsonObject, key: String): String =
-        try {
+    private fun strField(
+        obj: JsonObject,
+        key: String,
+    ): String {
+        return try {
             MessageRules.requireString(obj[key] ?: throw ReceiptError("thiếu trường $key"), key)
         } catch (e: MessageError) {
             throw ReceiptError(e.message ?: "sai trường $key", e)
         }
+    }
 
-    private fun intField(obj: JsonObject, key: String): Long =
-        try {
+    private fun intField(
+        obj: JsonObject,
+        key: String,
+    ): Long {
+        return try {
             MessageRules.requireIntInRange(
                 obj[key] ?: throw ReceiptError("thiếu trường $key"),
                 key,
@@ -281,8 +287,13 @@ object Receipts {
         } catch (e: MessageError) {
             throw ReceiptError(e.message ?: "sai trường $key", e)
         }
+    }
 
-    private fun checkHex(value: String, field: String, len: Int): String {
+    private fun checkHex(
+        value: String,
+        field: String,
+        len: Int,
+    ): String {
         val regex = if (len == DIGEST_HEX_LEN) HEX_64_REGEX else HEX_128_REGEX
         if (!regex.matches(value)) {
             throw ReceiptError("$field phải là đúng $len ký tự hex thường")

@@ -52,7 +52,10 @@ object Framing {
     }
 
     /** Giải mã 4 byte tiêu đề độ dài và kiểm tra không vượt quá [maxSize]. */
-    fun decodeHeader(header: ByteArray, maxSize: Int = MAX_MESSAGE_SIZE): Int {
+    fun decodeHeader(
+        header: ByteArray,
+        maxSize: Int = MAX_MESSAGE_SIZE,
+    ): Int {
         if (header.size != HEADER_SIZE) {
             throw FramingError("header khung phải đúng $HEADER_SIZE byte")
         }
@@ -103,7 +106,10 @@ object Framing {
             throw FramingError("nội dung không phải UTF-8 hợp lệ", e)
         }
 
-    private fun exceedsMaxJsonDepth(body: ByteArray, limit: Int): Boolean {
+    private fun exceedsMaxJsonDepth(
+        body: ByteArray,
+        limit: Int,
+    ): Boolean {
         var depth = 0
         var inString = false
         var escaped = false

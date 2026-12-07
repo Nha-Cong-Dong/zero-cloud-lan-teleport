@@ -3,8 +3,7 @@ package io.github.tungkernel.teleport.core
 import java.util.Base64
 
 /** Mã hóa Base64 chuẩn RFC 4648 (có dấu `=`). */
-fun encodeBase64(bytes: ByteArray): String =
-    Base64.getEncoder().encodeToString(bytes)
+fun encodeBase64(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
 
 /**
  * Giải mã Base64 chuẩn RFC 4648 một cách nghiêm ngặt:

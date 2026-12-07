@@ -107,7 +107,10 @@ class PairingInitiator(
         require(nonceInitiator.size == PairingCode.NONCE_SIZE) { "nonce phải đúng 32 byte" }
     }
 
-    fun handle(event: PairingEvent, now: Double): List<PairingAction> {
+    fun handle(
+        event: PairingEvent,
+        now: Double,
+    ): List<PairingAction> {
         if (state == PairingState.DONE) {
             return emptyList()
         }
@@ -140,7 +143,10 @@ class PairingInitiator(
         )
     }
 
-    private fun onMessage(msg: WireMessage, now: Double): List<PairingAction> {
+    private fun onMessage(
+        msg: WireMessage,
+        now: Double,
+    ): List<PairingAction> {
         if (msg is PairAbort) {
             return close(mapPeerAbort(msg.reason))
         }
@@ -152,7 +158,10 @@ class PairingInitiator(
         }
     }
 
-    private fun handleCommit(msg: WireMessage, now: Double): List<PairingAction> {
+    private fun handleCommit(
+        msg: WireMessage,
+        now: Double,
+    ): List<PairingAction> {
         if (msg !is PairCommit) {
             return abortWith(AbortReason.INVALID.wire, PairingOutcome.PROTOCOL_ERROR)
         }
@@ -177,7 +186,10 @@ class PairingInitiator(
         )
     }
 
-    private fun handleReveal(msg: WireMessage, now: Double): List<PairingAction> {
+    private fun handleReveal(
+        msg: WireMessage,
+        now: Double,
+    ): List<PairingAction> {
         if (msg !is PairReveal) {
             return abortWith(AbortReason.INVALID.wire, PairingOutcome.PROTOCOL_ERROR)
         }
@@ -248,7 +260,10 @@ class PairingInitiator(
         return abortWith(AbortReason.TIMEOUT.wire, PairingOutcome.TIMEOUT)
     }
 
-    private fun abortWith(reason: String, outcome: PairingOutcome): List<PairingAction> {
+    private fun abortWith(
+        reason: String,
+        outcome: PairingOutcome,
+    ): List<PairingAction> {
         state = PairingState.DONE
         return listOf(
             PairingAction.SendMessage(PairAbort(reason)),
@@ -286,7 +301,10 @@ class PairingResponder(
         require(nonceResponder.size == PairingCode.NONCE_SIZE) { "nonce phải đúng 32 byte" }
     }
 
-    fun handle(event: PairingEvent, now: Double): List<PairingAction> {
+    fun handle(
+        event: PairingEvent,
+        now: Double,
+    ): List<PairingAction> {
         if (state == PairingState.DONE) {
             return emptyList()
         }
@@ -302,7 +320,10 @@ class PairingResponder(
         }
     }
 
-    private fun onMessage(msg: WireMessage, now: Double): List<PairingAction> {
+    private fun onMessage(
+        msg: WireMessage,
+        now: Double,
+    ): List<PairingAction> {
         if (msg is PairAbort) {
             return close(mapPeerAbort(msg.reason))
         }
@@ -314,7 +335,10 @@ class PairingResponder(
         }
     }
 
-    private fun handleRequest(msg: WireMessage, now: Double): List<PairingAction> {
+    private fun handleRequest(
+        msg: WireMessage,
+        now: Double,
+    ): List<PairingAction> {
         if (msg !is PairRequest) {
             return abortWith(AbortReason.INVALID.wire, PairingOutcome.PROTOCOL_ERROR)
         }
@@ -337,7 +361,10 @@ class PairingResponder(
         )
     }
 
-    private fun handleNonce(msg: WireMessage, now: Double): List<PairingAction> {
+    private fun handleNonce(
+        msg: WireMessage,
+        now: Double,
+    ): List<PairingAction> {
         if (msg !is PairNonce) {
             return abortWith(AbortReason.INVALID.wire, PairingOutcome.PROTOCOL_ERROR)
         }
@@ -412,7 +439,10 @@ class PairingResponder(
         return abortWith(AbortReason.TIMEOUT.wire, PairingOutcome.TIMEOUT)
     }
 
-    private fun abortWith(reason: String, outcome: PairingOutcome): List<PairingAction> {
+    private fun abortWith(
+        reason: String,
+        outcome: PairingOutcome,
+    ): List<PairingAction> {
         state = PairingState.DONE
         return listOf(
             PairingAction.SendMessage(PairAbort(reason)),

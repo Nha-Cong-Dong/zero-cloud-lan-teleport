@@ -40,7 +40,10 @@ object Blocks {
     }
 
     /** Độ dài khối [index] của tệp [size] byte. */
-    fun blockLength(size: Long, index: Int): Int {
+    fun blockLength(
+        size: Long,
+        index: Int,
+    ): Int {
         val count = blockCount(size)
         require(index in 0 until count) { "index phải trong 0..${count - 1}" }
         val remaining = size - index.toLong() * BLOCK_SIZE
@@ -48,7 +51,11 @@ object Blocks {
     }
 
     /** Mã hóa header 41 byte của một khối dữ liệu. */
-    fun packHeader(index: Long, length: Int, sha256: ByteArray): ByteArray {
+    fun packHeader(
+        index: Long,
+        length: Int,
+        sha256: ByteArray,
+    ): ByteArray {
         require(index in 0L..U32_MAX) { "index phải trong 0..2^32-1" }
         require(length in 1..BLOCK_SIZE) { "length phải trong 1..$BLOCK_SIZE" }
         require(sha256.size == DIGEST_SIZE) { "sha256 phải đúng $DIGEST_SIZE byte" }
@@ -79,7 +86,10 @@ object Blocks {
     }
 
     /** Kiểm tra [header] có khớp chỉ số khối và độ dài mong đợi của tệp [fileSize]. */
-    fun checkBlock(header: BlockHeader, fileSize: Long) {
+    fun checkBlock(
+        header: BlockHeader,
+        fileSize: Long,
+    ) {
         val count = blockCount(fileSize)
         if (header.index !in 0L until count.toLong()) {
             throw BlockError("block_index ${header.index} ngoài phạm vi 0..${count - 1}")
@@ -91,7 +101,12 @@ object Blocks {
     }
 
     /** Mã hóa header 45 byte của khung khối chuyền tay. */
-    fun packSwarmHeader(fileIndex: Long, index: Long, length: Int, sha256: ByteArray): ByteArray {
+    fun packSwarmHeader(
+        fileIndex: Long,
+        index: Long,
+        length: Int,
+        sha256: ByteArray,
+    ): ByteArray {
         require(fileIndex in 0L..U32_MAX) { "fileIndex phải trong 0..2^32-1" }
         require(index in 0L..U32_MAX) { "index phải trong 0..2^32-1" }
         require(length in 1..BLOCK_SIZE) { "length phải trong 1..$BLOCK_SIZE" }
@@ -130,7 +145,10 @@ object Blocks {
     }
 
     /** Kiểm tra [header] khớp danh sách kích thước tệp của nhóm. */
-    fun checkSwarmBlock(header: SwarmBlockHeader, fileSizes: List<Long>) {
+    fun checkSwarmBlock(
+        header: SwarmBlockHeader,
+        fileSizes: List<Long>,
+    ) {
         if (header.fileIndex !in 0L until fileSizes.size.toLong()) {
             throw BlockError("file_index ${header.fileIndex} ngoài phạm vi 0..${fileSizes.size - 1}")
         }
@@ -145,18 +163,26 @@ object Blocks {
         }
     }
 
-    private fun writeU32(out: ByteArray, offset: Int, value: Long) {
+    private fun writeU32(
+        out: ByteArray,
+        offset: Int,
+        value: Long,
+    ) {
         out[offset] = ((value ushr SHIFT_24) and BYTE_MASK_L).toByte()
         out[offset + 1] = ((value ushr SHIFT_16) and BYTE_MASK_L).toByte()
         out[offset + 2] = ((value ushr SHIFT_8) and BYTE_MASK_L).toByte()
         out[offset + LAST_U32_BYTE] = (value and BYTE_MASK_L).toByte()
     }
 
-    private fun readU32(data: ByteArray, offset: Int): Long =
-        ((data[offset].toLong() and BYTE_MASK_L) shl SHIFT_24) or
+    private fun readU32(
+        data: ByteArray,
+        offset: Int,
+    ): Long {
+        return ((data[offset].toLong() and BYTE_MASK_L) shl SHIFT_24) or
             ((data[offset + 1].toLong() and BYTE_MASK_L) shl SHIFT_16) or
             ((data[offset + 2].toLong() and BYTE_MASK_L) shl SHIFT_8) or
             (data[offset + LAST_U32_BYTE].toLong() and BYTE_MASK_L)
+    }
 }
 
 /** Header khối chuẩn 41 byte đã giải mã. */

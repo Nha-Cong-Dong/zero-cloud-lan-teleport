@@ -19,10 +19,12 @@ object Merkle {
         return stream.root()
     }
 
-    internal fun sha256(data: ByteArray): ByteArray =
-        MessageDigest.getInstance("SHA-256").digest(data)
+    internal fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)
 
-    internal fun hashPair(left: ByteArray, right: ByteArray): ByteArray {
+    internal fun hashPair(
+        left: ByteArray,
+        right: ByteArray,
+    ): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(left)
         digest.update(right)

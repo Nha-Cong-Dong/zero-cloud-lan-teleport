@@ -108,8 +108,7 @@ class Bitfield(val size: Int) {
         private const val MSB_MASK = 0x80
         private const val BYTE_ALL = 0xFF
 
-        fun byteLen(n: Int): Int =
-            if (n == 0) 0 else (n - 1) / BITS_PER_BYTE + 1
+        fun byteLen(n: Int): Int = if (n == 0) 0 else (n - 1) / BITS_PER_BYTE + 1
 
         fun base64Len(n: Int): Int {
             val bytes = byteLen(n)
@@ -117,7 +116,10 @@ class Bitfield(val size: Int) {
         }
 
         /** Đọc bitfield [n] khối từ Base64 chuẩn, từ chối chuỗi lạ hoặc bit thừa khác 0. */
-        fun fromBase64(encoded: String, n: Int): Bitfield {
+        fun fromBase64(
+            encoded: String,
+            n: Int,
+        ): Bitfield {
             val field = Bitfield(n)
             val expectedBytes = byteLen(n)
             require(encoded.length == base64Len(n)) { "bitfield phải dài đúng $expectedBytes byte" }

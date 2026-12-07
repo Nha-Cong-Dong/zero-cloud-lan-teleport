@@ -148,14 +148,15 @@ object ResumeState {
         return out
     }
 
-    fun encodeTarget(name: String): ByteArray =
-        encodeNameRecord(RECORD_TARGET, name)
+    fun encodeTarget(name: String): ByteArray = encodeNameRecord(RECORD_TARGET, name)
 
-    fun encodeReserved(name: String): ByteArray =
-        encodeNameRecord(RECORD_RESERVED, name)
+    fun encodeReserved(name: String): ByteArray = encodeNameRecord(RECORD_RESERVED, name)
 
     /** Đọc lại nhật ký `.state` từ đầu tới bản ghi hỏng đầu tiên. */
-    fun replay(data: ByteArray, nBlocks: Int): ReplayResult {
+    fun replay(
+        data: ByteArray,
+        nBlocks: Int,
+    ): ReplayResult {
         if (data.size < HEADER_SIZE) {
             throw StateError("file .state ngắn hơn header")
         }
@@ -179,7 +180,11 @@ object ResumeState {
         var nameRecords: Int = 0
     }
 
-    private fun replayNextRecord(data: ByteArray, pos: Int, state: ReplayContext): Int? {
+    private fun replayNextRecord(
+        data: ByteArray,
+        pos: Int,
+        state: ReplayContext,
+    ): Int? {
         val kind = data[pos].toInt() and BYTE_MASK
         if (kind == RECORD_CLEAR_ALL) {
             if (pos + CLEAR_ALL_SIZE > data.size || !crcMatches(data, pos, 1)) {
@@ -237,13 +242,17 @@ object ResumeState {
         return true
     }
 
-    private fun recordBodyLen(kind: Int, count: Int): Int? =
-        when (kind) {
+    private fun recordBodyLen(
+        kind: Int,
+        count: Int,
+    ): Int? {
+        return when (kind) {
             RECORD_MARK -> if (count >= 1) count * MARK_ENTRY_SIZE else null
             RECORD_CLEAR -> if (count >= 1) count * U32_SIZE else null
             RECORD_TARGET, RECORD_RESERVED -> if (count in 1..Filenames.MAX_NAME_BYTES) count else null
             else -> null
         }
+    }
 
     private fun applyMark(
         data: ByteArray,
@@ -294,14 +303,21 @@ object ResumeState {
         return true
     }
 
-    private fun clearAll(bits: Bitfield, leaves: ByteArray) {
+    private fun clearAll(
+        bits: Bitfield,
+        leaves: ByteArray,
+    ) {
         for (i in 0 until bits.size) {
             bits.clear(i)
         }
         leaves.fill(ZERO_DIGEST)
     }
 
-    private fun decodeSanitizedName(data: ByteArray, offset: Int, len: Int): String? {
+    private fun decodeSanitizedName(
+        data: ByteArray,
+        offset: Int,
+        len: Int,
+    ): String? {
         val text =
             try {
                 Charsets.UTF_8
@@ -316,7 +332,10 @@ object ResumeState {
         return if (Filenames.sanitizeFilename(text) == text) text else null
     }
 
-    private fun encodeNameRecord(kind: Int, name: String): ByteArray {
+    private fun encodeNameRecord(
+        kind: Int,
+        name: String,
+    ): ByteArray {
         val raw = name.toByteArray(Charsets.UTF_8)
         if (raw.size !in 1..Filenames.MAX_NAME_BYTES || Filenames.sanitizeFilename(name) != name) {
             throw StateError("tên đích không hợp lệ cho bản ghi trạng thái")
@@ -324,7 +343,11 @@ object ResumeState {
         return wrapRecord(kind, raw.size, raw)
     }
 
-    private fun wrapRecord(kind: Int, count: Int, body: ByteArray): ByteArray {
+    private fun wrapRecord(
+        kind: Int,
+        count: Int,
+        body: ByteArray,
+    ): ByteArray {
         require(count in 1..U16_MAX) { "count ngoài phạm vi u16" }
         val out = ByteArray(RECORD_HEAD_SIZE + body.size + U32_SIZE)
         out[0] = kind.toByte()
@@ -336,21 +359,33 @@ object ResumeState {
         return out
     }
 
-    private fun crcMatches(data: ByteArray, start: Int, payloadLen: Int): Boolean {
+    private fun crcMatches(
+        data: ByteArray,
+        start: Int,
+        payloadLen: Int,
+    ): Boolean {
         val actual = crc32(data, start, payloadLen)
         val recorded = readU32(data, start + payloadLen)
         return actual == recorded
     }
 
-    private fun crc32(data: ByteArray, offset: Int, len: Int): Long {
+    private fun crc32(
+        data: ByteArray,
+        offset: Int,
+        len: Int,
+    ): Long {
         val crc = CRC32()
         crc.update(data, offset, len)
         return crc.value
     }
 
-    private fun readU32(data: ByteArray, offset: Int): Long =
-        ((data[offset].toLong() and BYTE_MASK_L) shl SHIFT_24) or
+    private fun readU32(
+        data: ByteArray,
+        offset: Int,
+    ): Long {
+        return ((data[offset].toLong() and BYTE_MASK_L) shl SHIFT_24) or
             ((data[offset + 1].toLong() and BYTE_MASK_L) shl SHIFT_16) or
             ((data[offset + 2].toLong() and BYTE_MASK_L) shl SHIFT_8) or
             (data[offset + LAST_U32_BYTE].toLong() and BYTE_MASK_L)
+    }
 }

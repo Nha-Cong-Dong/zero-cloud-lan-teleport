@@ -64,8 +64,7 @@ object MessageRules {
     private const val DEL = 0x7F
     private const val C1_END = 0x9F
 
-    fun isControlCodePoint(cp: Int): Boolean =
-        cp in 0..C0_END || cp in DEL..C1_END
+    fun isControlCodePoint(cp: Int): Boolean = cp in 0..C0_END || cp in DEL..C1_END
 
     fun hasForbiddenFileChar(text: String): Boolean {
         var i = 0
@@ -105,7 +104,11 @@ object MessageRules {
         return false
     }
 
-    fun validateText(value: String, field: String, maxLen: Int): String {
+    fun validateText(
+        value: String,
+        field: String,
+        maxLen: Int,
+    ): String {
         val cpCount = value.codePointCount(0, value.length)
         if (cpCount !in 1..maxLen) {
             throw MessageError("$field phải dài 1..$maxLen ký tự")
@@ -145,11 +148,9 @@ object MessageRules {
         return value
     }
 
-    fun validateDeviceName(value: String): String =
-        validateText(value, "name", MAX_NAME_LEN)
+    fun validateDeviceName(value: String): String = validateText(value, "name", MAX_NAME_LEN)
 
-    fun validateAppVersion(value: String): String =
-        validateText(value, "app_version", MAX_APP_VERSION_LEN)
+    fun validateAppVersion(value: String): String = validateText(value, "app_version", MAX_APP_VERSION_LEN)
 
     fun validateOs(value: String): String {
         if (!OS_REGEX.matches(value)) {
@@ -165,7 +166,10 @@ object MessageRules {
         return value
     }
 
-    fun validateHex32(value: String, field: String): String {
+    fun validateHex32(
+        value: String,
+        field: String,
+    ): String {
         if (!HEX32_REGEX.matches(value)) {
             throw MessageError("$field phải là đúng 64 ký tự hex thường")
         }
@@ -254,7 +258,12 @@ object MessageRules {
         return values.toList()
     }
 
-    fun requireIntInRange(el: JsonElement, field: String, lo: Long, hi: Long): Long {
+    fun requireIntInRange(
+        el: JsonElement,
+        field: String,
+        lo: Long,
+        hi: Long,
+    ): Long {
         val prim = el as? JsonPrimitive ?: throw MessageError("$field phải là số nguyên")
         if (prim.isString) {
             throw MessageError("$field phải là số nguyên")
@@ -270,7 +279,10 @@ object MessageRules {
         return value
     }
 
-    fun requireBoolean(el: JsonElement, field: String): Boolean {
+    fun requireBoolean(
+        el: JsonElement,
+        field: String,
+    ): Boolean {
         val prim = el as? JsonPrimitive ?: throw MessageError("$field phải là bool")
         if (prim.isString) {
             throw MessageError("$field phải là bool")
@@ -282,7 +294,10 @@ object MessageRules {
         }
     }
 
-    fun requireString(el: JsonElement, field: String): String {
+    fun requireString(
+        el: JsonElement,
+        field: String,
+    ): String {
         val prim = el as? JsonPrimitive ?: throw MessageError("$field phải là chuỗi")
         if (!prim.isString) {
             throw MessageError("$field phải là chuỗi")
@@ -290,13 +305,25 @@ object MessageRules {
         return prim.content
     }
 
-    fun requireObject(el: JsonElement, field: String): JsonObject =
-        el as? JsonObject ?: throw MessageError("$field phải là một JSON object")
+    fun requireObject(
+        el: JsonElement,
+        field: String,
+    ): JsonObject {
+        return el as? JsonObject ?: throw MessageError("$field phải là một JSON object")
+    }
 
-    fun requireArray(el: JsonElement, field: String): JsonArray =
-        el as? JsonArray ?: throw MessageError("$field phải là một mảng JSON")
+    fun requireArray(
+        el: JsonElement,
+        field: String,
+    ): JsonArray {
+        return el as? JsonArray ?: throw MessageError("$field phải là một mảng JSON")
+    }
 
-    fun requireNonNullField(obj: JsonObject, key: String, msgType: String): JsonElement {
+    fun requireNonNullField(
+        obj: JsonObject,
+        key: String,
+        msgType: String,
+    ): JsonElement {
         val el = obj[key] ?: throw MessageError("message $msgType thiếu trường $key")
         if (el is JsonNull) {
             throw MessageError("message $msgType thiếu trường $key")
@@ -304,7 +331,11 @@ object MessageRules {
         return el
     }
 
-    fun optionalField(obj: JsonObject, key: String, msgType: String): JsonElement? {
+    fun optionalField(
+        obj: JsonObject,
+        key: String,
+        msgType: String,
+    ): JsonElement? {
         if (!obj.containsKey(key)) {
             return null
         }

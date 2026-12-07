@@ -84,7 +84,10 @@ object Delta {
         return pending.chunked(batchSize)
     }
 
-    fun deltaLookupKey(name: String, relPath: String = ""): String {
+    fun deltaLookupKey(
+        name: String,
+        relPath: String = "",
+    ): String {
         val raw = relPath.ifEmpty { name }
         return raw.replace('\\', '/')
             .trim()

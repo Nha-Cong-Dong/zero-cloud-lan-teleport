@@ -70,7 +70,10 @@ object Links {
     const val EVENT_RETRY_GAP: Double = 2.0
     const val UNREACHABLE_REPORT_AFTER: Int = 3
 
-    fun checkEndpoint(ip: String, port: Int): Pair<String, Int> {
+    fun checkEndpoint(
+        ip: String,
+        port: Int,
+    ): Pair<String, Int> {
         val parsed =
             Discovery.parseUsableIpv4(ip, lanOnly = false)
                 ?: throw IllegalArgumentException("địa chỉ IPv4 không hợp lệ: '$ip'")
@@ -108,7 +111,10 @@ class LinkTracker(private val selfDeviceId: String) {
 
     fun nextConnId(): Long = nextConnId++
 
-    fun setTrusted(deviceIds: Set<String>, now: Double): List<LinkAction> {
+    fun setTrusted(
+        deviceIds: Set<String>,
+        now: Double,
+    ): List<LinkAction> {
         checkNow(now)
         val actions = ArrayList<LinkAction>()
         for (id in deviceIds) {
@@ -126,7 +132,10 @@ class LinkTracker(private val selfDeviceId: String) {
         return actions
     }
 
-    private fun pruneUntrusted(deviceIds: Set<String>, actions: MutableList<LinkAction>) {
+    private fun pruneUntrusted(
+        deviceIds: Set<String>,
+        actions: MutableList<LinkAction>,
+    ) {
         val toRemove = ArrayList<String>()
         for ((id, st) in devices) {
             if (id in deviceIds) {
@@ -152,7 +161,12 @@ class LinkTracker(private val selfDeviceId: String) {
         return trusted && current == null && attemptId == null && !blocked && nextAt == null
     }
 
-    fun serviceSeen(deviceId: String, addresses: List<String>, port: Int, now: Double): List<LinkAction> {
+    fun serviceSeen(
+        deviceId: String,
+        addresses: List<String>,
+        port: Int,
+        now: Double,
+    ): List<LinkAction> {
         checkNow(now)
         MessageRules.validateDeviceId(deviceId)
         if (deviceId == selfDeviceId || addresses.isEmpty()) {
@@ -176,7 +190,12 @@ class LinkTracker(private val selfDeviceId: String) {
         }
     }
 
-    fun hint(deviceId: String, addresses: List<String>, port: Int, now: Double): List<LinkAction> {
+    fun hint(
+        deviceId: String,
+        addresses: List<String>,
+        port: Int,
+        now: Double,
+    ): List<LinkAction> {
         checkNow(now)
         MessageRules.validateDeviceId(deviceId)
         val st = devices.getOrPut(deviceId) { DeviceState() }
@@ -191,7 +210,11 @@ class LinkTracker(private val selfDeviceId: String) {
         return actions
     }
 
-    fun incoming(deviceId: String, connId: Long, now: Double): List<LinkAction> {
+    fun incoming(
+        deviceId: String,
+        connId: Long,
+        now: Double,
+    ): List<LinkAction> {
         checkNow(now)
         val st = devices[deviceId] ?: return listOf(LinkAction.CloseConnection(deviceId, connId))
         if (!st.trusted) {
@@ -229,7 +252,11 @@ class LinkTracker(private val selfDeviceId: String) {
         return handleFailure(deviceId, st, result, wasHint, target, now)
     }
 
-    fun connectionClosed(deviceId: String, connId: Long, now: Double): List<LinkAction> {
+    fun connectionClosed(
+        deviceId: String,
+        connId: Long,
+        now: Double,
+    ): List<LinkAction> {
         checkNow(now)
         val st = devices[deviceId] ?: return emptyList()
         val cur = st.current ?: return emptyList()
@@ -258,8 +285,7 @@ class LinkTracker(private val selfDeviceId: String) {
         return actions
     }
 
-    fun isConnected(deviceId: String): Boolean =
-        devices[deviceId]?.current != null
+    fun isConnected(deviceId: String): Boolean = devices[deviceId]?.current != null
 
     private fun acceptConnection(
         deviceId: String,

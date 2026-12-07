@@ -115,8 +115,7 @@ object Discovery {
         )
     }
 
-    fun serviceName(deviceId: String): String =
-        MessageRules.validateDeviceId(deviceId) + SERVICE_SUFFIX
+    fun serviceName(deviceId: String): String = MessageRules.validateDeviceId(deviceId) + SERVICE_SUFFIX
 
     fun deviceIdFromServiceName(name: String): String? {
         if (name.length <= SERVICE_SUFFIX.length) {
@@ -163,7 +162,10 @@ object Discovery {
     }
 
     /** Giữ địa chỉ IPv4 LAN/hợp lệ, loại trùng, sắp tăng dần, tối đa [MAX_ADDRESSES]. */
-    fun filterAddresses(addresses: List<String>, lanOnly: Boolean = false): List<String> {
+    fun filterAddresses(
+        addresses: List<String>,
+        lanOnly: Boolean = false,
+    ): List<String> {
         val unique = HashMap<Long, String>()
         val limit = minOf(addresses.size, MAX_RAW_ADDRESSES)
         for (i in 0 until limit) {
@@ -204,12 +206,18 @@ object Discovery {
         )
     }
 
-    private fun txtValue(txt: Map<String, ByteArray?>, key: String): ByteArray {
+    private fun txtValue(
+        txt: Map<String, ByteArray?>,
+        key: String,
+    ): ByteArray {
         val value = txt[key] ?: throw DiscoveryRecordError("TXT thiếu hoặc rỗng khóa $key")
         return value
     }
 
-    private fun decodeAscii(raw: ByteArray, field: String): String {
+    private fun decodeAscii(
+        raw: ByteArray,
+        field: String,
+    ): String {
         for (b in raw) {
             if ((b.toInt() and BYTE_MASK) >= ASCII_LIMIT) {
                 throw DiscoveryRecordError("TXT $field phải là ASCII")
@@ -218,8 +226,11 @@ object Discovery {
         return String(raw, Charsets.US_ASCII)
     }
 
-    private fun decodeUtf8Strict(raw: ByteArray, field: String): String =
-        try {
+    private fun decodeUtf8Strict(
+        raw: ByteArray,
+        field: String,
+    ): String {
+        return try {
             Charsets.UTF_8
                 .newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
@@ -229,8 +240,12 @@ object Discovery {
         } catch (e: CharacterCodingException) {
             throw DiscoveryRecordError("TXT $field không phải UTF-8 hợp lệ", e)
         }
+    }
 
-    internal fun parseUsableIpv4(raw: String, lanOnly: Boolean): Pair<Long, String>? {
+    internal fun parseUsableIpv4(
+        raw: String,
+        lanOnly: Boolean,
+    ): Pair<Long, String>? {
         val octets = parseIpv4Octets(raw) ?: return null
         if (!isUsableIpv4(octets[0], octets[1])) {
             return null
@@ -270,15 +285,23 @@ object Discovery {
         return octets
     }
 
-    private fun isUsableIpv4(b0: Int, b1: Int): Boolean =
-        b0 != 0 &&
+    private fun isUsableIpv4(
+        b0: Int,
+        b1: Int,
+    ): Boolean {
+        return b0 != 0 &&
             b0 != LOOPBACK_127 &&
             !(b0 == LINK_LOCAL_169 && b1 == LINK_LOCAL_254) &&
             b0 < MULTICAST_MIN
+    }
 
-    private fun isLanIpv4(b0: Int, b1: Int): Boolean =
-        b0 == RFC1918_10 ||
+    private fun isLanIpv4(
+        b0: Int,
+        b1: Int,
+    ): Boolean {
+        return b0 == RFC1918_10 ||
             (b0 == RFC1918_172 && b1 in RFC1918_172_LO..RFC1918_172_HI) ||
             (b0 == RFC1918_192 && b1 == RFC1918_168) ||
             (b0 == CGNAT_100 && b1 in CGNAT_LO..CGNAT_HI)
+    }
 }
