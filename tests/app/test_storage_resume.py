@@ -134,18 +134,19 @@ def test_resume_mode_is_str_enum_with_three_members(storage):
 
 def test_storage_imports_no_private_names_from_core():
     # spec-p3-3a mục 8.1 (B5): `app` không import tên bắt đầu bằng `_` (dùng `compact_length_for`).
-    tree = ast.parse(SRC.read_text(encoding="utf-8"))
     bad = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("teleport.core"):
-            bad += [f"{node.module}.{a.name}" for a in node.names if a.name.startswith("_")]
-        if (
-            isinstance(node, ast.Attribute)
-            and isinstance(node.value, ast.Name)
-            and node.value.id in {"resume_state", "rs"}
-            and node.attr.startswith("_")
-        ):
-            bad.append(f"{node.value.id}.{node.attr}")
+    for path in sorted(SRC.parent.glob("storage*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("teleport.core"):
+                bad += [f"{path.name}: {node.module}.{a.name}" for a in node.names if a.name.startswith("_")]
+            if (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id in {"resume_state", "rs"}
+                and node.attr.startswith("_")
+            ):
+                bad.append(f"{path.name}: {node.value.id}.{node.attr}")
     assert bad == []
 
 

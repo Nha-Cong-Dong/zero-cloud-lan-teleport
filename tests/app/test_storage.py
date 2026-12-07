@@ -310,17 +310,21 @@ def test_dataclasses_are_frozen_with_slots(storage):
 # ---------------------------------------------------------------------------------------------
 
 
-def _storage_ast(storage) -> ast.Module:
-    return ast.parse(Path(storage.__file__).read_text(encoding="utf-8"))
+def _storage_asts(storage) -> list[ast.Module]:
+    return [
+        ast.parse(path.read_text(encoding="utf-8"))
+        for path in sorted(Path(storage.__file__).parent.glob("storage*.py"))
+    ]
 
 
 def test_source_does_not_use_os_readinto(storage):
     # D28: os.readinto chỉ có từ Python 3.14, CI chạy cả 3.12.
-    for node in ast.walk(_storage_ast(storage)):
-        if isinstance(node, ast.Attribute) and node.attr == "readinto":
-            assert not (isinstance(node.value, ast.Name) and node.value.id == "os"), node.lineno
-        if isinstance(node, ast.ImportFrom) and node.module == "os":
-            assert all(alias.name != "readinto" for alias in node.names), node.lineno
+    for tree in _storage_asts(storage):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "readinto":
+                assert not (isinstance(node.value, ast.Name) and node.value.id == "os"), node.lineno
+            if isinstance(node, ast.ImportFrom) and node.module == "os":
+                assert all(alias.name != "readinto" for alias in node.names), node.lineno
 
 
 SEAM_FUNCTIONS = {
@@ -355,10 +359,59 @@ SEAM_FUNCTIONS = {
 
 def test_stdlib_seams_are_called_through_module(storage):
     # Spec mục 2.3: không `from os import …`, để test vá được qua module.
-    for node in ast.walk(_storage_ast(storage)):
-        if isinstance(node, ast.ImportFrom) and node.module in SEAM_FUNCTIONS:
-            names = {alias.name for alias in node.names}
-            assert not names & SEAM_FUNCTIONS[node.module], (node.module, names)
+    for tree in _storage_asts(storage):
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module in SEAM_FUNCTIONS:
+                names = {alias.name for alias in node.names}
+                assert not names & SEAM_FUNCTIONS[node.module], (node.module, names)
+
+
+def _collect_conditional_names(node: ast.If, out: set[str]) -> None:
+    for stmt in [*node.body, *node.orelse]:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.add(stmt.name)
+        elif isinstance(stmt, ast.Assign):
+            for target in stmt.targets:
+                if isinstance(target, ast.Name):
+                    out.add(target.id)
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            out.add(stmt.target.id)
+        elif isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            for alias in stmt.names:
+                out.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(stmt, ast.If):
+            _collect_conditional_names(stmt, out)
+
+
+def test_storage_facade_does_not_unconditionally_import_platform_only_symbols(storage):
+    storage_dir = Path(storage.__file__).parent
+    fs_tree = ast.parse((storage_dir / "storage_fs.py").read_text(encoding="utf-8"))
+    unconditional: set[str] = set()
+    conditional: set[str] = set()
+    for node in fs_tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            unconditional.add(node.name)
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    unconditional.add(target.id)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            unconditional.add(node.target.id)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                unconditional.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.If):
+            test_src = ast.unparse(node.test)
+            if "TYPE_CHECKING" not in test_src:
+                _collect_conditional_names(node, conditional)
+
+    platform_only = conditional - unconditional
+    assert "_FILE_ATTRIBUTE_TAG_INFO_CLASS" in platform_only
+    facade_tree = ast.parse(Path(storage.__file__).read_text(encoding="utf-8"))
+    for node in facade_tree.body:
+        if isinstance(node, ast.ImportFrom) and node.module == "teleport.app.storage_fs":
+            imported = {alias.name for alias in node.names}
+            assert not imported & platform_only, (node.lineno, sorted(imported & platform_only))
 
 
 @pytest.mark.parametrize(

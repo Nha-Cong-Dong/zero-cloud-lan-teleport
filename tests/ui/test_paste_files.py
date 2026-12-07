@@ -24,7 +24,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QByteArray, QMimeData, QPointF, Qt, QUrl
-from PySide6.QtGui import QDropEvent, QGuiApplication, QImage, QKeySequence
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QImage, QKeySequence
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
@@ -482,16 +482,25 @@ def test_s7_device_that_cannot_receive_is_blocked(qtbot, no_clipboard, tmp_path)
     assert v.paste_mime(file_mime(*files)) is PasteOutcome.BLOCKED
     assert v.drop_paths(files) is False
     data = file_mime(*files)
-    QApplication.sendEvent(
-        v,
-        QDropEvent(
-            QPointF(v.rect().center()),
-            Qt.DropAction.CopyAction,
-            data,
-            Qt.MouseButton.LeftButton,
-            Qt.KeyboardModifier.NoModifier,
-        ),
+    pos = QPointF(v.rect().center())
+    enter = QDragEnterEvent(
+        pos,
+        Qt.DropAction.CopyAction,
+        data,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
     )
+    QApplication.sendEvent(v, enter)
+    assert enter.isAccepted()
+    drop_ev = QDropEvent(
+        pos,
+        Qt.DropAction.CopyAction,
+        data,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    QApplication.sendEvent(v, drop_ev)
+    assert drop_ev.isAccepted()
     settle()
     assert harness.sends == []
 

@@ -509,7 +509,18 @@ def test_architecture_lists_transfer_and_ratelimit_as_done():
     assert rows["transfer.py"].rstrip().endswith("✅ |")
 
 
-@pytest.mark.parametrize("module", ["transfer.py", "ratelimit.py"])
+@pytest.mark.parametrize(
+    "module",
+    [
+        "transfer.py",
+        "transfer_types.py",
+        "transfer_restore.py",
+        "transfer_data.py",
+        "transfer_sender.py",
+        "transfer_receiver.py",
+        "ratelimit.py",
+    ],
+)
 def test_core_modules_have_no_clock_randomness_or_io(module):
     src = (ROOT / "src" / "teleport" / "core" / module).read_text(encoding="utf-8")
     imported: set[str] = set()

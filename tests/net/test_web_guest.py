@@ -6,6 +6,8 @@ import asyncio
 import contextlib
 import io
 import json
+import socket
+import threading
 import zipfile
 from pathlib import Path
 
@@ -802,4 +804,64 @@ async def test_web_guest_auto_accept_toggle_and_approval(temp_dirs: tuple[Path, 
             assert len(requests) == count_before
             assert (upload_dir / "auto.txt").read_bytes() == b"AUTO_CONTENT"
     finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_web_guest_reject_upload_split_header_body_receives_403_without_rst(
+    temp_dirs: tuple[Path, Path],
+) -> None:
+    """Từ chối upload khi client gửi tách header/body vẫn nhận đủ 403, không bị TCP RST."""
+    upload_dir, _ = temp_dirs
+    requests: list[str] = []
+    loop = asyncio.get_running_loop()
+    req_event = asyncio.Event()
+    send_body_event = threading.Event()
+
+    def on_req(uid: str, pid: str, pname: str, fname: str, size: int) -> None:
+        requests.append(uid)
+        loop.call_soon_threadsafe(req_event.set)
+
+    server = WebGuestHttpServer(
+        token="gate_tok",
+        upload_dir=upload_dir,
+        auto_accept=False,
+        on_upload_request=on_req,
+    )
+    port = await server.start(host="127.0.0.1", port=0)
+
+    def _client_split_post() -> bytes:
+        body = b"BLOCKED_CONTENT"
+        hdr = (
+            f"POST /api/upload?name=split.txt&token=gate_tok HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{port}\r\n"
+            f"Content-Type: application/octet-stream\r\n"
+            f"Content-Length: {len(body)}\r\n"
+            f"Connection: close\r\n\r\n"
+        ).encode("latin1")
+        sock = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+        try:
+            sock.sendall(hdr)
+            assert send_body_event.wait(timeout=2.0)
+            sock.sendall(body)
+            chunks: list[bytes] = []
+            while chunk := sock.recv(4096):
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            sock.close()
+
+    try:
+        client_task = asyncio.create_task(asyncio.to_thread(_client_split_post))
+        await asyncio.wait_for(req_event.wait(), timeout=2.0)
+        assert server.resolve_upload_request(requests[-1], False) is True
+        await asyncio.sleep(0.03)
+        send_body_event.set()
+
+        raw_resp = await asyncio.wait_for(client_task, timeout=2.0)
+        assert b"HTTP/1.1 403 Forbidden" in raw_resp
+        assert "Người nhận đã từ chối tệp".encode() in raw_resp
+        assert not (upload_dir / "split.txt").exists()
+    finally:
+        send_body_event.set()
         await server.stop()
