@@ -246,6 +246,22 @@ object DeviceIdentity {
         identity: Identity,
         keyWrapper: PrivateKeyWrapper,
     ): PairingSigner {
+        val privateKey = loadValidatedPrivateKey(identity, keyWrapper)
+        return PairingSigner(privateKey, identity.deviceId)
+    }
+
+    fun unwrapPrivateKeyPkcs8(
+        identity: Identity,
+        keyWrapper: PrivateKeyWrapper,
+    ): ByteArray {
+        val privateKey = loadValidatedPrivateKey(identity, keyWrapper)
+        return PrivateKeyInfoFactory.createPrivateKeyInfo(privateKey).getEncoded(ASN1Encoding.DER)
+    }
+
+    private fun loadValidatedPrivateKey(
+        identity: Identity,
+        keyWrapper: PrivateKeyWrapper,
+    ): ECPrivateKeyParameters {
         val configDir = identity.keyFile.parentFile ?: File(".")
         val certText = readCertText(configDir, identity.certFile)
         val keyWrapped = readKeyBytes(configDir, identity.keyFile)
@@ -259,8 +275,7 @@ object DeviceIdentity {
             throw identityError(configDir, "$CERT_FILE đã đổi từ lúc nạp danh tính")
         }
         val holder = parsePemHolder(certText.trim())
-        val privateKey = unwrapAndCheckKey(configDir, keyWrapped, keyWrapper, holder)
-        return PairingSigner(privateKey, identity.deviceId)
+        return unwrapAndCheckKey(configDir, keyWrapped, keyWrapper, holder)
     }
 
     fun signPayload(

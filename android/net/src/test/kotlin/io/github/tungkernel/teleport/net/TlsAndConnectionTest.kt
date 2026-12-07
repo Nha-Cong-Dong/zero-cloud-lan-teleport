@@ -1,0 +1,449 @@
+package io.github.tungkernel.teleport.net
+
+import io.github.tungkernel.teleport.core.BlockHeader
+import io.github.tungkernel.teleport.core.ChatText
+import io.github.tungkernel.teleport.core.ConnectionKind
+import io.github.tungkernel.teleport.core.DataOpen
+import io.github.tungkernel.teleport.core.DeviceCert
+import io.github.tungkernel.teleport.core.Discovery
+import io.github.tungkernel.teleport.core.Hello
+import io.github.tungkernel.teleport.core.MessageRules
+import io.github.tungkernel.teleport.core.PairRequest
+import io.github.tungkernel.teleport.core.PairingAction
+import io.github.tungkernel.teleport.core.PairingCode
+import io.github.tungkernel.teleport.core.PairingEvent
+import io.github.tungkernel.teleport.core.PairingInitiator
+import io.github.tungkernel.teleport.core.PairingOutcome
+import io.github.tungkernel.teleport.core.PairingResponder
+import io.github.tungkernel.teleport.core.ProtocolConstants
+import io.github.tungkernel.teleport.core.WireMessage
+import io.github.tungkernel.teleport.trust.DeviceIdentity
+import io.github.tungkernel.teleport.trust.Identity
+import io.github.tungkernel.teleport.trust.PassthroughKeyWrapper
+import io.github.tungkernel.teleport.trust.PeerCert
+import io.github.tungkernel.teleport.trust.TrustStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.net.InetAddress
+import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
+
+class TlsAndConnectionTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun trustedControlAndRevokeDeviceBehavior() =
+        runBlocking {
+            val wrapper = PassthroughKeyWrapper()
+            val idA = DeviceIdentity.loadOrCreateIdentity(tempFolder.newFolder("nodeA"), wrapper)
+            val dirB = tempFolder.newFolder("nodeB")
+            val idB = DeviceIdentity.loadOrCreateIdentity(dirB, wrapper)
+            val certA = DeviceIdentity.peerCertFromPem(idA.certPem)
+            val certB = DeviceIdentity.peerCertFromPem(idB.certPem)
+            val storeB = TrustStore.load(dirB).apply { add(certA, "MayA") }
+            val receivedOnB = CopyOnWriteArrayList<WireMessage>()
+            val listener = createControlListener(idB, wrapper, listOf(certA), { storeB.isTrusted(it) }, receivedOnB)
+            val port = listener.start(host = LOOPBACK_IP, port = 0)
+            try {
+                verifyControlAndRevocationFlow(idA, idB, wrapper, certB, storeB, receivedOnB, listener, port)
+            } finally {
+                listener.close()
+            }
+        }
+
+    private suspend fun verifyControlAndRevocationFlow(
+        idA: Identity,
+        idB: Identity,
+        wrapper: PassthroughKeyWrapper,
+        certB: PeerCert,
+        storeB: TrustStore,
+        receivedOnB: CopyOnWriteArrayList<WireMessage>,
+        listener: TeleportListener,
+        port: Int,
+    ) {
+        val connA = openTestControl(idA, wrapper, port, certB, "MayA")
+        connA.writeMessage(ChatText(msgId = "a".repeat(HEX32_LEN), text = "Xin chao tu A"))
+        val ended = CompletableDeferred<CloseReason>()
+        val job = kotlinx.coroutines.coroutineScope {
+            val j = launch { ended.complete(ControlChannel(connA).run {}) }
+            waitUntil { receivedOnB.any { it is ChatText } }
+            assertEquals("Xin chao tu A", receivedOnB.filterIsInstance<ChatText>().first().text)
+
+            storeB.remove(idA.deviceId)
+            listener.revokeDevice(idA.deviceId)
+            val reason = withTimeout(TEST_TIMEOUT_MS) { ended.await() }
+            assertTrue(reason == CloseReason.CONNECTION_LOST || reason == CloseReason.PEER_CLOSED)
+            j.cancel()
+            j
+        }
+        job.cancel()
+        assertControlRejected { openTestControl(idA, wrapper, port, certB, "MayA") }
+        assertEquals(idB.deviceId.length, HEX32_LEN)
+    }
+
+    @Test
+    fun wrongPinnedServerCertThrowsIdentityMismatch() =
+        runBlocking {
+            val wrapper = PassthroughKeyWrapper()
+            val idA = DeviceIdentity.loadOrCreateIdentity(tempFolder.newFolder("a"), wrapper)
+            val idB = DeviceIdentity.loadOrCreateIdentity(tempFolder.newFolder("b"), wrapper)
+            val idC = DeviceIdentity.loadOrCreateIdentity(tempFolder.newFolder("c"), wrapper)
+            val certC = DeviceIdentity.peerCertFromPem(idC.certPem)
+            val listener =
+                TeleportListener(
+                    identity = idB,
+                    keyWrapper = wrapper,
+                    hello = testHello(idB.deviceId, "MayB"),
+                    initialTrusted = listOf(DeviceIdentity.peerCertFromPem(idA.certPem)),
+                    isTrusted = { true },
+                ) {}
+            val port = listener.start(host = LOOPBACK_IP, port = 0)
+            try {
+                openTestControl(idA, wrapper, port, certC, "MayA")
+                fail("Kỳ vọng lỗi IdentityMismatch")
+            } catch (e: IdentityMismatch) {
+                assertEquals(LOOPBACK_IP, e.address)
+            } finally {
+                listener.close()
+            }
+        }
+
+    @Test
+    fun anonymousPairingSavesPeerAndAllowsMtlsControl() =
+        runBlocking {
+            val wrapper = PassthroughKeyWrapper()
+            val dirA = tempFolder.newFolder("pairA")
+            val dirB = tempFolder.newFolder("pairB")
+            val idA = DeviceIdentity.loadOrCreateIdentity(dirA, wrapper)
+            val idB = DeviceIdentity.loadOrCreateIdentity(dirB, wrapper)
+            val storeA = TrustStore.load(dirA)
+            val storeB = TrustStore.load(dirB)
+
+            val responderCode = CompletableDeferred<String>()
+            val serverSaved = CompletableDeferred<PeerCert>()
+            val listener =
+                TeleportListener(
+                    identity = idB,
+                    keyWrapper = wrapper,
+                    hello = testHello(idB.deviceId, "MayB"),
+                    initialTrusted = emptyList(),
+                    isTrusted = { fp -> storeB.isTrusted(fp) },
+                ) { conn ->
+                    if (conn.kind == ConnectionKind.PAIRING) {
+                        runServerPairing(conn, idB, storeB, responderCode, serverSaved)
+                    }
+                }
+            val port = listener.start(host = LOOPBACK_IP, port = 0)
+            try {
+                val connA = TeleportClient.openPairing(listOf(LOOPBACK_IP), port, testHello(idA.deviceId, "MayA"))
+                val peerCertB = connA.peer.cert!!
+                val codeA = runInitiatorPairing(connA, idA, wrapper, peerCertB, storeA)
+                assertEquals(withTimeout(TEST_TIMEOUT_MS) { responderCode.await() }, codeA)
+                listener.updateTrusted(listOf(withTimeout(TEST_TIMEOUT_MS) { serverSaved.await() }))
+                val ctrlConn = openTestControl(idA, wrapper, port, peerCertB, "MayA")
+                assertEquals(idB.deviceId, ctrlConn.peer.hello.deviceId)
+                ctrlConn.close()
+            } finally {
+                listener.close()
+            }
+        }
+
+    @Test
+    fun dataConnectionTransfersVerifiedBlock() =
+        runBlocking {
+            val wrapper = PassthroughKeyWrapper()
+            val idA = DeviceIdentity.loadOrCreateIdentity(tempFolder.newFolder("dataA"), wrapper)
+            val idB = DeviceIdentity.loadOrCreateIdentity(tempFolder.newFolder("dataB"), wrapper)
+            val certA = DeviceIdentity.peerCertFromPem(idA.certPem)
+            val certB = DeviceIdentity.peerCertFromPem(idB.certPem)
+            val receivedBlock = CompletableDeferred<Pair<BlockHeader, ByteArray>>()
+            val listener =
+                TeleportListener(
+                    identity = idB,
+                    keyWrapper = wrapper,
+                    hello = testHello(idB.deviceId, "MayB"),
+                    initialTrusted = listOf(certA),
+                    isTrusted = { fp -> fp == certA.fingerprint },
+                ) { conn ->
+                    if (conn.kind == ConnectionKind.DATA) {
+                        conn.readBlock()?.let { receivedBlock.complete(it) }
+                    }
+                }
+            val port = listener.start(host = LOOPBACK_IP, port = 0)
+            try {
+                val payload = ByteArray(TEST_BLOCK_LEN) { idx -> (idx % BYTE_MOD).toByte() }
+                val digest = MessageDigest.getInstance("SHA-256").digest(payload)
+                val conn =
+                    TeleportClient.openData(
+                        address = LOOPBACK_IP,
+                        port = port,
+                        identity = idA,
+                        keyWrapper = wrapper,
+                        hello = testHello(idA.deviceId, "MayA"),
+                        expectedServerCert = certB,
+                        opening = DataOpen(transferId = "b".repeat(HEX32_LEN), fileIndex = 0, resumeSeq = 1L),
+                    )
+                val header = BlockHeader(index = 0L, length = payload.size, sha256 = digest)
+                val chunks = mutableListOf<Int>()
+                conn.writeBlock(header, payload) { chunks.add(it) }
+                assertEquals(payload.size, chunks.sum())
+                val (rxHeader, rxPayload) = withTimeout(TEST_TIMEOUT_MS) { receivedBlock.await() }
+                assertEquals(header.index, rxHeader.index)
+                assertArrayEquals(digest, rxHeader.sha256)
+                assertArrayEquals(payload, rxPayload)
+                conn.close()
+            } finally {
+                listener.close()
+            }
+        }
+
+    @Test
+    fun errorPriorityAndNsdAdapterChecks() {
+        val ranked =
+            mostRelevantError(
+                listOf(
+                    Unreachable("timeout", LOOPBACK_IP),
+                    VersionMismatch("v2", LOOPBACK_IP, 2),
+                    Rejected("closed", LOOPBACK_IP),
+                    IdentityMismatch("diff", LOOPBACK_IP),
+                ),
+            )
+        assertTrue(ranked is IdentityMismatch)
+        val devId = "c".repeat(HEX32_LEN)
+        val txtBytes =
+            Discovery.buildTxt(deviceId = devId, name = "Pixel", os = "android")
+                .mapValues { (_, v) -> v.toByteArray(Charsets.UTF_8) }
+        val parsed =
+            NsdRecordAdapter.parseResolved(
+                serviceName = devId,
+                attributes = txtBytes,
+                port = TeleportClient.DEFAULT_PORT,
+                hostAddresses = listOf(InetAddress.getByName(LAN_IP)),
+            )
+        assertNotNull(parsed)
+        assertEquals(devId, parsed?.deviceId)
+        assertEquals(listOf(LAN_IP), parsed?.addresses)
+        assertNull(
+            NsdRecordAdapter.parseResolved(
+                serviceName = "ten-sai",
+                attributes = txtBytes,
+                port = TeleportClient.DEFAULT_PORT,
+                hostAddresses = listOf(InetAddress.getByName(LAN_IP)),
+            ),
+        )
+    }
+
+    private fun createControlListener(
+        idB: Identity,
+        wrapper: PassthroughKeyWrapper,
+        initialTrusted: List<PeerCert>,
+        isTrusted: (String) -> Boolean,
+        received: CopyOnWriteArrayList<WireMessage>,
+    ): TeleportListener =
+        TeleportListener(
+            identity = idB,
+            keyWrapper = wrapper,
+            hello = testHello(idB.deviceId, "MayB"),
+            initialTrusted = initialTrusted,
+            isTrusted = isTrusted,
+        ) { conn ->
+            if (conn.kind == ConnectionKind.CONTROL) {
+                ControlChannel(conn).run { msg -> received.add(msg) }
+            }
+        }
+
+    private suspend fun openTestControl(
+        id: Identity,
+        wrapper: PassthroughKeyWrapper,
+        port: Int,
+        expected: PeerCert,
+        name: String,
+    ): TeleportConnection =
+        TeleportClient.openControl(
+            addresses = listOf(LOOPBACK_IP),
+            port = port,
+            identity = id,
+            keyWrapper = wrapper,
+            hello = testHello(id.deviceId, name),
+            expectedServerCert = expected,
+        )
+
+    private suspend fun assertControlRejected(block: suspend () -> Unit) {
+        try {
+            block()
+            fail("Kỳ vọng kết nối bị từ chối sau khi thu hồi quyền")
+        } catch (_: ConnectError) {
+            // Thành công.
+        }
+    }
+
+    private suspend fun runServerPairing(
+        conn: TeleportConnection,
+        idB: Identity,
+        storeB: TrustStore,
+        responderCode: CompletableDeferred<String>,
+        serverSaved: CompletableDeferred<PeerCert>,
+    ) {
+        val req = conn.opening as PairRequest
+        val responder =
+            PairingResponder(
+                selfFingerprint = idB.fingerprint,
+                peerHello = conn.peer.hello,
+                nonceResponder = ByteArray(PairingCode.NONCE_SIZE) { NONCE_FILL_B },
+                parsePeerCertPem = { pem ->
+                    val peer = DeviceIdentity.peerCertFromPem(pem)
+                    DeviceCert(peer.deviceId, peer.fingerprint, peer.pem)
+                },
+                verifyProof = { cert, payload, sig ->
+                    DeviceIdentity.verifyPairingProof(DeviceIdentity.peerCertFromPem(cert.pem), payload, sig)
+                },
+            )
+        var now = 1.0
+        applyResponderActions(
+            conn,
+            responder,
+            responder.handle(PairingEvent.MessageReceived(req), now),
+            now,
+            storeB,
+            responderCode,
+            serverSaved,
+        )
+        while (serverSaved.isActive) {
+            val next = conn.readMessage() ?: break
+            now += STEP_SEC
+            val acts = responder.handle(PairingEvent.MessageReceived(next), now)
+            applyResponderActions(conn, responder, acts, now, storeB, responderCode, serverSaved)
+        }
+    }
+
+    private suspend fun applyResponderActions(
+        conn: TeleportConnection,
+        responder: PairingResponder,
+        actions: List<PairingAction>,
+        now: Double,
+        storeB: TrustStore,
+        responderCode: CompletableDeferred<String>,
+        serverSaved: CompletableDeferred<PeerCert>,
+    ) {
+        for (action in actions) {
+            when (action) {
+                is PairingAction.SendMessage -> conn.writeMessage(action.message)
+                is PairingAction.ShowCode -> {
+                    responderCode.complete(action.code)
+                    val confirms = responder.handle(PairingEvent.UserConfirmed, now)
+                    applyResponderActions(conn, responder, confirms, now, storeB, responderCode, serverSaved)
+                }
+                is PairingAction.SavePeer -> {
+                    val saved = DeviceIdentity.peerCertFromPem(action.peer.pem)
+                    storeB.add(saved, action.peerName)
+                    serverSaved.complete(saved)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    private suspend fun runInitiatorPairing(
+        conn: TeleportConnection,
+        idA: Identity,
+        wrapper: PassthroughKeyWrapper,
+        peerCertB: PeerCert,
+        storeA: TrustStore,
+    ): String {
+        val initiator =
+            PairingInitiator(
+                selfFingerprint = idA.fingerprint,
+                selfCertPem = idA.certPem,
+                peerCert = DeviceCert(peerCertB.deviceId, peerCertB.fingerprint, peerCertB.pem),
+                peerHello = conn.peer.hello,
+                nonceInitiator = ByteArray(PairingCode.NONCE_SIZE) { NONCE_FILL_A },
+                signer = { payload -> DeviceIdentity.signPayload(idA, wrapper, payload) },
+            )
+        var now = 1.0
+        val holder = PairingStateHolder()
+        applyInitiatorActions(conn, initiator, initiator.handle(PairingEvent.Start, now), now, storeA, holder)
+        while (!holder.done) {
+            val next = conn.readMessage() ?: break
+            now += STEP_SEC
+            val acts = initiator.handle(PairingEvent.MessageReceived(next), now)
+            applyInitiatorActions(conn, initiator, acts, now, storeA, holder)
+        }
+        return requireNotNull(holder.code) { "không nhận được mã ghép đôi" }
+    }
+
+    private suspend fun applyInitiatorActions(
+        conn: TeleportConnection,
+        initiator: PairingInitiator,
+        actions: List<PairingAction>,
+        now: Double,
+        storeA: TrustStore,
+        holder: PairingStateHolder,
+    ) {
+        for (action in actions) {
+            when (action) {
+                is PairingAction.SendMessage -> conn.writeMessage(action.message)
+                is PairingAction.ShowCode -> {
+                    holder.code = action.code
+                    val confirms = initiator.handle(PairingEvent.UserConfirmed, now)
+                    applyInitiatorActions(conn, initiator, confirms, now, storeA, holder)
+                }
+                is PairingAction.SavePeer ->
+                    storeA.add(DeviceIdentity.peerCertFromPem(action.peer.pem), action.peerName)
+                is PairingAction.Close -> holder.done = action.outcome == PairingOutcome.PAIRED
+                else -> Unit
+            }
+        }
+    }
+
+    private suspend fun waitUntil(predicate: () -> Boolean) {
+        withTimeout(TEST_TIMEOUT_MS) {
+            while (!predicate()) {
+                delay(POLL_STEP_MS)
+            }
+        }
+    }
+
+    private fun testHello(
+        deviceId: String,
+        name: String,
+    ): Hello =
+        Hello(
+            protocol = ProtocolConstants.PROTOCOL_VERSION,
+            deviceId = deviceId,
+            name = name,
+            appVersion = "2.0.0",
+            os = "android",
+            capabilities = listOf(MessageRules.CAP_SWARM_V1),
+        )
+
+    private class PairingStateHolder(
+        var code: String? = null,
+        var done: Boolean = false,
+    )
+
+    companion object {
+        private const val LOOPBACK_IP = "127.0.0.1"
+        private const val LAN_IP = "192.168.1.42"
+        private const val HEX32_LEN = 32
+        private const val TEST_BLOCK_LEN = 128 * 1024
+        private const val BYTE_MOD = 251
+        private const val NONCE_FILL_A: Byte = 0x11
+        private const val NONCE_FILL_B: Byte = 0x22
+        private const val STEP_SEC = 0.05
+        private const val POLL_STEP_MS = 20L
+        private const val TEST_TIMEOUT_MS = 10_000L
+    }
+}

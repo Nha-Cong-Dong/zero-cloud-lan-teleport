@@ -19,12 +19,27 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    testOptions {
+        unitTests.all { test ->
+            val pythonExe =
+                System.getProperty("teleport.pythonExe")
+                    ?: System.getenv("TELEPORT_PYTHON_EXE")
+                    ?: ""
+            if (pythonExe.isNotBlank()) {
+                test.systemProperty("teleport.pythonExe", pythonExe)
+            }
+            val repoRoot = rootProject.projectDir.parentFile.absolutePath
+            test.systemProperty("teleport.repoRoot", repoRoot)
+        }
+    }
 }
 
 dependencies {
     implementation(project(":core"))
     implementation(project(":trust"))
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.junit4)
 }
