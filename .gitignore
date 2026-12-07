@@ -26,12 +26,24 @@ desktop.ini
 # Cấu hình AI Assistant & Subagents
 gemini.md
 GEMINI.md
+GEMINI.local.md
+claude.md
 CLAUDE.md
+CLAUDE.local.md
+agents.md
 AGENTS.md
+AGENTS.local.md
+subagents.md
 .gemini/
 .claude/
 .agent/
 .agents/
+.cursor/
+.cursorrules
+.windsurf/
+.windsurfrules
+.github/copilot-instructions.md
+.github/agents/
 agents/
 subagents/
 *.agent.md
