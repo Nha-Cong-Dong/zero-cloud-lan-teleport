@@ -5,11 +5,14 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.system.Os
 import io.github.tungkernel.teleport.core.Blocks
 import io.github.tungkernel.teleport.core.Filenames
+import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -21,7 +24,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 
 /** Nguồn dữ liệu tệp phía gửi đọc trực tiếp từng khối 1 MiB, không sao chép ra bộ nhớ đệm. */
-interface SendFileSource {
+interface SendFileSource : Closeable {
     val name: String
     val relPath: String
     val size: Long
@@ -32,9 +35,11 @@ interface SendFileSource {
         blockIndex: Int,
         blockSize: Int = Blocks.BLOCK_SIZE,
     ): ByteArray
+
+    override fun close() = Unit
 }
 
-/** Nguồn gửi đọc trực tiếp từ [File] cục bộ bằng [RandomAccessFile]. */
+/** Nguồn gửi đọc trực tiếp từ [File] cục bộ bằng [RandomAccessFile] tái sử dụng giữa các khối. */
 class LocalFileSource(
     private val file: File,
     rawRelPath: String = "",
@@ -50,6 +55,9 @@ class LocalFileSource(
     override val size: Long = if (isDir) 0L else file.length()
     override val mtimeSec: Long = (file.lastModified() / MILLIS_PER_SEC).coerceAtLeast(0L)
 
+    private val ioLock = Any()
+    private var openRaf: RandomAccessFile? = null
+
     override fun readBlock(
         blockIndex: Int,
         blockSize: Int,
@@ -57,11 +65,28 @@ class LocalFileSource(
         require(!isDir) { "Không thể đọc khối từ thư mục" }
         val expectedLen = Blocks.blockLength(size, blockIndex)
         val out = ByteArray(expectedLen)
-        RandomAccessFile(file, "r").use { raf ->
-            raf.seek(blockIndex.toLong() * blockSize.toLong())
-            raf.readFully(out)
+        synchronized(ioLock) {
+            val raf = openRaf ?: RandomAccessFile(file, "r").also { openRaf = it }
+            try {
+                raf.seek(blockIndex.toLong() * blockSize.toLong())
+                raf.readFully(out)
+            } catch (e: IOException) {
+                closeLocked()
+                throw e
+            }
         }
         return out
+    }
+
+    override fun close() {
+        synchronized(ioLock) {
+            closeLocked()
+        }
+    }
+
+    private fun closeLocked() {
+        runCatching { openRaf?.close() }
+        openRaf = null
     }
 
     companion object {
@@ -72,7 +97,8 @@ class LocalFileSource(
 /**
  * Nguồn gửi đọc luồng trực tiếp từ Android SAF [Uri] qua `ParcelFileDescriptor` + `FileChannel`.
  *
- * Không chép tệp nguồn sang bộ nhớ đệm ứng dụng nên giữ RAM và dung lượng trống phẳng với tệp nhiều GiB.
+ * Giữ mở bộ mô tả tệp trong suốt lượt gửi để tránh gọi Binder IPC lặp lại theo từng khối 1 MiB,
+ * không chép tệp nguồn sang bộ nhớ đệm nên giữ RAM và dung lượng trống phẳng với tệp nhiều GiB.
  */
 class AndroidUriFileSource(
     context: Context,
@@ -92,6 +118,13 @@ class AndroidUriFileSource(
             Filenames.prepareOutgoingRelPath(rawRelPath)
         }
 
+    private val ioLock = Any()
+    private var openPfd: ParcelFileDescriptor? = null
+    private var openStream: FileInputStream? = null
+    private var openChannel: FileChannel? = null
+    private var openStatSize: Long = -1L
+    private var streamOffset: Long = 0L
+
     override fun readBlock(
         blockIndex: Int,
         blockSize: Int,
@@ -99,29 +132,87 @@ class AndroidUriFileSource(
         require(!isDir) { "Không thể đọc khối từ thư mục" }
         val expectedLen = Blocks.blockLength(size, blockIndex)
         val offset = blockIndex.toLong() * blockSize.toLong()
-        val pfd =
-            resolver.openFileDescriptor(uri, "r")
-                ?: throw IOException("Không mở được bộ mô tả tệp nguồn: $uri")
-        pfd.use { descriptor ->
-            FileInputStream(descriptor.fileDescriptor).use { fis ->
-                val channel = fis.channel
-                return readFromChannel(channel, offset, expectedLen, descriptor.statSize)
+        synchronized(ioLock) {
+            try {
+                return readBlockLocked(offset, expectedLen)
+            } catch (e: IOException) {
+                closeLocked()
+                throw e
             }
         }
     }
 
-    private fun readFromChannel(
+    override fun close() {
+        synchronized(ioLock) {
+            closeLocked()
+        }
+    }
+
+    private fun readBlockLocked(
+        offset: Long,
+        expectedLen: Int,
+    ): ByteArray {
+        ensureOpenLocked()
+        return if (openStatSize >= 0L) {
+            readSeekableLocked(openChannel!!, offset, expectedLen)
+        } else {
+            readSequentialLocked(offset, expectedLen)
+        }
+    }
+
+    private fun ensureOpenLocked() {
+        if (openChannel != null) {
+            return
+        }
+        val pfd =
+            resolver.openFileDescriptor(uri, "r")
+                ?: throw IOException("Không mở được bộ mô tả tệp nguồn: $uri")
+        try {
+            val fis = FileInputStream(pfd.fileDescriptor)
+            openPfd = pfd
+            openStream = fis
+            openChannel = fis.channel
+            openStatSize = pfd.statSize
+            streamOffset = 0L
+        } catch (e: Exception) {
+            runCatching { pfd.close() }
+            throw e
+        }
+    }
+
+    private fun readSeekableLocked(
         channel: FileChannel,
         offset: Long,
         expectedLen: Int,
-        statSize: Long,
+    ): ByteArray {
+        channel.position(offset)
+        return readExactBytes(channel, offset, expectedLen)
+    }
+
+    private fun readSequentialLocked(
+        offset: Long,
+        expectedLen: Int,
+    ): ByteArray {
+        if (offset < streamOffset) {
+            closeLocked()
+            ensureOpenLocked()
+        }
+        val channel = openChannel!!
+        if (offset > streamOffset) {
+            skipSlowly(channel, offset - streamOffset)
+            streamOffset = offset
+        }
+        val out = readExactBytes(channel, offset, expectedLen)
+        streamOffset += expectedLen.toLong()
+        return out
+    }
+
+    private fun readExactBytes(
+        channel: FileChannel,
+        offset: Long,
+        expectedLen: Int,
     ): ByteArray {
         val out = ByteArray(expectedLen)
-        if (statSize >= 0L) {
-            channel.position(offset)
-        } else {
-            skipSlowly(channel, offset)
-        }
         val buf = ByteBuffer.wrap(out)
         while (buf.hasRemaining()) {
             val n = channel.read(buf)
@@ -132,12 +223,22 @@ class AndroidUriFileSource(
         return out
     }
 
+    private fun closeLocked() {
+        runCatching { openStream?.close() }
+        runCatching { openPfd?.close() }
+        openChannel = null
+        openStream = null
+        openPfd = null
+        openStatSize = -1L
+        streamOffset = 0L
+    }
+
     private fun skipSlowly(
         channel: FileChannel,
-        offset: Long,
+        bytesToSkip: Long,
     ) {
         val scratch = ByteBuffer.allocate(COPY_BUF_SIZE)
-        var remaining = offset
+        var remaining = bytesToSkip
         while (remaining > 0L) {
             scratch.clear()
             if (remaining < scratch.capacity()) {
@@ -145,7 +246,7 @@ class AndroidUriFileSource(
             }
             val n = channel.read(scratch)
             if (n < 0) {
-                throw IOException("Không tua được tới vị trí $offset trên luồng SAF")
+                throw IOException("Không tua được thêm $bytesToSkip byte trên luồng SAF")
             }
             remaining -= n.toLong()
         }
@@ -405,7 +506,8 @@ class AndroidSafTreeExporter(
             val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
             val rootUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
             resolver.openFileDescriptor(rootUri, "r")?.use { pfd ->
-                StatFs(pfd.fileDescriptor.toString()).availableBytes
+                val stat = Os.fstatvfs(pfd.fileDescriptor)
+                stat.f_bavail * stat.f_frsize
             } ?: (SpaceChecker.SAFETY_MARGIN_BYTES * SAF_FALLBACK_MULTIPLIER)
         } catch (_: Exception) {
             SpaceChecker.SAFETY_MARGIN_BYTES * SAF_FALLBACK_MULTIPLIER

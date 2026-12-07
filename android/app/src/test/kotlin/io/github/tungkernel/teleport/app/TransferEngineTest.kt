@@ -1,9 +1,11 @@
 package io.github.tungkernel.teleport.app
 
+import io.github.tungkernel.teleport.core.Blocks
 import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.trust.DeviceIdentity
 import io.github.tungkernel.teleport.trust.PassthroughKeyWrapper
 import io.github.tungkernel.teleport.trust.TrustStore
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -203,6 +205,58 @@ class TransferEngineTest {
             status == TransferStatus.CANCELLED ||
             status == TransferStatus.FAILED
 
+    @Test
+    fun localFileSourceReusesHandleAndClosesCleanly() {
+        val file = File(tempFolder.newFolder("srcReuse"), "multi.bin")
+        val payload = ByteArray(MULTI_BLOCK_BYTES) { idx -> ((idx * PRIME_MULT) and BYTE_MASK).toByte() }
+        file.writeBytes(payload)
+
+        val source = LocalFileSource(file)
+        val b0 = source.readBlock(0, Blocks.BLOCK_SIZE)
+        val b1 = source.readBlock(1, Blocks.BLOCK_SIZE)
+        val b2 = source.readBlock(2, Blocks.BLOCK_SIZE)
+        assertArrayEquals(payload.copyOfRange(0, Blocks.BLOCK_SIZE), b0)
+        assertArrayEquals(payload.copyOfRange(Blocks.BLOCK_SIZE, 2 * Blocks.BLOCK_SIZE), b1)
+        assertArrayEquals(payload.copyOfRange(2 * Blocks.BLOCK_SIZE, payload.size), b2)
+
+        source.close()
+        source.close()
+        val reopened = source.readBlock(0, Blocks.BLOCK_SIZE)
+        assertArrayEquals(b0, reopened)
+        source.close()
+    }
+
+    @Test
+    fun transferEngineClosesSendSourcesAfterCompletion() =
+        runBlocking {
+            val setup = setupPairedNodes(autoAcceptB = true)
+            val closed = AtomicBoolean(false)
+            try {
+                val file = File(tempFolder.newFolder("srcClose"), "sample.bin")
+                val payload = ByteArray(OVER_LIMIT_BYTES) { FILL_BYTE }
+                file.writeBytes(payload)
+                val delegate = LocalFileSource(file)
+                val tracked =
+                    object : SendFileSource by delegate {
+                        override fun close() {
+                            closed.set(true)
+                            delegate.close()
+                        }
+                    }
+                val transferId = setup.nodeA.sendFiles(setup.nodeB.identity.deviceId, listOf(tracked))
+                val doneA = awaitTransferTerminal(setup.nodeA, transferId, EVENT_TIMEOUT_MS)
+                assertEquals(TransferStatus.COMPLETED, doneA.status)
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    while (!closed.get()) {
+                        delay(POLL_CLOSE_MS)
+                    }
+                }
+                assertTrue("SendFileSource phải được đóng khi kết thúc lượt truyền", closed.get())
+            } finally {
+                setup.close()
+            }
+        }
+
     private suspend fun setupPairedNodes(
         autoAcceptB: Boolean,
         customExporterB: (() -> ReceiveExporter)? = null,
@@ -279,5 +333,6 @@ class TransferEngineTest {
         private const val FILL_BYTE: Byte = 0x5A
         private const val LOW_FREE_BYTES = 10_000L
         private const val OVER_LIMIT_BYTES = 100_000
+        private const val POLL_CLOSE_MS = 20L
     }
 }

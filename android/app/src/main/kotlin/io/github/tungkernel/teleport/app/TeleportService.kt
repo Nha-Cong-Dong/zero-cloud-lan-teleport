@@ -53,6 +53,11 @@ class TeleportService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onDestroy() {
+        stopForegroundCompat()
+        super.onDestroy()
+    }
+
     private fun startForegroundCompat(notification: Notification) {
         val serviceType =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -160,11 +165,7 @@ class TeleportService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent =
-                Intent(context, TeleportService::class.java).apply {
-                    action = ACTION_STOP
-                }
-            context.startService(intent)
+            context.stopService(Intent(context, TeleportService::class.java))
         }
     }
 }

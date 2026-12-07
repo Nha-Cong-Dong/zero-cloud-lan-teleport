@@ -587,6 +587,9 @@ class TransferEngine(
                 publishSnapshots()
                 finalizeResources(transfer)
             } else {
+                transfer.sendSources.getOrNull(verified.fileIndex)?.let { doneSrc ->
+                    diskExecutor.submit { runCatching { doneSrc.close() } }
+                }
                 publishSnapshots()
             }
         }
@@ -603,6 +606,13 @@ class TransferEngine(
                 session.deleteTempFiles()
                 if (session.transferDir.exists()) {
                     session.transferDir.deleteRecursively()
+                }
+            }
+        }
+        if (transfer.sendSources.isNotEmpty()) {
+            diskExecutor.submit {
+                for (src in transfer.sendSources) {
+                    runCatching { src.close() }
                 }
             }
         }

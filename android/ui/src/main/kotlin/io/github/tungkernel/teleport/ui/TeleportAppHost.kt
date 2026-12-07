@@ -36,7 +36,7 @@ class TeleportAppHost private constructor(
 ) {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val configDir = File(appContext.filesDir, CONFIG_SUBDIR).apply { mkdirs() }
-    private val stagingDir = File(appContext.cacheDir, STAGING_SUBDIR).apply { mkdirs() }
+    private val stagingDir = File(appContext.filesDir, STAGING_SUBDIR).apply { mkdirs() }
 
     val node: TeleportNode =
         TeleportNode(
