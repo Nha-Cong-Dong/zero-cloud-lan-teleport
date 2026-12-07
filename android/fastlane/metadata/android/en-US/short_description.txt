@@ -1,0 +1,1 @@
+Direct LAN file transfer and local text sharing between devices with mTLS.

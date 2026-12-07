@@ -1,0 +1,1 @@
+Gửi tệp lớn và tin nhắn trực tiếp qua Wi-Fi nội bộ, không máy chủ trung gian.
