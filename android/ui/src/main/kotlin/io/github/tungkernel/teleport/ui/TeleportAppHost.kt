@@ -103,11 +103,20 @@ class TeleportAppHost private constructor(
     val node: TeleportNode
         get() = activeNode ?: error("Nút mạng chưa sẵn sàng")
 
+    private enum class ServiceMode {
+        STOPPED,
+        LISTENING,
+        TRANSFERRING,
+    }
+
     @Volatile
     private var started = false
 
     @Volatile
-    private var serviceRunning = false
+    private var serviceMode = ServiceMode.STOPPED
+
+    @Volatile
+    private var serviceLanguage = _settings.value.language
     private val notifyThrottle = NotificationUpdateThrottle()
 
     init {
@@ -146,11 +155,69 @@ class TeleportAppHost private constructor(
 
     fun sendPendingShareTo(peerDeviceId: String) {
         val share = _pendingShare.value ?: return
+        val currentNode = activeNode ?: return
         _pendingShare.value = null
         _selectedPeerId.value = peerDeviceId
+        scope.launch {
+            runActionSafely {
+                dispatchShare(currentNode, peerDeviceId, share)
+            }
+        }
+    }
+
+    fun sendPendingShareToPeer(
+        peer: PeerStatus,
+        copy: UiCopy,
+    ) {
+        if (peer.online) {
+            sendPendingShareTo(peer.deviceId)
+            return
+        }
+        val share = _pendingShare.value ?: return
+        val addr = peer.address
+        val port = peer.port
+        if (addr == null || port == null) {
+            _noticeMessage.value = copy.peerOfflineError
+            return
+        }
+        val currentNode = activeNode ?: return
+        _noticeMessage.value = copy.connectingToPeerMsg
+        scope.launch {
+            val connected =
+                runCatching {
+                    currentNode.connectPeer(peer.deviceId, listOf(addr), port)
+                }.isSuccess
+            if (!connected) {
+                _noticeMessage.value = copy.peerOfflineError
+                return@launch
+            }
+            if (_pendingShare.compareAndSet(share, null)) {
+                _selectedPeerId.value = peer.deviceId
+                runActionSafely {
+                    dispatchShare(currentNode, peer.deviceId, share)
+                }
+            }
+        }
+    }
+
+    private suspend fun dispatchShare(
+        currentNode: TeleportNode,
+        peerDeviceId: String,
+        share: PendingShare,
+    ) {
         when (share) {
-            is PendingShare.Text -> sendChat(peerDeviceId, share.text)
-            is PendingShare.Files -> sendUris(peerDeviceId, share.uris)
+            is PendingShare.Text -> {
+                val trimmed = share.text.trim()
+                if (trimmed.isNotEmpty()) {
+                    currentNode.sendChatText(peerDeviceId, trimmed)
+                }
+            }
+            is PendingShare.Files -> {
+                val sources = ShareIntentParser.buildSendSources(appContext, share.uris)
+                if (sources.isNotEmpty()) {
+                    currentNode.sendFiles(peerDeviceId, sources)
+                }
+            }
         }
     }
 
@@ -368,7 +435,13 @@ class TeleportAppHost private constructor(
     }
 
     private fun attachNodeCollectors(targetNode: TeleportNode) {
-        collectorJobs += scope.launch { targetNode.settings.collect { _settings.value = it } }
+        collectorJobs +=
+            scope.launch {
+                targetNode.settings.collect { next ->
+                    _settings.value = next
+                    syncForegroundService(_transfers.value)
+                }
+            }
         collectorJobs += scope.launch { targetNode.peers.collect { _peers.value = it } }
         collectorJobs += scope.launch { targetNode.discoveredPeers.collect { _discoveredPeers.value = it } }
         collectorJobs += scope.launch { targetNode.chatMessages.collect { _chatMessages.value = it } }
@@ -398,7 +471,7 @@ class TeleportAppHost private constructor(
         TeleportService.cancelHandler = { transferId -> cancelTransfer(transferId) }
         TeleportService.timeoutHandler = {
             synchronized(notifyThrottle) { notifyThrottle.reset() }
-            serviceRunning = false
+            serviceMode = ServiceMode.STOPPED
         }
         scope.launch {
             val defaultName = buildDeviceDefaultName()
@@ -412,50 +485,74 @@ class TeleportAppHost private constructor(
 
     private fun syncForegroundService(list: List<TransferSnapshot>) {
         val active = list.firstOrNull { hasActiveTransfer(listOf(it)) }
-        if (active != null) {
-            val pct =
-                if (active.totalBytes > 0L) {
-                    ((active.completedBytes * PERCENT_SCALE) / active.totalBytes).toInt().coerceIn(0, PERCENT_SCALE)
-                } else {
-                    -1
-                }
-            val key =
-                NotificationKey(
-                    transferId = active.transferId,
-                    status = active.status,
-                    fileName = active.currentFileName,
-                    progressPercent = pct,
-                )
-            val shouldEmit =
-                synchronized(notifyThrottle) {
-                    notifyThrottle.shouldEmit(key, SystemClock.elapsedRealtime())
-                }
-            if (!shouldEmit) {
-                return
-            }
-            val lang = _settings.value.language
-            val detail =
-                if (active.statusNoteKey != TransferNoteKey.NONE) {
-                    formatTransferNote(active.statusNoteKey, lang)
-                } else {
-                    active.statusMessage.ifBlank { active.status.name }
-                }
-            runCatching {
-                TeleportService.startOrUpdate(
-                    context = appContext,
-                    title = "${active.peerName} - ${active.currentFileName}",
-                    detail = detail,
-                    progressPercent = pct,
-                    transferId = active.transferId,
-                    language = lang,
-                )
-                serviceRunning = true
-            }
-        } else if (serviceRunning) {
-            synchronized(notifyThrottle) { notifyThrottle.reset() }
-            serviceRunning = false
-            runCatching { TeleportService.stop(appContext) }
+        val lang = _settings.value.language
+        when {
+            active != null -> emitTransferNotification(active, lang)
+            _settings.value.backgroundListen -> ensureListeningNotification(lang)
+            serviceMode != ServiceMode.STOPPED -> stopForegroundNotification()
         }
+    }
+
+    private fun emitTransferNotification(
+        active: TransferSnapshot,
+        lang: String,
+    ) {
+        if (serviceMode == ServiceMode.LISTENING) {
+            synchronized(notifyThrottle) { notifyThrottle.reset() }
+        }
+        val pct =
+            if (active.totalBytes > 0L) {
+                ((active.completedBytes * PERCENT_SCALE) / active.totalBytes).toInt().coerceIn(0, PERCENT_SCALE)
+            } else {
+                -1
+            }
+        val key =
+            NotificationKey(
+                transferId = active.transferId,
+                status = active.status,
+                fileName = active.currentFileName,
+                progressPercent = pct,
+            )
+        val shouldEmit = synchronized(notifyThrottle) { notifyThrottle.shouldEmit(key, SystemClock.elapsedRealtime()) }
+        if (!shouldEmit) {
+            return
+        }
+        val detail =
+            if (active.statusNoteKey != TransferNoteKey.NONE) {
+                formatTransferNote(active.statusNoteKey, lang)
+            } else {
+                active.statusMessage.ifBlank { active.status.name }
+            }
+        runCatching {
+            TeleportService.startOrUpdate(
+                context = appContext,
+                title = "${active.peerName} - ${active.currentFileName}",
+                detail = detail,
+                progressPercent = pct,
+                transferId = active.transferId,
+                language = lang,
+            )
+            serviceMode = ServiceMode.TRANSFERRING
+            serviceLanguage = lang
+        }
+    }
+
+    private fun ensureListeningNotification(lang: String) {
+        if (serviceMode == ServiceMode.LISTENING && serviceLanguage == lang) {
+            return
+        }
+        synchronized(notifyThrottle) { notifyThrottle.reset() }
+        runCatching {
+            TeleportService.startListening(appContext, lang)
+            serviceMode = ServiceMode.LISTENING
+            serviceLanguage = lang
+        }
+    }
+
+    private fun stopForegroundNotification() {
+        synchronized(notifyThrottle) { notifyThrottle.reset() }
+        serviceMode = ServiceMode.STOPPED
+        runCatching { TeleportService.stop(appContext) }
     }
 
     private fun resolveExporter(): ReceiveExporter {

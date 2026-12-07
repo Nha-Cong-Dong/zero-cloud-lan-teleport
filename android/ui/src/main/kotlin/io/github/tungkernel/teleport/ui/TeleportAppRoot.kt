@@ -305,7 +305,9 @@ private fun TabScreenContent(
                     copy = copy,
                     onSaveName = { name -> host.updateSettings(copy) { it.copy(deviceName = name) } },
                     onToggleStealth = { on -> host.updateSettings { it.copy(stealth = on) } },
+                    onToggleBackgroundListen = { on -> host.updateSettings { it.copy(backgroundListen = on) } },
                     onToggleAutoAccept = { on -> host.updateSettings { it.copy(autoAccept = on) } },
+                    onSelectAcceptTimeout = { sec -> host.updateSettings { it.copy(acceptTimeoutSec = sec) } },
                     onSelectSpeedLimit = { limit -> host.updateSettings { it.copy(speedLimitBytesPerSec = limit) } },
                     onSelectFolderUri = { uri -> host.setReceiveTreeUri(uri, copy) },
                     onSelectTheme = { mode -> host.updateSettings { it.copy(themeMode = mode) } },
@@ -324,10 +326,8 @@ private fun handleSelectPeer(
 ) {
     if (pendingShare == null) {
         host.selectPeer(peer.deviceId)
-    } else if (peer.online) {
-        host.sendPendingShareTo(peer.deviceId)
     } else {
-        host.showNotice(copy.peerOfflineError)
+        host.sendPendingShareToPeer(peer, copy)
     }
 }
 

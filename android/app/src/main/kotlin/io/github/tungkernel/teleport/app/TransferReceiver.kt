@@ -64,7 +64,20 @@ internal class TransferReceiver(
                 relPath = fState.sanitizedRelPath,
                 isDir = fState.entry.isDir,
             )
-        config.diskExecutor.submit { session.openOrResume() }
+        val manifest =
+            PendingReceiveManifest(
+                transferId = st.transferId,
+                peerDeviceId = st.peerDeviceId,
+                peerName = transfer.peerName,
+                currentFileIndex = fileIndex,
+                resumeSeq = st.resumeSeq,
+                updatedAtMs = System.currentTimeMillis(),
+                files = st.files.map { it.entry },
+            )
+        config.diskExecutor.submit {
+            session.openOrResume()
+            TransferManifestStore.save(session.transferDir, manifest)
+        }
         transfer.stagingSession = session
         syncBitfieldSnapshot(fState, session.bitfield)
         callbacks.publish(transfer, TransferNoteKey.RECEIVING)

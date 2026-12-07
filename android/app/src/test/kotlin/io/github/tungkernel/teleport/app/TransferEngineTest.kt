@@ -14,6 +14,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -423,6 +424,207 @@ class TransferEngineTest {
                 assertEquals(0, wakeGuardB.balance.get())
             } finally {
                 releaseExport.complete(Unit)
+                setup.close()
+            }
+        }
+
+    @Test
+    fun persistentReceiveResumeSurvivesShutdownAndRestart() =
+        runBlocking {
+            val wrapper = PassthroughKeyWrapper()
+            val dirA = tempFolder.newFolder("persCfgA")
+            val dirB = tempFolder.newFolder("persCfgB")
+            val stgA = tempFolder.newFolder("persStgA")
+            val stgB = tempFolder.newFolder("persStgB")
+            val outA = tempFolder.newFolder("persOutA")
+            val outB = tempFolder.newFolder("persOutB")
+            val idA = DeviceIdentity.loadOrCreateIdentity(dirA, wrapper)
+            val idB = DeviceIdentity.loadOrCreateIdentity(dirB, wrapper)
+            TrustStore.load(dirA).add(DeviceIdentity.peerCertFromPem(idB.certPem), "MayB")
+            TrustStore.load(dirB).add(DeviceIdentity.peerCertFromPem(idA.certPem), "MayA")
+
+            val wakeGuardB1 = CountingWakeGuard()
+            val wakeGuardB2 = CountingWakeGuard()
+            val nodeA = buildPersistentNode(dirA, stgA, outA, wrapper, NoOpWakeGuard)
+            val nodeB1 =
+                buildPersistentNode(dirB, stgB, outB, wrapper, wakeGuardB1).apply {
+                    updateSettings { it.copy(autoAccept = true) }
+                }
+            var nodeB2: TeleportNode? = null
+            try {
+                connectNodes(nodeA, nodeB1, idA.deviceId, idB.deviceId)
+                val payload = ByteArray(MULTI_BLOCK_BYTES) { idx -> ((idx * PRIME_MULT) and BYTE_MASK).toByte() }
+                val gated = GatedBlockSource("resume_restart.bin", payload, nodeB1)
+                val txId = nodeA.sendFiles(idB.deviceId, listOf(gated))
+                gated.txId = txId
+                withTimeout(EVENT_TIMEOUT_MS) { gated.entered.await() }
+
+                nodeB1.stop()
+                gated.release.complete(Unit)
+                assertEquals(0, wakeGuardB1.balance.get())
+                val persistedDir = File(stgB, txId)
+                assertTrue(File(persistedDir, TransferManifestStore.MANIFEST_FILE).isFile)
+
+                nodeB2 = buildPersistentNode(dirB, stgB, outB, wrapper, wakeGuardB2)
+                val portB2 = nodeB2.start(host = LOOPBACK_IP, port = 0)
+                val restored = nodeB2.transfers.value.firstOrNull { it.transferId == txId }
+                assertNotNull(restored)
+                assertEquals(TransferStatus.RECONNECTING, restored!!.status)
+                assertTrue(restored.completedBytes >= Blocks.BLOCK_SIZE.toLong())
+
+                nodeA.connectPeer(idB.deviceId, listOf(LOOPBACK_IP), portB2)
+                assertEquals(TransferStatus.COMPLETED, awaitTransferTerminal(nodeB2, txId, EVENT_TIMEOUT_MS).status)
+                assertEquals(TransferStatus.COMPLETED, awaitTransferTerminal(nodeA, txId, EVENT_TIMEOUT_MS).status)
+                assertEquals(0, wakeGuardB2.balance.get())
+                assertArrayEquals(sha256(payload), sha256(File(outB, "resume_restart.bin").readBytes()))
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    while (persistedDir.exists()) {
+                        delay(POLL_CLOSE_MS)
+                    }
+                }
+            } finally {
+                nodeA.stop()
+                nodeB2?.stop()
+            }
+        }
+
+    private fun buildPersistentNode(
+        cfg: File,
+        stg: File,
+        out: File,
+        wrapper: PassthroughKeyWrapper,
+        guard: TransferWakeGuard,
+    ): TeleportNode =
+        TeleportNode(
+            TeleportNodeConfig(
+                configDir = cfg,
+                stagingDir = stg,
+                keyWrapper = wrapper,
+                exporterProvider = { DirectoryReceiveExporter(out) },
+                wakeGuard = guard,
+            ),
+        )
+
+    private suspend fun connectNodes(
+        nodeA: TeleportNode,
+        nodeB: TeleportNode,
+        idA: String,
+        idB: String,
+    ) {
+        nodeA.start(host = LOOPBACK_IP, port = 0)
+        val portB = nodeB.start(host = LOOPBACK_IP, port = 0)
+        nodeA.connectPeer(idB, listOf(LOOPBACK_IP), portB)
+        withTimeout(EVENT_TIMEOUT_MS) {
+            nodeA.peers.first { list -> list.any { it.deviceId == idB && it.online } }
+            nodeB.peers.first { list -> list.any { it.deviceId == idA && it.online } }
+        }
+    }
+
+    private class GatedBlockSource(
+        override val name: String,
+        private val payload: ByteArray,
+        private val receiverNode: TeleportNode,
+    ) : SendFileSource {
+        override val relPath: String = name
+        override val size: Long = payload.size.toLong()
+        override val mtimeSec: Long = 1_700_000_000L
+        override val isDir: Boolean = false
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        private val triggered = AtomicBoolean(false)
+
+        @Volatile
+        var txId: String = ""
+
+        override fun readBlock(
+            blockIndex: Int,
+            blockSize: Int,
+        ): ByteArray {
+            if (blockIndex == 1 && triggered.compareAndSet(false, true)) {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(MID_DROP_WAIT_SEC)
+                while (System.nanoTime() < deadline) {
+                    val rxSnap = receiverNode.transfers.value.firstOrNull { it.transferId == txId }
+                    if (rxSnap != null && rxSnap.completedBytes >= Blocks.BLOCK_SIZE.toLong()) {
+                        break
+                    }
+                    Thread.sleep(POLL_CLOSE_MS)
+                }
+                entered.complete(Unit)
+                runBlocking { release.await() }
+            }
+            val start = blockIndex * blockSize
+            val end = minOf(payload.size, start + blockSize)
+            return payload.copyOfRange(start, end)
+        }
+    }
+
+    @Test
+    fun startupCleanupDeletesExpiredOrUntrustedManifests() =
+        runBlocking {
+            val stg = tempFolder.newFolder("scanStg")
+            val trustedPeer = "a".repeat(HEX32_LEN)
+            val untrustedPeer = "b".repeat(HEX32_LEN)
+            val nowMs = 1_750_000_000_000L
+            val sampleFiles =
+                listOf(
+                    io.github.tungkernel.teleport.core.FileEntry(
+                        name = "doc.bin",
+                        size = 1024L,
+                        mtime = 1_700_000_000L,
+                        relPath = "doc.bin",
+                    ),
+                )
+
+            val expiredDir = File(stg, "txexpired").apply { mkdirs() }
+            TransferManifestStore.save(
+                expiredDir,
+                PendingReceiveManifest(
+                    transferId = "txexpired",
+                    peerDeviceId = trustedPeer,
+                    peerName = "Trusted",
+                    currentFileIndex = 0,
+                    resumeSeq = 1L,
+                    updatedAtMs = nowMs - TransferManifestStore.RESUME_TTL_MS - 1_000L,
+                    files = sampleFiles,
+                ),
+            )
+            val untrustedDir = File(stg, "txuntrusted").apply { mkdirs() }
+            TransferManifestStore.save(
+                untrustedDir,
+                PendingReceiveManifest(
+                    transferId = "txuntrusted",
+                    peerDeviceId = untrustedPeer,
+                    peerName = "Stranger",
+                    currentFileIndex = 0,
+                    resumeSeq = 1L,
+                    updatedAtMs = nowMs,
+                    files = sampleFiles,
+                ),
+            )
+            val orphanDir = File(stg, "txorphan").apply { mkdirs() }
+
+            val kept = scanResumableTransfers(stg, setOf(trustedPeer), nowMs)
+            assertTrue(kept.isEmpty())
+            assertFalse(expiredDir.exists())
+            assertFalse(untrustedDir.exists())
+            assertFalse(orphanDir.exists())
+        }
+
+    @Test
+    fun incomingOfferAutoRejectsWhenAcceptTimeoutExpires() =
+        runBlocking {
+            val setup = setupPairedNodes(autoAcceptB = false)
+            try {
+                setup.nodeB.transferEngine.acceptTimeoutOverrideMs = 150L
+                val srcFile = File(tempFolder.newFolder("srcTimeout"), "wait.bin")
+                srcFile.writeBytes(ByteArray(OVER_LIMIT_BYTES) { FILL_BYTE })
+                val txId = setup.nodeA.sendFiles(setup.nodeB.identity.deviceId, listOf(LocalFileSource(srcFile)))
+
+                val doneB = awaitTransferTerminal(setup.nodeB, txId, EVENT_TIMEOUT_MS)
+                val doneA = awaitTransferTerminal(setup.nodeA, txId, EVENT_TIMEOUT_MS)
+                assertEquals(TransferStatus.REJECTED, doneB.status)
+                assertEquals(TransferStatus.REJECTED, doneA.status)
+            } finally {
                 setup.close()
             }
         }

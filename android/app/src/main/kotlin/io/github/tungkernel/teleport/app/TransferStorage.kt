@@ -275,6 +275,58 @@ internal sealed interface DiskVerifyOutcome {
     data object RootMismatch : DiskVerifyOutcome
 }
 
+/** Quét thư mục tạm khi khởi động: giữ lượt nhận dở hợp lệ mới nhất mỗi peer tin cậy, dọn rác cũ/hết hạn. */
+internal fun scanResumableTransfers(
+    stagingRoot: File,
+    trustedDeviceIds: Set<String>,
+    nowMs: Long = System.currentTimeMillis(),
+): List<PendingReceiveManifest> {
+    if (!stagingRoot.exists()) {
+        return emptyList()
+    }
+    val children = stagingRoot.listFiles() ?: return emptyList()
+    val keptByPeer = LinkedHashMap<String, Pair<File, PendingReceiveManifest>>()
+    for (child in children) {
+        if (child.isDirectory) {
+            processStagingChild(child, trustedDeviceIds, nowMs, keptByPeer)
+        }
+    }
+    return keptByPeer.values.map { it.second }
+}
+
+private fun processStagingChild(
+    child: File,
+    trustedDeviceIds: Set<String>,
+    nowMs: Long,
+    keptByPeer: MutableMap<String, Pair<File, PendingReceiveManifest>>,
+) {
+    val manifest = loadValidManifest(child, trustedDeviceIds, nowMs)
+    if (manifest == null) {
+        child.deleteRecursively()
+        return
+    }
+    val existing = keptByPeer[manifest.peerDeviceId]
+    if (existing == null || manifest.updatedAtMs > existing.second.updatedAtMs) {
+        existing?.first?.deleteRecursively()
+        keptByPeer[manifest.peerDeviceId] = child to manifest
+    } else {
+        child.deleteRecursively()
+    }
+}
+
+private fun loadValidManifest(
+    dir: File,
+    trustedDeviceIds: Set<String>,
+    nowMs: Long,
+): PendingReceiveManifest? {
+    val manifest = TransferManifestStore.load(dir) ?: return null
+    val withinTtl =
+        nowMs - manifest.updatedAtMs <= TransferManifestStore.RESUME_TTL_MS &&
+            manifest.updatedAtMs <= nowMs + TransferManifestStore.FUTURE_SKEW_MS
+    val matchesPeer = manifest.transferId == dir.name && manifest.peerDeviceId in trustedDeviceIds
+    return manifest.takeIf { withinTtl && matchesPeer }
+}
+
 /** Dọn dẹp thư mục tạm `.part`/`.state` còn sót từ phiên chạy trước bị tắt đột ngột. */
 internal fun cleanupStaleTransferDirs(stagingRoot: File) {
     if (!stagingRoot.exists()) {
