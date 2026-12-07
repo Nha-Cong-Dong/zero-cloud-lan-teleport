@@ -307,7 +307,12 @@ def offer_waiting() -> str:
 
 # ---- Máy này, thiết bị ---------------------------------------------------------------------
 
-_OS_LABELS = {"windows": "Windows", "macos": "macOS", "linux": "Linux"}  # tên riêng: không dịch
+_OS_LABELS = {
+    "windows": "Windows",
+    "macos": "macOS",
+    "linux": "Linux",
+    "android": "Android",
+}  # tên riêng: không dịch
 
 
 def device_name_notice() -> str:

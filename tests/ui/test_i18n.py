@@ -226,3 +226,12 @@ def test_saved_language_used_at_startup(gui, gui_wait, config_dir, ui_helpers, m
     run = gui(["--config-dir", str(d)], script)
     assert seen and seen[0] == "en", f"i18n.install phải nhận ngôn ngữ đã lưu: {seen}"
     assert run.code == 0
+
+
+def test_os_label_includes_android():
+    from teleport.ui import texts
+
+    assert texts.os_label("android") == "Android"
+    assert texts.os_label("windows") == "Windows"
+    assert texts.os_label("unknown_os") is None
+    assert texts.os_label(None) is None

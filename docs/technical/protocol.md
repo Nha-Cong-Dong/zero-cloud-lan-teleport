@@ -213,7 +213,7 @@ Mọi message đến từ máy khác đều không được tin: sai một trư�
   - **Không tăng số phiên bản** (mục 9): hàng `clipboard` ở mục 3.2 trước đây để ngỏ cách chia và trần dung lượng, ghi rõ là Giai đoạn 5 mới chốt, và lúc chốt chưa bản nào gửi `clipboard`, nên thêm các trường bắt buộc `clip_id`, `total`, `index`, `count` không mâu thuẫn với việc phiên bản 1 cố định cả phần 📝. Node chưa cài `clipboard` vẫn bỏ qua được message này (`type` chưa biết, hoặc đã biết mà chưa xử lý).
 - **Message `chat_text`** ✅ (`teleport.core.messages`, `teleport.app.node`, `teleport.ui.chat`): gửi trực tiếp một đoạn văn bản giữa hai máy đã ghép đôi qua kênh `CONTROL` đang mở mà không cần bật “Đồng bộ clipboard”. `msg_id` là đúng 32 ký tự hex thường; `text` là chuỗi không rỗng, không chứa surrogate lẻ (`U+D800`–`U+DFFF`) và dài tối đa `16 384` byte UTF-8 (`MAX_CHAT_TEXT_BYTES`). `text` bị ẩn khỏi `repr` và thông điệp lỗi theo `mvp N9`. Máy dùng bản cũ chưa biết `chat_text` tự bỏ qua qua cơ chế `UnknownMessageType`.
 
-## 4. Kênh dữ liệu ✅ (trừ chỗ đánh 📝)
+## 4. Kênh dữ liệu ✅
 
 ### 4.1. Mở kết nối
 
@@ -500,7 +500,7 @@ Message điều khiển có thể mất khi kết nối đứt hoặc bị thay 
 - `cancel` không bao giờ được trả lời, kể cả `cancel` của lượt truyền đã hủy hay không biết (bỏ qua), để hai máy không gửi `cancel` qua lại mãi.
 - TCP không làm mất message trên một kết nối điều khiển còn sống: message chỉ mất khi kết nối đứt hoặc bị thay, và khi đó lần đồng bộ trên kết nối mới gửi lại mọi thứ hai bên còn chờ. Nhờ vậy, khi hai máy còn kết nối lại được với nhau (trong thời hạn nối lại của mục 6.2), không message nào bị mất mà làm lượt truyền treo. Bên nhận im lặng với `offer` đang xếp hàng hay đang chờ người dùng là chủ ý, không phải treo.
 
-## 7. Hủy ghép đôi & danh tính đổi ✅ (trừ chỗ đánh 📝)
+## 7. Hủy ghép đôi & danh tính đổi ✅
 
 - **Hủy ghép đôi** chỉ xóa mục ở máy bấm hủy, cùng cài đặt theo thiết bị đó (“Hỏi trước khi nhận”, “Đồng bộ clipboard”; ✅ `teleport.app.node`: `Node.unpair`, `unpair_offline`), và có hiệu lực ngay. Không có message báo cho máy kia. Ghép đôi xong, kể cả ghép đôi lại, cũng đặt lại cài đặt theo thiết bị về mặc định; mục của thiết bị không có trong `trusted.json` không có hiệu lực, và bị bỏ ở lần ghi sau ✅.
   - Listener nhận TCP trần và bắt đầu TLS cho từng kết nối với `SSLContext` **hiện tại** (mục 2.1). Khi danh sách tin cậy đổi, node dựng context mới; từ đó mọi kết nối mới dùng context mới, listener không đóng hay mở lại ✅ (`Listener.update_trusted`).
@@ -546,7 +546,7 @@ Cài đặt ở `teleport.core.discovery` (bản ghi, lọc, theo dõi thiết b
 
 ### Những gì máy này để lộ
 
-Phần này tả hành vi hiện có ✅, trừ chỗ đánh 📝.
+Phần này tả hành vi hiện có ✅.
 
 - **Người nghe thụ động mDNS** (mọi máy trong cùng mạng, không cần kết nối hay ghép đôi) đọc được `device_id` ở tên instance, ở host trong SRV và ở TXT `id`, cùng `name`, `os`, `proto`, địa chỉ và cổng. `device_id` không đổi khi máy chuyển mạng (nó gắn với thư mục cấu hình, mục 1), nên ai ghi lại bản quảng bá ở một mạng (quán cà phê, khách sạn) nhận ra được cùng thiết bị đó ở mạng khác.
 - **Máy kết nối tới cổng** (không cần ghép đôi): bắt tay TLS cho nó chứng chỉ server, tức `device_id` (trong CN) và fingerprint, đều cố định; rồi `hello` của server cho nó `name`, `app_version` và `os` trước khi máy kia được xác thực (mục 2.1, 3.2).

@@ -3768,3 +3768,12 @@ def test_warn_same_name_peers_prints_unpair_hint():
     text = out.getvalue()
     assert f"teleport unpair {old_id[:8]}" in text
     assert err.getvalue() == ""
+
+
+def test_cli_os_label_includes_android():
+    from teleport.cli.messages import _os_label
+
+    assert _os_label("android") == "Android"
+    assert _os_label("windows") == "Windows"
+    assert _os_label("custom_os") == "custom_os"
+    assert _os_label(None) == "?"

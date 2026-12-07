@@ -37,3 +37,12 @@ subagents/
 *.agent.md
 docs/technical/subagents.md
 scratch/
+
+# Android (Gradle)
+android/.gradle/
+android/build/
+android/*/build/
+android/local.properties
+android/.cxx/
+*.jks
+*.keystore
