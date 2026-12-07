@@ -83,6 +83,7 @@ class TeleportNodeTest {
             val wrapper = PassthroughKeyWrapper()
             val cfgA = tempFolder.newFolder("helloA")
             val cfgB = tempFolder.newFolder("helloB")
+            val outA = tempFolder.newFolder("helloOutA")
             val idA = DeviceIdentity.loadOrCreateIdentity(cfgA, wrapper)
             val idB = DeviceIdentity.loadOrCreateIdentity(cfgB, wrapper)
             TrustStore.load(cfgA).add(DeviceIdentity.peerCertFromPem(idB.certPem), "PeerB")
@@ -93,7 +94,7 @@ class TeleportNodeTest {
                         configDir = cfgA,
                         stagingDir = tempFolder.newFolder("helloStgA"),
                         keyWrapper = wrapper,
-                        exporterProvider = { DirectoryReceiveExporter(tempFolder.newFolder("helloOutA")) },
+                        exporterProvider = { DirectoryReceiveExporter(outA) },
                     ),
                 )
             nodeA.updateSettings { it.copy(deviceName = "InitialPhone") }
@@ -183,6 +184,8 @@ class TeleportNodeTest {
             val wrapper = PassthroughKeyWrapper()
             val cfgA = tempFolder.newFolder("supA")
             val cfgB = tempFolder.newFolder("supB")
+            val outA = tempFolder.newFolder("supOutA")
+            val outB = tempFolder.newFolder("supOutB")
             val idA = DeviceIdentity.loadOrCreateIdentity(cfgA, wrapper)
             val idB = DeviceIdentity.loadOrCreateIdentity(cfgB, wrapper)
             TrustStore.load(cfgA).add(DeviceIdentity.peerCertFromPem(idB.certPem), "PeerB")
@@ -194,7 +197,7 @@ class TeleportNodeTest {
                         configDir = cfgA,
                         stagingDir = tempFolder.newFolder("supStgA"),
                         keyWrapper = wrapper,
-                        exporterProvider = { DirectoryReceiveExporter(tempFolder.newFolder("supOutA")) },
+                        exporterProvider = { DirectoryReceiveExporter(outA) },
                     ),
                 )
             val nodeB =
@@ -203,7 +206,7 @@ class TeleportNodeTest {
                         configDir = cfgB,
                         stagingDir = tempFolder.newFolder("supStgB"),
                         keyWrapper = wrapper,
-                        exporterProvider = { DirectoryReceiveExporter(tempFolder.newFolder("supOutB")) },
+                        exporterProvider = { DirectoryReceiveExporter(outB) },
                     ),
                 )
             nodeB.updateSettings { it.copy(autoAccept = true) }
