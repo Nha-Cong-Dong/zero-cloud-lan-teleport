@@ -80,29 +80,18 @@ object ShareIntentParser {
         val resolver = context.applicationContext.contentResolver
         val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
         val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
-        val rootName = queryRootDisplayName(resolver, rootDocUri)
-        val rootRelPath = Filenames.prepareOutgoingName(rootName)
-        val queue = ArrayDeque<Pair<String, String>>()
-        val visited = HashSet<String>()
-        val sources = ArrayList<SendFileSource>()
-        queue.addLast(treeDocId to rootRelPath)
-        while (queue.isNotEmpty()) {
-            val (dirDocId, dirRelPath) = queue.removeFirst()
-            if (!visited.add(dirDocId)) {
+        val rootRelPath = Filenames.prepareOutgoingName(queryRootDisplayName(resolver, rootDocUri))
+        val traversal = TreeTraversalState(context = context, treeUri = treeUri)
+        traversal.queue.addLast(treeDocId to rootRelPath)
+        while (traversal.queue.isNotEmpty()) {
+            val (dirDocId, dirRelPath) = traversal.queue.removeFirst()
+            if (!traversal.visited.add(dirDocId)) {
                 continue
             }
-            val hasChildren =
-                collectDirectoryChildren(
-                    context = context,
-                    treeUri = treeUri,
-                    dirDocId = dirDocId,
-                    dirRelPath = dirRelPath,
-                    queue = queue,
-                    sources = sources,
-                )
+            val hasChildren = collectDirectoryChildren(traversal, dirDocId, dirRelPath)
             if (!hasChildren) {
                 val emptyDirUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, dirDocId)
-                sources.add(
+                traversal.sources.add(
                     AndroidUriFileSource(
                         context = context,
                         uri = emptyDirUri,
@@ -114,7 +103,7 @@ object ShareIntentParser {
                 )
             }
         }
-        return sources
+        return traversal.sources
     }
 
     internal fun joinOutgoingRelPath(
@@ -126,15 +115,12 @@ object ShareIntentParser {
     }
 
     private fun collectDirectoryChildren(
-        context: Context,
-        treeUri: Uri,
+        traversal: TreeTraversalState,
         dirDocId: String,
         dirRelPath: String,
-        queue: ArrayDeque<Pair<String, String>>,
-        sources: MutableList<SendFileSource>,
     ): Boolean {
-        val resolver = context.applicationContext.contentResolver
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirDocId)
+        val resolver = traversal.context.applicationContext.contentResolver
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(traversal.treeUri, dirDocId)
         var hasChildren = false
         resolver.query(childrenUri, TREE_CHILD_PROJECTION, null, null, null)?.use { cursor ->
             val cols = TreeCursorColumns.from(cursor)
@@ -145,26 +131,9 @@ object ShareIntentParser {
                 val mime = cols.readString(cursor, cols.mime).orEmpty()
                 val childRel = joinOutgoingRelPath(dirRelPath, rawName)
                 if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    queue.addLast(childId to childRel)
+                    traversal.queue.addLast(childId to childRel)
                 } else {
-                    val fileSize =
-                        resolveTreeFileSize(
-                            resolver = resolver,
-                            uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId),
-                            cursorSize = cols.readLong(cursor, cols.size, -1L),
-                            displayName = rawName,
-                        )
-                    val lastModMs = cols.readLong(cursor, cols.mtime, 0L)
-                    appendTreeFileSource(
-                        context = context,
-                        treeUri = treeUri,
-                        childId = childId,
-                        rawName = rawName,
-                        childRel = childRel,
-                        fileSize = fileSize,
-                        lastModMs = lastModMs,
-                        sources = sources,
-                    )
+                    appendTreeFileSource(traversal, cursor, cols, childId, rawName, childRel)
                 }
             }
         }
@@ -172,19 +141,20 @@ object ShareIntentParser {
     }
 
     private fun appendTreeFileSource(
-        context: Context,
-        treeUri: Uri,
+        traversal: TreeTraversalState,
+        cursor: Cursor,
+        cols: TreeCursorColumns,
         childId: String,
         rawName: String,
         childRel: String,
-        fileSize: Long,
-        lastModMs: Long,
-        sources: MutableList<SendFileSource>,
     ) {
-        val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
-        sources.add(
+        val resolver = traversal.context.applicationContext.contentResolver
+        val childUri = DocumentsContract.buildDocumentUriUsingTree(traversal.treeUri, childId)
+        val fileSize = resolveTreeFileSize(resolver, childUri, cols.readLong(cursor, cols.size, -1L), rawName)
+        val lastModMs = cols.readLong(cursor, cols.mtime, 0L)
+        traversal.sources.add(
             AndroidUriFileSource(
-                context = context,
+                context = traversal.context,
                 uri = childUri,
                 rawName = rawName,
                 rawRelPath = childRel,
@@ -193,10 +163,18 @@ object ShareIntentParser {
                 isDir = false,
             ),
         )
-        if (sources.size > MessageRules.MAX_OFFER_FILES) {
+        if (traversal.sources.size > MessageRules.MAX_OFFER_FILES) {
             throw IOException("Vượt quá giới hạn ${MessageRules.MAX_OFFER_FILES} tệp mỗi lượt")
         }
     }
+
+    private class TreeTraversalState(
+        val context: Context,
+        val treeUri: Uri,
+        val queue: ArrayDeque<Pair<String, String>> = ArrayDeque(),
+        val visited: HashSet<String> = HashSet(),
+        val sources: MutableList<SendFileSource> = ArrayList(),
+    )
 
     private class TreeCursorColumns(
         val id: Int,
@@ -233,18 +211,15 @@ object ShareIntentParser {
         rootDocUri: Uri,
     ): String {
         val projection = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-        resolver.query(rootDocUri, projection, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                if (idx >= 0 && !cursor.isNull(idx)) {
-                    val value = cursor.getString(idx)?.trim()
-                    if (!value.isNullOrEmpty()) {
-                        return value
-                    }
+        val name =
+            resolver.query(rootDocUri, projection, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) {
+                    return@use null
                 }
+                val idx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                if (idx >= 0 && !cursor.isNull(idx)) cursor.getString(idx)?.trim() else null
             }
-        }
-        return DEFAULT_TREE_NAME
+        return name?.takeIf { it.isNotEmpty() } ?: DEFAULT_TREE_NAME
     }
 
     private fun resolveTreeFileSize(

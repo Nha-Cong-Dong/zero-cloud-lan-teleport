@@ -73,25 +73,16 @@ fun ChatScreen(
     var showUnpairConfirm by remember { mutableStateOf(false) }
     val picker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-            if (uris.isNotEmpty()) {
-                onSendUris(uris)
-            }
+            if (uris.isNotEmpty()) onSendUris(uris)
         }
     val folderPicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
-            if (treeUri != null) {
-                onSendTreeUri(treeUri)
-            }
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) onSendTreeUri(uri)
         }
 
     Scaffold(
         topBar = {
-            ChatTopBar(
-                peer = peer,
-                copy = copy,
-                onBack = onBack,
-                onRequestUnpair = { showUnpairConfirm = true },
-            )
+            ChatTopBar(peer = peer, copy = copy, onBack = onBack, onRequestUnpair = { showUnpairConfirm = true })
         },
         bottomBar = {
             ChatComposerBar(

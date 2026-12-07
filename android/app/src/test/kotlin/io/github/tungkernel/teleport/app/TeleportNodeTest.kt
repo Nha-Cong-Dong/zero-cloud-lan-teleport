@@ -101,42 +101,39 @@ class TeleportNodeTest {
                         capabilities = emptyList(),
                     )
                 val certA = DeviceIdentity.peerCertFromPem(idA.certPem)
-                val conn1 =
-                    TeleportClient.openControl(
-                        addresses = listOf(LOOPBACK_IP),
-                        port = portA,
-                        identity = idB,
-                        keyWrapper = wrapper,
-                        hello = helloB,
-                        expectedServerCert = certA,
-                    )
-                try {
-                    assertEquals("InitialPhone", conn1.peer.hello.name)
-                    assertTrue(conn1.peer.hello.capabilities.isEmpty())
-                } finally {
-                    conn1.close()
-                }
+                assertControlHello(portA, idB, wrapper, helloB, certA, expectedName = "InitialPhone")
 
                 nodeA.updateSettings { it.copy(deviceName = "RenamedPhone") }
-                val conn2 =
-                    TeleportClient.openControl(
-                        addresses = listOf(LOOPBACK_IP),
-                        port = portA,
-                        identity = idB,
-                        keyWrapper = wrapper,
-                        hello = helloB,
-                        expectedServerCert = certA,
-                    )
-                try {
-                    assertEquals("RenamedPhone", conn2.peer.hello.name)
-                    assertTrue(conn2.peer.hello.capabilities.isEmpty())
-                } finally {
-                    conn2.close()
-                }
+                assertControlHello(portA, idB, wrapper, helloB, certA, expectedName = "RenamedPhone")
             } finally {
                 nodeA.stop()
             }
         }
+
+    private suspend fun assertControlHello(
+        port: Int,
+        clientId: io.github.tungkernel.teleport.trust.Identity,
+        keyWrapper: PassthroughKeyWrapper,
+        clientHello: Hello,
+        serverCert: io.github.tungkernel.teleport.trust.PeerCert,
+        expectedName: String,
+    ) {
+        val conn =
+            TeleportClient.openControl(
+                addresses = listOf(LOOPBACK_IP),
+                port = port,
+                identity = clientId,
+                keyWrapper = keyWrapper,
+                hello = clientHello,
+                expectedServerCert = serverCert,
+            )
+        try {
+            assertEquals(expectedName, conn.peer.hello.name)
+            assertTrue(conn.peer.hello.capabilities.isEmpty())
+        } finally {
+            conn.close()
+        }
+    }
 
     @Test
     fun discoverySplitsAdvertisingFromScanningAndReactsToSettings() =
