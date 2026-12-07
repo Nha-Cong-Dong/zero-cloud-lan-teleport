@@ -1,0 +1,175 @@
+# Phát hành ZCL Teleport Android khi đẩy tag android-v* (tách hoàn toàn khỏi release.yml của Desktop).
+name: Android Release
+
+on:
+  push:
+    tags: ["android-v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Chạy khô (chỉ kiểm thử, build APK và tải artifact, không tạo Release)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-build:
+    name: Kiểm thử & Đóng gói APK Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      publish: ${{ steps.meta.outputs.publish }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Set up Python for interop tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install desktop package for interop tests
+        run: python -m pip install -e .
+
+      - name: Đọc phiên bản và kiểm tra tag
+        id: meta
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          VERSION=$(grep -E 'versionName\s*=' android/ui/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -z "$VERSION" ]; then
+            echo "::error::Không đọc được versionName từ android/ui/build.gradle.kts"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=android-v$VERSION" >> "$GITHUB_OUTPUT"
+          if echo "$VERSION" | grep -qE '[-](alpha|beta|rc)'; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$EVENT" = "push" ] || [ "$DRY_RUN" = "false" ]; then
+            if [ "$REF_TYPE" != "tag" ]; then
+              echo "::error::Chỉ phát hành chính thức từ tag android-v*"
+              exit 1
+            fi
+            if [ "$REF_NAME" != "android-v$VERSION" ]; then
+              echo "::error::Tag $REF_NAME không khớp với versionName ($VERSION)"
+              exit 1
+            fi
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run ktlint and detekt
+        working-directory: android
+        run: gradle ktlintCheck detekt --stacktrace
+
+      - name: Run all Android unit tests
+        working-directory: android
+        run: |
+          PYTHON_EXE="$(command -v python3 || command -v python)"
+          gradle :core:test :trust:testDebugUnitTest :net:testDebugUnitTest :app:testDebugUnitTest :ui:testDebugUnitTest -Dteleport.pythonExe="$PYTHON_EXE" --stacktrace
+
+      - name: Build release APK (R8)
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          fi
+          gradle :ui:assembleRelease --stacktrace
+          rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Chuẩn bị gói phát hành và SHA256SUMS.txt
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p dist-android
+          SIGNED_APK="android/ui/build/outputs/apk/release/ui-release.apk"
+          UNSIGNED_APK="android/ui/build/outputs/apk/release/ui-release-unsigned.apk"
+          if [ -f "$SIGNED_APK" ]; then
+            cp "$SIGNED_APK" "dist-android/zcl-teleport-android-$VERSION.apk"
+          elif [ -f "$UNSIGNED_APK" ]; then
+            cp "$UNSIGNED_APK" "dist-android/zcl-teleport-android-$VERSION-unsigned.apk"
+          else
+            echo "::error::Không tìm thấy tệp APK release đầu ra"
+            exit 1
+          fi
+          (cd dist-android && sha256sum *.apk > SHA256SUMS.txt)
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zcl-teleport-android-release
+          path: dist-android/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Xuất bản GitHub Release Android
+    needs: verify-and-build
+    if: needs.verify-and-build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: zcl-teleport-android-release
+          path: dist-android
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify-and-build.outputs.tag }}
+          VERSION: ${{ needs.verify-and-build.outputs.version }}
+          PRERELEASE: ${{ needs.verify-and-build.outputs.prerelease }}
+        run: |
+          EXTRA_ARGS=""
+          if [ "$PRERELEASE" = "true" ]; then
+            EXTRA_ARGS="--prerelease"
+          fi
+          gh release create "$TAG" dist-android/* \
+            --title "ZCL Teleport Android v$VERSION" \
+            --notes "Phát hành ZCL Teleport Android phiên bản $VERSION. Kiểm tra toàn vẹn bằng SHA256SUMS.txt." \
+            $EXTRA_ARGS

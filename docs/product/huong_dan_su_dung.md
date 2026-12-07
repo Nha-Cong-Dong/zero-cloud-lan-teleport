@@ -133,7 +133,17 @@ Khi muốn gửi ảnh, video hoặc tài liệu giữa máy tính và điện t
 
 ---
 
-## 8. Ủng Hộ Dự Án (Tự Nguyện)
+## 8. Sử Dụng Trên Android (`v2.0.0`)
+
+- **Cài đặt:** Tải tệp `zcl-teleport-android-2.0.0.apk` từ trang phát hành của dự án và cho phép cài đặt từ nguồn tin cậy trên thiết bị Android 10 trở lên.
+- **Ghép đôi với máy tính hoặc điện thoại khác:** Kết nối chung mạng Wi-Fi (hoặc dùng điểm phát Wi-Fi di động trên điện thoại). Mở tab **Radar** để quét tự động hoặc gõ trực tiếp địa chỉ `IP:cổng` rồi đối chiếu mã 6 chữ số trên cả hai màn hình.
+- **Chia sẻ nhanh từ ứng dụng khác:** Trong Thư viện ảnh, Trình duyệt tệp hoặc Trình duyệt web, bấm **Chia sẻ**, chọn **ZCL Teleport**, rồi chạm vào thiết bị muốn gửi.
+- **Chọn nơi lưu tệp nhận:** Mặc định tệp nhận được lưu vào `Download/ZCL Teleport`. Bạn có thể đổi sang thư mục khác bất kỳ trong tab **Cài đặt** -> **Chọn thư mục**.
+- **Lưu ý khi gửi tệp nhiều GiB:** Không cần giữ sáng màn hình vì ứng dụng giữ dịch vụ nền trong lúc truyền và tự tắt khi xong; trên một số máy có chế độ tối ưu pin gắt, nên đặt ngoại lệ pin cho ZCL Teleport nếu muốn truyền liên tục nhiều giờ.
+
+---
+
+## 9. Ủng Hộ Dự Án (Tự Nguyện)
 
 ZCL Teleport hoàn toàn miễn phí, không quảng cáo, không cần tài khoản và không thu thập bất kỳ dữ liệu sử dụng nào. Toàn bộ tính năng đều mở đầy đủ cho mọi người dùng trên Windows, macOS và Linux.
 

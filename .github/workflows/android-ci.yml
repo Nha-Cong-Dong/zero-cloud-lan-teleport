@@ -67,6 +67,9 @@ jobs:
       - name: Build debug APK
         run: gradle :ui:assembleDebug --stacktrace
 
+      - name: Build release APK (R8 check)
+        run: gradle :ui:assembleRelease --stacktrace
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:

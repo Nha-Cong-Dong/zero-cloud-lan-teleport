@@ -1,0 +1,8 @@
+ZCL Teleport giúp bạn gửi tệp tin dung lượng lớn, thư mục và tin nhắn văn bản trực tiếp giữa điện thoại Android và máy tính trên cùng mạng Wi-Fi hoặc điểm phát Wi-Fi.
+
+Tính năng nổi bật:
+- Không cần Internet, không tài khoản, không máy chủ trung gian.
+- Mã hóa hai đầu bằng mTLS (ECDSA P-256) kèm đối chiếu mã 6 số khi ghép đôi.
+- Kiểm tra toàn vẹn từng khối 1 MiB và tự động nối lại đúng phần còn thiếu khi rớt mạng.
+- Đọc và lưu thẳng qua khung lưu trữ Android, không tốn dung lượng bộ nhớ đệm trùng lặp.
+- Tích hợp Share Sheet để chia sẻ nhanh ảnh, video, tệp hoặc văn bản từ mọi ứng dụng.

@@ -1,0 +1,8 @@
+ZCL Teleport lets you send large files, folders, and short text directly between Android and desktop devices on the same local Wi-Fi network or hotspot.
+
+Key features:
+- Zero internet required: no accounts, no remote servers, no tracking.
+- mTLS encryption with ECDSA P-256 device identities and 6-digit pairing verification.
+- Block-level SHA-256 and Merkle verification with automatic resume after Wi-Fi drops.
+- Zero-cache streaming via Android Storage Access Framework and MediaStore export.
+- Direct Android Share Sheet support for photos, videos, files, and text.
