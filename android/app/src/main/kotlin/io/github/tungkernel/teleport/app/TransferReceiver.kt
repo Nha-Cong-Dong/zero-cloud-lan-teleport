@@ -11,6 +11,7 @@ import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.core.Verified
 import io.github.tungkernel.teleport.net.ConnectionLostError
 import io.github.tungkernel.teleport.net.TeleportConnection
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
@@ -20,7 +21,7 @@ import java.security.MessageDigest
 internal interface ReceiverCallbacks {
     fun publish(
         transfer: ActiveTransfer,
-        note: String? = null,
+        noteKey: TransferNoteKey? = null,
     )
 
     fun recordExported(
@@ -31,10 +32,12 @@ internal interface ReceiverCallbacks {
     suspend fun cancelLocked(
         transfer: ActiveTransfer,
         reason: String,
-        note: String,
-    )
+        noteKey: TransferNoteKey,
+    ): CleanupResources?
 
-    suspend fun finalizeResources(transfer: ActiveTransfer)
+    fun detachResourcesLocked(transfer: ActiveTransfer): CleanupResources
+
+    suspend fun completeCleanup(resources: CleanupResources)
 }
 
 /** Thực thi luồng nhận khối, kiểm tra toàn vẹn Merkle trên đĩa và xuất tệp cho [TransferEngine]. */
@@ -64,7 +67,7 @@ internal class TransferReceiver(
         config.diskExecutor.submit { session.openOrResume() }
         transfer.stagingSession = session
         syncBitfieldSnapshot(fState, session.bitfield)
-        callbacks.publish(transfer, NOTE_RECEIVING)
+        callbacks.publish(transfer, TransferNoteKey.RECEIVING)
         val seq = st.resumeSeq
         config.controlLink.sendControl(
             st.peerDeviceId,
@@ -134,26 +137,71 @@ internal class TransferReceiver(
         }
     }
 
-    suspend fun tryCompleteIfReadyLocked(
+    /**
+     * Kiểm tra toàn vẹn Merkle trên đĩa và xuất tệp nếu đủ khối; nhả `stateMutex` trong lúc chạy I/O đĩa
+     * nặng để thao tác Hủy / ngắt kết nối không bị treo chờ copy tệp lớn.
+     */
+    suspend fun tryCompleteIfReady(
         transfer: ActiveTransfer,
         fileIndex: Int,
     ) {
-        val st = transfer.state
-        val expectedRoot = transfer.pendingCompleteRoot ?: return
-        val session = transfer.stagingSession ?: return
-        val wrongFile = fileIndex != st.currentFileIndex || !session.bitfield.allSet()
-        if (wrongFile || st.status != TransferStatus.TRANSFERRING) {
+        val snapshot =
+            transfer.stateMutex.withLock {
+                val st = transfer.state
+                val expectedRoot = transfer.pendingCompleteRoot ?: return
+                val session = transfer.stagingSession ?: return
+                val wrongFile = fileIndex != st.currentFileIndex || !session.bitfield.allSet()
+                if (wrongFile || st.status != TransferStatus.TRANSFERRING) {
+                    return
+                }
+                st.transitionTo(TransferStatus.VERIFYING)
+                callbacks.publish(transfer, TransferNoteKey.VERIFYING)
+                session to expectedRoot
+            }
+        val (session, expectedRoot) = snapshot
+        val outcome = runDiskVerification(transfer, session, fileIndex, expectedRoot)
+        if (outcome == null) {
             return
         }
-        st.transitionTo(TransferStatus.VERIFYING)
-        callbacks.publish(transfer, NOTE_VERIFYING)
-
-        beforeVerifyHookProvider()?.invoke(st.transferId, fileIndex, session.partFile)
-        val outcome = config.diskExecutor.submit { session.verifyOnDisk(expectedRoot) }
         when (outcome) {
-            is DiskVerifyOutcome.Valid -> exportAndAdvanceLocked(transfer, session, fileIndex)
-            is DiskVerifyOutcome.BadBlocks, DiskVerifyOutcome.RootMismatch ->
-                handleVerificationMismatchLocked(transfer, session, fileIndex)
+            is DiskVerifyOutcome.Valid -> exportAndAdvance(transfer, session, fileIndex)
+            is DiskVerifyOutcome.BadBlocks, DiskVerifyOutcome.RootMismatch -> {
+                val cleanup =
+                    transfer.stateMutex.withLock {
+                        if (transfer.state.status != TransferStatus.VERIFYING || transfer.stagingSession !== session) {
+                            null
+                        } else {
+                            handleVerificationMismatchLocked(transfer, session, fileIndex)
+                        }
+                    }
+                cleanup?.let { callbacks.completeCleanup(it) }
+            }
+        }
+    }
+
+    private suspend fun runDiskVerification(
+        transfer: ActiveTransfer,
+        session: StagingFileSession,
+        fileIndex: Int,
+        expectedRoot: String,
+    ): DiskVerifyOutcome? {
+        return try {
+            beforeVerifyHookProvider()?.invoke(transfer.state.transferId, fileIndex, session.partFile)
+            config.diskExecutor.submit { session.verifyOnDisk(expectedRoot) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            val cleanup =
+                transfer.stateMutex.withLock {
+                    if (transfer.state.status == TransferStatus.VERIFYING) {
+                        transfer.state.failureDetail = TransferFailureDetail.VERIFY_FAILED
+                        transfer.state.transitionTo(TransferStatus.FAILED)
+                        callbacks.publish(transfer, TransferNoteKey.VERIFY_FAILED)
+                    }
+                    callbacks.detachResourcesLocked(transfer)
+                }
+            callbacks.completeCleanup(cleanup)
+            null
         }
     }
 
@@ -188,15 +236,22 @@ internal class TransferReceiver(
     ) {
         val st = transfer.state
         config.diskExecutor.submit { session.flushPendingSync() }
-        transfer.stateMutex.withLock {
-            if (session.bitfield.allSet()) {
-                tryCompleteIfReadyLocked(transfer, fileIndex)
-            } else if (
-                st.status == TransferStatus.TRANSFERRING &&
-                config.controlLink.currentPeerEndpoint(st.peerDeviceId) != null
-            ) {
-                reRequestAfterInterruptionLocked(transfer)
+        val shouldComplete =
+            transfer.stateMutex.withLock {
+                if (session.bitfield.allSet()) {
+                    true
+                } else {
+                    if (
+                        st.status == TransferStatus.TRANSFERRING &&
+                        config.controlLink.currentPeerEndpoint(st.peerDeviceId) != null
+                    ) {
+                        reRequestAfterInterruptionLocked(transfer)
+                    }
+                    false
+                }
             }
+        if (shouldComplete) {
+            tryCompleteIfReady(transfer, fileIndex)
         }
     }
 
@@ -214,16 +269,23 @@ internal class TransferReceiver(
         val expectedLen =
             if (idx in 0 until session.blockCount) Blocks.blockLength(session.fileSize, idx) else -1
         if (header.length != expectedLen || !md.digest(payload).contentEquals(header.sha256)) {
-            transfer.stateMutex.withLock {
-                st.consecutiveBadBlocks += 1
-                conn.abort()
-                if (st.consecutiveBadBlocks > TransferConstants.MAX_BAD_BLOCKS) {
-                    st.failureDetail = TransferFailureDetail.CORRUPT_BLOCKS
-                    callbacks.cancelLocked(transfer, TransferEngine.REASON_ERROR, NOTE_VERIFY_FAILED)
-                } else {
-                    reRequestAfterInterruptionLocked(transfer)
+            val cleanup =
+                transfer.stateMutex.withLock {
+                    st.consecutiveBadBlocks += 1
+                    conn.abort()
+                    if (st.consecutiveBadBlocks > TransferConstants.MAX_BAD_BLOCKS) {
+                        st.failureDetail = TransferFailureDetail.CORRUPT_BLOCKS
+                        callbacks.cancelLocked(
+                            transfer,
+                            TransferEngine.REASON_ERROR,
+                            TransferNoteKey.VERIFY_FAILED,
+                        )
+                    } else {
+                        reRequestAfterInterruptionLocked(transfer)
+                        null
+                    }
                 }
-            }
+            cleanup?.let { callbacks.completeCleanup(it) }
             return false
         }
         config.diskExecutor.submit { session.writeVerifiedBlock(idx, payload, header.sha256) }
@@ -239,7 +301,7 @@ internal class TransferReceiver(
         transfer: ActiveTransfer,
         session: StagingFileSession,
         fileIndex: Int,
-    ) {
+    ): CleanupResources? {
         val st = transfer.state
         transfer.verifyFailures += 1
         transfer.pendingCompleteRoot = null
@@ -247,45 +309,94 @@ internal class TransferReceiver(
         if (transfer.verifyFailures > TransferConstants.MAX_VERIFY_FAILURES) {
             st.failureDetail = TransferFailureDetail.VERIFY_FAILED
             st.transitionTo(TransferStatus.FAILED)
-            callbacks.publish(transfer, NOTE_VERIFY_FAILED)
+            callbacks.publish(transfer, TransferNoteKey.VERIFY_FAILED)
+            val cleanup = callbacks.detachResourcesLocked(transfer)
             runCatching {
                 config.controlLink.sendControl(
                     st.peerDeviceId,
                     Cancel(st.transferId, TransferEngine.REASON_ERROR),
                 )
             }
-            callbacks.finalizeResources(transfer)
-            return
+            return cleanup
         }
         st.transitionTo(TransferStatus.TRANSFERRING)
         st.resumeSeq += 1L
         val seq = st.resumeSeq
-        callbacks.publish(transfer, NOTE_RETRYING_BAD_BLOCKS)
+        callbacks.publish(transfer, TransferNoteKey.RETRYING_BAD_BLOCKS)
         config.controlLink.sendControl(
             st.peerDeviceId,
             Resume(st.transferId, fileIndex, seq, session.bitfield.toBase64()),
         )
         maybeClientOpenDataForReceive(transfer, fileIndex, seq)
+        return null
     }
 
-    private suspend fun exportAndAdvanceLocked(
+    private suspend fun exportAndAdvance(
         transfer: ActiveTransfer,
         session: StagingFileSession,
         fileIndex: Int,
     ) {
-        val st = transfer.state
-        val fState = st.files[fileIndex]
-        val exporter = transfer.exporter ?: config.exporterProvider()
-        st.transitionTo(TransferStatus.SAVING)
-        callbacks.publish(transfer, TransferEngine.STATUS_SAVING_FILES)
+        val exporter =
+            transfer.stateMutex.withLock {
+                val st = transfer.state
+                if (st.status != TransferStatus.VERIFYING || transfer.stagingSession !== session) {
+                    return
+                }
+                st.transitionTo(TransferStatus.SAVING)
+                callbacks.publish(transfer, TransferNoteKey.SAVING_FILES)
+                transfer.exporter ?: config.exporterProvider()
+            }
 
-        val exported =
+        val exported = runExportJob(transfer, session, exporter) ?: return
+
+        val cleanupToRun =
+            try {
+                transfer.stateMutex.withLock {
+                    finishExportedFileLocked(transfer, session, fileIndex, exported)
+                }
+            } catch (e: CancellationException) {
+                val cleanup = failAfterSaving(transfer)
+                cleanup?.let { callbacks.completeCleanup(it) }
+                throw e
+            } catch (_: Throwable) {
+                failAfterSaving(transfer)
+            }
+        cleanupToRun?.let { callbacks.completeCleanup(it) }
+    }
+
+    private suspend fun runExportJob(
+        transfer: ActiveTransfer,
+        session: StagingFileSession,
+        exporter: ReceiveExporter,
+    ): ExportedFile? =
+        try {
             config.diskExecutor.submit {
                 session.closeHandles()
                 val res = exporter.exportFile(session.partFile, session.relPath, session.isDir, null)
                 session.deleteTempFiles()
                 res
             }
+        } catch (e: CancellationException) {
+            val cleanup = failAfterSaving(transfer)
+            callbacks.completeCleanup(cleanup)
+            throw e
+        } catch (_: Throwable) {
+            val cleanup = failAfterSaving(transfer)
+            callbacks.completeCleanup(cleanup)
+            null
+        }
+
+    private suspend fun finishExportedFileLocked(
+        transfer: ActiveTransfer,
+        session: StagingFileSession,
+        fileIndex: Int,
+        exported: ExportedFile,
+    ): CleanupResources? {
+        val st = transfer.state
+        if (st.status != TransferStatus.SAVING || transfer.stagingSession !== session) {
+            return null
+        }
+        val fState = st.files[fileIndex]
         callbacks.recordExported(transfer, exported)
         fState.verified = true
         transfer.pendingCompleteRoot = null
@@ -293,15 +404,27 @@ internal class TransferReceiver(
         config.controlLink.sendControl(st.peerDeviceId, Verified(st.transferId, fileIndex))
 
         val nextIndex = fileIndex + 1
-        if (nextIndex < st.files.size) {
+        return if (nextIndex < st.files.size) {
             st.transitionTo(TransferStatus.TRANSFERRING)
             prepareAndRequestFileLocked(transfer, nextIndex)
+            null
         } else {
             st.transitionTo(TransferStatus.COMPLETED)
-            callbacks.publish(transfer, NOTE_COMPLETED)
-            callbacks.finalizeResources(transfer)
+            callbacks.publish(transfer, TransferNoteKey.COMPLETED)
+            callbacks.detachResourcesLocked(transfer)
         }
     }
+
+    private suspend fun failAfterSaving(transfer: ActiveTransfer): CleanupResources =
+        transfer.stateMutex.withLock {
+            if (transfer.state.status == TransferStatus.SAVING ||
+                transfer.state.status == TransferStatus.TRANSFERRING
+            ) {
+                transfer.state.transitionTo(TransferStatus.FAILED)
+                callbacks.publish(transfer, TransferNoteKey.TRANSFER_FAILED)
+            }
+            callbacks.detachResourcesLocked(transfer)
+        }
 
     private suspend fun reRequestAfterInterruptionLocked(transfer: ActiveTransfer) {
         val st = transfer.state
@@ -316,13 +439,5 @@ internal class TransferReceiver(
             Resume(st.transferId, fIdx, st.resumeSeq, session.bitfield.toBase64()),
         )
         maybeClientOpenDataForReceive(transfer, fIdx, st.resumeSeq)
-    }
-
-    companion object {
-        private const val NOTE_RECEIVING = "Đang nhận tệp..."
-        private const val NOTE_VERIFYING = "Đang kiểm tra toàn vẹn..."
-        private const val NOTE_RETRYING_BAD_BLOCKS = "Đang tải lại khối lỗi..."
-        private const val NOTE_COMPLETED = "Đã hoàn tất"
-        private const val NOTE_VERIFY_FAILED = "Kiểm tra toàn vẹn thất bại"
     }
 }

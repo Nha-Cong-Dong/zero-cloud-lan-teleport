@@ -1,0 +1,5 @@
+ZCL Teleport 2.0.0 cho Android:
+- Truyền tệp, thư mục và tin nhắn trực tiếp qua Wi-Fi nội bộ bằng TLS 1.3 mTLS, không qua máy chủ trung gian.
+- Ghép đôi xác nhận mã 6 số, chế độ ẩn và quản lý danh sách thiết bị tin cậy.
+- Tự nối lại khi đứt mạng, kiểm tra toàn vẹn bằng cây Merkle và hỗ trợ dịch vụ chạy nền.
+- Giao diện song ngữ Việt/Anh theo phong cách Material 3.

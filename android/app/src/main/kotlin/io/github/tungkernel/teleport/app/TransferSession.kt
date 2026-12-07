@@ -13,8 +13,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.coroutineContext
 
 internal class QueuedControlEvent(
     val peerDeviceId: String,
@@ -27,6 +29,7 @@ internal class ActiveTransfer(
     val peerName: String,
     val sendSources: List<SendFileSource>,
     val exporter: ReceiveExporter?,
+    @Volatile var statusNoteKey: TransferNoteKey = TransferNoteKey.NONE,
     @Volatile var statusNote: String = "",
 ) {
     val stateMutex = Mutex()
@@ -68,6 +71,68 @@ internal class ActiveTransfer(
             resumeWaiter
         }
 }
+
+internal class CleanupResources(
+    val transfer: ActiveTransfer,
+    val dataJob: Job?,
+    val session: StagingFileSession?,
+    val sendSources: List<SendFileSource>,
+)
+
+internal fun detachTransferResourcesLocked(transfer: ActiveTransfer): CleanupResources {
+    val job = transfer.dataJob
+    transfer.dataJob = null
+    job?.cancel()
+    transfer.activeDataConn?.abort()
+    transfer.activeDataConn = null
+    val session = transfer.stagingSession
+    transfer.stagingSession = null
+    transfer.sentBlockDigests.clear()
+    return CleanupResources(
+        transfer = transfer,
+        dataJob = job,
+        session = session,
+        sendSources = transfer.sendSources,
+    )
+}
+
+internal suspend fun completeTransferCleanup(
+    res: CleanupResources,
+    diskExecutor: DiskExecutor,
+    wakeGuard: TransferWakeGuard,
+) {
+    try {
+        val currentJob = coroutineContext[Job]
+        val job = res.dataJob
+        if (job != null && job !== currentJob) {
+            withTimeoutOrNull(FINALIZE_JOIN_TIMEOUT_MS) {
+                job.join()
+            }
+        }
+        val session = res.session
+        if (session != null) {
+            diskExecutor.enqueue {
+                session.deleteTempFiles()
+                if (session.transferDir.exists()) {
+                    session.transferDir.deleteRecursively()
+                }
+            }
+        }
+        if (res.sendSources.isNotEmpty()) {
+            diskExecutor.enqueue {
+                for (src in res.sendSources) {
+                    runCatching { src.close() }
+                }
+            }
+        }
+    } finally {
+        if (res.transfer.releasedGuard.compareAndSet(false, true)) {
+            wakeGuard.release()
+        }
+    }
+}
+
+private const val FINALIZE_JOIN_TIMEOUT_MS = 500L
 
 internal fun syncBitfieldSnapshot(
     fState: TransferFileState,

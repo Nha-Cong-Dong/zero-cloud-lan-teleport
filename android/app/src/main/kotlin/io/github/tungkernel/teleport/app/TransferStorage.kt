@@ -8,6 +8,7 @@ import io.github.tungkernel.teleport.core.ResumeState
 import io.github.tungkernel.teleport.core.TransferConstants
 import io.github.tungkernel.teleport.core.toHexLower
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.security.MessageDigest
@@ -163,29 +164,48 @@ internal class StagingFileSession(
 
     private fun tryReplayExistingState(): Boolean =
         try {
-            val bytes = stateFile.readBytes()
-            if (!ResumeState.checkHeader(bytes, transferId, fileIndex, fileSize)) {
+            val header = readHeaderBytes()
+            if (!ResumeState.checkHeader(header, transferId, fileIndex, fileSize)) {
                 false
             } else {
-                val replayed = ResumeState.replay(bytes, blockCount)
+                val totalBytes = stateFile.length()
+                val replayed =
+                    FileInputStream(stateFile).buffered().use { buffered ->
+                        ResumeState.replay(buffered, blockCount)
+                    }
                 bitfield = replayed.bitfield
                 leaves = replayed.leaves
-                truncateCorruptTailIfNeeded(bytes.size, replayed.goodEnd)
+                truncateCorruptTailIfNeeded(totalBytes, replayed.goodEnd.toLong())
                 true
             }
         } catch (_: Exception) {
             false
         }
 
+    private fun readHeaderBytes(): ByteArray {
+        val header = ByteArray(ResumeState.HEADER_SIZE)
+        FileInputStream(stateFile).use { fis ->
+            var read = 0
+            while (read < header.size) {
+                val n = fis.read(header, read, header.size - read)
+                if (n < 0) {
+                    break
+                }
+                read += n
+            }
+        }
+        return header
+    }
+
     private fun truncateCorruptTailIfNeeded(
-        totalBytes: Int,
-        goodEnd: Int,
+        totalBytes: Long,
+        goodEnd: Long,
     ) {
         if (goodEnd >= totalBytes) {
             return
         }
         RandomAccessFile(stateFile, "rw").use { sRaf ->
-            sRaf.setLength(goodEnd.toLong())
+            sRaf.setLength(goodEnd)
             sRaf.fd.sync()
         }
     }
@@ -216,6 +236,34 @@ internal class StagingFileSession(
             fos.flush()
             fos.fd.sync()
         }
+        maybeCompactStateFile()
+    }
+
+    private fun maybeCompactStateFile() {
+        val compactSize = ResumeState.compactLengthFor(bitfield.count(), null, null)
+        val threshold = maxOf(COMPACT_MIN_BYTES, compactSize * 2L)
+        if (stateFile.length() < threshold) {
+            return
+        }
+        val tmpFile = File(transferDir, "file_$fileIndex.state.tmp")
+        val header = ResumeState.encodeHeader(transferId, fileIndex, fileSize)
+        FileOutputStream(tmpFile, false).use { fos ->
+            fos.write(header)
+            for (rec in ResumeState.compactRecords(bitfield, leaves)) {
+                fos.write(rec)
+            }
+            fos.flush()
+            fos.fd.sync()
+        }
+        if (!tmpFile.renameTo(stateFile)) {
+            if (stateFile.delete() && !tmpFile.renameTo(stateFile)) {
+                tmpFile.delete()
+            }
+        }
+    }
+
+    companion object {
+        private const val COMPACT_MIN_BYTES = 64L * 1024L
     }
 }
 

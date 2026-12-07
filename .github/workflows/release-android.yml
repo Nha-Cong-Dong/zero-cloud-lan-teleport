@@ -101,14 +101,22 @@ jobs:
       - name: Build release APK (R8)
         working-directory: android
         env:
+          PUBLISH: ${{ steps.meta.outputs.publish }}
+          ANDROID_REQUIRE_SIGNING: ${{ steps.meta.outputs.publish }}
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          HAS_SIGNING=false
           if [ -n "$ANDROID_KEYSTORE_B64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
             echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+            HAS_SIGNING=true
+          fi
+          if [ "$PUBLISH" = "true" ] && [ "$HAS_SIGNING" != "true" ]; then
+            echo "::error::Thiếu secrets keystore để ký APK khi phát hành chính thức"
+            exit 1
           fi
           gradle :ui:assembleRelease --stacktrace
           rm -f "$RUNNER_TEMP/release.jks"
@@ -116,12 +124,16 @@ jobs:
       - name: Chuẩn bị gói phát hành và SHA256SUMS.txt
         env:
           VERSION: ${{ steps.meta.outputs.version }}
+          PUBLISH: ${{ steps.meta.outputs.publish }}
         run: |
           mkdir -p dist-android
           SIGNED_APK="android/ui/build/outputs/apk/release/ui-release.apk"
           UNSIGNED_APK="android/ui/build/outputs/apk/release/ui-release-unsigned.apk"
           if [ -f "$SIGNED_APK" ]; then
             cp "$SIGNED_APK" "dist-android/zcl-teleport-android-$VERSION.apk"
+          elif [ "$PUBLISH" = "true" ]; then
+            echo "::error::Không tìm thấy APK đã ký ($SIGNED_APK); từ chối phát hành APK chưa ký"
+            exit 1
           elif [ -f "$UNSIGNED_APK" ]; then
             cp "$UNSIGNED_APK" "dist-android/zcl-teleport-android-$VERSION-unsigned.apk"
           else

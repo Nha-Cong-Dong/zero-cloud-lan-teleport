@@ -104,6 +104,21 @@ class NetworkBinderTest {
         )
     }
 
+    @Test
+    fun interfaceFiltersExcludeVpnCellularAndIdentifyHotspots() {
+        assertTrue(isExcludedNonLanInterface("tun0"))
+        assertTrue(isExcludedNonLanInterface("rmnet_data0"))
+        assertTrue(isExcludedNonLanInterface("ccmni1"))
+        assertTrue(isExcludedNonLanInterface("wg0"))
+        assertFalse(isExcludedNonLanInterface("wlan0"))
+        assertFalse(isExcludedNonLanInterface("ap0"))
+
+        assertTrue(isHotspotInterface("ap0"))
+        assertTrue(isHotspotInterface("swlan0"))
+        assertTrue(isHotspotInterface("wlan1"))
+        assertFalse(isHotspotInterface("wlan0"))
+    }
+
     companion object {
         private const val PREFIX_16 = 16
         private const val PREFIX_24 = 24

@@ -189,7 +189,19 @@ class AndroidNsdDiscovery(
             this.selfDeviceId = selfDeviceId
             peersCallback = onPeersChanged
             acquireMulticastLock()
-            startDiscovery()
+            try {
+                startDiscovery()
+            } catch (e: Exception) {
+                val mLock = multicastLock
+                multicastLock = null
+                scanning = false
+                peersCallback = null
+                discoveryListener = null
+                if (mLock != null && mLock.isHeld) {
+                    runCatching { mLock.release() }
+                }
+                throw e
+            }
         }
     }
 
@@ -351,37 +363,48 @@ class AndroidNsdDiscovery(
 
     @Suppress("DEPRECATION")
     private fun drainNextLegacyResolveLocked() {
-        val next = resolveQueue.removeFirstOrNull()
-        if (next == null || !scanning) {
-            isResolving = false
-            return
-        }
-        nsdManager.resolveService(
-            next,
-            object : NsdManager.ResolveListener {
-                override fun onResolveFailed(
-                    serviceInfo: NsdServiceInfo,
-                    errorCode: Int,
-                ) {
-                    synchronized(lock) { drainNextLegacyResolveLocked() }
-                }
+        while (true) {
+            val next = resolveQueue.removeFirstOrNull()
+            if (next == null || !scanning) {
+                isResolving = false
+                return
+            }
+            val started =
+                runCatching {
+                    nsdManager.resolveService(
+                        next,
+                        object : NsdManager.ResolveListener {
+                            override fun onResolveFailed(
+                                serviceInfo: NsdServiceInfo,
+                                errorCode: Int,
+                            ) {
+                                synchronized(lock) { drainNextLegacyResolveLocked() }
+                            }
 
-                override fun onServiceResolved(resolved: NsdServiceInfo) {
-                    val hostList = listOfNotNull(resolved.host)
-                    val parsed =
-                        NsdRecordAdapter.parseResolved(
-                            serviceName = resolved.serviceName,
-                            attributes = resolved.attributes,
-                            port = resolved.port,
-                            hostAddresses = hostList,
-                        )
-                    if (parsed != null) {
-                        publishPeer(parsed)
-                    }
-                    synchronized(lock) { drainNextLegacyResolveLocked() }
-                }
-            },
-        )
+                            override fun onServiceResolved(resolved: NsdServiceInfo) {
+                                try {
+                                    val hostList = listOfNotNull(resolved.host)
+                                    val parsed =
+                                        NsdRecordAdapter.parseResolved(
+                                            serviceName = resolved.serviceName,
+                                            attributes = resolved.attributes,
+                                            port = resolved.port,
+                                            hostAddresses = hostList,
+                                        )
+                                    if (parsed != null) {
+                                        publishPeer(parsed)
+                                    }
+                                } finally {
+                                    synchronized(lock) { drainNextLegacyResolveLocked() }
+                                }
+                            }
+                        },
+                    )
+                }.isSuccess
+            if (started) {
+                return
+            }
+        }
     }
 
     private fun publishPeer(device: DiscoveredDevice) {

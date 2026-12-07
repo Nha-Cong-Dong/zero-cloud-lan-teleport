@@ -1,5 +1,7 @@
 package io.github.tungkernel.teleport.core
 
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
@@ -45,6 +47,7 @@ object ResumeState {
     const val RECORD_TARGET: Int = 0x04
     const val RECORD_RESERVED: Int = 0x05
     const val MAX_RECORD_BLOCKS: Int = 0xFFFF
+    const val COMPACT_MARK_BLOCKS: Int = 256
     const val MAX_NAME_RECORDS: Int = 1024
 
     private const val HEADER_BODY_SIZE = 37
@@ -155,20 +158,186 @@ object ResumeState {
 
     fun encodeReserved(name: String): ByteArray = encodeNameRecord(RECORD_RESERVED, name)
 
-    /** Đọc lại nhật ký `.state` từ đầu tới bản ghi hỏng đầu tiên. */
+    /** Đọc lại nhật ký `.state` từ đầu tới bản ghi hỏng đầu tiên (bọc qua hàm đọc luồng). */
     fun replay(
         data: ByteArray,
         nBlocks: Int,
+    ): ReplayResult = replay(ByteArrayInputStream(data), nBlocks)
+
+    /** Đọc lại nhật ký `.state` theo từng bản ghi từ [input] để không giữ toàn bộ tệp trong RAM. */
+    fun replay(
+        input: InputStream,
+        nBlocks: Int,
     ): ReplayResult {
-        validateReplayHeader(data, nBlocks)
+        val header = ByteArray(HEADER_SIZE)
+        if (!readExactOrEof(input, header, HEADER_SIZE)) {
+            throw StateError("file .state ngắn hơn header")
+        }
+        validateReplayHeader(header, nBlocks)
         val state = ReplayContext(nBlocks, Bitfield(nBlocks), ByteArray(nBlocks * Blocks.DIGEST_SIZE))
         var pos = HEADER_SIZE
-        while (pos < data.size) {
-            val nextPos = replayNextRecord(data, pos, state) ?: break
-            pos = nextPos
+        val headBuf = ByteArray(RECORD_HEAD_SIZE)
+        val clearAllTail = ByteArray(U32_SIZE)
+        while (true) {
+            val consumed = readAndApplyNextRecord(input, headBuf, clearAllTail, state)
+            if (consumed == 0) {
+                break
+            }
+            pos += consumed
         }
         val validReserved = state.reserved?.takeIf { it == state.target }
         return ReplayResult(state.bits, state.leaves, state.target, validReserved, pos)
+    }
+
+    private fun readAndApplyNextRecord(
+        input: InputStream,
+        headBuf: ByteArray,
+        clearAllTail: ByteArray,
+        state: ReplayContext,
+    ): Int {
+        val first = input.read()
+        if (first < 0) {
+            return 0
+        }
+        val kind = first and BYTE_MASK
+        if (kind == RECORD_CLEAR_ALL) {
+            return readAndApplyClearAll(input, first, clearAllTail, state)
+        }
+        if (!readExactOrEof(input, headBuf, RECORD_HEAD_SIZE - 1, offset = 1)) {
+            return 0
+        }
+        headBuf[0] = first.toByte()
+        val count = ((headBuf[1].toInt() and BYTE_MASK) shl SHIFT_8) or (headBuf[2].toInt() and BYTE_MASK)
+        val bodyLen = recordBodyLen(kind, count) ?: return 0
+        val recLen = RECORD_OVERHEAD + bodyLen
+        val rec = ByteArray(recLen)
+        headBuf.copyInto(rec, destinationOffset = 0)
+        if (!readExactOrEof(input, rec, bodyLen + U32_SIZE, offset = RECORD_HEAD_SIZE)) {
+            return 0
+        }
+        if (!crcMatches(rec, 0, RECORD_HEAD_SIZE + bodyLen)) {
+            return 0
+        }
+        return if (applyRecord(rec, RECORD_HEAD_SIZE, kind, count, bodyLen, state)) recLen else 0
+    }
+
+    private fun readAndApplyClearAll(
+        input: InputStream,
+        first: Int,
+        clearAllTail: ByteArray,
+        state: ReplayContext,
+    ): Int {
+        if (!readExactOrEof(input, clearAllTail, U32_SIZE)) {
+            return 0
+        }
+        val rec = ByteArray(CLEAR_ALL_SIZE)
+        rec[0] = first.toByte()
+        clearAllTail.copyInto(rec, destinationOffset = 1)
+        if (!crcMatches(rec, 0, 1)) {
+            return 0
+        }
+        clearAll(state.bits, state.leaves)
+        return CLEAR_ALL_SIZE
+    }
+
+    /** Tính kích thước (byte, gồm header) của bản `.state` sau khi gộp gọn. */
+    fun compactLengthFor(
+        marked: Int,
+        target: String? = null,
+        reserved: String? = null,
+    ): Long {
+        if (marked !in 0..Blocks.MAX_BLOCKS) {
+            throw StateError("marked ngoài phạm vi")
+        }
+        var total = HEADER_SIZE.toLong()
+        if (target != null) {
+            val targetBytes = target.toByteArray(Charsets.UTF_8)
+            if (targetBytes.size !in 1..Filenames.MAX_NAME_BYTES || Filenames.sanitizeFilename(target) != target) {
+                throw StateError("target không hợp lệ")
+            }
+            total += RECORD_OVERHEAD.toLong() + targetBytes.size.toLong()
+            if (reserved != null) {
+                val resBytes = reserved.toByteArray(Charsets.UTF_8)
+                if (resBytes.size !in 1..Filenames.MAX_NAME_BYTES || Filenames.sanitizeFilename(reserved) != reserved) {
+                    throw StateError("reserved không hợp lệ")
+                }
+                if (reserved == target) {
+                    total += RECORD_OVERHEAD.toLong() + resBytes.size.toLong()
+                }
+            }
+        }
+        var remaining = marked
+        while (remaining > 0) {
+            val chunk = minOf(remaining, COMPACT_MARK_BLOCKS)
+            total += RECORD_OVERHEAD.toLong() + chunk.toLong() * MARK_ENTRY_SIZE.toLong()
+            remaining -= chunk
+        }
+        return total
+    }
+
+    /** Sinh lần lượt các bản ghi đã gộp gọn để ghi tuần tự ra `.state` mới mà không dựng cả tệp trong RAM. */
+    fun compactRecords(
+        bits: Bitfield,
+        leaves: ByteArray,
+        target: String? = null,
+        reserved: Boolean = false,
+        maxMark: Int = COMPACT_MARK_BLOCKS,
+    ): Sequence<ByteArray> {
+        if (leaves.size != Blocks.DIGEST_SIZE * bits.size) {
+            throw StateError("leaves phải đúng ${Blocks.DIGEST_SIZE} * số khối byte")
+        }
+        if (target == null && reserved) {
+            throw StateError("RESERVED cần có TARGET")
+        }
+        if (maxMark !in 1..MAX_RECORD_BLOCKS) {
+            throw StateError("maxMark ngoài phạm vi 1..$MAX_RECORD_BLOCKS")
+        }
+        if (target != null) {
+            val raw = target.toByteArray(Charsets.UTF_8)
+            if (raw.size !in 1..Filenames.MAX_NAME_BYTES || Filenames.sanitizeFilename(target) != target) {
+                throw StateError("target không hợp lệ")
+            }
+        }
+        return sequence {
+            if (target != null) {
+                yield(encodeTarget(target))
+                if (reserved) {
+                    yield(encodeReserved(target))
+                }
+            }
+            val batch = ArrayList<Pair<Int, ByteArray>>(minOf(maxMark, bits.size))
+            for (idx in 0 until bits.size) {
+                if (idx in bits) {
+                    val off = idx * Blocks.DIGEST_SIZE
+                    val digest = leaves.copyOfRange(off, off + Blocks.DIGEST_SIZE)
+                    batch.add(idx to digest)
+                    if (batch.size == maxMark) {
+                        yield(encodeMark(batch))
+                        batch.clear()
+                    }
+                }
+            }
+            if (batch.isNotEmpty()) {
+                yield(encodeMark(batch))
+            }
+        }
+    }
+
+    private fun readExactOrEof(
+        input: InputStream,
+        target: ByteArray,
+        length: Int,
+        offset: Int = 0,
+    ): Boolean {
+        var read = 0
+        while (read < length) {
+            val n = input.read(target, offset + read, length - read)
+            if (n < 0) {
+                return false
+            }
+            read += n
+        }
+        return true
     }
 
     private fun validateReplayHeader(
@@ -205,32 +374,6 @@ object ResumeState {
         var target: String? = null
         var reserved: String? = null
         var nameRecords: Int = 0
-    }
-
-    private fun replayNextRecord(
-        data: ByteArray,
-        pos: Int,
-        state: ReplayContext,
-    ): Int? {
-        val kind = data[pos].toInt() and BYTE_MASK
-        if (kind == RECORD_CLEAR_ALL) {
-            if (pos + CLEAR_ALL_SIZE > data.size || !crcMatches(data, pos, 1)) {
-                return null
-            }
-            clearAll(state.bits, state.leaves)
-            return pos + CLEAR_ALL_SIZE
-        }
-        if (pos + RECORD_OVERHEAD > data.size) {
-            return null
-        }
-        val count = ((data[pos + 1].toInt() and BYTE_MASK) shl SHIFT_8) or (data[pos + 2].toInt() and BYTE_MASK)
-        val bodyLen = recordBodyLen(kind, count) ?: return null
-        val recLen = RECORD_OVERHEAD + bodyLen
-        if (pos + recLen > data.size || !crcMatches(data, pos, RECORD_HEAD_SIZE + bodyLen)) {
-            return null
-        }
-        val applied = applyRecord(data, pos + RECORD_HEAD_SIZE, kind, count, bodyLen, state)
-        return if (applied) pos + recLen else null
     }
 
     private fun applyRecord(

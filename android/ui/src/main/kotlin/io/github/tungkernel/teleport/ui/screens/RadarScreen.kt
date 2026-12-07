@@ -106,8 +106,10 @@ private fun RadarLifecycleEffect(
 ) {
     val lifecycleOwner = LocalContext.current as? LifecycleOwner
     DisposableEffect(lifecycleOwner) {
-        onStartRadar()
         val lifecycle = lifecycleOwner?.lifecycle
+        if (lifecycle == null) {
+            onStartRadar()
+        }
         val observer =
             LifecycleEventObserver { _, event ->
                 when (event) {

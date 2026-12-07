@@ -64,6 +64,10 @@ class UiHelpersTest {
             assertTrue(copy.tabSettings.isNotBlank())
             assertTrue(copy.attachFolderLabel.isNotBlank())
             assertTrue(copy.pairingTitle.isNotBlank())
+            assertTrue(copy.folderPermissionError.isNotBlank())
+            assertTrue(copy.sharePermissionError.isNotBlank())
+            assertTrue(copy.startupErrorTitle.isNotBlank())
+            assertTrue(copy.startupResetAction.isNotBlank())
             assertFalse(copy.stealthHint.contains("sinh thái", ignoreCase = true))
         }
     }

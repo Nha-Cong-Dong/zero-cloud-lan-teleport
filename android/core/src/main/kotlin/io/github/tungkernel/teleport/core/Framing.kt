@@ -17,6 +17,7 @@ object Framing {
     const val MAX_MESSAGE_SIZE: Int = 1024 * 1024
     const val MAX_PAIRING_MESSAGE_SIZE: Int = 16 * 1024
     const val MAX_JSON_DEPTH: Int = 64
+    const val MAX_INT_DIGITS: Int = 4300
 
     private const val BYTE_MASK = 0xFFL
     private const val SHIFT_24 = 24
@@ -79,6 +80,9 @@ object Framing {
         if (exceedsMaxJsonDepth(body, MAX_JSON_DEPTH)) {
             throw FramingError("JSON lồng quá $MAX_JSON_DEPTH cấp")
         }
+        if (exceedsMaxIntDigits(body, MAX_INT_DIGITS)) {
+            throw FramingError("JSON chứa số nguyên quá dài")
+        }
         val element =
             try {
                 compactJson.parseToJsonElement(text)
@@ -137,6 +141,39 @@ object Framing {
                         depth -= 1
                     }
                 }
+            }
+        }
+        return false
+    }
+
+    private fun exceedsMaxIntDigits(
+        body: ByteArray,
+        limit: Int,
+    ): Boolean {
+        var inString = false
+        var escaped = false
+        var digitRun = 0
+        for (b in body) {
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (b == '\\'.code.toByte()) {
+                    escaped = true
+                } else if (b == '"'.code.toByte()) {
+                    inString = false
+                }
+                continue
+            }
+            if (b == '"'.code.toByte()) {
+                inString = true
+                digitRun = 0
+            } else if (b in '0'.code.toByte()..'9'.code.toByte()) {
+                digitRun += 1
+                if (digitRun > limit) {
+                    return true
+                }
+            } else {
+                digitRun = 0
             }
         }
         return false

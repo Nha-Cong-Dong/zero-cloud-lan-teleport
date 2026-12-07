@@ -5,6 +5,7 @@ import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.trust.DeviceIdentity
 import io.github.tungkernel.teleport.trust.PassthroughKeyWrapper
 import io.github.tungkernel.teleport.trust.TrustStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -373,10 +374,64 @@ class TransferEngineTest {
             }
         }
 
+    @Test
+    fun cancelDuringSavingIsNotBlockedAndLocalizesTransferNotes() =
+        runBlocking {
+            assertEquals("Saving files...", formatTransferNote(TransferNoteKey.SAVING_FILES, AppSettings.LANG_EN))
+            assertEquals("Đang lưu tệp...", formatTransferNote(TransferNoteKey.SAVING_FILES, AppSettings.LANG_VI))
+
+            val wakeGuardB = CountingWakeGuard()
+            val exportEntered = CompletableDeferred<Unit>()
+            val releaseExport = CompletableDeferred<Unit>()
+            val outB = tempFolder.newFolder("blockOutB")
+            val blockingExporter = {
+                val base = DirectoryReceiveExporter(outB)
+                object : ReceiveExporter by base {
+                    override fun exportFile(
+                        partFile: File,
+                        relPath: String,
+                        isDir: Boolean,
+                        mimeType: String?,
+                    ): ExportedFile {
+                        exportEntered.complete(Unit)
+                        runBlocking { releaseExport.await() }
+                        return base.exportFile(partFile, relPath, isDir, mimeType)
+                    }
+                }
+            }
+            val setup =
+                setupPairedNodes(
+                    autoAcceptB = true,
+                    customExporterB = blockingExporter,
+                    wakeGuardB = wakeGuardB,
+                )
+            try {
+                setup.nodeB.updateSettings { it.copy(language = AppSettings.LANG_EN) }
+                val srcFile = File(tempFolder.newFolder("srcSaving"), "hold.bin")
+                srcFile.writeBytes(ByteArray(OVER_LIMIT_BYTES) { FILL_BYTE })
+                val txId = setup.nodeA.sendFiles(setup.nodeB.identity.deviceId, listOf(LocalFileSource(srcFile)))
+
+                withTimeout(EVENT_TIMEOUT_MS) { exportEntered.await() }
+                assertEquals(1, wakeGuardB.balance.get())
+                // Lệnh cancel phải hoàn tất tức thì ngay cả khi exporter đang kẹt ở SAVING.
+                withTimeout(FAST_CANCEL_MS) {
+                    setup.nodeB.cancelTransfer(txId)
+                }
+                val cancelledSnap = awaitTransferTerminal(setup.nodeB, txId)
+                assertEquals(TransferStatus.CANCELLED, cancelledSnap.status)
+                assertEquals("Cancelled", cancelledSnap.statusMessage)
+                assertEquals(0, wakeGuardB.balance.get())
+            } finally {
+                releaseExport.complete(Unit)
+                setup.close()
+            }
+        }
+
     private suspend fun setupPairedNodes(
         autoAcceptB: Boolean,
         customExporterB: (() -> ReceiveExporter)? = null,
         wakeGuardA: TransferWakeGuard = NoOpWakeGuard,
+        wakeGuardB: TransferWakeGuard = NoOpWakeGuard,
     ): NodePairFixture {
         val wrapper = PassthroughKeyWrapper()
         val dirA = tempFolder.newFolder("cfgA")
@@ -407,6 +462,7 @@ class TransferEngineTest {
                     stagingDir = tempFolder.newFolder("stgB"),
                     keyWrapper = wrapper,
                     exporterProvider = customExporterB ?: { DirectoryReceiveExporter(exportB) },
+                    wakeGuard = wakeGuardB,
                 ),
             )
         nodeB.updateSettings { it.copy(autoAccept = autoAcceptB) }
@@ -466,5 +522,6 @@ class TransferEngineTest {
         private const val POLL_CLOSE_MS = 20L
         private const val HEX32_LEN = 32
         private const val MID_DROP_WAIT_SEC = 5L
+        private const val FAST_CANCEL_MS = 2_000L
     }
 }

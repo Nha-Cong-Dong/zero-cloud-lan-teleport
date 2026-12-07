@@ -71,6 +71,16 @@ data class UiCopy(
     val localEndpointLabel: String,
     val localEndpointEmpty: String,
     val shareItemsCountTemplate: String,
+    val folderPermissionError: String,
+    val sharePermissionError: String,
+    val shareUnknownSizeError: String,
+    val shareTooManyFilesError: String,
+    val startupErrorTitle: String,
+    val startupIdentityErrorBody: String,
+    val startupTrustErrorBody: String,
+    val startupGenericErrorBody: String,
+    val startupResetAction: String,
+    val startupRetryAction: String,
 )
 
 private val VietnameseCopy =
@@ -145,6 +155,20 @@ private val VietnameseCopy =
         localEndpointLabel = "Địa chỉ máy này (nhập trên máy kia)",
         localEndpointEmpty = "Chưa có địa chỉ Wi-Fi nội bộ",
         shareItemsCountTemplate = "%d mục",
+        folderPermissionError = "Không giữ được quyền ghi lâu dài cho thư mục vừa chọn.",
+        sharePermissionError = "Không còn quyền đọc tệp hoặc thư mục đã chọn.",
+        shareUnknownSizeError = "Không xác định được kích thước tệp nguồn: %s",
+        shareTooManyFilesError = "Vượt quá giới hạn %d tệp mỗi lượt gửi.",
+        startupErrorTitle = "Không thể khởi tạo dữ liệu ứng dụng",
+        startupIdentityErrorBody =
+            "Chứng chỉ hoặc khóa thiết bị bị hỏng (hoặc khóa bảo mật phần cứng không còn khả dụng). " +
+                "Đặt lại danh tính sẽ tạo mã nhận diện mới và cần ghép đôi lại với các máy khác.",
+        startupTrustErrorBody =
+            "Danh sách thiết bị đã ghép đôi bị hỏng không thể đọc được. " +
+                "Đặt lại danh sách sẽ xóa các ghép đôi cũ để ứng dụng khởi động lại bình thường.",
+        startupGenericErrorBody = "Lỗi khởi động nút mạng nội bộ: %s",
+        startupResetAction = "Đặt lại dữ liệu hỏng và thử lại",
+        startupRetryAction = "Thử lại",
     )
 
 private val EnglishCopy =
@@ -216,6 +240,20 @@ private val EnglishCopy =
         localEndpointLabel = "This device address (for manual pairing)",
         localEndpointEmpty = "No local Wi-Fi IPv4 address yet",
         shareItemsCountTemplate = "%d item(s)",
+        folderPermissionError = "Could not persist write permission for the selected folder.",
+        sharePermissionError = "Read permission for the selected file or folder has expired.",
+        shareUnknownSizeError = "Could not determine source file size: %s",
+        shareTooManyFilesError = "Exceeds the limit of %d files per transfer.",
+        startupErrorTitle = "Unable to initialize app data",
+        startupIdentityErrorBody =
+            "The device identity or key store entry is unreadable. " +
+                "Resetting identity creates a new fingerprint and requires re-pairing.",
+        startupTrustErrorBody =
+            "The saved paired-devices list is corrupted. " +
+                "Resetting it clears old pairings so the app can start cleanly.",
+        startupGenericErrorBody = "Failed to start local node: %s",
+        startupResetAction = "Reset corrupted data and retry",
+        startupRetryAction = "Retry",
     )
 
 /** Chọn bộ chuỗi giao diện tương ứng với mã ngôn ngữ [language]. */

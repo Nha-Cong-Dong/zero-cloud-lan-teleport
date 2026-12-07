@@ -12,10 +12,13 @@ import io.github.tungkernel.teleport.core.PairAbort
 import io.github.tungkernel.teleport.core.PairRequest
 import io.github.tungkernel.teleport.core.PairingAction
 import io.github.tungkernel.teleport.core.PairingCode
+import io.github.tungkernel.teleport.core.PairingDecision
 import io.github.tungkernel.teleport.core.PairingEvent
+import io.github.tungkernel.teleport.core.PairingGate
 import io.github.tungkernel.teleport.core.PairingInitiator
 import io.github.tungkernel.teleport.core.PairingOutcome
 import io.github.tungkernel.teleport.core.PairingResponder
+import io.github.tungkernel.teleport.core.PairingSlot
 import io.github.tungkernel.teleport.core.ProtocolConstants
 import io.github.tungkernel.teleport.core.WireMessage
 import io.github.tungkernel.teleport.net.ControlChannel
@@ -100,11 +103,14 @@ class TeleportNode(
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val stateLock = Any()
     private val discoveryLock = Any()
+    private val pairingGateLock = Any()
     private val pairingMutex = Mutex()
     private val random = SecureRandom()
 
     private val _settings = MutableStateFlow(AppSettingsStore.load(config.configDir))
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private val pairingGate = PairingGate(identity.deviceId, accepting = !_settings.value.stealth)
 
     private val _peers = MutableStateFlow<List<PeerStatus>>(emptyList())
     val peers: StateFlow<List<PeerStatus>> = _peers.asStateFlow()
@@ -257,7 +263,10 @@ class TeleportNode(
         addresses: List<String>,
         port: Int = TeleportClient.DEFAULT_PORT,
     ) {
-        val device = trustStore.get(deviceId) ?: error("Thiết bị chưa ghép đôi: $deviceId")
+        val device =
+            synchronized(stateLock) {
+                trustStore.get(deviceId)
+            } ?: error("Thiết bị chưa ghép đôi: $deviceId")
         val peerCert = DeviceIdentity.peerCertFromPem(device.certPem)
         val conn =
             TeleportClient.openControl(
@@ -270,12 +279,29 @@ class TeleportNode(
                 socketBinder = config.socketBinder,
             )
         val ip = conn.peer.address
-        runCatching {
-            trustStore.setLastAddress(deviceId, ip, port)
+        val trustedName =
+            synchronized(stateLock) {
+                val latest = trustStore.get(deviceId)
+                if (latest == null || latest.fingerprint != peerCert.fingerprint) {
+                    null
+                } else {
+                    runCatching { trustStore.setLastAddress(deviceId, ip, port) }
+                    latest.name
+                }
+            }
+        if (trustedName == null) {
+            conn.abort()
+            error("Thiết bị đã bị hủy ghép đôi: $deviceId")
         }
-        listener?.notePriorityIp(ip)
+        val controlHandle = listener?.noteControlOpened(ip, peerCert.fingerprint) ?: 0L
         scope.launch {
-            runControlSession(conn, device.name, peerCert)
+            try {
+                runControlSession(conn, trustedName, peerCert)
+            } finally {
+                if (controlHandle > 0L) {
+                    listener?.noteControlClosed(controlHandle)
+                }
+            }
         }
     }
 
@@ -285,20 +311,32 @@ class TeleportNode(
         port: Int = TeleportClient.DEFAULT_PORT,
     ): PairingOutcome =
         pairingMutex.withLock {
-            val conn =
-                TeleportClient.openPairing(
-                    addresses = addresses,
-                    port = port,
-                    hello = currentHello(),
-                    socketBinder = config.socketBinder,
-                )
-            val peerCert = conn.peer.cert ?: error("Máy kia không gửi chứng chỉ")
+            val primaryIp = addresses.firstOrNull()?.takeIf { it.isNotBlank() } ?: "0.0.0.0"
+            val slot =
+                synchronized(pairingGateLock) {
+                    pairingGate.beginOutgoing(primaryIp, addresses.drop(1))
+                } ?: return@withLock PairingOutcome.PEER_BUSY
+            var outcome = PairingOutcome.CONNECTION_LOST
+            var conn: TeleportConnection? = null
             try {
-                runInitiatorPairingSession(conn, peerCert)
+                val opened =
+                    TeleportClient.openPairing(
+                        addresses = addresses,
+                        port = port,
+                        hello = currentHello(),
+                        socketBinder = config.socketBinder,
+                    )
+                conn = opened
+                val peerCert = opened.peer.cert ?: error("Máy kia không gửi chứng chỉ")
+                outcome = runInitiatorPairingSession(opened, peerCert)
+                return@withLock outcome
             } finally {
                 _pairingPrompt.value = null
                 activePairingDecision = null
-                conn.close()
+                conn?.close()
+                synchronized(pairingGateLock) {
+                    pairingGate.finish(slot, outcome, monotonicSec())
+                }
             }
         }
 
@@ -314,13 +352,17 @@ class TeleportNode(
 
     /** Hủy ghép đôi [deviceId]: xóa khỏi `trusted.json`, dựng lại `SSLContext` và cắt kết nối ngay. */
     suspend fun unpair(deviceId: String) {
-        transferEngine.cancelTransfersForPeer(deviceId)
-        if (trustStore.get(deviceId) != null) {
-            trustStore.remove(deviceId)
+        val removedLink: ControlLinkState?
+        synchronized(stateLock) {
+            if (trustStore.get(deviceId) != null) {
+                trustStore.remove(deviceId)
+            }
+            removedLink = activeControlLinks.remove(deviceId)
+            listener?.revokeDevice(deviceId)
+            refreshPeersSnapshot()
         }
-        listener?.revokeDevice(deviceId)
-        activeControlLinks.remove(deviceId)?.connection?.abort()
-        refreshPeersSnapshot()
+        removedLink?.connection?.abort()
+        transferEngine.cancelTransfersForPeer(deviceId)
     }
 
     /** Gửi tin nhắn văn bản `chat_text` tới thiết bị tin cậy [deviceId]. */
@@ -362,6 +404,11 @@ class TeleportNode(
         if (updated.deviceName != previous.deviceName) {
             listener?.updateHello(currentHello())
         }
+        if (updated.stealth != previous.stealth) {
+            synchronized(pairingGateLock) {
+                pairingGate.accepting = !updated.stealth
+            }
+        }
         val advertisingChanged = updated.deviceName != previous.deviceName || updated.stealth != previous.stealth
         if (listener != null && advertisingChanged) {
             syncAdvertising()
@@ -400,8 +447,20 @@ class TeleportNode(
                 controlIsServer = conn.isServer,
             )
         val link = ControlLinkState(conn, endpoint)
-        activeControlLinks.put(deviceId, link)?.connection?.abort()
-        refreshPeersSnapshot()
+        val accepted =
+            synchronized(stateLock) {
+                if (!trustStore.isTrusted(peerCert.fingerprint)) {
+                    false
+                } else {
+                    activeControlLinks.put(deviceId, link)?.connection?.abort()
+                    refreshPeersSnapshot()
+                    true
+                }
+            }
+        if (!accepted) {
+            conn.abort()
+            return
+        }
         transferEngine.onPeerReconnected(deviceId)
         try {
             ControlChannel(conn).run { msg ->
@@ -422,44 +481,63 @@ class TeleportNode(
 
     private suspend fun handleIncomingPairing(conn: TeleportConnection) {
         val req = conn.opening as? PairRequest ?: return
-        if (!pairingMutex.tryLock()) {
+        val gateAdmission =
+            synchronized(pairingGateLock) {
+                pairingGate.admit(conn.peer.address, conn.peer.hello.deviceId, monotonicSec())
+            }
+        val slot = gateAdmission.slot
+        if (gateAdmission.decision != PairingDecision.ACCEPT || slot == null) {
             runCatching { conn.writeMessage(PairAbort(AbortReason.BUSY.wire)) }
             return
         }
-        val nonce = ByteArray(PairingCode.NONCE_SIZE).also { random.nextBytes(it) }
-        val existingFp = trustStore.get(conn.peer.hello.deviceId)?.fingerprint
-        val responder =
-            PairingResponder(
-                selfFingerprint = identity.fingerprint,
-                peerHello = conn.peer.hello,
-                nonceResponder = nonce,
-                parsePeerCertPem = { pem ->
-                    runCatching { DeviceIdentity.peerCertFromPem(pem) }
-                        .map { DeviceCert(it.deviceId, it.fingerprint, it.pem) }
-                        .getOrNull()
-                },
-                verifyProof = { cert, payload, sig ->
-                    val pc = DeviceIdentity.peerCertFromPem(cert.pem)
-                    DeviceIdentity.verifyPairingProof(pc, payload, sig)
-                },
-                existingTrustedFingerprint = existingFp,
-            )
+        if (!pairingMutex.tryLock()) {
+            synchronized(pairingGateLock) {
+                pairingGate.finish(slot, PairingOutcome.CANCELLED, monotonicSec())
+            }
+            runCatching { conn.writeMessage(PairAbort(AbortReason.BUSY.wire)) }
+            return
+        }
+        val responder = createPairingResponder(conn)
         var now = monotonicSec()
         val holder = PairingOutcomeHolder()
         try {
             val handleFn: (PairingEvent, Double) -> List<PairingAction> = { ev, t -> responder.handle(ev, t) }
             val initActs = handleFn(PairingEvent.MessageReceived(req), now)
-            drivePairingActions(conn, handleFn, initActs, now, holder)
+            drivePairingActions(conn, handleFn, initActs, now, holder, responderSlot = slot)
             while (!holder.done) {
                 val next = conn.readMessage() ?: break
                 now = maxOf(now + MIN_STEP_SEC, monotonicSec())
-                drivePairingActions(conn, handleFn, handleFn(PairingEvent.MessageReceived(next), now), now, holder)
+                val acts = handleFn(PairingEvent.MessageReceived(next), now)
+                drivePairingActions(conn, handleFn, acts, now, holder, responderSlot = slot)
             }
         } finally {
             _pairingPrompt.value = null
             activePairingDecision = null
+            synchronized(pairingGateLock) {
+                pairingGate.finish(slot, holder.outcome, monotonicSec())
+            }
             pairingMutex.unlock()
         }
+    }
+
+    private fun createPairingResponder(conn: TeleportConnection): PairingResponder {
+        val nonce = ByteArray(PairingCode.NONCE_SIZE).also { random.nextBytes(it) }
+        val existingFp = synchronized(stateLock) { trustStore.get(conn.peer.hello.deviceId)?.fingerprint }
+        return PairingResponder(
+            selfFingerprint = identity.fingerprint,
+            peerHello = conn.peer.hello,
+            nonceResponder = nonce,
+            parsePeerCertPem = { pem ->
+                runCatching { DeviceIdentity.peerCertFromPem(pem) }
+                    .map { DeviceCert(it.deviceId, it.fingerprint, it.pem) }
+                    .getOrNull()
+            },
+            verifyProof = { cert, payload, sig ->
+                val pc = DeviceIdentity.peerCertFromPem(cert.pem)
+                DeviceIdentity.verifyPairingProof(pc, payload, sig)
+            },
+            existingTrustedFingerprint = existingFp,
+        )
     }
 
     private suspend fun runInitiatorPairingSession(
@@ -496,12 +574,18 @@ class TeleportNode(
         actions: List<PairingAction>,
         now: Double,
         holder: PairingOutcomeHolder,
+        responderSlot: PairingSlot? = null,
     ) {
         var shownPrompt: PairingPrompt? = null
         for (action in actions) {
             when (action) {
                 is PairingAction.SendMessage -> conn.writeMessage(action.message)
-                is PairingAction.ShowCode ->
+                is PairingAction.ShowCode -> {
+                    if (responderSlot != null) {
+                        synchronized(pairingGateLock) {
+                            pairingGate.codeShown(responderSlot, monotonicSec())
+                        }
+                    }
                     shownPrompt =
                         PairingPrompt(
                             action.code,
@@ -510,6 +594,7 @@ class TeleportNode(
                             action.peerName,
                             action.peerOs,
                         )
+                }
                 is PairingAction.SavePeer -> savePairedPeer(action.peer, action.peerName)
                 is PairingAction.Close -> {
                     holder.outcome = action.outcome
@@ -522,7 +607,7 @@ class TeleportNode(
             val accepted = awaitPairingUserDecision(shownPrompt)
             val event = if (accepted) PairingEvent.UserConfirmed else PairingEvent.UserRejected
             val nextNow = maxOf(now + MIN_STEP_SEC, monotonicSec())
-            drivePairingActions(conn, handleFn, handleFn(event, nextNow), nextNow, holder)
+            drivePairingActions(conn, handleFn, handleFn(event, nextNow), nextNow, holder, responderSlot)
         }
     }
 
