@@ -189,5 +189,4 @@ private val EnglishCopy =
     )
 
 /** Chọn bộ chuỗi giao diện tương ứng với mã ngôn ngữ [language]. */
-fun copyForLanguage(language: String): UiCopy =
-    if (language == AppSettings.LANG_EN) EnglishCopy else VietnameseCopy
+fun copyForLanguage(language: String): UiCopy = if (language == AppSettings.LANG_EN) EnglishCopy else VietnameseCopy
