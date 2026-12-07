@@ -5,6 +5,7 @@ import org.bouncycastle.asn1.ASN1Encoding
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.DEROctetString
 import org.bouncycastle.asn1.nist.NISTObjectIdentifiers
+import org.bouncycastle.asn1.sec.SECObjectIdentifiers
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.AlgorithmIdentifier
 import org.bouncycastle.asn1.x509.BasicConstraints
@@ -14,8 +15,8 @@ import org.bouncycastle.asn1.x9.ECNamedCurveTable
 import org.bouncycastle.asn1.x9.X9ObjectIdentifiers
 import org.bouncycastle.cert.X509v3CertificateBuilder
 import org.bouncycastle.crypto.generators.ECKeyPairGenerator
-import org.bouncycastle.crypto.params.ECDomainParameters
 import org.bouncycastle.crypto.params.ECKeyGenerationParameters
+import org.bouncycastle.crypto.params.ECNamedDomainParameters
 import org.bouncycastle.crypto.params.ECPrivateKeyParameters
 import org.bouncycastle.crypto.params.ECPublicKeyParameters
 import org.bouncycastle.crypto.util.SubjectPublicKeyInfoFactory
@@ -80,7 +81,15 @@ class DeviceIdentityTest {
     @Test(expected = InvalidCertificate::class)
     fun caCertificateIsRejected() {
         val curve = ECNamedCurveTable.getByName("secp256r1")
-        val domain = ECDomainParameters(curve.curve, curve.g, curve.n, curve.h, curve.seed)
+        val domain =
+            ECNamedDomainParameters(
+                SECObjectIdentifiers.secp256r1,
+                curve.curve,
+                curve.g,
+                curve.n,
+                curve.h,
+                curve.seed,
+            )
         val gen = ECKeyPairGenerator().apply { init(ECKeyGenerationParameters(domain, SecureRandom())) }
         val kp = gen.generateKeyPair()
         val priv = kp.private as ECPrivateKeyParameters
@@ -110,7 +119,15 @@ class DeviceIdentityTest {
     @Test(expected = InvalidCertificate::class)
     fun netscapeCertTypeAndKeyCertSignAreRejected() {
         val curve = ECNamedCurveTable.getByName("secp256r1")
-        val domain = ECDomainParameters(curve.curve, curve.g, curve.n, curve.h, curve.seed)
+        val domain =
+            ECNamedDomainParameters(
+                SECObjectIdentifiers.secp256r1,
+                curve.curve,
+                curve.g,
+                curve.n,
+                curve.h,
+                curve.seed,
+            )
         val gen = ECKeyPairGenerator().apply { init(ECKeyGenerationParameters(domain, SecureRandom())) }
         val kp = gen.generateKeyPair()
         val priv = kp.private as ECPrivateKeyParameters

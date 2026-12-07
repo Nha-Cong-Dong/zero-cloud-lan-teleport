@@ -26,8 +26,8 @@ import org.bouncycastle.cert.X509CertificateHolder
 import org.bouncycastle.cert.X509v3CertificateBuilder
 import org.bouncycastle.crypto.digests.SHA256Digest
 import org.bouncycastle.crypto.generators.ECKeyPairGenerator
-import org.bouncycastle.crypto.params.ECDomainParameters
 import org.bouncycastle.crypto.params.ECKeyGenerationParameters
+import org.bouncycastle.crypto.params.ECNamedDomainParameters
 import org.bouncycastle.crypto.params.ECPrivateKeyParameters
 import org.bouncycastle.crypto.params.ECPublicKeyParameters
 import org.bouncycastle.crypto.signers.ECDSASigner
@@ -172,7 +172,8 @@ object DeviceIdentity {
 
     private val P256_CURVE = ECNamedCurveTable.getByName("secp256r1")
     private val P256_DOMAIN =
-        ECDomainParameters(
+        ECNamedDomainParameters(
+            SECObjectIdentifiers.secp256r1,
             P256_CURVE.curve,
             P256_CURVE.g,
             P256_CURVE.n,
@@ -440,7 +441,11 @@ object DeviceIdentity {
             throw identityError(configDir, "$KEY_FILE không phải khóa ECDSA P-256")
         }
         val derivedQ = P256_DOMAIN.g.multiply(priv.d).normalize()
-        if (derivedQ != expectedPub.q.normalize()) {
+        val expectedQ = expectedPub.q.normalize()
+        val samePoint =
+            derivedQ.affineXCoord.toBigInteger() == expectedQ.affineXCoord.toBigInteger() &&
+                derivedQ.affineYCoord.toBigInteger() == expectedQ.affineYCoord.toBigInteger()
+        if (!samePoint) {
             throw identityError(configDir, "$KEY_FILE không khớp $CERT_FILE")
         }
         return priv
