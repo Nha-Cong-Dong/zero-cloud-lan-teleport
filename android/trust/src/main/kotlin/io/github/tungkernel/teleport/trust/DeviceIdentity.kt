@@ -181,11 +181,9 @@ object DeviceIdentity {
         )
     private val RANDOM = SecureRandom()
 
-    fun fingerprintOfDer(der: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(der).toHexLower()
+    fun fingerprintOfDer(der: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(der).toHexLower()
 
-    fun formatFingerprint(hexFp: String): String =
-        hexFp.uppercase(Locale.ROOT).chunked(2).joinToString(":")
+    fun formatFingerprint(hexFp: String): String = hexFp.uppercase(Locale.ROOT).chunked(2).joinToString(":")
 
     fun peerCertFromPem(pem: String): PeerCert {
         if (pem.length > MAX_PEM_LEN) {
@@ -220,7 +218,10 @@ object DeviceIdentity {
         return validateHolder(holder)
     }
 
-    fun loadOrCreateIdentity(configDir: File, keyWrapper: PrivateKeyWrapper): Identity {
+    fun loadOrCreateIdentity(
+        configDir: File,
+        keyWrapper: PrivateKeyWrapper,
+    ): Identity {
         if (!configDir.exists() && !configDir.mkdirs() && !configDir.exists()) {
             throw IdentityError("không tạo được thư mục danh tính: $configDir")
         }
@@ -240,7 +241,10 @@ object DeviceIdentity {
         return loadIdentity(configDir, certFile, keyFile, keyWrapper)
     }
 
-    fun loadPairingSigner(identity: Identity, keyWrapper: PrivateKeyWrapper): PairingSigner {
+    fun loadPairingSigner(
+        identity: Identity,
+        keyWrapper: PrivateKeyWrapper,
+    ): PairingSigner {
         val configDir = identity.keyFile.parentFile ?: File(".")
         val certText = readCertText(configDir, identity.certFile)
         val keyWrapped = readKeyBytes(configDir, identity.keyFile)
@@ -258,10 +262,19 @@ object DeviceIdentity {
         return PairingSigner(privateKey, identity.deviceId)
     }
 
-    fun signPayload(identity: Identity, keyWrapper: PrivateKeyWrapper, payload: ByteArray): ByteArray =
-        loadPairingSigner(identity, keyWrapper).sign(payload)
+    fun signPayload(
+        identity: Identity,
+        keyWrapper: PrivateKeyWrapper,
+        payload: ByteArray,
+    ): ByteArray {
+        return loadPairingSigner(identity, keyWrapper).sign(payload)
+    }
 
-    fun verifyPairingProof(peer: PeerCert, payload: ByteArray, signature: ByteArray): Boolean {
+    fun verifyPairingProof(
+        peer: PeerCert,
+        payload: ByteArray,
+        signature: ByteArray,
+    ): Boolean {
         if (signature.size != PairingCode.PROOF_SIGNATURE_SIZE) {
             return false
         }
@@ -275,8 +288,9 @@ object DeviceIdentity {
             if (fingerprintOfDer(holder.encoded) != peer.fingerprint) {
                 return false
             }
-            val pubKey = PublicKeyFactory.createKey(holder.subjectPublicKeyInfo) as? ECPublicKeyParameters
-                ?: return false
+            val pubKey =
+                PublicKeyFactory.createKey(holder.subjectPublicKeyInfo) as? ECPublicKeyParameters
+                    ?: return false
             if (!isP256Spki(holder.subjectPublicKeyInfo)) {
                 return false
             }
@@ -289,10 +303,19 @@ object DeviceIdentity {
         }
     }
 
-    fun verifySignature(peer: PeerCert, payload: ByteArray, signature: ByteArray): Boolean =
-        verifyPairingProof(peer, payload, signature)
+    fun verifySignature(
+        peer: PeerCert,
+        payload: ByteArray,
+        signature: ByteArray,
+    ): Boolean {
+        return verifyPairingProof(peer, payload, signature)
+    }
 
-    private fun createIdentity(certFile: File, keyFile: File, keyWrapper: PrivateKeyWrapper) {
+    private fun createIdentity(
+        certFile: File,
+        keyFile: File,
+        keyWrapper: PrivateKeyWrapper,
+    ) {
         val generator = ECKeyPairGenerator()
         generator.init(ECKeyGenerationParameters(P256_DOMAIN, RANDOM))
         val pair = generator.generateKeyPair()
@@ -353,8 +376,11 @@ object DeviceIdentity {
         )
     }
 
-    private fun readCertText(configDir: File, certFile: File): String =
-        try {
+    private fun readCertText(
+        configDir: File,
+        certFile: File,
+    ): String {
+        return try {
             val raw = certFile.readBytes()
             if (raw.any { (it.toInt() and BYTE_MASK) >= ASCII_LIMIT }) {
                 throw identityError(configDir, "$CERT_FILE chứa ký tự không phải ASCII")
@@ -365,13 +391,18 @@ object DeviceIdentity {
         } catch (e: Exception) {
             throw identityError(configDir, "không đọc được $CERT_FILE: ${e.message}", e)
         }
+    }
 
-    private fun readKeyBytes(configDir: File, keyFile: File): ByteArray =
-        try {
+    private fun readKeyBytes(
+        configDir: File,
+        keyFile: File,
+    ): ByteArray {
+        return try {
             keyFile.readBytes()
         } catch (e: Exception) {
             throw identityError(configDir, "không đọc được $KEY_FILE: ${e.message}", e)
         }
+    }
 
     private fun unwrapAndCheckKey(
         configDir: File,
@@ -417,8 +448,9 @@ object DeviceIdentity {
 
     private fun parsePemHolder(body: String): X509CertificateHolder =
         try {
-            val obj = PemReader(StringReader(body)).use { it.readPemObject() }
-                ?: throw InvalidCertificate("không đọc được khối PEM")
+            val obj =
+                PemReader(StringReader(body)).use { it.readPemObject() }
+                    ?: throw InvalidCertificate("không đọc được khối PEM")
             if (obj.type != "CERTIFICATE") {
                 throw InvalidCertificate("PEM phải có nhãn CERTIFICATE")
             }
@@ -519,14 +551,22 @@ object DeviceIdentity {
         }
     }
 
-    private fun identityError(configDir: File, detail: String, cause: Throwable? = null): IdentityError =
-        IdentityError(
+    private fun identityError(
+        configDir: File,
+        detail: String,
+        cause: Throwable? = null,
+    ): IdentityError {
+        return IdentityError(
             "Danh tính thiết bị trong $configDir bị hỏng hoặc thiếu ($detail). " +
                 "Nếu muốn tạo danh tính mới, hãy xóa $CERT_FILE, $KEY_FILE và ${TrustStore.TRUSTED_FILE}.",
             cause,
         )
+    }
 
-    private fun countOccurrences(haystack: String, needle: String): Int {
+    private fun countOccurrences(
+        haystack: String,
+        needle: String,
+    ): Int {
         var count = 0
         var idx = 0
         while (true) {

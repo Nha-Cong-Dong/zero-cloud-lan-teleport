@@ -70,6 +70,5 @@ class MessagesVectorTest {
         }
     }
 
-    private fun wireConnectionKind(wire: String): ConnectionKind =
-        ConnectionKind.entries.first { it.wire == wire }
+    private fun wireConnectionKind(wire: String): ConnectionKind = ConnectionKind.entries.first { it.wire == wire }
 }

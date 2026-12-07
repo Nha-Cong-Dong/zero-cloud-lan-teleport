@@ -9,7 +9,10 @@ import java.nio.file.StandardCopyOption
 
 /** Ghi tệp nguyên tử: ghi ra tệp tạm cùng thư mục -> `fsync` -> đổi tên thay thế. */
 object AtomicFile {
-    fun writeAtomic(target: File, content: ByteArray) {
+    fun writeAtomic(
+        target: File,
+        content: ByteArray,
+    ) {
         val parent = target.parentFile ?: throw IOException("tệp không có thư mục cha: $target")
         if (!parent.exists() && !parent.mkdirs() && !parent.exists()) {
             throw IOException("không tạo được thư mục: $parent")

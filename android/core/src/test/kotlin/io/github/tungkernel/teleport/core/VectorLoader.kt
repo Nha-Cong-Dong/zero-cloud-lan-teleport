@@ -16,6 +16,5 @@ internal object VectorLoader {
         return Json.parseToJsonElement(file.readText(Charsets.UTF_8)).jsonObject
     }
 
-    fun JsonObject.array(key: String): JsonArray =
-        this[key] as? JsonArray ?: error("Thiếu mảng '$key'")
+    fun JsonObject.array(key: String): JsonArray = this[key] as? JsonArray ?: error("Thiếu mảng '$key'")
 }

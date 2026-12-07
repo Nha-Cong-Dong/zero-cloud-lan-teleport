@@ -8,6 +8,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -44,27 +45,31 @@ class TrustStore private constructor(
 
     fun get(deviceId: String): TrustedDevice? = store[deviceId]
 
-    fun byFingerprint(fingerprint: String): TrustedDevice? =
-        store.values.firstOrNull { it.fingerprint == fingerprint }
+    fun byFingerprint(fingerprint: String): TrustedDevice? = store.values.firstOrNull { it.fingerprint == fingerprint }
 
     fun findByName(name: String): List<TrustedDevice> {
         val key = name.lowercase(Locale.ROOT)
         return devices().filter { it.name.lowercase(Locale.ROOT) == key }
     }
 
-    fun sameNamePeers(name: String, excludeId: String): List<TrustedDevice> {
+    fun sameNamePeers(
+        name: String,
+        excludeId: String,
+    ): List<TrustedDevice> {
         if (name.trim().isEmpty()) return emptyList()
         val key = nameKey(name)
         return devices().filter { it.deviceId != excludeId && nameKey(it.name) == key }
     }
 
-    fun isTrusted(fingerprint: String): Boolean =
-        byFingerprint(fingerprint) != null
+    fun isTrusted(fingerprint: String): Boolean = byFingerprint(fingerprint) != null
 
-    fun certPems(): List<String> =
-        devices().map { it.certPem }
+    fun certPems(): List<String> = devices().map { it.certPem }
 
-    fun add(peer: PeerCert, name: String, now: Instant = Instant.now()): TrustedDevice {
+    fun add(
+        peer: PeerCert,
+        name: String,
+        now: Instant = Instant.now(),
+    ): TrustedDevice {
         MessageRules.validateDeviceName(name)
         require(DeviceIdentity.peerCertFromPem(peer.pem) == peer) {
             "device_id/fingerprint không khớp với chứng chỉ"
@@ -91,7 +96,10 @@ class TrustStore private constructor(
         return device
     }
 
-    fun rename(deviceId: String, name: String): TrustedDevice {
+    fun rename(
+        deviceId: String,
+        name: String,
+    ): TrustedDevice {
         MessageRules.validateDeviceName(name)
         val device = store[deviceId] ?: throw NoSuchElementException(deviceId)
         if (device.name == name) return device
@@ -102,7 +110,11 @@ class TrustStore private constructor(
         return updatedDevice
     }
 
-    fun setLastAddress(deviceId: String, ip: String, port: Int): TrustedDevice {
+    fun setLastAddress(
+        deviceId: String,
+        ip: String,
+        port: Int,
+    ): TrustedDevice {
         val endpoint = Links.checkEndpoint(ip, port)
         val device = store[deviceId] ?: throw NoSuchElementException(deviceId)
         if (device.lastAddress == endpoint) return device
@@ -196,9 +208,13 @@ class TrustStore private constructor(
             return TrustStore(file, parseStore(file, data))
         }
 
-        private fun parseStore(file: File, rootEl: kotlinx.serialization.json.JsonElement): Map<String, TrustedDevice> {
-            val data = rootEl as? JsonObject
-                ?: throw TrustStoreError("$file: nội dung phải là một JSON object")
+        private fun parseStore(
+            file: File,
+            rootEl: JsonElement,
+        ): Map<String, TrustedDevice> {
+            val data =
+                rootEl as? JsonObject
+                    ?: throw TrustStoreError("$file: nội dung phải là một JSON object")
             val version =
                 try {
                     MessageRules.requireIntInRange(
@@ -213,8 +229,9 @@ class TrustStore private constructor(
             if (version > STORE_VERSION) {
                 throw TrustStoreError("$file: phiên bản $version mới hơn bản hỗ trợ ($STORE_VERSION)")
             }
-            val entries = data["devices"] as? JsonArray
-                ?: throw TrustStoreError("$file: trường devices phải là danh sách")
+            val entries =
+                data["devices"] as? JsonArray
+                    ?: throw TrustStoreError("$file: trường devices phải là danh sách")
             val devices = LinkedHashMap<String, TrustedDevice>()
             val fingerprints = HashSet<String>()
             entries.forEachIndexed { index, entry ->
@@ -277,7 +294,10 @@ class TrustStore private constructor(
             }
         }
 
-        private fun decodeUtf8AllowBom(file: File, raw: ByteArray): String {
+        private fun decodeUtf8AllowBom(
+            file: File,
+            raw: ByteArray,
+        ): String {
             val hasBom = raw.size >= BOM_LEN && raw[0] == BOM_0 && raw[1] == BOM_1 && raw[2] == BOM_2
             val offset = if (hasBom) BOM_LEN else 0
             return try {

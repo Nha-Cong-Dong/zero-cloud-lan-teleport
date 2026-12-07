@@ -14,10 +14,7 @@ import java.io.File
 class TrustCryptoVectorTest {
     private fun loadVector(fileName: String) =
         Json.parseToJsonElement(
-            File(
-                requireNotNull(System.getProperty("teleport.vectorsDir")),
-                fileName,
-            ).readText(Charsets.UTF_8),
+            File(requireNotNull(System.getProperty("teleport.vectorsDir")), fileName).readText(Charsets.UTF_8),
         ).jsonObject
 
     @Test
