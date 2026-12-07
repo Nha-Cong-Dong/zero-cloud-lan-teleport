@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "android/**"
   pull_request:
 
 permissions:
@@ -75,7 +77,12 @@ jobs:
                   if f in SPEC_DOCS:
                       code = run_core = run_gui = run_packaging = True
                       break
-                  if f in IGNORED_EXACT or fnmatch.fnmatch(f, ".agents/*") or fnmatch.fnmatch(f, "docs/*"):
+                  if (
+                      f in IGNORED_EXACT
+                      or fnmatch.fnmatch(f, ".agents/*")
+                      or fnmatch.fnmatch(f, "docs/*")
+                      or fnmatch.fnmatch(f, "android/*")
+                  ):
                       continue
                   if (
                       fnmatch.fnmatch(f, "src/teleport/ui/*")
