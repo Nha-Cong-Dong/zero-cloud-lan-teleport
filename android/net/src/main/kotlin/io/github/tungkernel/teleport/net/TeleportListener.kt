@@ -83,7 +83,7 @@ class TeleportListener(
             if (closed) {
                 socket.close()
                 scope.cancel()
-                throw IllegalStateException("TeleportListener đã đóng")
+                error("TeleportListener đã đóng")
             }
             serverSocket = socket
             acceptScope = scope

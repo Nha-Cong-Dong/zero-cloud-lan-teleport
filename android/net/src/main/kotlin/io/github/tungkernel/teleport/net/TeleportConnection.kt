@@ -32,7 +32,6 @@ import java.io.BufferedOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
-import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLSocket
 
@@ -243,12 +242,7 @@ internal fun readFramedJsonObject(
     input: InputStream,
     maxSize: Int,
 ): JsonObject? {
-    val first =
-        try {
-            input.read()
-        } catch (e: SocketTimeoutException) {
-            throw e
-        }
+    val first = input.read()
     if (first < 0) {
         return null
     }

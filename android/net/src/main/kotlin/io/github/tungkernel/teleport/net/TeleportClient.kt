@@ -42,6 +42,16 @@ object TeleportClient {
     private const val IPV4_OCTETS = 4
     private const val OCTET_MAX = 255
 
+    private class DialSpec(
+        val sslContext: SSLContext,
+        val helloFrame: ByteArray,
+        val kind: ConnectionKind,
+        val expectedFingerprint: String?,
+        val socketBinder: SocketBinder,
+        val openingTimeoutMs: Int,
+        val ioDispatcher: CoroutineDispatcher,
+    )
+
     /** Mở kết nối ghép đôi ẩn danh; thử song song mọi địa chỉ và giữ kết nối thắng đầu tiên. */
     suspend fun openPairing(
         addresses: List<String>,
@@ -56,13 +66,16 @@ object TeleportClient {
         return openAny(
             addresses = checked,
             port = port,
-            sslContext = TlsConfig.anonymousClientContext(),
-            hello = hello,
-            kind = ConnectionKind.PAIRING,
-            expectedFingerprint = null,
-            socketBinder = socketBinder,
-            openingTimeoutMs = openingTimeoutMs,
-            ioDispatcher = ioDispatcher,
+            spec =
+                DialSpec(
+                    sslContext = TlsConfig.anonymousClientContext(),
+                    helloFrame = Messages.encodeWire(hello),
+                    kind = ConnectionKind.PAIRING,
+                    expectedFingerprint = null,
+                    socketBinder = socketBinder,
+                    openingTimeoutMs = openingTimeoutMs,
+                    ioDispatcher = ioDispatcher,
+                ),
         )
     }
 
@@ -123,13 +136,16 @@ object TeleportClient {
         return openAny(
             addresses = checked,
             port = port,
-            sslContext = ctx,
-            hello = hello,
-            kind = ConnectionKind.CONTROL,
-            expectedFingerprint = expectedServerCert.fingerprint,
-            socketBinder = socketBinder,
-            openingTimeoutMs = openingTimeoutMs,
-            ioDispatcher = ioDispatcher,
+            spec =
+                DialSpec(
+                    sslContext = ctx,
+                    helloFrame = Messages.encodeWire(hello),
+                    kind = ConnectionKind.CONTROL,
+                    expectedFingerprint = expectedServerCert.fingerprint,
+                    socketBinder = socketBinder,
+                    openingTimeoutMs = openingTimeoutMs,
+                    ioDispatcher = ioDispatcher,
+                ),
         )
     }
 
@@ -153,19 +169,19 @@ object TeleportClient {
             "hello.device_id phải trùng với identity.deviceId"
         }
         val ctx = TlsConfig.trustedClientContext(identity, keyWrapper, expectedServerCert)
+        val spec =
+            DialSpec(
+                sslContext = ctx,
+                helloFrame = Messages.encodeWire(hello),
+                kind = ConnectionKind.DATA,
+                expectedFingerprint = expectedServerCert.fingerprint,
+                socketBinder = socketBinder,
+                openingTimeoutMs = openingTimeoutMs,
+                ioDispatcher = ioDispatcher,
+            )
         val conn =
             withTimeout(openingTimeoutMs.toLong()) {
-                attemptAddress(
-                    address = address,
-                    port = port,
-                    sslContext = ctx,
-                    helloFrame = Messages.encodeWire(hello),
-                    kind = ConnectionKind.DATA,
-                    expectedFingerprint = expectedServerCert.fingerprint,
-                    socketBinder = socketBinder,
-                    openingTimeoutMs = openingTimeoutMs,
-                    ioDispatcher = ioDispatcher,
-                )
+                attemptAddress(address = address, port = port, spec = spec)
             }
         try {
             withTimeout(openingTimeoutMs.toLong()) {
@@ -184,30 +200,12 @@ object TeleportClient {
     private suspend fun openAny(
         addresses: List<String>,
         port: Int,
-        sslContext: SSLContext,
-        hello: Hello,
-        kind: ConnectionKind,
-        expectedFingerprint: String?,
-        socketBinder: SocketBinder,
-        openingTimeoutMs: Int,
-        ioDispatcher: CoroutineDispatcher,
+        spec: DialSpec,
     ): TeleportConnection {
-        val helloFrame = Messages.encodeWire(hello)
-        val winner =
-            raceAddresses(
-                addresses = addresses,
-                port = port,
-                sslContext = sslContext,
-                helloFrame = helloFrame,
-                kind = kind,
-                expectedFingerprint = expectedFingerprint,
-                socketBinder = socketBinder,
-                openingTimeoutMs = openingTimeoutMs,
-                ioDispatcher = ioDispatcher,
-            )
-        if (kind == ConnectionKind.CONTROL) {
+        val winner = raceAddresses(addresses = addresses, port = port, spec = spec)
+        if (spec.kind == ConnectionKind.CONTROL) {
             try {
-                withTimeout(openingTimeoutMs.toLong()) {
+                withTimeout(spec.openingTimeoutMs.toLong()) {
                     winner.writeMessage(ControlOpen)
                 }
             } catch (e: CancellationException) {
@@ -224,13 +222,7 @@ object TeleportClient {
     private suspend fun raceAddresses(
         addresses: List<String>,
         port: Int,
-        sslContext: SSLContext,
-        helloFrame: ByteArray,
-        kind: ConnectionKind,
-        expectedFingerprint: String?,
-        socketBinder: SocketBinder,
-        openingTimeoutMs: Int,
-        ioDispatcher: CoroutineDispatcher,
+        spec: DialSpec,
     ): TeleportConnection =
         coroutineScope {
             val signals = Channel<Pair<Int, Result<TeleportConnection>>>(addresses.size)
@@ -239,19 +231,7 @@ object TeleportClient {
                     async {
                         val res =
                             try {
-                                Result.success(
-                                    attemptAddress(
-                                        address = addr,
-                                        port = port,
-                                        sslContext = sslContext,
-                                        helloFrame = helloFrame,
-                                        kind = kind,
-                                        expectedFingerprint = expectedFingerprint,
-                                        socketBinder = socketBinder,
-                                        openingTimeoutMs = openingTimeoutMs,
-                                        ioDispatcher = ioDispatcher,
-                                    ),
-                                )
+                                Result.success(attemptAddress(address = addr, port = port, spec = spec))
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: ConnectError) {
@@ -310,15 +290,9 @@ object TeleportClient {
     private suspend fun attemptAddress(
         address: String,
         port: Int,
-        sslContext: SSLContext,
-        helloFrame: ByteArray,
-        kind: ConnectionKind,
-        expectedFingerprint: String?,
-        socketBinder: SocketBinder,
-        openingTimeoutMs: Int,
-        ioDispatcher: CoroutineDispatcher,
+        spec: DialSpec,
     ): TeleportConnection =
-        withContext(ioDispatcher) {
+        withContext(spec.ioDispatcher) {
             val rawSocket = Socket()
             val handle = coroutineContext.job.invokeOnCompletion { cause -> if (cause != null) closeQuietly(rawSocket) }
             try {
@@ -327,20 +301,20 @@ object TeleportClient {
                         rawSocket,
                         address,
                         port,
-                        sslContext,
-                        socketBinder,
-                        openingTimeoutMs,
+                        spec.sslContext,
+                        spec.socketBinder,
+                        spec.openingTimeoutMs,
                     )
-                val peerCert = verifyServerIdentity(sslSocket, address, expectedFingerprint)
-                val serverHello = exchangeOpeningHello(sslSocket, helloFrame, address, peerCert)
+                val peerCert = verifyServerIdentity(sslSocket, address, spec.expectedFingerprint)
+                val serverHello = exchangeOpeningHello(sslSocket, spec.helloFrame, address, peerCert)
                 sslSocket.soTimeout = 0
                 TeleportConnection(
                     socket = sslSocket,
-                    kind = kind,
+                    kind = spec.kind,
                     peer = PeerInfo(address = address, port = port, hello = serverHello, cert = peerCert),
                     isServer = false,
                     opening = null,
-                    ioDispatcher = ioDispatcher,
+                    ioDispatcher = spec.ioDispatcher,
                 )
             } catch (e: CancellationException) {
                 closeQuietly(rawSocket)

@@ -58,7 +58,7 @@ class TlsAndConnectionTest {
             val listener = createControlListener(idB, wrapper, listOf(certA), { storeB.isTrusted(it) }, receivedOnB)
             val port = listener.start(host = LOOPBACK_IP, port = 0)
             try {
-                verifyControlAndRevocationFlow(idA, idB, wrapper, certB, storeB, receivedOnB, listener, port)
+                verifyControlAndRevocationFlow(idA, wrapper, certB, storeB, receivedOnB, listener, port)
             } finally {
                 listener.close()
             }
@@ -66,7 +66,6 @@ class TlsAndConnectionTest {
 
     private suspend fun verifyControlAndRevocationFlow(
         idA: Identity,
-        idB: Identity,
         wrapper: PassthroughKeyWrapper,
         certB: PeerCert,
         storeB: TrustStore,
@@ -89,7 +88,6 @@ class TlsAndConnectionTest {
             j.cancel()
         }
         assertControlRejected { openTestControl(idA, wrapper, port, certB, "MayA") }
-        assertEquals(idB.deviceId.length, HEX32_LEN)
     }
 
     @Test
