@@ -1,8 +1,13 @@
 package io.github.tungkernel.teleport.app
 
 import io.github.tungkernel.teleport.core.Direction
+import io.github.tungkernel.teleport.core.FileEntry
+import io.github.tungkernel.teleport.core.Filenames
 import io.github.tungkernel.teleport.core.Hello
+import io.github.tungkernel.teleport.core.MessageRules
+import io.github.tungkernel.teleport.core.Offer
 import io.github.tungkernel.teleport.core.TransferFailureDetail
+import io.github.tungkernel.teleport.core.TransferSessionState
 import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.core.WireMessage
 import io.github.tungkernel.teleport.net.SocketBinder
@@ -10,6 +15,7 @@ import io.github.tungkernel.teleport.trust.Identity
 import io.github.tungkernel.teleport.trust.PeerCert
 import io.github.tungkernel.teleport.trust.PrivateKeyWrapper
 import java.io.File
+import java.util.UUID
 
 /** Khóa trạng thái song ngữ cho lượt truyền, dùng bởi tầng UI và thông báo Foreground Service. */
 enum class TransferNoteKey {
@@ -120,6 +126,7 @@ data class TransferEngineConfig(
     val settingsProvider: () -> AppSettings,
     val socketBinder: SocketBinder,
     val wakeGuard: TransferWakeGuard = NoOpWakeGuard,
+    val onTerminalTransfer: ((TransferSnapshot) -> Unit)? = null,
 )
 
 internal fun isTerminalTransferStatus(status: TransferStatus): Boolean =
@@ -129,7 +136,7 @@ internal fun isTerminalTransferStatus(status: TransferStatus): Boolean =
         status == TransferStatus.REJECTED
 
 internal fun buildTransferFileStates(
-    entries: List<io.github.tungkernel.teleport.core.FileEntry>,
+    entries: List<FileEntry>,
     cleanedPaths: List<String>,
 ): List<io.github.tungkernel.teleport.core.TransferFileState> =
     entries.mapIndexed { idx, entry ->
@@ -142,6 +149,65 @@ internal fun buildTransferFileStates(
             bitfield = io.github.tungkernel.teleport.core.Bitfield(count),
         )
     }
+
+internal fun createOutgoingTransfer(
+    peerDeviceId: String,
+    peerName: String,
+    sources: List<SendFileSource>,
+): Pair<ActiveTransfer, List<FileEntry>> {
+    require(sources.isNotEmpty()) { "Cần ít nhất một tệp để gửi" }
+    require(sources.size <= MessageRules.MAX_OFFER_FILES) {
+        "Vượt quá giới hạn ${MessageRules.MAX_OFFER_FILES} tệp mỗi lượt"
+    }
+    val cleanedPaths = Filenames.dedupeOfferPaths(sources.map { it.relPath })
+    val entries =
+        sources.mapIndexed { idx, src ->
+            FileEntry(
+                name = src.name,
+                size = src.size,
+                mtime = src.mtimeSec,
+                relPath = cleanedPaths[idx],
+                isDir = src.isDir,
+            )
+        }
+    val transferId = UUID.randomUUID().toString().replace("-", "")
+    val state =
+        TransferSessionState(
+            transferId = transferId,
+            peerDeviceId = peerDeviceId,
+            direction = Direction.SEND,
+            files = buildTransferFileStates(entries, cleanedPaths),
+            status = TransferStatus.WAITING,
+        )
+    return ActiveTransfer(state = state, peerName = peerName, sendSources = sources, exporter = null) to entries
+}
+
+internal fun createIncomingTransfer(
+    peerDeviceId: String,
+    peerName: String,
+    offer: Offer,
+    exporter: ReceiveExporter,
+    language: String,
+): ActiveTransfer {
+    val entries = offer.files
+    val paths = Filenames.dedupeOfferPaths(entries.map { it.relPath.ifBlank { it.name } })
+    val state =
+        TransferSessionState(
+            transferId = offer.transferId,
+            peerDeviceId = peerDeviceId,
+            direction = Direction.RECEIVE,
+            files = buildTransferFileStates(entries, paths),
+            status = TransferStatus.WAITING,
+        )
+    return ActiveTransfer(
+        state = state,
+        peerName = peerName,
+        sendSources = emptyList(),
+        exporter = exporter,
+        statusNoteKey = TransferNoteKey.WAITING_ACCEPT,
+        statusNote = formatTransferNote(TransferNoteKey.WAITING_ACCEPT, language),
+    )
+}
 
 internal fun buildTransferSnapshot(
     t: ActiveTransfer,

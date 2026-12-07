@@ -125,6 +125,7 @@ class TeleportNode(
     val pairingPrompt: StateFlow<PairingPrompt?> = _pairingPrompt.asStateFlow()
 
     private val activeControlLinks = ConcurrentHashMap<String, ControlLinkState>()
+    private val transferHistory = ArrayList<TransferSnapshot>()
 
     @Volatile
     private var activePairingDecision: CompletableDeferred<Boolean>? = null
@@ -168,19 +169,31 @@ class TeleportNode(
                 settingsProvider = { _settings.value },
                 socketBinder = config.socketBinder,
                 wakeGuard = config.wakeGuard,
+                onTerminalTransfer = ::onTransferTerminated,
             ),
         )
 
     val transfers: StateFlow<List<TransferSnapshot>>
         get() = transferEngine.transfers
 
-    /** Mở cổng lắng nghe mTLS, dọn rác truyền dở phiên trước và cập nhật trạng thái thiết bị. */
+    init {
+        val loaded = HistoryStore.load(config.configDir)
+        _chatMessages.value = loaded.chats.takeLast(HistoryStore.MAX_CHAT_ENTRIES)
+        transferHistory.addAll(loaded.transfers.takeLast(HistoryStore.MAX_TRANSFER_ENTRIES))
+        transferEngine.loadHistorySnapshots(transferHistory)
+    }
+
+    /** Mở cổng lắng nghe mTLS, khôi phục lượt truyền dở, dọn rác và cập nhật trạng thái thiết bị. */
     suspend fun start(
         host: String = TeleportListener.DEFAULT_HOST,
         port: Int = TeleportListener.DEFAULT_PORT,
     ): Int {
-        trustStore = TrustStore.load(config.configDir)
-        transferEngine.startupCleanup()
+        val trustedIds =
+            synchronized(stateLock) {
+                trustStore = TrustStore.load(config.configDir)
+                trustStore.devices().map { it.deviceId }.toSet()
+            }
+        transferEngine.startupCleanup(trustedIds)
         val trustedCerts = trustStore.devices().map { DeviceIdentity.peerCertFromPem(it.certPem) }
         val newListener =
             TeleportListener(
@@ -215,6 +228,7 @@ class TeleportNode(
         listener = null
         config.socketBinder.close()
         transferEngine.shutdown()
+        diskExecutor.settle()
         scope.cancel()
         refreshPeersSnapshot()
     }
@@ -359,10 +373,14 @@ class TeleportNode(
             }
             removedLink = activeControlLinks.remove(deviceId)
             listener?.revokeDevice(deviceId)
+            _chatMessages.value = _chatMessages.value.filter { it.peerDeviceId != deviceId }
+            transferHistory.removeAll { it.peerDeviceId == deviceId }
             refreshPeersSnapshot()
         }
         removedLink?.connection?.abort()
+        transferEngine.removeHistoryForPeer(deviceId)
         transferEngine.cancelTransfersForPeer(deviceId)
+        persistHistoryAsync()
     }
 
     /** Gửi tin nhắn văn bản `chat_text` tới thiết bị tin cậy [deviceId]. */
@@ -639,6 +657,21 @@ class TeleportNode(
         refreshPeersSnapshot()
     }
 
+    private fun onTransferTerminated(snapshot: TransferSnapshot) {
+        synchronized(stateLock) {
+            if (trustStore.get(snapshot.peerDeviceId) == null) {
+                return
+            }
+            transferHistory.removeAll { it.transferId == snapshot.transferId }
+            transferHistory.add(snapshot)
+            if (transferHistory.size > HistoryStore.MAX_TRANSFER_ENTRIES) {
+                val drop = transferHistory.size - HistoryStore.MAX_TRANSFER_ENTRIES
+                repeat(drop) { transferHistory.removeAt(0) }
+            }
+        }
+        persistHistoryAsync()
+    }
+
     private fun appendChatEntry(
         msgId: String,
         peerDeviceId: String,
@@ -654,7 +687,21 @@ class TeleportNode(
                 timestampMs = System.currentTimeMillis(),
             )
         synchronized(stateLock) {
-            _chatMessages.value = _chatMessages.value + entry
+            _chatMessages.value = (_chatMessages.value + entry).takeLast(HistoryStore.MAX_CHAT_ENTRIES)
+        }
+        persistHistoryAsync()
+    }
+
+    private fun persistHistoryAsync() {
+        val data =
+            synchronized(stateLock) {
+                HistoryData(
+                    chats = _chatMessages.value.toList(),
+                    transfers = transferHistory.toList(),
+                )
+            }
+        diskExecutor.enqueue {
+            HistoryStore.save(config.configDir, data)
         }
     }
 

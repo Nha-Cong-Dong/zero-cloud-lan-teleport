@@ -10,9 +10,13 @@ import io.github.tungkernel.teleport.core.WireMessage
 import io.github.tungkernel.teleport.net.TeleportClient
 import io.github.tungkernel.teleport.net.TeleportConnection
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -36,6 +40,7 @@ internal class ActiveTransfer(
     val exportedFiles = ArrayList<ExportedFile>()
     val sentBlockDigests = ConcurrentHashMap<Int, Array<ByteArray?>>()
     val releasedGuard = AtomicBoolean(false)
+    val terminalNotified = AtomicBoolean(false)
     private val resumeSignalLock = Any()
     private var resumeWaiter = CompletableDeferred<Unit>()
 
@@ -58,6 +63,9 @@ internal class ActiveTransfer(
     @Volatile
     var dataJob: Job? = null
 
+    @Volatile
+    var acceptTimeoutJob: Job? = null
+
     fun updateLatestResume(resume: Resume) {
         latestResume = resume
         synchronized(resumeSignalLock) {
@@ -77,9 +85,15 @@ internal class CleanupResources(
     val dataJob: Job?,
     val session: StagingFileSession?,
     val sendSources: List<SendFileSource>,
+    val deleteStaging: Boolean = true,
 )
 
-internal fun detachTransferResourcesLocked(transfer: ActiveTransfer): CleanupResources {
+internal fun detachTransferResourcesLocked(
+    transfer: ActiveTransfer,
+    deleteStaging: Boolean = true,
+): CleanupResources {
+    transfer.acceptTimeoutJob?.cancel()
+    transfer.acceptTimeoutJob = null
     val job = transfer.dataJob
     transfer.dataJob = null
     job?.cancel()
@@ -93,6 +107,7 @@ internal fun detachTransferResourcesLocked(transfer: ActiveTransfer): CleanupRes
         dataJob = job,
         session = session,
         sendSources = transfer.sendSources,
+        deleteStaging = deleteStaging,
     )
 }
 
@@ -112,9 +127,14 @@ internal suspend fun completeTransferCleanup(
         val session = res.session
         if (session != null) {
             diskExecutor.enqueue {
-                session.deleteTempFiles()
-                if (session.transferDir.exists()) {
-                    session.transferDir.deleteRecursively()
+                if (res.deleteStaging) {
+                    session.deleteTempFiles()
+                    if (session.transferDir.exists()) {
+                        session.transferDir.deleteRecursively()
+                    }
+                } else {
+                    session.flushPendingSync()
+                    session.closeHandles()
                 }
             }
         }
@@ -190,3 +210,29 @@ private suspend fun tryOpenDataOnce(
 
 private const val DATA_OPEN_RETRIES = 3
 private const val DATA_OPEN_RETRY_STEP_MS = 250L
+
+internal fun launchAcceptTimeoutJob(
+    scope: CoroutineScope,
+    transfer: ActiveTransfer,
+    timeoutMs: Long,
+    onTimeout: suspend () -> Unit,
+) {
+    val job =
+        scope.launch(start = CoroutineStart.LAZY) {
+            delay(timeoutMs)
+            val shouldReject =
+                transfer.stateMutex.withLock {
+                    if (transfer.state.status == TransferStatus.WAITING) {
+                        transfer.acceptTimeoutJob = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+            if (shouldReject) {
+                onTimeout()
+            }
+        }
+    transfer.acceptTimeoutJob = job
+    job.start()
+}

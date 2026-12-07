@@ -241,6 +241,100 @@ class TeleportNodeTest {
             }
         }
 
+    @Test
+    fun historyPersistsAcrossRestartAndClearsOnUnpair() =
+        runBlocking {
+            val wrapper = PassthroughKeyWrapper()
+            val cfgA = tempFolder.newFolder("histCfgA")
+            val cfgB = tempFolder.newFolder("histCfgB")
+            val stgA = tempFolder.newFolder("histStgA")
+            val stgB = tempFolder.newFolder("histStgB")
+            val outA = tempFolder.newFolder("histOutA")
+            val outB = tempFolder.newFolder("histOutB")
+            val idA = DeviceIdentity.loadOrCreateIdentity(cfgA, wrapper)
+            val idB = DeviceIdentity.loadOrCreateIdentity(cfgB, wrapper)
+            TrustStore.load(cfgA).add(DeviceIdentity.peerCertFromPem(idB.certPem), "PeerB")
+            TrustStore.load(cfgB).add(DeviceIdentity.peerCertFromPem(idA.certPem), "PeerA")
+
+            val nodeA = buildTestNode(cfgA, stgA, outA, wrapper)
+            val nodeB1 =
+                buildTestNode(cfgB, stgB, outB, wrapper).apply {
+                    updateSettings { it.copy(autoAccept = true) }
+                }
+            var nodeB2: TeleportNode? = null
+            var nodeB3: TeleportNode? = null
+            try {
+                val txId = sendSampleChatAndFile(nodeA, nodeB1, idA.deviceId, idB.deviceId)
+                nodeB1.stop()
+
+                nodeB2 = buildTestNode(cfgB, stgB, outB, wrapper)
+                nodeB2.start(host = LOOPBACK_IP, port = 0)
+                assertTrue(nodeB2.chatMessages.value.any { it.text == "Lich su tin nhan" })
+                assertTrue(
+                    nodeB2.transfers.value.any {
+                        it.transferId == txId && it.status == TransferStatus.COMPLETED
+                    },
+                )
+
+                nodeB2.unpair(idA.deviceId)
+                assertTrue(nodeB2.chatMessages.value.isEmpty())
+                assertTrue(nodeB2.transfers.value.isEmpty())
+                nodeB2.stop()
+                nodeB2 = null
+
+                nodeB3 = buildTestNode(cfgB, stgB, outB, wrapper)
+                assertTrue(nodeB3.chatMessages.value.isEmpty())
+                assertTrue(nodeB3.transfers.value.isEmpty())
+            } finally {
+                nodeA.stop()
+                nodeB2?.stop()
+                nodeB3?.stop()
+            }
+        }
+
+    private fun buildTestNode(
+        cfg: File,
+        stg: File,
+        out: File,
+        wrapper: PassthroughKeyWrapper,
+    ): TeleportNode =
+        TeleportNode(
+            TeleportNodeConfig(
+                configDir = cfg,
+                stagingDir = stg,
+                keyWrapper = wrapper,
+                exporterProvider = { DirectoryReceiveExporter(out) },
+            ),
+        )
+
+    private suspend fun sendSampleChatAndFile(
+        nodeA: TeleportNode,
+        nodeB: TeleportNode,
+        idA: String,
+        idB: String,
+    ): String {
+        nodeA.start(host = LOOPBACK_IP, port = 0)
+        val portB = nodeB.start(host = LOOPBACK_IP, port = 0)
+        nodeA.connectPeer(idB, listOf(LOOPBACK_IP), portB)
+        withTimeout(EVENT_TIMEOUT_MS) {
+            nodeA.peers.first { list -> list.any { it.deviceId == idB && it.online } }
+            nodeB.peers.first { list -> list.any { it.deviceId == idA && it.online } }
+        }
+        nodeA.sendChatText(idB, "Lich su tin nhan")
+        withTimeout(EVENT_TIMEOUT_MS) {
+            nodeB.chatMessages.first { list -> list.any { it.text == "Lich su tin nhan" } }
+        }
+        val srcFile = File(tempFolder.newFolder("histSrc"), "note.txt")
+        srcFile.writeText("Lich su truyen tep")
+        val txId = nodeA.sendFiles(idB, listOf(LocalFileSource(srcFile)))
+        withTimeout(EVENT_TIMEOUT_MS) {
+            nodeB.transfers.first { list ->
+                list.any { it.transferId == txId && it.status == TransferStatus.COMPLETED }
+            }
+        }
+        return txId
+    }
+
     private fun createNode(
         prefix: String,
         discoveryFactory: (() -> DiscoveryService)? = null,

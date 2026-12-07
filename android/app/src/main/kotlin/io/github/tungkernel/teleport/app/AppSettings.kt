@@ -23,6 +23,7 @@ data class AppSettings(
     val accentColor: String = ACCENT_OCEAN,
     val language: String = LANG_VI,
     val receiveTreeUri: String? = null,
+    val backgroundListen: Boolean = false,
 ) {
     init {
         MessageRules.validateDeviceName(deviceName)
@@ -108,6 +109,7 @@ object AppSettingsStore {
                 if (settings.receiveTreeUri != null) {
                     put("receive_tree_uri", settings.receiveTreeUri)
                 }
+                put("background_listen", settings.backgroundListen)
             }
         val payload = jsonFormatter.encodeToString(JsonObject.serializer(), obj) + "\n"
         AtomicFile.writeAtomic(File(configDir, SETTINGS_FILE), payload.toByteArray(Charsets.UTF_8))
@@ -138,6 +140,7 @@ object AppSettingsStore {
             stringOrNull(obj, "language")?.takeIf { it in AppSettings.VALID_LANGUAGES }
                 ?: AppSettings.LANG_VI
         val treeUri = stringOrNull(obj, "receive_tree_uri")?.takeIf { it.isNotBlank() }
+        val backgroundListen = boolOrNull(obj, "background_listen") ?: false
         return AppSettings(
             deviceName = safeName,
             stealth = stealth,
@@ -148,6 +151,7 @@ object AppSettingsStore {
             accentColor = accent,
             language = lang,
             receiveTreeUri = treeUri,
+            backgroundListen = backgroundListen,
         )
     }
 

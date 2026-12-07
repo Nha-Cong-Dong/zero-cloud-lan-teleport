@@ -52,6 +52,14 @@ private val SpeedOptions =
         (50L * MB_PER_SEC) to "50 MB/s",
     )
 
+private val AcceptTimeoutOptions =
+    listOf(
+        30 to "30s",
+        60 to "60s",
+        120 to "120s",
+        300 to "300s",
+    )
+
 /** Màn hình cài đặt thiết bị, thư mục lưu SAF, giới hạn tốc độ, giao diện và ngôn ngữ. */
 @Composable
 fun SettingsScreen(
@@ -61,7 +69,9 @@ fun SettingsScreen(
     copy: UiCopy,
     onSaveName: (String) -> Unit,
     onToggleStealth: (Boolean) -> Unit,
+    onToggleBackgroundListen: (Boolean) -> Unit,
     onToggleAutoAccept: (Boolean) -> Unit,
+    onSelectAcceptTimeout: (Int) -> Unit,
     onSelectSpeedLimit: (Long) -> Unit,
     onSelectFolderUri: (Uri?) -> Unit,
     onSelectTheme: (String) -> Unit,
@@ -95,7 +105,9 @@ fun SettingsScreen(
                 settings = settings,
                 copy = copy,
                 onToggleStealth = onToggleStealth,
+                onToggleBackgroundListen = onToggleBackgroundListen,
                 onToggleAutoAccept = onToggleAutoAccept,
+                onSelectAcceptTimeout = onSelectAcceptTimeout,
                 onSelectSpeedLimit = onSelectSpeedLimit,
                 onChooseFolder = { folderLauncher.launch(null) },
                 onResetFolder = { onSelectFolderUri(null) },
@@ -184,7 +196,9 @@ private fun PrivacyAndTransferCard(
     settings: AppSettings,
     copy: UiCopy,
     onToggleStealth: (Boolean) -> Unit,
+    onToggleBackgroundListen: (Boolean) -> Unit,
     onToggleAutoAccept: (Boolean) -> Unit,
+    onSelectAcceptTimeout: (Int) -> Unit,
     onSelectSpeedLimit: (Long) -> Unit,
     onChooseFolder: () -> Unit,
     onResetFolder: () -> Unit,
@@ -202,29 +216,76 @@ private fun PrivacyAndTransferCard(
             )
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             SettingsToggleRow(
+                title = copy.backgroundListenLabel,
+                subtitle = copy.backgroundListenHint,
+                checked = settings.backgroundListen,
+                onCheckedChange = onToggleBackgroundListen,
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            SettingsToggleRow(
                 title = copy.autoAcceptLabel,
                 subtitle = copy.autoAcceptHint,
                 checked = settings.autoAccept,
                 onCheckedChange = onToggleAutoAccept,
             )
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-            Text(text = copy.speedLimitLabel, style = MaterialTheme.typography.titleSmall)
-            Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((limitBytes, label) in SpeedOptions) {
-                    FilterChip(
-                        selected = settings.speedLimitBytesPerSec == limitBytes,
-                        onClick = { onSelectSpeedLimit(limitBytes) },
-                        label = { Text(text = label ?: copy.speedUnlimited) },
-                    )
-                }
-            }
+            AcceptTimeoutSection(
+                selectedSec = settings.acceptTimeoutSec,
+                copy = copy,
+                onSelectAcceptTimeout = onSelectAcceptTimeout,
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            SpeedLimitSection(
+                selectedLimit = settings.speedLimitBytesPerSec,
+                copy = copy,
+                onSelectSpeedLimit = onSelectSpeedLimit,
+            )
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             ReceiveFolderRow(
                 receiveTreeUri = settings.receiveTreeUri,
                 copy = copy,
                 onChooseFolder = onChooseFolder,
                 onResetFolder = onResetFolder,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AcceptTimeoutSection(
+    selectedSec: Int,
+    copy: UiCopy,
+    onSelectAcceptTimeout: (Int) -> Unit,
+) {
+    Text(text = copy.acceptTimeoutLabel, style = MaterialTheme.typography.titleSmall)
+    Spacer(modifier = Modifier.height(6.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((seconds, label) in AcceptTimeoutOptions) {
+            FilterChip(
+                selected = selectedSec == seconds,
+                onClick = { onSelectAcceptTimeout(seconds) },
+                label = { Text(text = label) },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpeedLimitSection(
+    selectedLimit: Long,
+    copy: UiCopy,
+    onSelectSpeedLimit: (Long) -> Unit,
+) {
+    Text(text = copy.speedLimitLabel, style = MaterialTheme.typography.titleSmall)
+    Spacer(modifier = Modifier.height(6.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((limitBytes, label) in SpeedOptions) {
+            FilterChip(
+                selected = selectedLimit == limitBytes,
+                onClick = { onSelectSpeedLimit(limitBytes) },
+                label = { Text(text = label ?: copy.speedUnlimited) },
             )
         }
     }

@@ -7,13 +7,9 @@ import io.github.tungkernel.teleport.core.Cancel
 import io.github.tungkernel.teleport.core.Complete
 import io.github.tungkernel.teleport.core.DataOpen
 import io.github.tungkernel.teleport.core.Direction
-import io.github.tungkernel.teleport.core.FileEntry
-import io.github.tungkernel.teleport.core.Filenames
-import io.github.tungkernel.teleport.core.MessageRules
 import io.github.tungkernel.teleport.core.Offer
 import io.github.tungkernel.teleport.core.Reject
 import io.github.tungkernel.teleport.core.Resume
-import io.github.tungkernel.teleport.core.TransferSessionState
 import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.core.Verified
 import io.github.tungkernel.teleport.core.WireMessage
@@ -32,7 +28,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /** Bộ điều phối truyền nhận tệp tuần tự hóa sự kiện điều khiển, ghi đĩa đơn luồng, Merkle & nối lại. */
@@ -48,12 +43,16 @@ class TransferEngine(
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val snapshotLock = Any()
     internal val activeTransfers = ConcurrentHashMap<String, ActiveTransfer>()
+    private val historyBuffer = TransferHistoryBuffer()
     private val controlEvents = Channel<QueuedControlEvent>(Channel.UNLIMITED)
     private val _transfers = MutableStateFlow<List<TransferSnapshot>>(emptyList())
     val transfers: StateFlow<List<TransferSnapshot>> = _transfers.asStateFlow()
 
     @Volatile
     internal var beforeVerifyHook: (suspend (transferId: String, fileIndex: Int, partFile: File) -> Unit)? = null
+
+    @Volatile
+    internal var acceptTimeoutOverrideMs: Long? = null
 
     private val sender =
         TransferSender(
@@ -123,12 +122,47 @@ class TransferEngine(
         }
     }
 
-    /** Dọn dữ liệu `.part`/`.state` và bản ghi xuất dở từ phiên chạy trước bị tắt đột ngột. */
-    suspend fun startupCleanup() {
-        diskExecutor.submit {
-            cleanupStaleTransferDirs(stagingRoot)
-            exporterProvider().cleanupOrphaned()
+    /** Khôi phục lượt nhận dở hợp lệ và dọn dữ liệu `.part`/`.state` rác từ phiên trước. */
+    suspend fun startupCleanup(
+        trustedDeviceIds: Set<String> = emptySet(),
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val manifests =
+            diskExecutor.submit {
+                val found = scanResumableTransfers(stagingRoot, trustedDeviceIds, nowMs)
+                exporterProvider().cleanupOrphaned()
+                found
+            }
+        val lang = settingsProvider().language
+        for (manifest in manifests) {
+            val transfer =
+                restorePendingReceiveTransfer(
+                    manifest = manifest,
+                    stagingRoot = stagingRoot,
+                    diskExecutor = diskExecutor,
+                    exporterProvider = exporterProvider,
+                    language = lang,
+                )
+            activeTransfers[manifest.transferId] = transfer
         }
+        publishSnapshots()
+    }
+
+    /** Nạp danh sách lịch sử lượt truyền đã kết thúc từ đĩa khi khởi động. */
+    fun loadHistorySnapshots(snapshots: List<TransferSnapshot>) {
+        synchronized(snapshotLock) { historyBuffer.load(snapshots) }
+        publishSnapshots()
+    }
+
+    /** Xóa lịch sử lượt truyền của một thiết bị khi hủy ghép đôi. */
+    fun removeHistoryForPeer(peerDeviceId: String) {
+        synchronized(snapshotLock) { historyBuffer.removePeer(peerDeviceId) }
+        for ((id, transfer) in activeTransfers) {
+            if (transfer.state.peerDeviceId == peerDeviceId && isTerminalTransferStatus(transfer.state.status)) {
+                activeTransfers.remove(id, transfer)
+            }
+        }
+        publishSnapshots()
     }
 
     /** Khởi tạo lượt gửi tệp từ nguồn [sources] tới thiết bị tin cậy [peerDeviceId]. */
@@ -137,32 +171,8 @@ class TransferEngine(
         peerName: String,
         sources: List<SendFileSource>,
     ): String {
-        require(sources.isNotEmpty()) { "Cần ít nhất một tệp để gửi" }
-        require(sources.size <= MessageRules.MAX_OFFER_FILES) {
-            "Vượt quá giới hạn ${MessageRules.MAX_OFFER_FILES} tệp mỗi lượt"
-        }
-        val cleanedPaths = Filenames.dedupeOfferPaths(sources.map { it.relPath })
-        val entries =
-            sources.mapIndexed { idx, src ->
-                FileEntry(
-                    name = src.name,
-                    size = src.size,
-                    mtime = src.mtimeSec,
-                    relPath = cleanedPaths[idx],
-                    isDir = src.isDir,
-                )
-            }
-        val transferId = UUID.randomUUID().toString().replace("-", "")
-        val fileStates = buildTransferFileStates(entries, cleanedPaths)
-        val state =
-            TransferSessionState(
-                transferId = transferId,
-                peerDeviceId = peerDeviceId,
-                direction = Direction.SEND,
-                files = fileStates,
-                status = TransferStatus.WAITING,
-            )
-        val transfer = ActiveTransfer(state = state, peerName = peerName, sendSources = sources, exporter = null)
+        val (transfer, entries) = createOutgoingTransfer(peerDeviceId, peerName, sources)
+        val transferId = transfer.state.transferId
         activeTransfers[transferId] = transfer
         wakeGuard.acquire()
         publishSnapshots()
@@ -208,6 +218,8 @@ class TransferEngine(
                 if (transfer.state.direction != Direction.RECEIVE || transfer.state.status != TransferStatus.WAITING) {
                     return
                 }
+                transfer.acceptTimeoutJob?.cancel()
+                transfer.acceptTimeoutJob = null
                 val exporter = transfer.exporter ?: exporterProvider()
                 val promisedBytes = transfer.state.totalBytes
                 val stagingFree = SpaceChecker.freeBytesOf(stagingRoot)
@@ -341,13 +353,14 @@ class TransferEngine(
         }
     }
 
-    /** Dọn sạch mọi lượt truyền và giải phóng `WakeGuard`. */
+    /** Dọn sạch mọi lượt truyền và giải phóng `WakeGuard`, giữ lại phần tải dở đang nhận. */
     suspend fun shutdown() {
         controlEvents.close()
         val cleanups = ArrayList<CleanupResources>()
+        val nowMs = System.currentTimeMillis()
         for (t in activeTransfers.values) {
             t.stateMutex.withLock {
-                cleanups.add(detachResourcesLocked(t))
+                cleanups.add(detachTransferOnShutdown(t, stagingRoot, diskExecutor, nowMs))
             }
         }
         for (res in cleanups) {
@@ -394,6 +407,9 @@ class TransferEngine(
         if (st.status != TransferStatus.RECONNECTING) {
             return
         }
+        if (transfer.releasedGuard.compareAndSet(true, false)) {
+            wakeGuard.acquire()
+        }
         st.transitionTo(TransferStatus.TRANSFERRING)
         if (st.direction == Direction.RECEIVE) {
             st.resumeSeq += 1L
@@ -417,7 +433,7 @@ class TransferEngine(
         available: Long?,
     ): CleanupResources? {
         val status = transfer.state.status
-        if (isTerminalTransferStatus(status)) {
+        if (status != TransferStatus.WAITING) {
             return null
         }
         transfer.state.transitionTo(TransferStatus.REJECTED)
@@ -461,17 +477,8 @@ class TransferEngine(
         offer: Offer,
     ) {
         val exporter = exporterProvider()
-        val entries = offer.files
-        val paths = Filenames.dedupeOfferPaths(entries.map { it.relPath.ifBlank { it.name } })
-        val state =
-            TransferSessionState(
-                transferId = offer.transferId,
-                peerDeviceId = peerDeviceId,
-                direction = Direction.RECEIVE,
-                files = buildTransferFileStates(entries, paths),
-                status = TransferStatus.WAITING,
-            )
-        val promisedBytes = state.totalBytes
+        val transfer = createIncomingTransfer(peerDeviceId, peerName, offer, exporter, settingsProvider().language)
+        val promisedBytes = transfer.state.totalBytes
         val stagingFree = SpaceChecker.freeBytesOf(stagingRoot)
         val exportFree = exporter.availableBytes()
         if (!SpaceChecker.hasEnoughSpace(promisedBytes, stagingFree, exportFree)) {
@@ -482,21 +489,14 @@ class TransferEngine(
             )
             return
         }
-        val transfer =
-            ActiveTransfer(
-                state = state,
-                peerName = peerName,
-                sendSources = emptyList(),
-                exporter = exporter,
-                statusNoteKey = TransferNoteKey.WAITING_ACCEPT,
-                statusNote = formatTransferNote(TransferNoteKey.WAITING_ACCEPT, settingsProvider().language),
-            )
         activeTransfers[offer.transferId] = transfer
         wakeGuard.acquire()
         try {
             publishSnapshots()
             if (settingsProvider().autoAccept) {
                 acceptTransfer(offer.transferId)
+            } else {
+                scheduleAcceptTimeout(transfer, offer.transferId)
             }
         } catch (e: CancellationException) {
             withContext(NonCancellable) {
@@ -644,8 +644,20 @@ class TransferEngine(
         cleanup?.let { completeCleanup(it) }
     }
 
-    private fun detachResourcesLocked(transfer: ActiveTransfer): CleanupResources =
-        detachTransferResourcesLocked(transfer)
+    private fun scheduleAcceptTimeout(
+        transfer: ActiveTransfer,
+        transferId: String,
+    ) {
+        val timeoutMs = acceptTimeoutOverrideMs ?: (settingsProvider().acceptTimeoutSec.toLong() * MS_PER_SEC)
+        launchAcceptTimeoutJob(scope, transfer, timeoutMs) {
+            rejectTransfer(transferId, reason = REASON_TIMEOUT)
+        }
+    }
+
+    private fun detachResourcesLocked(
+        transfer: ActiveTransfer,
+        deleteStaging: Boolean = true,
+    ): CleanupResources = detachTransferResourcesLocked(transfer, deleteStaging = deleteStaging)
 
     private suspend fun completeCleanup(res: CleanupResources) {
         completeTransferCleanup(res, diskExecutor, wakeGuard)
@@ -661,18 +673,32 @@ class TransferEngine(
 
     private fun publishSnapshots() {
         val lang = settingsProvider().language
-        val list =
-            activeTransfers.values.map { t ->
-                val exportedCopy = synchronized(snapshotLock) { t.exportedFiles.toList() }
-                buildTransferSnapshot(t, lang, exportedCopy)
+        val activeSnaps = ArrayList<TransferSnapshot>(activeTransfers.size)
+        val newlyTerminated = ArrayList<TransferSnapshot>()
+        val combined: List<TransferSnapshot>
+        synchronized(snapshotLock) {
+            for (t in activeTransfers.values) {
+                val snap = buildTransferSnapshot(t, lang, t.exportedFiles.toList())
+                activeSnaps.add(snap)
+                if (isTerminalTransferStatus(snap.status) && t.terminalNotified.compareAndSet(false, true)) {
+                    historyBuffer.recordTerminal(snap)
+                    newlyTerminated.add(snap)
+                }
             }
-        _transfers.value = list
+            combined = historyBuffer.combine(activeSnaps)
+        }
+        _transfers.value = combined
+        for (snap in newlyTerminated) {
+            config.onTerminalTransfer?.invoke(snap)
+        }
     }
 
     companion object {
         const val REASON_DISK_FULL: String = "disk_full"
         const val REASON_USER_REJECTED: String = "user"
         const val REASON_CANCEL_USER: String = "user"
+        const val REASON_TIMEOUT: String = "timeout"
         const val REASON_ERROR: String = "error"
+        private const val MS_PER_SEC: Long = 1000L
     }
 }

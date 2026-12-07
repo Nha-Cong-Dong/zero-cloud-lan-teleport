@@ -68,7 +68,12 @@ class UiHelpersTest {
             assertTrue(copy.sharePermissionError.isNotBlank())
             assertTrue(copy.startupErrorTitle.isNotBlank())
             assertTrue(copy.startupResetAction.isNotBlank())
+            assertTrue(copy.backgroundListenLabel.isNotBlank())
+            assertTrue(copy.backgroundListenHint.isNotBlank())
+            assertTrue(copy.acceptTimeoutLabel.isNotBlank())
+            assertTrue(copy.connectingToPeerMsg.isNotBlank())
             assertFalse(copy.stealthHint.contains("sinh thái", ignoreCase = true))
+            assertFalse(copy.backgroundListenHint.contains("sinh thái", ignoreCase = true))
         }
     }
 

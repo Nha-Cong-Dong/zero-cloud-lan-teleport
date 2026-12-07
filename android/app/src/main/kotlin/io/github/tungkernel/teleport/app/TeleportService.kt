@@ -118,8 +118,19 @@ class TeleportService : Service() {
                 .setOnlyAlertOnce(true)
         if (progress in 0..MAX_PROGRESS) {
             builder.setProgress(MAX_PROGRESS, progress, false)
-        } else {
+        } else if (progress == INDETERMINATE_PROGRESS) {
             builder.setProgress(MAX_PROGRESS, 0, true)
+        }
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent != null) {
+            val launchPending =
+                PendingIntent.getActivity(
+                    this,
+                    REQUEST_CODE_OPEN,
+                    launchIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+            builder.setContentIntent(launchPending)
         }
         if (!transferId.isNullOrBlank()) {
             val cancelIntent =
@@ -142,6 +153,7 @@ class TeleportService : Service() {
     private data class ServiceStrings(
         val channelName: String,
         val defaultDetail: String,
+        val listeningDetail: String,
         val cancelLabel: String,
     )
 
@@ -155,17 +167,21 @@ class TeleportService : Service() {
         const val EXTRA_PROGRESS: String = "extra_progress"
         const val EXTRA_TRANSFER_ID: String = "extra_transfer_id"
         const val EXTRA_LANGUAGE: String = "extra_language"
+        const val NO_PROGRESS: Int = -2
 
         private const val NOTIFICATION_ID = 47474
         private const val REQUEST_CODE_CANCEL = 47475
+        private const val REQUEST_CODE_OPEN = 47476
         private const val MAX_PROGRESS = 100
         private const val INDETERMINATE_PROGRESS = -1
         private const val DEFAULT_TITLE = "ZCL Teleport"
         private const val CHANNEL_NAME_VI = "Truyền tệp ZCL Teleport"
         private const val DEFAULT_DETAIL_VI = "Đang truyền tệp trong mạng LAN"
+        private const val LISTENING_DETAIL_VI = "Đang lắng nghe trong mạng LAN"
         private const val ACTION_LABEL_CANCEL_VI = "Hủy"
         private const val CHANNEL_NAME_EN = "ZCL Teleport File Transfer"
         private const val DEFAULT_DETAIL_EN = "Transferring files over LAN"
+        private const val LISTENING_DETAIL_EN = "Listening on LAN"
         private const val ACTION_LABEL_CANCEL_EN = "Cancel"
 
         private fun resolveServiceStrings(language: String?): ServiceStrings =
@@ -173,12 +189,14 @@ class TeleportService : Service() {
                 ServiceStrings(
                     channelName = CHANNEL_NAME_EN,
                     defaultDetail = DEFAULT_DETAIL_EN,
+                    listeningDetail = LISTENING_DETAIL_EN,
                     cancelLabel = ACTION_LABEL_CANCEL_EN,
                 )
             } else {
                 ServiceStrings(
                     channelName = CHANNEL_NAME_VI,
                     defaultDetail = DEFAULT_DETAIL_VI,
+                    listeningDetail = LISTENING_DETAIL_VI,
                     cancelLabel = ACTION_LABEL_CANCEL_VI,
                 )
             }
@@ -209,6 +227,21 @@ class TeleportService : Service() {
                     }
                 }
             context.startForegroundService(intent)
+        }
+
+        fun startListening(
+            context: Context,
+            language: String = AppSettings.LANG_VI,
+        ) {
+            val strings = resolveServiceStrings(language)
+            startOrUpdate(
+                context = context,
+                title = DEFAULT_TITLE,
+                detail = strings.listeningDetail,
+                progressPercent = NO_PROGRESS,
+                transferId = null,
+                language = language,
+            )
         }
 
         fun stop(context: Context) {
