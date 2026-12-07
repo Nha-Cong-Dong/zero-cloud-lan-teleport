@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ZCL Teleport</string>
-    <string name="scaffold_subtitle">Android G0 application scaffold is ready.</string>
+    <string name="tab_devices">Devices</string>
+    <string name="tab_radar">Radar</string>
+    <string name="tab_settings">Settings</string>
 </resources>
