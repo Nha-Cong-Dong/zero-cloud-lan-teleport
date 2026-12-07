@@ -33,6 +33,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import io.github.tungkernel.teleport.app.AppSettings
 import io.github.tungkernel.teleport.app.ChatEntry
+import io.github.tungkernel.teleport.app.PairingPrompt
 import io.github.tungkernel.teleport.app.PeerStatus
 import io.github.tungkernel.teleport.app.TransferSnapshot
 import io.github.tungkernel.teleport.core.DiscoveredDevice

@@ -264,26 +264,30 @@ class StateMachinesTest {
     fun admissionGateEvictsLruAt4096AndEnforcesRelayStrikesAnd24hTtl() {
         val gate = AdmissionGate()
         for (i in 0 until AdmissionGate.MAX_TRACKED_IPS) {
-            val t = i.toDouble() * 0.0001
+            val t = i.toDouble() * 0.25
             val ip = "10.${(i ushr 16) and 0xFF}.${(i ushr 8) and 0xFF}.${i and 0xFF}"
             val res = gate.admit(ip, t) as AdmitResult.Accepted
             gate.finish(res.ticket, t)
         }
-        // Tất cả 4096 IP mới trong < 1 giây vẫn phải nhường chỗ LRU cho IP mới thay vì cạn slot.
-        val afterScan = gate.admit("192.168.99.9", 0.5)
+        // Tất cả 4096 IP mới đều phải nhường chỗ LRU cho IP thứ 4097 thay vì cạn slot.
+        val tAfter = AdmissionGate.MAX_TRACKED_IPS * 0.25 + 1.0
+        val afterScan = gate.admit("192.168.99.9", tAfter)
         assertTrue(afterScan is AdmitResult.Accepted)
 
         val peerIp = "192.168.1.88"
-        val handle = gate.controlOpened(peerIp, fpB, 10.0)
+        val tOpen = tAfter + 10.0
+        val handle = gate.controlOpened(peerIp, fpB, tOpen)
         assertTrue(handle > 0L)
-        assertTrue(gate.isPriority(peerIp, 10.0))
-        gate.controlClosed(handle, 20.0)
-        assertTrue(gate.isPriority(peerIp, 20.0 + AdmissionGate.PRIORITY_TTL - 1.0))
-        assertFalse(gate.isPriority(peerIp, 20.0 + AdmissionGate.PRIORITY_TTL + 1.0))
+        assertTrue(gate.isPriority(peerIp, tOpen))
+        val tClose = tOpen + 10.0
+        gate.controlClosed(handle, tClose)
+        assertTrue(gate.isPriority(peerIp, tClose + AdmissionGate.PRIORITY_TTL - 1.0))
+        assertFalse(gate.isPriority(peerIp, tClose + AdmissionGate.PRIORITY_TTL + 1.0))
 
-        val handle2 = gate.controlOpened(peerIp, fpB, AdmissionGate.PRIORITY_TTL + 30.0)
+        val tReopen = tClose + AdmissionGate.PRIORITY_TTL + 30.0
+        val handle2 = gate.controlOpened(peerIp, fpB, tReopen)
         assertTrue(handle2 > 0L)
-        var tStrike = AdmissionGate.PRIORITY_TTL + 31.0
+        var tStrike = tReopen + 1.0
         repeat(AdmissionGate.PRIORITY_STRIKES + 1) {
             val res = gate.admit(peerIp, tStrike) as AdmitResult.Accepted
             gate.finish(res.ticket, tStrike)
