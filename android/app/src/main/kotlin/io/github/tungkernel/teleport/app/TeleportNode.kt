@@ -89,7 +89,9 @@ class TeleportNode(
     private val config: TeleportNodeConfig,
 ) {
     val identity: Identity = DeviceIdentity.loadOrCreateIdentity(config.configDir, config.keyWrapper)
-    private val trustStore: TrustStore = TrustStore.load(config.configDir)
+
+    @Volatile
+    private var trustStore: TrustStore = TrustStore.load(config.configDir)
     private val diskExecutor = DiskExecutor()
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val stateLock = Any()
@@ -162,6 +164,7 @@ class TeleportNode(
         host: String = TeleportListener.DEFAULT_HOST,
         port: Int = TeleportListener.DEFAULT_PORT,
     ): Int {
+        trustStore = TrustStore.load(config.configDir)
         transferEngine.startupCleanup()
         val trustedCerts = trustStore.devices().map { DeviceIdentity.peerCertFromPem(it.certPem) }
         val newListener =
@@ -241,7 +244,9 @@ class TeleportNode(
                 socketBinder = config.socketBinder,
             )
         val ip = conn.peer.address
-        trustStore.setLastAddress(deviceId, ip, port)
+        runCatching {
+            trustStore.setLastAddress(deviceId, ip, port)
+        }
         listener?.notePriorityIp(ip)
         scope.launch {
             runControlSession(conn, device.name, peerCert)
