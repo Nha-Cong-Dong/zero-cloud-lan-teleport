@@ -1,0 +1,240 @@
+package io.github.tungkernel.teleport.app
+
+import io.github.tungkernel.teleport.core.Bitfield
+import io.github.tungkernel.teleport.core.Blocks
+import io.github.tungkernel.teleport.core.Merkle
+import io.github.tungkernel.teleport.core.MerkleStream
+import io.github.tungkernel.teleport.core.ResumeState
+import io.github.tungkernel.teleport.core.TransferConstants
+import io.github.tungkernel.teleport.core.toHexLower
+import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.security.MessageDigest
+
+/** Phiên đọc/ghi đĩa tuần tự cho một tệp đang nhận (`file_<idx>.part` và `file_<idx>.state`). */
+internal class StagingFileSession(
+    val transferDir: File,
+    val transferId: String,
+    val fileIndex: Int,
+    val fileSize: Long,
+    val relPath: String,
+    val isDir: Boolean,
+) {
+    val partFile: File = File(transferDir, "file_$fileIndex.part")
+    val stateFile: File = File(transferDir, "file_$fileIndex.state")
+    val blockCount: Int = Blocks.blockCount(fileSize)
+
+    var bitfield: Bitfield = Bitfield(blockCount)
+        private set
+
+    var leaves: ByteArray = ByteArray(blockCount * Blocks.DIGEST_SIZE)
+        private set
+
+    private var unsyncedCount: Int = 0
+    private val pendingMarks = ArrayList<Pair<Int, ByteArray>>()
+    private var partRaf: RandomAccessFile? = null
+
+    /** Nạp hoặc khởi tạo cặp `.part`/`.state`; bản ghi hỏng từ đầu trở đi sẽ đặt lại bitfield trống. */
+    fun openOrResume() {
+        if (isDir) {
+            return
+        }
+        if (!transferDir.exists() && !transferDir.mkdirs() && !transferDir.exists()) {
+            error("Không tạo được thư mục tạm: $transferDir")
+        }
+        val canReplay = partFile.exists() && stateFile.exists() && stateFile.length() >= ResumeState.HEADER_SIZE
+        if (canReplay && tryReplayExistingState()) {
+            partRaf = RandomAccessFile(partFile, "rw")
+            return
+        }
+        resetCleanState()
+    }
+
+    /** Ghi một khối hợp lệ vào đúng vị trí trong `.part`; đánh dấu bền sau mỗi [SYNC_EVERY] khối. */
+    fun writeVerifiedBlock(
+        blockIndex: Int,
+        payload: ByteArray,
+        digest: ByteArray,
+    ): Boolean {
+        if (blockIndex !in 0 until blockCount || blockIndex in bitfield) {
+            return false
+        }
+        val raf = partRaf ?: error("StagingFileSession chưa được mở")
+        raf.seek(blockIndex.toLong() * Blocks.BLOCK_SIZE.toLong())
+        raf.write(payload)
+        digest.copyInto(leaves, destinationOffset = blockIndex * Blocks.DIGEST_SIZE)
+        bitfield.set(blockIndex)
+        pendingMarks.add(blockIndex to digest.copyOf())
+        unsyncedCount += 1
+        if (unsyncedCount >= TransferConstants.SYNC_EVERY) {
+            flushPendingSync()
+        }
+        return true
+    }
+
+    /** Ép `fsync` mọi khối `.part` đang chờ rồi nối bản ghi `MARK` vào `.state`. */
+    fun flushPendingSync() {
+        if (pendingMarks.isEmpty()) {
+            return
+        }
+        partRaf?.fd?.sync()
+        val markRecord = ResumeState.encodeMark(pendingMarks)
+        appendToStateFile(markRecord)
+        pendingMarks.clear()
+        unsyncedCount = 0
+    }
+
+    /**
+     * Đọc lại toàn bộ `.part` từ đĩa để phát hiện mọi sai lệch (kể cả sửa 1 byte trên đĩa).
+     *
+     * Trả về danh sách chỉ số khối bị hỏng, hoặc danh sách rỗng nếu tất cả khối và [expectedMerkleRootHex] khớp.
+     */
+    fun verifyOnDisk(expectedMerkleRootHex: String): DiskVerifyOutcome {
+        if (isDir || blockCount == 0) {
+            val expected = Merkle.EMPTY_ROOT.toHexLower()
+            return if (expected == expectedMerkleRootHex) {
+                DiskVerifyOutcome.Valid
+            } else {
+                DiskVerifyOutcome.RootMismatch
+            }
+        }
+        flushPendingSync()
+        val raf = partRaf ?: RandomAccessFile(partFile, "rw").also { partRaf = it }
+        if (raf.length() != fileSize) {
+            raf.setLength(fileSize)
+            raf.fd.sync()
+        }
+        val badBlocks = ArrayList<Int>()
+        val stream = MerkleStream()
+        val md = MessageDigest.getInstance("SHA-256")
+        for (i in 0 until blockCount) {
+            val len = Blocks.blockLength(fileSize, i)
+            val buf = ByteArray(len)
+            raf.seek(i.toLong() * Blocks.BLOCK_SIZE.toLong())
+            raf.readFully(buf)
+            val actualDigest = md.digest(buf)
+            val expectedOff = i * Blocks.DIGEST_SIZE
+            val expectedDigest = leaves.copyOfRange(expectedOff, expectedOff + Blocks.DIGEST_SIZE)
+            if (!actualDigest.contentEquals(expectedDigest)) {
+                badBlocks.add(i)
+            }
+            stream.feed(actualDigest)
+        }
+        if (badBlocks.isNotEmpty()) {
+            clearBlocks(badBlocks)
+            return DiskVerifyOutcome.BadBlocks(badBlocks)
+        }
+        val rootHex = stream.root().toHexLower()
+        return if (rootHex == expectedMerkleRootHex) {
+            DiskVerifyOutcome.Valid
+        } else {
+            clearAllBlocks()
+            DiskVerifyOutcome.RootMismatch
+        }
+    }
+
+    fun clearBlocks(indices: List<Int>) {
+        if (indices.isEmpty()) {
+            return
+        }
+        for (idx in indices) {
+            bitfield.clear(idx)
+        }
+        appendToStateFile(ResumeState.encodeClear(indices))
+    }
+
+    fun clearAllBlocks() {
+        bitfield = Bitfield(blockCount)
+        leaves = ByteArray(blockCount * Blocks.DIGEST_SIZE)
+        appendToStateFile(ResumeState.encodeClearAll())
+    }
+
+    fun closeHandles() {
+        runCatching { partRaf?.close() }
+        partRaf = null
+    }
+
+    fun deleteTempFiles() {
+        closeHandles()
+        runCatching { if (partFile.exists()) partFile.delete() }
+        runCatching { if (stateFile.exists()) stateFile.delete() }
+    }
+
+    private fun tryReplayExistingState(): Boolean =
+        try {
+            val bytes = stateFile.readBytes()
+            if (!ResumeState.checkHeader(bytes, transferId, fileIndex, fileSize)) {
+                false
+            } else {
+                val replayed = ResumeState.replay(bytes, blockCount)
+                bitfield = replayed.bitfield
+                leaves = replayed.leaves
+                truncateCorruptTailIfNeeded(bytes.size, replayed.goodEnd)
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+
+    private fun truncateCorruptTailIfNeeded(
+        totalBytes: Int,
+        goodEnd: Int,
+    ) {
+        if (goodEnd >= totalBytes) {
+            return
+        }
+        RandomAccessFile(stateFile, "rw").use { sRaf ->
+            sRaf.setLength(goodEnd.toLong())
+            sRaf.fd.sync()
+        }
+    }
+
+    private fun resetCleanState() {
+        closeHandles()
+        if (partFile.exists()) {
+            partFile.delete()
+        }
+        val header = ResumeState.encodeHeader(transferId, fileIndex, fileSize)
+        FileOutputStream(stateFile, false).use { fos ->
+            fos.write(header)
+            fos.flush()
+            fos.fd.sync()
+        }
+        partRaf = RandomAccessFile(partFile, "rw").also { raf ->
+            raf.setLength(fileSize)
+            raf.fd.sync()
+        }
+        bitfield = Bitfield(blockCount)
+        leaves = ByteArray(blockCount * Blocks.DIGEST_SIZE)
+    }
+
+    private fun appendToStateFile(record: ByteArray) {
+        FileOutputStream(stateFile, true).use { fos ->
+            fos.write(record)
+            fos.flush()
+            fos.fd.sync()
+        }
+    }
+}
+
+internal sealed interface DiskVerifyOutcome {
+    data object Valid : DiskVerifyOutcome
+
+    data class BadBlocks(val indices: List<Int>) : DiskVerifyOutcome
+
+    data object RootMismatch : DiskVerifyOutcome
+}
+
+/** Dọn dẹp thư mục tạm `.part`/`.state` còn sót từ phiên chạy trước bị tắt đột ngột. */
+internal fun cleanupStaleTransferDirs(stagingRoot: File) {
+    if (!stagingRoot.exists()) {
+        return
+    }
+    val children = stagingRoot.listFiles() ?: return
+    for (child in children) {
+        if (child.isDirectory) {
+            child.deleteRecursively()
+        }
+    }
+}

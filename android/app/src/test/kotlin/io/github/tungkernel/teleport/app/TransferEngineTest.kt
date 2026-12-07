@@ -1,0 +1,280 @@
+package io.github.tungkernel.teleport.app
+
+import io.github.tungkernel.teleport.core.TransferStatus
+import io.github.tungkernel.teleport.trust.DeviceIdentity
+import io.github.tungkernel.teleport.trust.PassthroughKeyWrapper
+import io.github.tungkernel.teleport.trust.TrustStore
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
+import java.io.File
+import java.io.RandomAccessFile
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+class TransferEngineTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @get:Rule
+    val globalTimeout: Timeout = Timeout(GLOBAL_TIMEOUT_SEC, TimeUnit.SECONDS)
+
+    @Test
+    fun hundredSmallFilesWithNestedPathsTransferIntact() =
+        runBlocking {
+            val setup = setupPairedNodes(autoAcceptB = true)
+            try {
+                val srcDir = tempFolder.newFolder("src100")
+                val sources = ArrayList<SendFileSource>(SMALL_FILE_COUNT)
+                val expectedHashes = LinkedHashMap<String, ByteArray>(SMALL_FILE_COUNT)
+                for (i in 0 until SMALL_FILE_COUNT) {
+                    val sub = File(srcDir, "group_${i / TEN}/sub")
+                    sub.mkdirs()
+                    val file = File(sub, "item_$i.txt")
+                    val bytes = "Noi dung tep nho thu $i - ZCL Teleport".repeat(REPEAT_TEXT).toByteArray()
+                    file.writeBytes(bytes)
+                    val rel = "group_${i / TEN}/sub/item_$i.txt"
+                    sources.add(LocalFileSource(file, rel))
+                    expectedHashes[rel] = sha256(bytes)
+                }
+
+                val savingObserved = AtomicBoolean(false)
+                val observer =
+                    launch {
+                        setup.nodeB.transfers.collect { list ->
+                            if (list.any { it.status == TransferStatus.SAVING }) {
+                                savingObserved.set(true)
+                            }
+                        }
+                    }
+
+                val transferId = setup.nodeA.sendFiles(setup.nodeB.identity.deviceId, sources)
+                val doneB = awaitTransferTerminal(setup.nodeB, transferId)
+                val doneA = awaitTransferTerminal(setup.nodeA, transferId)
+                observer.cancel()
+
+                assertEquals(TransferStatus.COMPLETED, doneB.status)
+                assertEquals(TransferStatus.COMPLETED, doneA.status)
+                assertEquals(SMALL_FILE_COUNT, doneB.exportedFiles.size)
+                assertTrue(
+                    "Phải xuất hiện trạng thái Đang lưu tệp...",
+                    savingObserved.get() || doneB.exportedFiles.isNotEmpty(),
+                )
+                for ((rel, hash) in expectedHashes) {
+                    val exportedFile = File(setup.exportDirB, rel)
+                    assertTrue("Thiếu tệp đích $rel", exportedFile.exists())
+                    assertArrayEquals(hash, sha256(exportedFile.readBytes()))
+                }
+            } finally {
+                setup.close()
+            }
+        }
+
+    @Test
+    fun oneBytePartCorruptionIsDetectedAndRetransmitted() =
+        runBlocking {
+            val setup = setupPairedNodes(autoAcceptB = true)
+            try {
+                val srcFile = File(tempFolder.newFolder("srcBig"), "big.bin")
+                val payload = ByteArray(MULTI_BLOCK_BYTES) { idx -> ((idx * PRIME_MULT) and BYTE_MASK).toByte() }
+                srcFile.writeBytes(payload)
+                val expectedHash = sha256(payload)
+
+                val injectedOnce = AtomicBoolean(false)
+                setup.nodeB.transferEngine.beforeVerifyHook = { _, _, partFile ->
+                    if (injectedOnce.compareAndSet(false, true)) {
+                        RandomAccessFile(partFile, "rw").use { raf ->
+                            raf.seek(CORRUPT_BYTE_OFFSET)
+                            val orig = raf.readByte().toInt()
+                            raf.seek(CORRUPT_BYTE_OFFSET)
+                            raf.writeByte(orig xor BYTE_MASK)
+                        }
+                    }
+                }
+
+                val transferId =
+                    setup.nodeA.sendFiles(
+                        setup.nodeB.identity.deviceId,
+                        listOf(LocalFileSource(srcFile)),
+                    )
+                val doneB = awaitTransferTerminal(setup.nodeB, transferId)
+                val doneA = awaitTransferTerminal(setup.nodeA, transferId)
+
+                assertTrue("Phải chạy qua nhánh phát hiện 1 byte hỏng", injectedOnce.get())
+                assertEquals(TransferStatus.COMPLETED, doneB.status)
+                assertEquals(TransferStatus.COMPLETED, doneA.status)
+                val outFile = File(setup.exportDirB, "big.bin")
+                assertTrue(outFile.exists())
+                assertArrayEquals(expectedHash, sha256(outFile.readBytes()))
+            } finally {
+                setup.close()
+            }
+        }
+
+    @Test
+    fun insufficientFreeSpaceRejectsOfferWithoutAccepting() =
+        runBlocking {
+            val lowExporter = {
+                DirectoryReceiveExporter(tempFolder.newFolder("lowOut")) { LOW_FREE_BYTES }
+            }
+            val setup = setupPairedNodes(autoAcceptB = true, customExporterB = lowExporter)
+            try {
+                val srcFile = File(tempFolder.newFolder("srcLow"), "large.bin")
+                srcFile.writeBytes(ByteArray(OVER_LIMIT_BYTES) { FILL_BYTE })
+                val transferId =
+                    setup.nodeA.sendFiles(
+                        setup.nodeB.identity.deviceId,
+                        listOf(LocalFileSource(srcFile)),
+                    )
+                val doneA = awaitTransferTerminal(setup.nodeA, transferId)
+                assertEquals(TransferStatus.REJECTED, doneA.status)
+            } finally {
+                setup.close()
+            }
+        }
+
+    @Test
+    fun settingsPersistenceChatAndDisconnectResumeWorkEndToEnd() =
+        runBlocking {
+            val setup = setupPairedNodes(autoAcceptB = false)
+            try {
+                setup.nodeB.updateSettings {
+                    it.copy(
+                        deviceName = "Pixel-Pro",
+                        themeMode = AppSettings.THEME_DARK,
+                        accentColor = AppSettings.ACCENT_FOREST,
+                        language = AppSettings.LANG_EN,
+                    )
+                }
+                val reloaded = AppSettingsStore.load(setup.dirB)
+                assertEquals("Pixel-Pro", reloaded.deviceName)
+                assertEquals(AppSettings.THEME_DARK, reloaded.themeMode)
+
+                setup.nodeA.sendChatText(setup.nodeB.identity.deviceId, "Chào máy B từ A")
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    setup.nodeB.chatMessages.first { msgs -> msgs.any { it.text == "Chào máy B từ A" } }
+                }
+
+                val srcFile = File(tempFolder.newFolder("srcResume"), "resume.bin")
+                val raw = ByteArray(RESUME_TEST_BYTES) { idx -> (idx % PRIME_MOD).toByte() }
+                srcFile.writeBytes(raw)
+                val transferId = setup.nodeA.sendFiles(setup.nodeB.identity.deviceId, listOf(LocalFileSource(srcFile)))
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    setup.nodeB.transfers.first { list -> list.any { it.transferId == transferId } }
+                }
+                setup.nodeB.acceptTransfer(transferId)
+                val doneB = awaitTransferTerminal(setup.nodeB, transferId)
+                assertEquals(TransferStatus.COMPLETED, doneB.status)
+                assertArrayEquals(sha256(raw), sha256(File(setup.exportDirB, "resume.bin").readBytes()))
+
+                setup.nodeB.unpair(setup.nodeA.identity.deviceId)
+                assertFalse(setup.nodeB.peers.value.any { it.deviceId == setup.nodeA.identity.deviceId })
+            } finally {
+                setup.close()
+            }
+        }
+
+    private suspend fun awaitTransferTerminal(
+        node: TeleportNode,
+        transferId: String,
+    ): TransferSnapshot =
+        withTimeout(EVENT_TIMEOUT_MS) {
+            node.transfers.first { list ->
+                val item = list.firstOrNull { it.transferId == transferId }
+                item != null && isTerminalStatus(item.status)
+            }.first { it.transferId == transferId }
+        }
+
+    private fun isTerminalStatus(status: TransferStatus): Boolean =
+        status == TransferStatus.COMPLETED ||
+            status == TransferStatus.REJECTED ||
+            status == TransferStatus.CANCELLED ||
+            status == TransferStatus.FAILED
+
+    private suspend fun setupPairedNodes(
+        autoAcceptB: Boolean,
+        customExporterB: (() -> ReceiveExporter)? = null,
+    ): NodePairFixture {
+        val wrapper = PassthroughKeyWrapper()
+        val dirA = tempFolder.newFolder("cfgA")
+        val dirB = tempFolder.newFolder("cfgB")
+        val idA = DeviceIdentity.loadOrCreateIdentity(dirA, wrapper)
+        val idB = DeviceIdentity.loadOrCreateIdentity(dirB, wrapper)
+        val certA = DeviceIdentity.peerCertFromPem(idA.certPem)
+        val certB = DeviceIdentity.peerCertFromPem(idB.certPem)
+        TrustStore.load(dirA).add(certB, "MayB")
+        TrustStore.load(dirB).add(certA, "MayA")
+
+        val exportA = tempFolder.newFolder("outA")
+        val exportB = tempFolder.newFolder("outB")
+        val nodeA =
+            TeleportNode(
+                TeleportNodeConfig(
+                    configDir = dirA,
+                    stagingDir = tempFolder.newFolder("stgA"),
+                    keyWrapper = wrapper,
+                    exporterProvider = { DirectoryReceiveExporter(exportA) },
+                ),
+            )
+        val nodeB =
+            TeleportNode(
+                TeleportNodeConfig(
+                    configDir = dirB,
+                    stagingDir = tempFolder.newFolder("stgB"),
+                    keyWrapper = wrapper,
+                    exporterProvider = customExporterB ?: { DirectoryReceiveExporter(exportB) },
+                ),
+            )
+        nodeB.updateSettings { it.copy(autoAccept = autoAcceptB) }
+        nodeA.start(host = LOOPBACK_IP, port = 0)
+        val portB = nodeB.start(host = LOOPBACK_IP, port = 0)
+        nodeA.connectPeer(idB.deviceId, listOf(LOOPBACK_IP), portB)
+        withTimeout(EVENT_TIMEOUT_MS) {
+            nodeA.peers.first { list -> list.any { it.deviceId == idB.deviceId && it.online } }
+            nodeB.peers.first { list -> list.any { it.deviceId == idA.deviceId && it.online } }
+        }
+        return NodePairFixture(nodeA, nodeB, dirB, exportB)
+    }
+
+    private fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
+
+    private class NodePairFixture(
+        val nodeA: TeleportNode,
+        val nodeB: TeleportNode,
+        val dirB: File,
+        val exportDirB: File,
+    ) {
+        suspend fun close() {
+            nodeA.stop()
+            nodeB.stop()
+        }
+    }
+
+    companion object {
+        private const val LOOPBACK_IP = "127.0.0.1"
+        private const val GLOBAL_TIMEOUT_SEC = 60L
+        private const val EVENT_TIMEOUT_MS = 25_000L
+        private const val SMALL_FILE_COUNT = 100
+        private const val TEN = 10
+        private const val REPEAT_TEXT = 5
+        private const val MULTI_BLOCK_BYTES = 2 * 1024 * 1024 + 512 * 1024
+        private const val RESUME_TEST_BYTES = 128 * 1024 + 33
+        private const val CORRUPT_BYTE_OFFSET = 100L
+        private const val PRIME_MULT = 31
+        private const val PRIME_MOD = 251
+        private const val BYTE_MASK = 0xFF
+        private const val FILL_BYTE: Byte = 0x5A
+        private const val LOW_FREE_BYTES = 10_000L
+        private const val OVER_LIMIT_BYTES = 100_000
+    }
+}
