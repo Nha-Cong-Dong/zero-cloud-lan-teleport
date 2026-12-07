@@ -176,7 +176,8 @@ class PythonInteropTest {
                     withTimeout(INTEROP_TIMEOUT_MS) { ktShowCode.await() },
                 )
                 awaitEvent(handle, "paired")
-                assertEquals("Chào Kotlin từ Python client", withTimeout(INTEROP_TIMEOUT_MS) { ktChatSeen.await() })
+                val seenText = awaitDeferredWithLog(handle, "ktChatSeen") { ktChatSeen.await() }
+                assertEquals("Chào Kotlin từ Python client", seenText)
 
                 val pyPeer = ktStore.devices().first()
                 ktStore.remove(pyPeer.deviceId)
@@ -394,6 +395,21 @@ class PythonInteropTest {
         t.start()
         return t
     }
+
+    private suspend fun <T> awaitDeferredWithLog(
+        handle: PythonSessionHandle,
+        label: String,
+        block: suspend () -> T,
+    ): T =
+        try {
+            withTimeout(INTEROP_TIMEOUT_MS) { block() }
+        } catch (e: Exception) {
+            fail(
+                "Quá giờ chờ '$label' (${e.javaClass.simpleName}: ${e.message}). " +
+                    "alive=${handle.process.isAlive}, events=${handle.events.toList()}, stderr:\n${handle.stderrLog}",
+            )
+            error("không tới được")
+        }
 
     private fun awaitEvent(
         handle: PythonSessionHandle,
