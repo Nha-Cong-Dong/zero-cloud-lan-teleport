@@ -48,8 +48,13 @@ class TeleportNodeTest {
                 }
                 assertTrue("Không được tự ghép đôi khi chưa xác nhận mã 6 số", nodeB.peers.value.isEmpty())
                 nodeB.rejectPairing()
-                val rejectedOutcome = rejectedJob.await()
+                nodeA.confirmPairing()
+                val rejectedOutcome = withTimeout(EVENT_TIMEOUT_MS) { rejectedJob.await() }
                 assertNotEquals(PairingOutcome.PAIRED, rejectedOutcome)
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    nodeA.pairingPrompt.first { it == null }
+                    nodeB.pairingPrompt.first { it == null }
+                }
                 assertTrue(nodeA.peers.value.isEmpty())
                 assertTrue(nodeB.peers.value.isEmpty())
 
@@ -60,7 +65,7 @@ class TeleportNodeTest {
                 }
                 nodeA.confirmPairing()
                 nodeB.confirmPairing()
-                assertEquals(PairingOutcome.PAIRED, acceptedJob.await())
+                assertEquals(PairingOutcome.PAIRED, withTimeout(EVENT_TIMEOUT_MS) { acceptedJob.await() })
                 assertTrue(nodeA.peers.value.any { it.deviceId == nodeB.identity.deviceId })
                 assertTrue(nodeB.peers.value.any { it.deviceId == nodeA.identity.deviceId })
             } finally {

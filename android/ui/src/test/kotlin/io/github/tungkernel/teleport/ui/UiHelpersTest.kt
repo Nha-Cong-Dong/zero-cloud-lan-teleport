@@ -103,14 +103,15 @@ class UiHelpersTest {
         val start = NotificationKey("t1", TransferStatus.TRANSFERRING, "a.bin", 10)
         assertTrue(throttle.shouldEmit(start, 1000L))
         assertFalse(throttle.shouldEmit(start.copy(progressPercent = 12), 1100L))
-        assertFalse(throttle.shouldEmit(start.copy(progressPercent = 12), 1600L))
+        assertFalse(throttle.shouldEmit(start.copy(progressPercent = 10), 1600L))
         assertTrue(throttle.shouldEmit(start.copy(progressPercent = 25), 1600L))
-        assertTrue(throttle.shouldEmit(start.copy(progressPercent = 100), 1650L))
-        assertTrue(throttle.shouldEmit(start.copy(status = TransferStatus.VERIFYING, progressPercent = 100), 1660L))
-        assertTrue(throttle.shouldEmit(start.copy(fileName = "b.bin", progressPercent = 0), 1670L))
+        assertFalse(throttle.shouldEmit(start.copy(progressPercent = 25), 2200L))
+        assertTrue(throttle.shouldEmit(start.copy(progressPercent = 100), 2250L))
+        assertTrue(throttle.shouldEmit(start.copy(status = TransferStatus.VERIFYING, progressPercent = 100), 2260L))
+        assertTrue(throttle.shouldEmit(start.copy(fileName = "b.bin", progressPercent = 0), 2270L))
 
         throttle.reset()
-        assertTrue(throttle.shouldEmit(start, 1680L))
+        assertTrue(throttle.shouldEmit(start, 2280L))
     }
 
     @Test
