@@ -113,4 +113,12 @@ jobs:
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           working-directory: android
-          script: gradle :trust:connectedDebugAndroidTest :ui:connectedDebugAndroidTest --stacktrace
+          script: |
+            gradle :trust:connectedDebugAndroidTest :ui:connectedDebugAndroidTest --stacktrace
+            keytool -genkeypair -v -keystore "$RUNNER_TEMP/ci-smoke.jks" -storepass android -keypass android -alias cismoke -keyalg RSA -keysize 2048 -validity 1 -dname "CN=CI Smoke"
+            ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/ci-smoke.jks" ANDROID_KEYSTORE_PASSWORD="android" ANDROID_KEY_ALIAS="cismoke" ANDROID_KEY_PASSWORD="android" gradle :ui:assembleRelease --stacktrace
+            adb install -r ui/build/outputs/apk/release/ui-release.apk
+            adb shell am start -W -n io.github.tungkernel.teleport/.MainActivity
+            sleep 3
+            adb shell pidof io.github.tungkernel.teleport
+            rm -f "$RUNNER_TEMP/ci-smoke.jks"

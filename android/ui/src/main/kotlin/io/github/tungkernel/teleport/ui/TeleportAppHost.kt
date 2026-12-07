@@ -9,6 +9,7 @@ import io.github.tungkernel.teleport.app.AndroidMediaStoreExporter
 import io.github.tungkernel.teleport.app.AndroidSafTreeExporter
 import io.github.tungkernel.teleport.app.AndroidTransferWakeGuard
 import io.github.tungkernel.teleport.app.AppSettings
+import io.github.tungkernel.teleport.app.AppSettingsStore
 import io.github.tungkernel.teleport.app.ChatEntry
 import io.github.tungkernel.teleport.app.PairingPrompt
 import io.github.tungkernel.teleport.app.PeerStatus
@@ -16,21 +17,40 @@ import io.github.tungkernel.teleport.app.ReceiveExporter
 import io.github.tungkernel.teleport.app.TeleportNode
 import io.github.tungkernel.teleport.app.TeleportNodeConfig
 import io.github.tungkernel.teleport.app.TeleportService
+import io.github.tungkernel.teleport.app.TransferNoteKey
 import io.github.tungkernel.teleport.app.TransferSnapshot
+import io.github.tungkernel.teleport.app.formatTransferNote
 import io.github.tungkernel.teleport.core.DiscoveredDevice
+import io.github.tungkernel.teleport.core.MessageRules
 import io.github.tungkernel.teleport.core.PairingOutcome
 import io.github.tungkernel.teleport.net.AndroidNsdDiscovery
 import io.github.tungkernel.teleport.net.AndroidWifiSocketBinder
 import io.github.tungkernel.teleport.net.listLocalLanIpv4Addresses
 import io.github.tungkernel.teleport.trust.AndroidKeyStoreWrapper
+import io.github.tungkernel.teleport.trust.IdentityError
+import io.github.tungkernel.teleport.trust.TrustStoreError
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
+
+/** Phân loại lỗi khởi tạo nút mạng để màn hình khôi phục hiển thị hướng xử lý phù hợp. */
+enum class StartupErrorKind {
+    IDENTITY_CORRUPT,
+    TRUST_STORE_CORRUPT,
+    GENERIC,
+}
+
+/** Trạng thái lỗi khởi tạo nút mạng khi chứng chỉ, khóa hoặc `trusted.json` bị hỏng. */
+data class StartupFailure(
+    val kind: StartupErrorKind,
+    val detail: String,
+)
 
 /** Giữ vòng đời [TeleportNode], Foreground Service và thao tác bất đồng bộ cho giao diện Compose. */
 class TeleportAppHost private constructor(
@@ -39,28 +59,31 @@ class TeleportAppHost private constructor(
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val configDir = File(appContext.filesDir, CONFIG_SUBDIR).apply { mkdirs() }
     private val stagingDir = File(appContext.filesDir, STAGING_SUBDIR).apply { mkdirs() }
+    private val collectorJobs = mutableListOf<Job>()
 
-    val node: TeleportNode =
-        TeleportNode(
-            TeleportNodeConfig(
-                configDir = configDir,
-                stagingDir = stagingDir,
-                keyWrapper = AndroidKeyStoreWrapper(),
-                exporterProvider = ::resolveExporter,
-                socketBinder = AndroidWifiSocketBinder(appContext),
-                wakeGuard = AndroidTransferWakeGuard(appContext),
-                discoveryFactory = { AndroidNsdDiscovery(appContext) },
-                appVersion = APP_VERSION,
-                osName = OS_NAME,
-            ),
+    private val _settings =
+        MutableStateFlow(
+            runCatching { AppSettingsStore.load(configDir) }.getOrDefault(AppSettings()),
         )
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
-    val settings: StateFlow<AppSettings> = node.settings
-    val peers: StateFlow<List<PeerStatus>> = node.peers
-    val discoveredPeers: StateFlow<List<DiscoveredDevice>> = node.discoveredPeers
-    val chatMessages: StateFlow<List<ChatEntry>> = node.chatMessages
-    val transfers: StateFlow<List<TransferSnapshot>> = node.transfers
-    val pairingPrompt: StateFlow<PairingPrompt?> = node.pairingPrompt
+    private val _peers = MutableStateFlow<List<PeerStatus>>(emptyList())
+    val peers: StateFlow<List<PeerStatus>> = _peers.asStateFlow()
+
+    private val _discoveredPeers = MutableStateFlow<List<DiscoveredDevice>>(emptyList())
+    val discoveredPeers: StateFlow<List<DiscoveredDevice>> = _discoveredPeers.asStateFlow()
+
+    private val _chatMessages = MutableStateFlow<List<ChatEntry>>(emptyList())
+    val chatMessages: StateFlow<List<ChatEntry>> = _chatMessages.asStateFlow()
+
+    private val _transfers = MutableStateFlow<List<TransferSnapshot>>(emptyList())
+    val transfers: StateFlow<List<TransferSnapshot>> = _transfers.asStateFlow()
+
+    private val _pairingPrompt = MutableStateFlow<PairingPrompt?>(null)
+    val pairingPrompt: StateFlow<PairingPrompt?> = _pairingPrompt.asStateFlow()
+
+    private val _startupError = MutableStateFlow<StartupFailure?>(null)
+    val startupError: StateFlow<StartupFailure?> = _startupError.asStateFlow()
 
     private val _pendingShare = MutableStateFlow<PendingShare?>(null)
     val pendingShare: StateFlow<PendingShare?> = _pendingShare.asStateFlow()
@@ -72,6 +95,15 @@ class TeleportAppHost private constructor(
     val noticeMessage: StateFlow<String?> = _noticeMessage.asStateFlow()
 
     @Volatile
+    private var activeNode: TeleportNode? = null
+
+    val nodeOrNull: TeleportNode?
+        get() = activeNode
+
+    val node: TeleportNode
+        get() = activeNode ?: error("Nút mạng chưa sẵn sàng")
+
+    @Volatile
     private var started = false
 
     @Volatile
@@ -79,8 +111,11 @@ class TeleportAppHost private constructor(
     private val notifyThrottle = NotificationUpdateThrottle()
 
     init {
+        initNode()
         ensureStarted()
     }
+
+    fun shortFingerprint(): String = activeNode?.identity?.shortFingerprint.orEmpty()
 
     fun selectPeer(deviceId: String?) {
         _selectedPeerId.value = deviceId
@@ -95,7 +130,7 @@ class TeleportAppHost private constructor(
     }
 
     fun localEndpoints(): List<String> {
-        val port = node.listeningPort
+        val port = activeNode?.listeningPort ?: return emptyList()
         return listLocalLanIpv4Addresses().map { ip -> "$ip:$port" }
     }
 
@@ -123,13 +158,14 @@ class TeleportAppHost private constructor(
         peerDeviceId: String,
         text: String,
     ) {
+        val currentNode = activeNode ?: return
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
             return
         }
         scope.launch {
             runActionSafely {
-                node.sendChatText(peerDeviceId, trimmed)
+                currentNode.sendChatText(peerDeviceId, trimmed)
             }
         }
     }
@@ -138,13 +174,14 @@ class TeleportAppHost private constructor(
         peerDeviceId: String,
         uris: List<Uri>,
     ) {
+        val currentNode = activeNode ?: return
         if (uris.isEmpty()) {
             return
         }
         scope.launch {
             runActionSafely {
                 val sources = ShareIntentParser.buildSendSources(appContext, uris)
-                node.sendFiles(peerDeviceId, sources)
+                currentNode.sendFiles(peerDeviceId, sources)
             }
         }
     }
@@ -153,26 +190,30 @@ class TeleportAppHost private constructor(
         peerDeviceId: String,
         treeUri: Uri,
     ) {
+        val currentNode = activeNode ?: return
         scope.launch {
             runActionSafely {
                 val sources = ShareIntentParser.buildSendTreeSources(appContext, treeUri)
                 if (sources.isNotEmpty()) {
-                    node.sendFiles(peerDeviceId, sources)
+                    currentNode.sendFiles(peerDeviceId, sources)
                 }
             }
         }
     }
 
     fun acceptTransfer(transferId: String) {
-        scope.launch { runActionSafely { node.acceptTransfer(transferId) } }
+        val currentNode = activeNode ?: return
+        scope.launch { runActionSafely { currentNode.acceptTransfer(transferId) } }
     }
 
     fun rejectTransfer(transferId: String) {
-        scope.launch { runActionSafely { node.rejectTransfer(transferId) } }
+        val currentNode = activeNode ?: return
+        scope.launch { runActionSafely { currentNode.rejectTransfer(transferId) } }
     }
 
     fun cancelTransfer(transferId: String) {
-        scope.launch { runActionSafely { node.cancelTransfer(transferId) } }
+        val currentNode = activeNode ?: return
+        scope.launch { runActionSafely { currentNode.cancelTransfer(transferId) } }
     }
 
     fun connectPeer(
@@ -180,9 +221,10 @@ class TeleportAppHost private constructor(
         addresses: List<String>,
         port: Int,
     ) {
+        val currentNode = activeNode ?: return
         scope.launch {
             runActionSafely {
-                node.connectPeer(deviceId, addresses, port)
+                currentNode.connectPeer(deviceId, addresses, port)
             }
         }
     }
@@ -192,9 +234,10 @@ class TeleportAppHost private constructor(
         port: Int,
         copy: UiCopy,
     ) {
+        val currentNode = activeNode ?: return
         scope.launch {
             runActionSafely {
-                val outcome = node.pairWith(addresses, port)
+                val outcome = currentNode.pairWith(addresses, port)
                 _noticeMessage.value =
                     if (outcome == PairingOutcome.PAIRED) copy.pairingSuccessMsg else copy.pairingFailedMsg
             }
@@ -202,17 +245,18 @@ class TeleportAppHost private constructor(
     }
 
     fun confirmPairing() {
-        node.confirmPairing()
+        activeNode?.confirmPairing()
     }
 
     fun rejectPairing() {
-        node.rejectPairing()
+        activeNode?.rejectPairing()
     }
 
     fun unpair(deviceId: String) {
+        val currentNode = activeNode ?: return
         scope.launch {
             runActionSafely {
-                node.unpair(deviceId)
+                currentNode.unpair(deviceId)
                 if (_selectedPeerId.value == deviceId) {
                     _selectedPeerId.value = null
                 }
@@ -224,8 +268,9 @@ class TeleportAppHost private constructor(
         copy: UiCopy? = null,
         transform: (AppSettings) -> AppSettings,
     ) {
+        val currentNode = activeNode ?: return
         runCatching {
-            node.updateSettings(transform)
+            currentNode.updateSettings(transform)
             if (copy != null) {
                 _noticeMessage.value = copy.settingsSavedMsg
             }
@@ -240,37 +285,128 @@ class TeleportAppHost private constructor(
     ) {
         if (uri != null) {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            runCatching { appContext.contentResolver.takePersistableUriPermission(uri, flags) }
+            val granted =
+                runCatching {
+                    appContext.contentResolver.takePersistableUriPermission(uri, flags)
+                }.isSuccess
+            if (!granted) {
+                _noticeMessage.value = copy.folderPermissionError
+                return
+            }
         }
         updateSettings(copy) { cur -> cur.copy(receiveTreeUri = uri?.toString()) }
     }
 
     fun startRadar() {
-        node.startDiscovery()
+        activeNode?.startDiscovery()
     }
 
     fun stopRadar() {
-        node.stopDiscovery()
+        activeNode?.stopDiscovery()
+    }
+
+    /** Xóa tệp danh tính hoặc danh sách tin cậy bị hỏng theo loại lỗi và khởi tạo lại nút mạng. */
+    fun recoverFromStartupError() {
+        val currentFailure = _startupError.value ?: return
+        when (currentFailure.kind) {
+            StartupErrorKind.IDENTITY_CORRUPT -> {
+                for (name in IDENTITY_FILES) {
+                    runCatching { File(configDir, name).delete() }
+                }
+            }
+            StartupErrorKind.TRUST_STORE_CORRUPT -> {
+                runCatching { File(configDir, TRUST_STORE_FILE).delete() }
+            }
+            StartupErrorKind.GENERIC -> Unit
+        }
+        started = false
+        initNode()
+        ensureStarted()
+    }
+
+    private fun initNode() {
+        clearCollectors()
+        val created =
+            try {
+                TeleportNode(
+                    TeleportNodeConfig(
+                        configDir = configDir,
+                        stagingDir = stagingDir,
+                        keyWrapper = AndroidKeyStoreWrapper(),
+                        exporterProvider = ::resolveExporter,
+                        socketBinder = AndroidWifiSocketBinder(appContext),
+                        wakeGuard = AndroidTransferWakeGuard(appContext),
+                        discoveryFactory = { AndroidNsdDiscovery(appContext) },
+                        appVersion = APP_VERSION,
+                        osName = OS_NAME,
+                    ),
+                )
+            } catch (e: IdentityError) {
+                activeNode = null
+                _startupError.value = StartupFailure(StartupErrorKind.IDENTITY_CORRUPT, e.message ?: "IdentityError")
+                return
+            } catch (e: TrustStoreError) {
+                activeNode = null
+                _startupError.value =
+                    StartupFailure(
+                        StartupErrorKind.TRUST_STORE_CORRUPT,
+                        e.message ?: "TrustStoreError",
+                    )
+                return
+            } catch (e: Exception) {
+                activeNode = null
+                _startupError.value =
+                    StartupFailure(
+                        StartupErrorKind.GENERIC,
+                        e.message ?: e.javaClass.simpleName,
+                    )
+                return
+            }
+        activeNode = created
+        _startupError.value = null
+        attachNodeCollectors(created)
+    }
+
+    private fun attachNodeCollectors(targetNode: TeleportNode) {
+        collectorJobs += scope.launch { targetNode.settings.collect { _settings.value = it } }
+        collectorJobs += scope.launch { targetNode.peers.collect { _peers.value = it } }
+        collectorJobs += scope.launch { targetNode.discoveredPeers.collect { _discoveredPeers.value = it } }
+        collectorJobs += scope.launch { targetNode.chatMessages.collect { _chatMessages.value = it } }
+        collectorJobs += scope.launch { targetNode.pairingPrompt.collect { _pairingPrompt.value = it } }
+        collectorJobs +=
+            scope.launch {
+                targetNode.transfers.collect { list ->
+                    _transfers.value = list
+                    syncForegroundService(list)
+                }
+            }
+    }
+
+    private fun clearCollectors() {
+        for (job in collectorJobs) {
+            job.cancel()
+        }
+        collectorJobs.clear()
     }
 
     private fun ensureStarted() {
+        val currentNode = activeNode ?: return
         if (started) {
             return
         }
         started = true
         TeleportService.cancelHandler = { transferId -> cancelTransfer(transferId) }
-        scope.launch {
-            val defaultName = buildDeviceDefaultName()
-            if (node.settings.value.deviceName == AppSettings.DEFAULT_DEVICE_NAME) {
-                runCatching { node.updateSettings { it.copy(deviceName = defaultName) } }
-            }
-            runCatching { node.start() }
-                .onFailure { err -> _noticeMessage.value = err.message ?: err.javaClass.simpleName }
+        TeleportService.timeoutHandler = {
+            synchronized(notifyThrottle) { notifyThrottle.reset() }
+            serviceRunning = false
         }
         scope.launch {
-            node.transfers.collect { list ->
-                syncForegroundService(list)
+            val defaultName = buildDeviceDefaultName()
+            if (currentNode.settings.value.deviceName == AppSettings.DEFAULT_DEVICE_NAME) {
+                runCatching { currentNode.updateSettings { it.copy(deviceName = defaultName) } }
             }
+            runCatching { currentNode.start() }
+                .onFailure { err -> _noticeMessage.value = err.message ?: err.javaClass.simpleName }
         }
     }
 
@@ -297,14 +433,21 @@ class TeleportAppHost private constructor(
             if (!shouldEmit) {
                 return
             }
+            val lang = _settings.value.language
+            val detail =
+                if (active.statusNoteKey != TransferNoteKey.NONE) {
+                    formatTransferNote(active.statusNoteKey, lang)
+                } else {
+                    active.statusMessage.ifBlank { active.status.name }
+                }
             runCatching {
                 TeleportService.startOrUpdate(
                     context = appContext,
                     title = "${active.peerName} - ${active.currentFileName}",
-                    detail = active.statusMessage.ifBlank { active.status.name },
+                    detail = detail,
                     progressPercent = pct,
                     transferId = active.transferId,
-                    language = node.settings.value.language,
+                    language = lang,
                 )
                 serviceRunning = true
             }
@@ -316,7 +459,7 @@ class TeleportAppHost private constructor(
     }
 
     private fun resolveExporter(): ReceiveExporter {
-        val rawTree = node.settings.value.receiveTreeUri
+        val rawTree = _settings.value.receiveTreeUri
         if (!rawTree.isNullOrBlank()) {
             val parsed = runCatching { Uri.parse(rawTree) }.getOrNull()
             if (parsed != null) {
@@ -329,6 +472,15 @@ class TeleportAppHost private constructor(
     private suspend fun runActionSafely(block: suspend () -> Unit) {
         try {
             block()
+        } catch (err: ShareParseException) {
+            val copy = copyForLanguage(_settings.value.language)
+            _noticeMessage.value =
+                when (err.kind) {
+                    ShareErrorKind.PERMISSION_DENIED -> copy.sharePermissionError
+                    ShareErrorKind.UNKNOWN_FILE_SIZE -> String.format(copy.shareUnknownSizeError, err.detail)
+                    ShareErrorKind.TOO_MANY_FILES ->
+                        String.format(copy.shareTooManyFilesError, MessageRules.MAX_OFFER_FILES)
+                }
         } catch (err: Exception) {
             _noticeMessage.value = err.message ?: err.javaClass.simpleName
         }
@@ -345,6 +497,8 @@ class TeleportAppHost private constructor(
         private const val APP_VERSION = "2.0.0"
         private const val OS_NAME = "android"
         private const val PERCENT_SCALE = 100
+        private const val TRUST_STORE_FILE = "trusted.json"
+        private val IDENTITY_FILES = listOf("device.crt", "device.key.enc", "device.key")
 
         @Volatile
         private var instance: TeleportAppHost? = null

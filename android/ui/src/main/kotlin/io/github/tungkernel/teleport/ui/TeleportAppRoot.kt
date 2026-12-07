@@ -1,11 +1,17 @@
 package io.github.tungkernel.teleport.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -21,8 +27,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import io.github.tungkernel.teleport.app.AppSettings
 import io.github.tungkernel.teleport.app.ChatEntry
 import io.github.tungkernel.teleport.app.PeerStatus
@@ -53,6 +61,7 @@ fun TeleportAppRoot(host: TeleportAppHost) {
     val pendingShare by host.pendingShare.collectAsState()
     val selectedPeerId by host.selectedPeerId.collectAsState()
     val notice by host.noticeMessage.collectAsState()
+    val startupError by host.startupError.collectAsState()
     val copy = remember(settings.language) { copyForLanguage(settings.language) }
     val snackbarHostState = remember { SnackbarHostState() }
     var currentTab by rememberSaveable { mutableStateOf(MainTab.DEVICES) }
@@ -66,40 +75,83 @@ fun TeleportAppRoot(host: TeleportAppHost) {
     }
 
     TeleportTheme(themeMode = settings.themeMode, accentColor = settings.accentColor) {
-        val activePeer = selectedPeerId?.let { id -> peers.firstOrNull { it.deviceId == id } }
-        BackHandler(enabled = activePeer != null) {
-            host.selectPeer(null)
-        }
-        if (activePeer != null) {
-            PeerChatRoute(
-                host = host,
-                peer = activePeer,
-                messages = filterMessagesForPeer(chatMessages, activePeer.deviceId),
-                transfers = filterTransfersForPeer(transfers, activePeer.deviceId),
+        val failure = startupError
+        if (failure != null) {
+            StartupErrorScreen(
+                failure = failure,
                 copy = copy,
-                snackbarHostState = snackbarHostState,
+                onRecover = { host.recoverFromStartupError() },
             )
         } else {
-            MainTabsRoute(
+            ActiveSessionContent(
+                selectedPeerId = selectedPeerId,
+                peers = peers,
+                discovered = discovered,
+                chatMessages = chatMessages,
+                transfers = transfers,
+                pendingShare = pendingShare,
+                settings = settings,
+                pairingPrompt = pairingPrompt,
                 currentTab = currentTab,
                 onSelectTab = { currentTab = it },
                 host = host,
                 copy = copy,
-                peers = peers,
-                discovered = discovered,
-                pendingShare = pendingShare,
-                settings = settings,
                 snackbarHostState = snackbarHostState,
             )
         }
-        pairingPrompt?.let { activePrompt ->
-            PairingDialog(
-                prompt = activePrompt,
-                copy = copy,
-                onConfirm = { host.confirmPairing() },
-                onReject = { host.rejectPairing() },
-            )
-        }
+    }
+}
+
+@Composable
+private fun ActiveSessionContent(
+    selectedPeerId: String?,
+    peers: List<PeerStatus>,
+    discovered: List<DiscoveredDevice>,
+    chatMessages: List<ChatEntry>,
+    transfers: List<TransferSnapshot>,
+    pendingShare: PendingShare?,
+    settings: AppSettings,
+    pairingPrompt: PairingPrompt?,
+    currentTab: MainTab,
+    onSelectTab: (MainTab) -> Unit,
+    host: TeleportAppHost,
+    copy: UiCopy,
+    snackbarHostState: SnackbarHostState,
+) {
+    val activePeer = selectedPeerId?.let { id -> peers.firstOrNull { it.deviceId == id } }
+    BackHandler(enabled = activePeer != null) {
+        host.selectPeer(null)
+    }
+    if (activePeer != null) {
+        PeerChatRoute(
+            host = host,
+            peer = activePeer,
+            messages = filterMessagesForPeer(chatMessages, activePeer.deviceId),
+            transfers = filterTransfersForPeer(transfers, activePeer.deviceId),
+            language = settings.language,
+            copy = copy,
+            snackbarHostState = snackbarHostState,
+        )
+    } else {
+        MainTabsRoute(
+            currentTab = currentTab,
+            onSelectTab = onSelectTab,
+            host = host,
+            copy = copy,
+            peers = peers,
+            discovered = discovered,
+            pendingShare = pendingShare,
+            settings = settings,
+            snackbarHostState = snackbarHostState,
+        )
+    }
+    pairingPrompt?.let { activePrompt ->
+        PairingDialog(
+            prompt = activePrompt,
+            copy = copy,
+            onConfirm = { host.confirmPairing() },
+            onReject = { host.rejectPairing() },
+        )
     }
 }
 
@@ -141,6 +193,7 @@ private fun PeerChatRoute(
     peer: PeerStatus,
     messages: List<ChatEntry>,
     transfers: List<TransferSnapshot>,
+    language: String,
     copy: UiCopy,
     snackbarHostState: SnackbarHostState,
 ) {
@@ -148,6 +201,7 @@ private fun PeerChatRoute(
         peer = peer,
         messages = messages,
         transfers = transfers,
+        language = language,
         copy = copy,
         snackbarHostState = snackbarHostState,
         onBack = { host.selectPeer(null) },
@@ -245,7 +299,7 @@ private fun TabScreenContent(
             MainTab.SETTINGS ->
                 SettingsScreen(
                     settings = settings,
-                    shortFingerprint = host.node.identity.shortFingerprint,
+                    shortFingerprint = host.shortFingerprint(),
                     localEndpoints = host.localEndpoints(),
                     copy = copy,
                     onSaveName = { name -> host.updateSettings(copy) { it.copy(deviceName = name) } },
@@ -284,5 +338,47 @@ private fun handleConnectPeer(
     val port = peer.port
     if (addr != null && port != null) {
         host.connectPeer(peer.deviceId, listOf(addr), port)
+    }
+}
+
+@Composable
+private fun StartupErrorScreen(
+    failure: StartupFailure,
+    copy: UiCopy,
+    onRecover: () -> Unit,
+) {
+    val body =
+        when (failure.kind) {
+            StartupErrorKind.IDENTITY_CORRUPT -> copy.startupIdentityErrorBody
+            StartupErrorKind.TRUST_STORE_CORRUPT -> copy.startupTrustErrorBody
+            StartupErrorKind.GENERIC -> String.format(copy.startupGenericErrorBody, failure.detail)
+        }
+    val actionLabel =
+        if (failure.kind == StartupErrorKind.GENERIC) {
+            copy.startupRetryAction
+        } else {
+            copy.startupResetAction
+        }
+    Scaffold { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.Start,
+        ) {
+            Text(
+                text = copy.startupErrorTitle,
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            Button(onClick = onRecover) {
+                Text(text = actionLabel)
+            }
+        }
     }
 }

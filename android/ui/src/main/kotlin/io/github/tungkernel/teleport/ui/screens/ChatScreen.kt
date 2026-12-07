@@ -50,7 +50,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.tungkernel.teleport.app.ChatEntry
 import io.github.tungkernel.teleport.app.PeerStatus
+import io.github.tungkernel.teleport.app.TransferNoteKey
 import io.github.tungkernel.teleport.app.TransferSnapshot
+import io.github.tungkernel.teleport.app.formatTransferNote
 import io.github.tungkernel.teleport.core.Direction
 import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.ui.R
@@ -64,6 +66,7 @@ fun ChatScreen(
     peer: PeerStatus,
     messages: List<ChatEntry>,
     transfers: List<TransferSnapshot>,
+    language: String,
     copy: UiCopy,
     snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
@@ -111,6 +114,7 @@ fun ChatScreen(
         ChatTimelineBody(
             messages = messages,
             transfers = transfers,
+            language = language,
             copy = copy,
             modifier = Modifier.padding(innerPadding),
             onAcceptTransfer = onAcceptTransfer,
@@ -167,6 +171,7 @@ private fun ChatTopBar(
 private fun ChatTimelineBody(
     messages: List<ChatEntry>,
     transfers: List<TransferSnapshot>,
+    language: String,
     copy: UiCopy,
     modifier: Modifier,
     onAcceptTransfer: (String) -> Unit,
@@ -194,6 +199,7 @@ private fun ChatTimelineBody(
         items(transfers, key = { "tx_${it.transferId}" }) { transfer ->
             TransferProgressCard(
                 transfer = transfer,
+                language = language,
                 copy = copy,
                 onAccept = { onAcceptTransfer(transfer.transferId) },
                 onReject = { onRejectTransfer(transfer.transferId) },
@@ -230,6 +236,7 @@ private fun ChatBubble(entry: ChatEntry) {
 @Composable
 private fun TransferProgressCard(
     transfer: TransferSnapshot,
+    language: String,
     copy: UiCopy,
     onAccept: () -> Unit,
     onReject: () -> Unit,
@@ -257,7 +264,13 @@ private fun TransferProgressCard(
             LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth())
             Spacer(modifier = Modifier.height(6.dp))
             val sizeLine = "${formatByteSize(transfer.completedBytes)} / ${formatByteSize(transfer.totalBytes)}"
-            val statusLine = transfer.statusMessage.ifBlank { transfer.status.name }
+            val resolvedNote =
+                if (transfer.statusNoteKey != TransferNoteKey.NONE) {
+                    formatTransferNote(transfer.statusNoteKey, language)
+                } else {
+                    transfer.statusMessage
+                }
+            val statusLine = resolvedNote.ifBlank { transfer.status.name }
             Text(
                 text = "$sizeLine - $statusLine",
                 style = MaterialTheme.typography.bodySmall,

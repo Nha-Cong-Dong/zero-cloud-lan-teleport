@@ -98,19 +98,23 @@ object TeleportClient {
                 return@withContext null
             }
             val rawSocket = Socket()
+            var sslSocket: SSLSocket? = null
             try {
                 socketBinder.bind(rawSocket, ip)
                 rawSocket.soTimeout = openingTimeoutMs
                 rawSocket.connect(InetSocketAddress(ip, port), openingTimeoutMs)
                 val ctx = TlsConfig.anonymousClientContext()
                 val ssl = ctx.socketFactory.createSocket(rawSocket, address, port, true) as SSLSocket
+                sslSocket = ssl
                 TlsConfig.configureSocket(ssl, isClient = true)
                 ssl.soTimeout = openingTimeoutMs
                 ssl.startHandshake()
+                runCatching { ssl.session.invalidate() }
                 TlsConfig.extractPeerCertOrNull(ssl)
             } catch (_: Exception) {
                 null
             } finally {
+                sslSocket?.let { runCatching { it.close() } }
                 closeQuietly(rawSocket)
             }
         }

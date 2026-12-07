@@ -63,8 +63,12 @@ object MessageRules {
     private const val HEX_RADIX = 16
     private const val DEL = 0x7F
     private const val C1_END = 0x9F
+    private const val NEXT_LINE_CP = 0x0085
 
     fun isControlCodePoint(cp: Int): Boolean = cp in 0..C0_END || cp in DEL..C1_END
+
+    private fun isUnicodeWhitespace(cp: Int): Boolean =
+        Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp == NEXT_LINE_CP
 
     fun hasForbiddenFileChar(text: String): Boolean {
         var i = 0
@@ -113,11 +117,12 @@ object MessageRules {
         if (cpCount !in 1..maxLen) {
             throw MessageError("$field phải dài 1..$maxLen ký tự")
         }
-        if (value.isNotEmpty() && (value.first().isWhitespace() || value.last().isWhitespace())) {
-            throw MessageError("$field không được có khoảng trắng ở đầu hoặc cuối")
-        }
-        if (value.trim() != value) {
-            throw MessageError("$field không được có khoảng trắng ở đầu hoặc cuối")
+        if (value.isNotEmpty()) {
+            val firstCp = value.codePointAt(0)
+            val lastCp = value.codePointBefore(value.length)
+            if (isUnicodeWhitespace(firstCp) || isUnicodeWhitespace(lastCp)) {
+                throw MessageError("$field không được có khoảng trắng ở đầu hoặc cuối")
+            }
         }
         if (hasLoneSurrogate(value)) {
             throw MessageError("$field chứa ký tự surrogate lẻ")

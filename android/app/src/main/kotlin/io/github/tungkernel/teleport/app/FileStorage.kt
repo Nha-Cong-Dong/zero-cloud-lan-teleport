@@ -1,9 +1,12 @@
 package io.github.tungkernel.teleport.app
 
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
@@ -464,18 +467,31 @@ class AndroidMediaStoreExporter(
         val selection = "${MediaStore.MediaColumns.IS_PENDING} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
         val args = arrayOf("1", "${Environment.DIRECTORY_DOWNLOADS}/$BASE_SUBDIR%")
         runCatching {
-            resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection, args, null)
-                ?.use { cursor ->
-                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-                    while (cursor.moveToNext()) {
-                        val rowUri =
-                            ContentUris.withAppendedId(
-                                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                                cursor.getLong(idCol),
-                            )
-                        resolver.delete(rowUri, null, null)
-                    }
+            val cursor =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val queryArgs =
+                        Bundle().apply {
+                            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+                            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+                            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
+                        }
+                    resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, queryArgs, null)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val pendingUri = MediaStore.setIncludePending(MediaStore.Downloads.EXTERNAL_CONTENT_URI)
+                    resolver.query(pendingUri, projection, selection, args, null)
                 }
+            cursor?.use { c ->
+                val idCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                while (c.moveToNext()) {
+                    val rowUri =
+                        ContentUris.withAppendedId(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                            c.getLong(idCol),
+                        )
+                    resolver.delete(rowUri, null, null)
+                }
+            }
         }
     }
 
@@ -483,6 +499,9 @@ class AndroidMediaStoreExporter(
         partFile: File,
         targetUri: Uri,
     ) {
+        if (writeFileViaDescriptor(resolver, partFile, targetUri)) {
+            return
+        }
         val out =
             resolver.openOutputStream(targetUri)
                 ?: throw IOException("Không mở được luồng ghi MediaStore: $targetUri")
@@ -543,10 +562,12 @@ class AndroidSafTreeExporter(
             DocumentsContract.createDocument(resolver, parentDocUri, targetMime, fileName)
                 ?: throw IOException("SAF không tạo được tệp đích $fileName")
         try {
-            val out =
-                resolver.openOutputStream(docUri)
-                    ?: throw IOException("Không mở được luồng ghi SAF: $docUri")
-            copyFileToOutputStream(partFile, out)
+            if (!writeFileViaDescriptor(resolver, partFile, docUri)) {
+                val out =
+                    resolver.openOutputStream(docUri)
+                        ?: throw IOException("Không mở được luồng ghi SAF: $docUri")
+                copyFileToOutputStream(partFile, out)
+            }
             return ExportedFile(fileName, cleanRel, docUri.toString())
         } catch (e: Exception) {
             runCatching { DocumentsContract.deleteDocument(resolver, docUri) }
@@ -593,6 +614,24 @@ class AndroidSafTreeExporter(
 }
 
 private const val STREAM_COPY_BUFFER_SIZE = 64 * 1024
+
+private fun writeFileViaDescriptor(
+    resolver: ContentResolver,
+    src: File,
+    targetUri: Uri,
+): Boolean {
+    val pfd = resolver.openFileDescriptor(targetUri, "w") ?: return false
+    pfd.use { desc ->
+        FileOutputStream(desc.fileDescriptor).use { output ->
+            FileInputStream(src).use { input ->
+                copyInputToOutput(input, output)
+            }
+            output.flush()
+            desc.fileDescriptor.sync()
+        }
+    }
+    return true
+}
 
 private fun copyFileToOutputStream(
     src: File,

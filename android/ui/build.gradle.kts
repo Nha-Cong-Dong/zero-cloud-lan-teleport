@@ -1,3 +1,4 @@
+import org.gradle.api.GradleException
 import java.io.File
 
 plugins {
@@ -34,6 +35,10 @@ android {
             ksPassword != null &&
             keyAliasName != null &&
             keyPasswordValue != null
+    val requireSigning = System.getenv("ANDROID_REQUIRE_SIGNING") == "true"
+    if (requireSigning && !hasReleaseSigning) {
+        throw GradleException("Thiếu cấu hình ký APK release (ANDROID_KEYSTORE_*)")
+    }
 
     signingConfigs {
         if (hasReleaseSigning) {

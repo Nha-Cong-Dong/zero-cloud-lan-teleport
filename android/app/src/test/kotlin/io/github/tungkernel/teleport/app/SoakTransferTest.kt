@@ -102,7 +102,12 @@ class SoakTransferTest {
         val receiver = if (aToB) nodeB else nodeA
         val receiverOut = if (aToB) exportB else exportA
         val fileName = "soak_$round.bin"
-        val size = BASE_PAYLOAD_BYTES + (round * STEP_BYTES)
+        val size =
+            if (round % MULTI_BLOCK_INTERVAL == 0) {
+                MULTI_BLOCK_PAYLOAD_BYTES + (round * STEP_BYTES)
+            } else {
+                BASE_PAYLOAD_BYTES + (round * STEP_BYTES)
+            }
         val payload = ByteArray(size) { idx -> ((idx + round * PRIME_STEP) and BYTE_MASK).toByte() }
         val srcFile = File(srcDir, fileName).apply { writeBytes(payload) }
 
@@ -141,6 +146,8 @@ class SoakTransferTest {
         private const val LOOPBACK_IP = "127.0.0.1"
         private const val SOAK_ROUNDS = 50
         private const val BASE_PAYLOAD_BYTES = 16 * 1024
+        private const val MULTI_BLOCK_PAYLOAD_BYTES = 1_536 * 1024
+        private const val MULTI_BLOCK_INTERVAL = 10
         private const val STEP_BYTES = 2048
         private const val PRIME_STEP = 17
         private const val BYTE_MASK = 0xFF

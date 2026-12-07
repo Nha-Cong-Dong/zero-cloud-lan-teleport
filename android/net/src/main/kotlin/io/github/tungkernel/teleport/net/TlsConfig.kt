@@ -5,6 +5,7 @@ import io.github.tungkernel.teleport.trust.Identity
 import io.github.tungkernel.teleport.trust.PeerCert
 import io.github.tungkernel.teleport.trust.PrivateKeyWrapper
 import java.io.ByteArrayInputStream
+import java.net.Socket
 import java.security.KeyFactory
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -16,9 +17,10 @@ import java.security.spec.PKCS8EncodedKeySpec
 import javax.net.ssl.KeyManager
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
-import javax.net.ssl.X509TrustManager
+import javax.net.ssl.X509ExtendedTrustManager
 
 /** Lỗi ghim chứng chỉ máy kia không khớp hoặc không hợp lệ. */
 internal class PinnedCertException(message: String) : CertificateException(message)
@@ -33,7 +35,7 @@ class FingerprintMismatch(message: String) : Exception(message)
  */
 internal class PinnedDerTrustManager(
     allowedFingerprints: Set<String>,
-) : X509TrustManager {
+) : X509ExtendedTrustManager() {
     private val allowed = allowedFingerprints.toHashSet()
 
     override fun checkClientTrusted(
@@ -46,6 +48,38 @@ internal class PinnedDerTrustManager(
     override fun checkServerTrusted(
         chain: Array<out X509Certificate>?,
         authType: String?,
+    ) {
+        verifyChain(chain)
+    }
+
+    override fun checkClientTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+        socket: Socket?,
+    ) {
+        verifyChain(chain)
+    }
+
+    override fun checkServerTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+        socket: Socket?,
+    ) {
+        verifyChain(chain)
+    }
+
+    override fun checkClientTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+        engine: SSLEngine?,
+    ) {
+        verifyChain(chain)
+    }
+
+    override fun checkServerTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+        engine: SSLEngine?,
     ) {
         verifyChain(chain)
     }
@@ -70,7 +104,7 @@ internal class PinnedDerTrustManager(
 }
 
 /** TrustManager dùng riêng cho kết nối ghép đôi ẩn danh (xác thực qua mã 6 số ở tầng trên). */
-internal object AcceptAnyTrustManager : X509TrustManager {
+internal object AcceptAnyTrustManager : X509ExtendedTrustManager() {
     override fun checkClientTrusted(
         chain: Array<out X509Certificate>?,
         authType: String?,
@@ -86,6 +120,30 @@ internal object AcceptAnyTrustManager : X509TrustManager {
             throw CertificateException("server không gửi chứng chỉ")
         }
     }
+
+    override fun checkClientTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+        socket: Socket?,
+    ) = checkClientTrusted(chain, authType)
+
+    override fun checkServerTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+        socket: Socket?,
+    ) = checkServerTrusted(chain, authType)
+
+    override fun checkClientTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+        engine: SSLEngine?,
+    ) = checkClientTrusted(chain, authType)
+
+    override fun checkServerTrusted(
+        chain: Array<out X509Certificate>?,
+        authType: String?,
+        engine: SSLEngine?,
+    ) = checkServerTrusted(chain, authType)
 
     override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 }
@@ -127,6 +185,7 @@ object TlsConfig {
         val tm: Array<TrustManager> = arrayOf(PinnedDerTrustManager(fps))
         return SSLContext.getInstance(TLS_VERSION).apply {
             init(km, tm, SecureRandom())
+            // JSSE coi sessionCacheSize = 0 là không giới hạn; đặt 1 + timeout 1s và invalidate ngay sau handshake.
             serverSessionContext.sessionCacheSize = 1
             serverSessionContext.sessionTimeout = NO_SESSION_CACHE_TIMEOUT_SEC
         }

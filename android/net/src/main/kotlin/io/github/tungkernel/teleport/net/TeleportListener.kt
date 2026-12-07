@@ -26,6 +26,7 @@ import java.net.BindException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 
@@ -59,6 +60,7 @@ class TeleportListener(
     private val gateLock = Any()
     private val admissionGate = AdmissionGate()
     private val activeConnections = LinkedHashSet<TeleportConnection>()
+    private val controlHandles = ConcurrentHashMap<TeleportConnection, Long>()
 
     private var trustedByFp: Map<String, PeerCert> = initialTrusted.associateBy { it.fingerprint }
     private var currentContext: SSLContext = TlsConfig.serverContext(identity, keyWrapper, initialTrusted)
@@ -122,6 +124,9 @@ class TeleportListener(
                     fp != null && fp !in newMap
                 }
         }
+        synchronized(gateLock) {
+            admissionGate.retainTrusted(newMap.keys)
+        }
         abortConnections(revokedConns)
     }
 
@@ -139,6 +144,9 @@ class TeleportListener(
                     conn.peer.cert?.deviceId == deviceId
                 }
         }
+        synchronized(gateLock) {
+            admissionGate.retainTrusted(remaining.map { it.fingerprint })
+        }
         abortConnections(revokedConns)
     }
 
@@ -146,6 +154,25 @@ class TeleportListener(
     fun notePriorityIp(ip: String) {
         synchronized(gateLock) {
             admissionGate.markPriorityIp(ip)
+        }
+    }
+
+    /** Ghi nhận kết nối điều khiển ra đã xác thực mTLS để cấp ưu tiên 24 giờ và hoàn ngân sách lỗi. */
+    fun noteControlOpened(
+        ip: String,
+        fingerprint: String,
+    ): Long =
+        synchronized(gateLock) {
+            admissionGate.controlOpened(ip, fingerprint, monotonicSec())
+        }
+
+    /** Đóng mốc theo dõi kết nối điều khiển ra để tính thời hạn TTL 24 giờ từ lúc đóng. */
+    fun noteControlClosed(handle: Long) {
+        if (handle <= 0L) {
+            return
+        }
+        synchronized(gateLock) {
+            admissionGate.controlClosed(handle, monotonicSec())
         }
     }
 
@@ -249,6 +276,12 @@ class TeleportListener(
             if (conn == null) {
                 closeSocketQuietly(rawSocket)
             } else {
+                val handle = controlHandles.remove(conn)
+                if (handle != null && handle > 0L) {
+                    synchronized(gateLock) {
+                        admissionGate.controlClosed(handle, monotonicSec())
+                    }
+                }
                 synchronized(stateLock) {
                     activeConnections.remove(conn)
                 }
@@ -379,6 +412,18 @@ class TeleportListener(
                 }
             }
             activeConnections.add(conn)
+        }
+        if (kind == ConnectionKind.CONTROL) {
+            val fp = peerInfo.cert?.fingerprint
+            if (fp != null) {
+                val handle =
+                    synchronized(gateLock) {
+                        admissionGate.controlOpened(peerInfo.address, fp, monotonicSec())
+                    }
+                if (handle > 0L) {
+                    controlHandles[conn] = handle
+                }
+            }
         }
         return conn
     }

@@ -22,7 +22,8 @@ import java.security.MessageDigest
 internal class TransferSender(
     private val config: TransferEngineConfig,
     private val scope: CoroutineScope,
-    private val onProgress: (ActiveTransfer, String) -> Unit,
+    private val onProgress: (ActiveTransfer, TransferNoteKey) -> Unit,
+    private val onSendCompleteFailed: suspend (ActiveTransfer) -> Unit,
 ) {
     fun launchClientSendDataJob(
         transfer: ActiveTransfer,
@@ -101,7 +102,15 @@ internal class TransferSender(
             }
         }
         if (sentAll) {
-            sendCompleteForFile(transfer, fileIndex)
+            try {
+                sendCompleteForFile(transfer, fileIndex)
+            } catch (e: CancellationException) {
+                if (rethrowCancellation) {
+                    throw e
+                }
+            } catch (_: Exception) {
+                onSendCompleteFailed(transfer)
+            }
         }
     }
 
@@ -149,7 +158,7 @@ internal class TransferSender(
                 applyRateLimit(bucket, chunkBytes)
             }
             fileState.bitfield.set(idx)
-            onProgress(transfer, NOTE_SENDING)
+            onProgress(transfer, TransferNoteKey.SENDING)
         }
     }
 
@@ -198,6 +207,5 @@ internal class TransferSender(
         private const val DATA_OPEN_WAIT_MS = 10_000L
         private const val NANOS_PER_SEC = 1_000_000_000.0
         private const val MILLIS_PER_SEC = 1_000.0
-        private const val NOTE_SENDING = "Đang gửi tệp..."
     }
 }

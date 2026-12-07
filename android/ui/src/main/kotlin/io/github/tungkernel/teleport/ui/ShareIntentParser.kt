@@ -14,6 +14,18 @@ import io.github.tungkernel.teleport.core.Filenames
 import io.github.tungkernel.teleport.core.MessageRules
 import java.io.IOException
 
+enum class ShareErrorKind {
+    UNKNOWN_FILE_SIZE,
+    TOO_MANY_FILES,
+    PERMISSION_DENIED,
+}
+
+class ShareParseException(
+    val kind: ShareErrorKind,
+    val detail: String = "",
+    cause: Throwable? = null,
+) : IOException(detail.ifBlank { kind.name }, cause)
+
 /** Trích xuất dữ liệu chia sẻ (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`) từ Android Intent. */
 object ShareIntentParser {
     fun parse(intent: Intent?): PendingShare? {
@@ -36,32 +48,36 @@ object ShareIntentParser {
         return uris.mapIndexed { index, uri ->
             var displayName = "file_$index"
             var fileSize = -1L
-            resolver.query(
-                uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
-                        displayName = cursor.getString(nameIdx)
-                    }
-                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                        fileSize = cursor.getLong(sizeIdx)
+            try {
+                resolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                            displayName = cursor.getString(nameIdx)
+                        }
+                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                            fileSize = cursor.getLong(sizeIdx)
+                        }
                     }
                 }
+                if (fileSize < 0L) {
+                    fileSize =
+                        resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                            pfd.statSize
+                        } ?: -1L
+                }
+            } catch (e: SecurityException) {
+                throw ShareParseException(ShareErrorKind.PERMISSION_DENIED, displayName, e)
             }
             if (fileSize < 0L) {
-                fileSize =
-                    resolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                        pfd.statSize
-                    } ?: -1L
-            }
-            if (fileSize < 0L) {
-                throw IOException("Không xác định được kích thước tệp nguồn: $displayName")
+                throw ShareParseException(ShareErrorKind.UNKNOWN_FILE_SIZE, displayName)
             }
             AndroidUriFileSource(
                 context = context,
@@ -78,32 +94,36 @@ object ShareIntentParser {
         treeUri: Uri,
     ): List<SendFileSource> {
         val resolver = context.applicationContext.contentResolver
-        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
-        val rootRelPath = Filenames.prepareOutgoingName(queryRootDisplayName(resolver, rootDocUri))
-        val traversal = TreeTraversalState(context = context, treeUri = treeUri)
-        traversal.queue.addLast(treeDocId to rootRelPath)
-        while (traversal.queue.isNotEmpty()) {
-            val (dirDocId, dirRelPath) = traversal.queue.removeFirst()
-            if (!traversal.visited.add(dirDocId)) {
-                continue
+        try {
+            val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+            val rootRelPath = Filenames.prepareOutgoingName(queryRootDisplayName(resolver, rootDocUri))
+            val traversal = TreeTraversalState(context = context, treeUri = treeUri)
+            traversal.queue.addLast(treeDocId to rootRelPath)
+            while (traversal.queue.isNotEmpty()) {
+                val (dirDocId, dirRelPath) = traversal.queue.removeFirst()
+                if (!traversal.visited.add(dirDocId)) {
+                    continue
+                }
+                val hasChildren = collectDirectoryChildren(traversal, dirDocId, dirRelPath)
+                if (!hasChildren) {
+                    val emptyDirUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, dirDocId)
+                    traversal.sources.add(
+                        AndroidUriFileSource(
+                            context = context,
+                            uri = emptyDirUri,
+                            rawName = dirRelPath.substringAfterLast('/'),
+                            rawRelPath = dirRelPath,
+                            size = 0L,
+                            isDir = true,
+                        ),
+                    )
+                }
             }
-            val hasChildren = collectDirectoryChildren(traversal, dirDocId, dirRelPath)
-            if (!hasChildren) {
-                val emptyDirUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, dirDocId)
-                traversal.sources.add(
-                    AndroidUriFileSource(
-                        context = context,
-                        uri = emptyDirUri,
-                        rawName = dirRelPath.substringAfterLast('/'),
-                        rawRelPath = dirRelPath,
-                        size = 0L,
-                        isDir = true,
-                    ),
-                )
-            }
+            return traversal.sources
+        } catch (e: SecurityException) {
+            throw ShareParseException(ShareErrorKind.PERMISSION_DENIED, treeUri.toString(), e)
         }
-        return traversal.sources
     }
 
     internal fun joinOutgoingRelPath(
@@ -164,7 +184,7 @@ object ShareIntentParser {
             ),
         )
         if (traversal.sources.size > MessageRules.MAX_OFFER_FILES) {
-            throw IOException("Vượt quá giới hạn ${MessageRules.MAX_OFFER_FILES} tệp mỗi lượt")
+            throw ShareParseException(ShareErrorKind.TOO_MANY_FILES, traversal.sources.size.toString())
         }
     }
 
@@ -236,7 +256,7 @@ object ShareIntentParser {
                 pfd.statSize
             } ?: -1L
         if (statSize < 0L) {
-            throw IOException("Không xác định được kích thước tệp nguồn: $displayName")
+            throw ShareParseException(ShareErrorKind.UNKNOWN_FILE_SIZE, displayName)
         }
         return statSize
     }
@@ -254,17 +274,41 @@ object ShareIntentParser {
         )
 
     private fun parseSingleSend(intent: Intent): PendingShare? {
-        val streamUri = readStreamExtra(intent)
+        val streamUri = readStreamExtra(intent) ?: readClipDataUris(intent).firstOrNull()
         if (streamUri != null) {
             return PendingShare.Files(listOf(streamUri))
         }
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim() ?: readClipDataText(intent)
         return if (!text.isNullOrEmpty()) PendingShare.Text(text) else null
     }
 
     private fun parseMultipleSend(intent: Intent): PendingShare? {
-        val uris = readStreamListExtra(intent)
+        val extraUris = readStreamListExtra(intent)
+        val uris = if (extraUris.isNotEmpty()) extraUris else readClipDataUris(intent)
         return if (uris.isNotEmpty()) PendingShare.Files(uris) else null
+    }
+
+    private fun readClipDataUris(intent: Intent): List<Uri> {
+        val clip = intent.clipData ?: return emptyList()
+        val result = ArrayList<Uri>(clip.itemCount)
+        for (i in 0 until clip.itemCount) {
+            val uri = clip.getItemAt(i)?.uri
+            if (uri != null && uri !in result) {
+                result.add(uri)
+            }
+        }
+        return result
+    }
+
+    private fun readClipDataText(intent: Intent): String? {
+        val clip = intent.clipData ?: return null
+        for (i in 0 until clip.itemCount) {
+            val text = clip.getItemAt(i)?.text?.toString()?.trim()
+            if (!text.isNullOrEmpty()) {
+                return text
+            }
+        }
+        return null
     }
 
     @Suppress("DEPRECATION")

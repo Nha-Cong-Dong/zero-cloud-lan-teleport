@@ -61,6 +61,15 @@ class TeleportService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTimeout(
+        startId: Int,
+        fgsType: Int,
+    ) {
+        timeoutHandler?.invoke()
+        stopForegroundCompat()
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         stopForegroundCompat()
         super.onDestroy()
@@ -174,6 +183,9 @@ class TeleportService : Service() {
 
         @Volatile
         var cancelHandler: ((String) -> Unit)? = null
+
+        @Volatile
+        var timeoutHandler: (() -> Unit)? = null
 
         fun startOrUpdate(
             context: Context,

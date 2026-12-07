@@ -143,10 +143,13 @@ class TeleportConnection internal constructor(
         }
         withContext(ioDispatcher) {
             try {
-                socket.soTimeout = if (kind == ConnectionKind.DATA) DRAIN_TIMEOUT_MS else CLOSE_TIMEOUT_MS
                 runCatching { output.flush() }
-                runCatching { socket.shutdownOutput() }
-                if (kind == ConnectionKind.DATA) {
+                // Trên Android Conscrypt, SSLSocket.shutdownOutput() ném UnsupportedOperationException:
+                // không chờ drainPeerCloseQuietly() 15 giây nếu không gửi được half-close.
+                val halfCloseSupported = runCatching { socket.shutdownOutput() }.isSuccess
+                val shouldDrain = kind == ConnectionKind.DATA && halfCloseSupported
+                socket.soTimeout = if (shouldDrain) DRAIN_TIMEOUT_MS else CLOSE_TIMEOUT_MS
+                if (shouldDrain) {
                     drainPeerCloseQuietly()
                 }
                 socket.close()

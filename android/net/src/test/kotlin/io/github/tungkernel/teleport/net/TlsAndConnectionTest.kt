@@ -37,11 +37,19 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.HandshakeCompletedListener
+import javax.net.ssl.SSLSession
+import javax.net.ssl.SSLSocket
+import kotlin.system.measureTimeMillis
 
 class TlsAndConnectionTest {
     @get:Rule
@@ -271,6 +279,63 @@ class TlsAndConnectionTest {
             }
         }
 
+    @Test
+    fun dataConnectionCloseSkipsDrainWhenShutdownOutputThrowsUnsupported() =
+        runBlocking {
+            val closedCalled = AtomicBoolean(false)
+            val flushedCalled = AtomicBoolean(false)
+            val blockingInput =
+                object : InputStream() {
+                    override fun read(): Int {
+                        Thread.sleep(CONSCRYPT_READ_BLOCK_MS)
+                        return -1
+                    }
+
+                    override fun read(
+                        b: ByteArray,
+                        off: Int,
+                        len: Int,
+                    ): Int {
+                        Thread.sleep(CONSCRYPT_READ_BLOCK_MS)
+                        return -1
+                    }
+                }
+            val trackingOutput =
+                object : ByteArrayOutputStream() {
+                    override fun flush() {
+                        flushedCalled.set(true)
+                        super.flush()
+                    }
+                }
+            val fakeSsl =
+                FakeUnsupportedHalfCloseSslSocket(
+                    inStream = blockingInput,
+                    outStream = trackingOutput,
+                    onClosed = { closedCalled.set(true) },
+                )
+            val peerInfo =
+                PeerInfo(
+                    address = LOOPBACK_IP,
+                    port = TeleportClient.DEFAULT_PORT,
+                    hello = testHello("d".repeat(HEX32_LEN), "Peer"),
+                    cert = null,
+                )
+            val conn =
+                TeleportConnection(
+                    socket = fakeSsl,
+                    kind = ConnectionKind.DATA,
+                    peer = peerInfo,
+                    isServer = false,
+                )
+            val elapsedMs = measureTimeMillis { conn.close() }
+            assertTrue("Phải flush output trước khi đóng", flushedCalled.get())
+            assertTrue("Phải gọi socket.close()", closedCalled.get())
+            assertTrue(
+                "Không được treo 15s khi shutdownOutput() bị UnsupportedOperationException ($elapsedMs ms)",
+                elapsedMs < FAST_CLOSE_LIMIT_MS,
+            )
+        }
+
     private fun createControlListener(
         idB: Identity,
         wrapper: PassthroughKeyWrapper,
@@ -467,6 +532,66 @@ class TlsAndConnectionTest {
         var done: Boolean = false,
     )
 
+    private class FakeUnsupportedHalfCloseSslSocket(
+        private val inStream: InputStream,
+        private val outStream: OutputStream,
+        private val onClosed: () -> Unit,
+    ) : SSLSocket() {
+        private var timeout: Int = 0
+
+        override fun getInputStream(): InputStream = inStream
+
+        override fun getOutputStream(): OutputStream = outStream
+
+        override fun shutdownOutput(): Unit = throw UnsupportedOperationException("Conscrypt unsupported")
+
+        override fun setSoTimeout(timeout: Int) {
+            this.timeout = timeout
+        }
+
+        override fun getSoTimeout(): Int = timeout
+
+        override fun close() {
+            onClosed()
+        }
+
+        override fun getSupportedCipherSuites(): Array<String> = emptyArray()
+
+        override fun getEnabledCipherSuites(): Array<String> = emptyArray()
+
+        override fun setEnabledCipherSuites(suites: Array<out String>?) = Unit
+
+        override fun getSupportedProtocols(): Array<String> = emptyArray()
+
+        override fun getEnabledProtocols(): Array<String> = emptyArray()
+
+        override fun setEnabledProtocols(protocols: Array<out String>?) = Unit
+
+        override fun getSession(): SSLSession = throw UnsupportedOperationException()
+
+        override fun addHandshakeCompletedListener(listener: HandshakeCompletedListener?) = Unit
+
+        override fun removeHandshakeCompletedListener(listener: HandshakeCompletedListener?) = Unit
+
+        override fun startHandshake() = Unit
+
+        override fun setUseClientMode(mode: Boolean) = Unit
+
+        override fun getUseClientMode(): Boolean = true
+
+        override fun setNeedClientAuth(need: Boolean) = Unit
+
+        override fun getNeedClientAuth(): Boolean = false
+
+        override fun setWantClientAuth(want: Boolean) = Unit
+
+        override fun getWantClientAuth(): Boolean = false
+
+        override fun setEnableSessionCreation(flag: Boolean) = Unit
+
+        override fun getEnableSessionCreation(): Boolean = true
+    }
+
     companion object {
         private const val LOOPBACK_IP = "127.0.0.1"
         private const val LAN_IP = "192.168.1.42"
@@ -479,5 +604,7 @@ class TlsAndConnectionTest {
         private const val POLL_STEP_MS = 20L
         private const val TEST_TIMEOUT_MS = 10_000L
         private const val GLOBAL_TIMEOUT_SEC = 45L
+        private const val CONSCRYPT_READ_BLOCK_MS = 5_000L
+        private const val FAST_CLOSE_LIMIT_MS = 1_500L
     }
 }

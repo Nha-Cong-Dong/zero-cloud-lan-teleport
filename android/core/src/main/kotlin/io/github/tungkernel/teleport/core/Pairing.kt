@@ -115,24 +115,14 @@ class PairingInitiator(
         if (state == PairingState.DONE) {
             return emptyList()
         }
+        val dl = deadline
+        if (event != PairingEvent.Start && dl != null && now >= dl) {
+            return onTick(now)
+        }
         return when (event) {
             PairingEvent.Start -> onStart(now)
-            is PairingEvent.MessageReceived -> {
-                val dl = deadline
-                if (dl != null && now >= dl) {
-                    onTick(now)
-                } else {
-                    onMessage(event.message, now)
-                }
-            }
-            PairingEvent.UserConfirmed -> {
-                val dl = deadline
-                if (dl != null && now >= dl) {
-                    onTick(now)
-                } else {
-                    onUserConfirmed(now)
-                }
-            }
+            is PairingEvent.MessageReceived -> onMessage(event.message, now)
+            PairingEvent.UserConfirmed -> onUserConfirmed(now)
             PairingEvent.UserRejected -> abortWith(AbortReason.USER.wire, PairingOutcome.USER_REJECTED)
             PairingEvent.Tick -> onTick(now)
             PairingEvent.ConnectionLost -> close(PairingOutcome.CONNECTION_LOST)
@@ -326,24 +316,14 @@ class PairingResponder(
         if (state == PairingState.DONE) {
             return emptyList()
         }
+        val dl = deadline
+        if (event != PairingEvent.Start && dl != null && now >= dl) {
+            return onTick(now)
+        }
         return when (event) {
             PairingEvent.Start -> emptyList()
-            is PairingEvent.MessageReceived -> {
-                val dl = deadline
-                if (dl != null && now >= dl) {
-                    onTick(now)
-                } else {
-                    onMessage(event.message, now)
-                }
-            }
-            PairingEvent.UserConfirmed -> {
-                val dl = deadline
-                if (dl != null && now >= dl) {
-                    onTick(now)
-                } else {
-                    onUserConfirmed(now)
-                }
-            }
+            is PairingEvent.MessageReceived -> onMessage(event.message, now)
+            PairingEvent.UserConfirmed -> onUserConfirmed(now)
             PairingEvent.UserRejected -> abortWith(AbortReason.USER.wire, PairingOutcome.USER_REJECTED)
             PairingEvent.Tick -> onTick(now)
             PairingEvent.ConnectionLost -> close(PairingOutcome.CONNECTION_LOST)
@@ -498,3 +478,234 @@ private fun mapPeerAbort(reason: String): PairingOutcome =
         AbortReason.INVALID.wire -> PairingOutcome.PEER_INVALID
         else -> PairingOutcome.PEER_ABORTED
     }
+
+/** Thẻ giữ chỗ một phiên ghép đôi đang chạy trong [PairingGate]. */
+data class PairingSlot(
+    val id: Long,
+    val role: PairingRole,
+    val ip: String,
+    val aliases: Set<String> = emptySet(),
+)
+
+enum class PairingDecision {
+    ACCEPT,
+    BUSY,
+}
+
+data class PairingAdmission(
+    val decision: PairingDecision,
+    val slot: PairingSlot? = null,
+    val cancelOutgoing: PairingSlot? = null,
+)
+
+/**
+ * Cửa vào cho các phiên ghép đôi của một node (sans-IO): tối đa một phiên tại một thời điểm,
+ * giới hạn `MAX_CODES_PER_WINDOW` mã trong `CODE_WINDOW` giây và tăng thời gian chờ theo cấp số nhân theo IP.
+ */
+class PairingGate(
+    ownDeviceId: String,
+    accepting: Boolean = false,
+) {
+    private class IpRecord(
+        val failures: Int,
+        val blockedUntil: Double,
+    )
+
+    private val selfDeviceId = MessageRules.validateDeviceId(ownDeviceId)
+    private var lastNow: Double? = null
+    private var nextId: Long = 1L
+    private val records = LinkedHashMap<String, IpRecord>()
+    private val codeTimestamps = ArrayDeque<Double>()
+
+    var accepting: Boolean = accepting
+
+    var active: PairingSlot? = null
+        private set
+
+    fun initiatingTo(ip: String): Boolean {
+        require(ip.isNotEmpty()) { "ip phải khác rỗng" }
+        val cur = active ?: return false
+        return cur.role == PairingRole.INITIATOR && (ip == cur.ip || ip in cur.aliases)
+    }
+
+    fun beginOutgoing(
+        ip: String,
+        also: Collection<String> = emptyList(),
+    ): PairingSlot? {
+        require(ip.isNotEmpty()) { "ip phải khác rỗng" }
+        val aliases = LinkedHashSet<String>()
+        for (addr in also) {
+            require(addr.isNotEmpty()) { "ip trong also phải khác rỗng" }
+            if (addr != ip) {
+                aliases.add(addr)
+            }
+        }
+        require(aliases.size <= MAX_ALIASES) { "also có tối đa $MAX_ALIASES địa chỉ khác ip" }
+        if (active != null) {
+            return null
+        }
+        return newSlot(PairingRole.INITIATOR, ip, aliases)
+    }
+
+    fun admit(
+        ip: String,
+        peerDeviceId: String,
+        now: Double,
+    ): PairingAdmission {
+        require(ip.isNotEmpty()) { "ip phải khác rỗng" }
+        MessageRules.validateDeviceId(peerDeviceId)
+        val checkedNow = advanceNow(now)
+        pruneRecords(checkedNow, keepIp = null)
+
+        val busy = PairingAdmission(PairingDecision.BUSY)
+        if (peerDeviceId == selfDeviceId) {
+            return busy
+        }
+        val cur = active
+        if (cur != null && cur.role == PairingRole.INITIATOR && (ip == cur.ip || ip in cur.aliases)) {
+            return if (selfDeviceId > peerDeviceId) {
+                PairingAdmission(
+                    decision = PairingDecision.ACCEPT,
+                    slot = newSlot(PairingRole.RESPONDER, ip),
+                    cancelOutgoing = cur,
+                )
+            } else {
+                busy
+            }
+        }
+        if (!accepting || cur != null) {
+            return busy
+        }
+        val blocked = blockedUntil(ip)
+        if (blocked != null && checkedNow < blocked) {
+            return busy
+        }
+        if (countCodes(checkedNow) >= MAX_CODES_PER_WINDOW) {
+            return busy
+        }
+        return PairingAdmission(
+            decision = PairingDecision.ACCEPT,
+            slot = newSlot(PairingRole.RESPONDER, ip),
+        )
+    }
+
+    fun codeShown(
+        slot: PairingSlot,
+        now: Double,
+    ): Int {
+        val checkedNow = advanceNow(now)
+        if (slot == active && slot.role == PairingRole.RESPONDER) {
+            if (codeTimestamps.size >= MAX_CODE_TIMES) {
+                codeTimestamps.removeFirst()
+            }
+            codeTimestamps.addLast(checkedNow)
+        }
+        return countCodes(checkedNow)
+    }
+
+    fun recentCodes(now: Double): Int = countCodes(advanceNow(now))
+
+    fun finish(
+        slot: PairingSlot,
+        outcome: PairingOutcome,
+        now: Double,
+    ) {
+        val checkedNow = advanceNow(now)
+        var keepIp: String? = null
+        if (slot == active) {
+            active = null
+            if (slot.role == PairingRole.RESPONDER) {
+                recordOutcome(slot.ip, outcome, checkedNow)
+                keepIp = slot.ip
+            }
+        }
+        pruneRecords(checkedNow, keepIp = keepIp)
+    }
+
+    fun blockedUntil(ip: String): Double? = records[ip]?.blockedUntil
+
+    fun failures(ip: String): Int = records[ip]?.failures ?: 0
+
+    private fun countCodes(now: Double): Int {
+        while (codeTimestamps.isNotEmpty() && codeTimestamps.first() + CODE_WINDOW <= now) {
+            codeTimestamps.removeFirst()
+        }
+        return codeTimestamps.size
+    }
+
+    private fun newSlot(
+        role: PairingRole,
+        ip: String,
+        aliases: Set<String> = emptySet(),
+    ): PairingSlot {
+        val slot = PairingSlot(id = nextId++, role = role, ip = ip, aliases = aliases)
+        active = slot
+        return slot
+    }
+
+    private fun recordOutcome(
+        ip: String,
+        outcome: PairingOutcome,
+        now: Double,
+    ) {
+        if (outcome == PairingOutcome.PAIRED) {
+            records.remove(ip)
+            return
+        }
+        if (outcome == PairingOutcome.CANCELLED) {
+            return
+        }
+        val prev = records[ip]
+        val failures = if (prev == null) 1 else prev.failures + 1
+        val exponent = minOf(failures - 1, MAX_BACKOFF_EXPONENT)
+        val wait = minOf(BACKOFF_BASE * Math.pow(BACKOFF_MULTIPLIER, exponent.toDouble()), BACKOFF_MAX)
+        records[ip] = IpRecord(failures = failures, blockedUntil = now + wait)
+    }
+
+    private fun pruneRecords(
+        now: Double,
+        keepIp: String?,
+    ) {
+        val cur = active
+        val busyIp = if (cur != null && cur.role == PairingRole.RESPONDER) cur.ip else null
+        val iter = records.entries.iterator()
+        while (iter.hasNext()) {
+            val (ip, record) = iter.next()
+            if (ip != busyIp && now >= record.blockedUntil + BACKOFF_FORGET_AFTER) {
+                iter.remove()
+            }
+        }
+        val excess = records.size - MAX_TRACKED_IPS
+        if (excess > 0) {
+            val candidates =
+                records.entries
+                    .filter { (ip, _) -> ip != keepIp && ip != busyIp }
+                    .sortedBy { it.value.blockedUntil }
+                    .take(excess)
+            for ((ip, _) in candidates) {
+                records.remove(ip)
+            }
+        }
+    }
+
+    private fun advanceNow(now: Double): Double {
+        require(now.isFinite()) { "now phải hữu hạn" }
+        val last = lastNow
+        require(last == null || now >= last) { "now không được lùi" }
+        lastNow = now
+        return now
+    }
+
+    companion object {
+        const val BACKOFF_BASE: Double = 10.0
+        const val BACKOFF_MAX: Double = 600.0
+        const val BACKOFF_FORGET_AFTER: Double = 3600.0
+        const val MAX_CODES_PER_WINDOW: Int = 5
+        const val CODE_WINDOW: Double = 60.0
+        const val MAX_TRACKED_IPS: Int = 1024
+        const val MAX_ALIASES: Int = 15
+        private const val MAX_CODE_TIMES: Int = 64
+        private const val MAX_BACKOFF_EXPONENT: Int = 10
+        private const val BACKOFF_MULTIPLIER: Double = 2.0
+    }
+}

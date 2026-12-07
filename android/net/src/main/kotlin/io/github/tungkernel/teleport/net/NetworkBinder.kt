@@ -183,22 +183,41 @@ class AndroidWifiSocketBinder(
 
     private fun isLocalNonTrackedSubnet(targetAddress: InetAddress): Boolean {
         val interfaces = runCatching { NetworkInterface.getNetworkInterfaces() }.getOrNull() ?: return false
-        while (interfaces.hasMoreElements()) {
-            val nif = interfaces.nextElement()
-            val isActive = runCatching { nif.isUp && !nif.isLoopback }.getOrDefault(false)
-            if (!isActive) {
-                continue
-            }
-            val matched =
+        return Collections.list(interfaces).any { nif ->
+            isEligibleLanInterface(nif) &&
                 nif.interfaceAddresses.any { ifAddr ->
-                    isSameIpv4Subnet(targetAddress, ifAddr.address, ifAddr.networkPrefixLength.toInt())
+                    val rawPrefix = ifAddr.networkPrefixLength.toInt()
+                    val effectivePrefix =
+                        if (rawPrefix in 1..IPV4_BITS) {
+                            rawPrefix
+                        } else if (ifAddr.address is Inet4Address && isHotspotInterface(nif.name)) {
+                            DEFAULT_HOTSPOT_PREFIX_LEN
+                        } else {
+                            rawPrefix
+                        }
+                    isSameIpv4Subnet(targetAddress, ifAddr.address, effectivePrefix)
                 }
-            if (matched) {
-                return true
-            }
         }
-        return false
     }
+
+    private fun isEligibleLanInterface(nif: NetworkInterface): Boolean {
+        if (isExcludedNonLanInterface(nif.name)) {
+            return false
+        }
+        return runCatching { nif.isUp && !nif.isLoopback }.getOrDefault(false)
+    }
+}
+
+/** Kiểm tra interface không phải mạng LAN cục bộ (VPN/mạng di động/ảo) cần bỏ qua khi dò subnet. */
+internal fun isExcludedNonLanInterface(name: String): Boolean {
+    val lower = name.lowercase()
+    return EXCLUDED_IFACE_PREFIXES.any { lower.startsWith(it) }
+}
+
+/** Kiểm tra interface phát Wi-Fi Hotspot / tethering để dự phòng prefix `/24` khi hệ thống không trả prefix. */
+internal fun isHotspotInterface(name: String): Boolean {
+    val lower = name.lowercase()
+    return HOTSPOT_IFACE_PREFIXES.any { lower.startsWith(it) }
 }
 
 /** Liệt kê các địa chỉ IPv4 LAN đang hoạt động trên máy (bỏ loopback và link-local). */
@@ -207,7 +226,7 @@ fun listLocalLanIpv4Addresses(): List<String> {
     val preferred = mutableListOf<String>()
     val others = mutableListOf<String>()
     for (nif in Collections.list(interfaces)) {
-        val addrs = collectLanIpv4Addresses(nif)
+        val addrs = if (isExcludedNonLanInterface(nif.name)) emptyList() else collectLanIpv4Addresses(nif)
         if (addrs.isEmpty()) {
             continue
         }
@@ -240,6 +259,10 @@ private fun collectLanIpv4Addresses(nif: NetworkInterface): List<String> {
 }
 
 private const val IPV4_BITS = 32
+private const val DEFAULT_HOTSPOT_PREFIX_LEN = 24
 private const val FULL_IPV4_MASK = -1
 private const val BYTE_MASK = 0xFF
 private const val BITS_PER_BYTE = 8
+private val EXCLUDED_IFACE_PREFIXES =
+    listOf("tun", "tap", "ppp", "rmnet", "ccmni", "pdp", "clat", "v4-", "lo", "dummy", "sit", "ip6tnl", "ip_vti", "wg")
+private val HOTSPOT_IFACE_PREFIXES = listOf("ap", "swlan", "softap", "rndis", "wlan1", "wlan2")
