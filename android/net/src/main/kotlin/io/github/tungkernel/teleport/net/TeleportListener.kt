@@ -253,7 +253,7 @@ class TeleportListener(
     ): TeleportConnection {
         val ctx = synchronized(stateLock) { currentContext }
         val remotePort = rawSocket.port
-        val sslSocket = ctx.serverSocketFactory.createSocket(rawSocket, ticket.ip, remotePort, true) as SSLSocket
+        val sslSocket = ctx.socketFactory.createSocket(rawSocket, ticket.ip, remotePort, true) as SSLSocket
         TlsConfig.configureSocket(sslSocket, isClient = false, wantClientAuth = true)
         sslSocket.soTimeout = openingTimeoutMs
         sslSocket.startHandshake()
