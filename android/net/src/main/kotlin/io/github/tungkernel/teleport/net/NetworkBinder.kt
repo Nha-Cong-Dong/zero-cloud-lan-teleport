@@ -54,11 +54,11 @@ internal fun isSameIpv4Subnet(
 }
 
 private fun ipv4ToInt(addr: Inet4Address): Int {
-    val b = addr.address
-    return ((b[0].toInt() and BYTE_MASK) shl SHIFT_24) or
-        ((b[1].toInt() and BYTE_MASK) shl SHIFT_16) or
-        ((b[2].toInt() and BYTE_MASK) shl SHIFT_8) or
-        (b[3].toInt() and BYTE_MASK)
+    var value = 0
+    for (byte in addr.address) {
+        value = (value shl BITS_PER_BYTE) or (byte.toInt() and BYTE_MASK)
+    }
+    return value
 }
 
 /**
@@ -198,6 +198,4 @@ class AndroidWifiSocketBinder(
 private const val IPV4_BITS = 32
 private const val FULL_IPV4_MASK = -1
 private const val BYTE_MASK = 0xFF
-private const val SHIFT_24 = 24
-private const val SHIFT_16 = 16
-private const val SHIFT_8 = 8
+private const val BITS_PER_BYTE = 8
