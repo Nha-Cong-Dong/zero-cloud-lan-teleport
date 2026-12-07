@@ -21,9 +21,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import io.github.tungkernel.teleport.app.AppSettings
 import io.github.tungkernel.teleport.app.ChatEntry
 import io.github.tungkernel.teleport.app.PeerStatus
 import io.github.tungkernel.teleport.app.TransferSnapshot
+import io.github.tungkernel.teleport.core.DiscoveredDevice
 import io.github.tungkernel.teleport.ui.components.PairingDialog
 import io.github.tungkernel.teleport.ui.screens.ChatScreen
 import io.github.tungkernel.teleport.ui.screens.DeviceListScreen
@@ -72,24 +74,17 @@ fun TeleportAppRoot(host: TeleportAppHost) {
                 copy = copy,
             )
         } else {
-            MainTabsScaffold(
+            MainTabsRoute(
                 currentTab = currentTab,
                 onSelectTab = { currentTab = it },
+                host = host,
                 copy = copy,
+                peers = peers,
+                discovered = discovered,
+                pendingShare = pendingShare,
+                settings = settings,
                 snackbarHostState = snackbarHostState,
-            ) { innerModifier ->
-                TabScreenContent(
-                    tab = currentTab,
-                    host = host,
-                    copy = copy,
-                    modifier = innerModifier,
-                    peers = peers,
-                    discovered = discovered,
-                    pendingShare = pendingShare,
-                    settings = settings,
-                    snackbarHostState = snackbarHostState,
-                )
-            }
+            )
         }
         pairingPrompt?.let { activePrompt ->
             PairingDialog(
@@ -99,6 +94,38 @@ fun TeleportAppRoot(host: TeleportAppHost) {
                 onReject = { host.rejectPairing() },
             )
         }
+    }
+}
+
+@Composable
+private fun MainTabsRoute(
+    currentTab: MainTab,
+    onSelectTab: (MainTab) -> Unit,
+    host: TeleportAppHost,
+    copy: UiCopy,
+    peers: List<PeerStatus>,
+    discovered: List<DiscoveredDevice>,
+    pendingShare: PendingShare?,
+    settings: AppSettings,
+    snackbarHostState: SnackbarHostState,
+) {
+    MainTabsScaffold(
+        currentTab = currentTab,
+        onSelectTab = onSelectTab,
+        copy = copy,
+        snackbarHostState = snackbarHostState,
+    ) { innerModifier ->
+        TabScreenContent(
+            tab = currentTab,
+            host = host,
+            copy = copy,
+            modifier = innerModifier,
+            peers = peers,
+            discovered = discovered,
+            pendingShare = pendingShare,
+            settings = settings,
+            snackbarHostState = snackbarHostState,
+        )
     }
 }
 
