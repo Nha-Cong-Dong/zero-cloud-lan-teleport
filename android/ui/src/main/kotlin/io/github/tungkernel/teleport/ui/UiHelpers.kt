@@ -3,7 +3,6 @@ package io.github.tungkernel.teleport.ui
 import android.net.Uri
 import io.github.tungkernel.teleport.app.ChatEntry
 import io.github.tungkernel.teleport.app.TransferSnapshot
-import io.github.tungkernel.teleport.core.Discovery
 import io.github.tungkernel.teleport.core.Links
 import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.net.TeleportClient
@@ -54,8 +53,8 @@ fun parseManualHostPort(
         host = trimmed
         port = defaultPort
     }
-    val parsedIp = Discovery.parseUsableIpv4(host, lanOnly = false)?.second ?: return null
-    return ManualEndpoint(ip = parsedIp, port = port)
+    val pair = runCatching { Links.checkEndpoint(host, port) }.getOrNull() ?: return null
+    return ManualEndpoint(ip = pair.first, port = pair.second)
 }
 
 /** Định dạng kích thước byte theo B / KiB / MiB / GiB gọn gàng cho thẻ truyền tệp. */
