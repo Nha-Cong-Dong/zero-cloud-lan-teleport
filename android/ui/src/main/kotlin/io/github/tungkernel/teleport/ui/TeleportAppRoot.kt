@@ -21,6 +21,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import io.github.tungkernel.teleport.app.ChatEntry
+import io.github.tungkernel.teleport.app.PeerStatus
+import io.github.tungkernel.teleport.app.TransferSnapshot
 import io.github.tungkernel.teleport.ui.components.PairingDialog
 import io.github.tungkernel.teleport.ui.screens.ChatScreen
 import io.github.tungkernel.teleport.ui.screens.DeviceListScreen
@@ -61,18 +64,12 @@ fun TeleportAppRoot(host: TeleportAppHost) {
     TeleportTheme(themeMode = settings.themeMode, accentColor = settings.accentColor) {
         val activePeer = selectedPeerId?.let { id -> peers.firstOrNull { it.deviceId == id } }
         if (activePeer != null) {
-            ChatScreen(
+            PeerChatRoute(
+                host = host,
                 peer = activePeer,
                 messages = filterMessagesForPeer(chatMessages, activePeer.deviceId),
                 transfers = filterTransfersForPeer(transfers, activePeer.deviceId),
                 copy = copy,
-                onBack = { host.selectPeer(null) },
-                onSendChat = { host.sendChat(activePeer.deviceId, it) },
-                onSendUris = { host.sendUris(activePeer.deviceId, it) },
-                onAcceptTransfer = { host.acceptTransfer(it) },
-                onRejectTransfer = { host.rejectTransfer(it) },
-                onCancelTransfer = { host.cancelTransfer(it) },
-                onUnpair = { host.unpair(activePeer.deviceId) },
             )
         } else {
             MainTabsScaffold(
@@ -94,8 +91,7 @@ fun TeleportAppRoot(host: TeleportAppHost) {
                 )
             }
         }
-        val activePrompt = pairingPrompt
-        if (activePrompt != null) {
+        pairingPrompt?.let { activePrompt ->
             PairingDialog(
                 prompt = activePrompt,
                 copy = copy,
@@ -104,6 +100,29 @@ fun TeleportAppRoot(host: TeleportAppHost) {
             )
         }
     }
+}
+
+@Composable
+private fun PeerChatRoute(
+    host: TeleportAppHost,
+    peer: PeerStatus,
+    messages: List<ChatEntry>,
+    transfers: List<TransferSnapshot>,
+    copy: UiCopy,
+) {
+    ChatScreen(
+        peer = peer,
+        messages = messages,
+        transfers = transfers,
+        copy = copy,
+        onBack = { host.selectPeer(null) },
+        onSendChat = { host.sendChat(peer.deviceId, it) },
+        onSendUris = { host.sendUris(peer.deviceId, it) },
+        onAcceptTransfer = { host.acceptTransfer(it) },
+        onRejectTransfer = { host.rejectTransfer(it) },
+        onCancelTransfer = { host.cancelTransfer(it) },
+        onUnpair = { host.unpair(peer.deviceId) },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
