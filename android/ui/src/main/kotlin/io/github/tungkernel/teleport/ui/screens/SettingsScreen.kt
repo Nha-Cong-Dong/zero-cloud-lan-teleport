@@ -39,6 +39,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.tungkernel.teleport.app.AppSettings
 import io.github.tungkernel.teleport.ui.UiCopy
+import io.github.tungkernel.teleport.ui.accentLabelFor
+import io.github.tungkernel.teleport.ui.formatSafTreeLabel
 
 private const val MB_PER_SEC = 1024L * 1024L
 
@@ -55,6 +57,7 @@ private val SpeedOptions =
 fun SettingsScreen(
     settings: AppSettings,
     shortFingerprint: String,
+    localEndpoints: List<String>,
     copy: UiCopy,
     onSaveName: (String) -> Unit,
     onToggleStealth: (Boolean) -> Unit,
@@ -78,7 +81,7 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            IdentityCard(shortFingerprint = shortFingerprint, copy = copy)
+            IdentityCard(shortFingerprint = shortFingerprint, localEndpoints = localEndpoints, copy = copy)
         }
         item {
             DeviceNameEditorCard(
@@ -113,6 +116,7 @@ fun SettingsScreen(
 @Composable
 private fun IdentityCard(
     shortFingerprint: String,
+    localEndpoints: List<String>,
     copy: UiCopy,
 ) {
     Card(
@@ -129,6 +133,17 @@ private fun IdentityCard(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
             )
+            if (localEndpoints.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(text = copy.localEndpointLabel, style = MaterialTheme.typography.labelMedium)
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = localEndpoints.joinToString(", "),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -245,7 +260,7 @@ private fun ReceiveFolderRow(
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(text = copy.receiveFolderLabel, style = MaterialTheme.typography.titleSmall)
         Text(
-            text = receiveTreeUri ?: copy.defaultFolderValue,
+            text = formatSafTreeLabel(receiveTreeUri) ?: copy.defaultFolderValue,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -304,7 +319,7 @@ private fun AppearanceSettingsCard(
                     FilterChip(
                         selected = settings.accentColor == accent,
                         onClick = { onSelectAccent(accent) },
-                        label = { Text(text = accent.replaceFirstChar { it.uppercase() }) },
+                        label = { Text(text = accentLabelFor(copy, accent)) },
                     )
                 }
             }

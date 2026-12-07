@@ -22,6 +22,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.net.BindException
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import javax.net.ssl.SSLContext
@@ -78,7 +80,7 @@ class TeleportListener(
             check(!started && !closed) { "TeleportListener chỉ start được một lần" }
             started = true
         }
-        val socket = ServerSocket(port, LISTEN_BACKLOG, bindAddr)
+        val socket = openServerSocket(bindAddr, port)
         val scope = CoroutineScope(ioDispatcher + SupervisorJob())
         synchronized(stateLock) {
             if (closed) {
@@ -93,12 +95,25 @@ class TeleportListener(
         return socket.localPort
     }
 
+    private fun openServerSocket(
+        bindAddr: InetAddress,
+        port: Int,
+    ): ServerSocket =
+        try {
+            ServerSocket(port, LISTEN_BACKLOG, bindAddr)
+        } catch (e: BindException) {
+            if (port == 0) {
+                throw e
+            }
+            ServerSocket(0, LISTEN_BACKLOG, bindAddr)
+        }
+
     /** Cập nhật đồng bộ danh sách thiết bị tin cậy, dựng lại `SSLContext` và cắt các kết nối bị thu hồi. */
     fun updateTrusted(trustedCerts: Collection<PeerCert>) {
         val newMap = trustedCerts.associateBy { it.fingerprint }
         val revokedConns: List<TeleportConnection>
-        val newContext = TlsConfig.serverContext(identity, keyWrapper, trustedCerts)
         synchronized(stateLock) {
+            val newContext = TlsConfig.serverContext(identity, keyWrapper, trustedCerts)
             trustedByFp = newMap
             currentContext = newContext
             revokedConns =

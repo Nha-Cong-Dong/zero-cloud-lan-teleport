@@ -13,6 +13,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal class QueuedControlEvent(
@@ -30,6 +31,7 @@ internal class ActiveTransfer(
 ) {
     val stateMutex = Mutex()
     val exportedFiles = ArrayList<ExportedFile>()
+    val sentBlockDigests = ConcurrentHashMap<Int, Array<ByteArray?>>()
     val releasedGuard = AtomicBoolean(false)
     private val resumeSignalLock = Any()
     private var resumeWaiter = CompletableDeferred<Unit>()

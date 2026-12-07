@@ -1,5 +1,6 @@
 package io.github.tungkernel.teleport.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -18,6 +19,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -53,7 +55,7 @@ fun TeleportAppRoot(host: TeleportAppHost) {
     val notice by host.noticeMessage.collectAsState()
     val copy = remember(settings.language) { copyForLanguage(settings.language) }
     val snackbarHostState = remember { SnackbarHostState() }
-    var currentTab by remember { mutableStateOf(MainTab.DEVICES) }
+    var currentTab by rememberSaveable { mutableStateOf(MainTab.DEVICES) }
 
     LaunchedEffect(notice) {
         val msg = notice
@@ -65,6 +67,9 @@ fun TeleportAppRoot(host: TeleportAppHost) {
 
     TeleportTheme(themeMode = settings.themeMode, accentColor = settings.accentColor) {
         val activePeer = selectedPeerId?.let { id -> peers.firstOrNull { it.deviceId == id } }
+        BackHandler(enabled = activePeer != null) {
+            host.selectPeer(null)
+        }
         if (activePeer != null) {
             PeerChatRoute(
                 host = host,
@@ -72,6 +77,7 @@ fun TeleportAppRoot(host: TeleportAppHost) {
                 messages = filterMessagesForPeer(chatMessages, activePeer.deviceId),
                 transfers = filterTransfersForPeer(transfers, activePeer.deviceId),
                 copy = copy,
+                snackbarHostState = snackbarHostState,
             )
         } else {
             MainTabsRoute(
@@ -136,12 +142,14 @@ private fun PeerChatRoute(
     messages: List<ChatEntry>,
     transfers: List<TransferSnapshot>,
     copy: UiCopy,
+    snackbarHostState: SnackbarHostState,
 ) {
     ChatScreen(
         peer = peer,
         messages = messages,
         transfers = transfers,
         copy = copy,
+        snackbarHostState = snackbarHostState,
         onBack = { host.selectPeer(null) },
         onSendChat = { host.sendChat(peer.deviceId, it) },
         onSendUris = { host.sendUris(peer.deviceId, it) },
@@ -219,25 +227,14 @@ private fun TabScreenContent(
                     peers = peers,
                     pendingShare = pendingShare,
                     copy = copy,
-                    onSelectPeer = { peer ->
-                        if (pendingShare != null) {
-                            host.sendPendingShareTo(peer.deviceId)
-                        } else {
-                            host.selectPeer(peer.deviceId)
-                        }
-                    },
-                    onConnectPeer = { peer ->
-                        val addr = peer.address
-                        val port = peer.port
-                        if (addr != null && port != null) {
-                            host.connectPeer(peer.deviceId, listOf(addr), port)
-                        }
-                    },
+                    onSelectPeer = { peer -> handleSelectPeer(peer, pendingShare, host, copy) },
+                    onConnectPeer = { peer -> handleConnectPeer(peer, host) },
                     onCancelShare = { host.clearPendingShare() },
                 )
             MainTab.RADAR ->
                 RadarScreen(
                     discovered = discovered,
+                    localEndpoints = host.localEndpoints(),
                     copy = copy,
                     onStartRadar = { host.startRadar() },
                     onStopRadar = { host.stopRadar() },
@@ -249,6 +246,7 @@ private fun TabScreenContent(
                 SettingsScreen(
                     settings = settings,
                     shortFingerprint = host.node.identity.shortFingerprint,
+                    localEndpoints = host.localEndpoints(),
                     copy = copy,
                     onSaveName = { name -> host.updateSettings(copy) { it.copy(deviceName = name) } },
                     onToggleStealth = { on -> host.updateSettings { it.copy(stealth = on) } },
@@ -260,5 +258,31 @@ private fun TabScreenContent(
                     onSelectLanguage = { lang -> host.updateSettings { it.copy(language = lang) } },
                 )
         }
+    }
+}
+
+private fun handleSelectPeer(
+    peer: io.github.tungkernel.teleport.app.PeerStatus,
+    pendingShare: PendingShare?,
+    host: TeleportAppHost,
+    copy: UiCopy,
+) {
+    if (pendingShare == null) {
+        host.selectPeer(peer.deviceId)
+    } else if (peer.online) {
+        host.sendPendingShareTo(peer.deviceId)
+    } else {
+        host.showNotice(copy.peerOfflineError)
+    }
+}
+
+private fun handleConnectPeer(
+    peer: io.github.tungkernel.teleport.app.PeerStatus,
+    host: TeleportAppHost,
+) {
+    val addr = peer.address
+    val port = peer.port
+    if (addr != null && port != null) {
+        host.connectPeer(peer.deviceId, listOf(addr), port)
     }
 }

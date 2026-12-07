@@ -9,6 +9,10 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class TrustStoreTest {
     @get:Rule
@@ -71,5 +75,56 @@ class TrustStoreTest {
         val dir = tempFolder.newFolder("badstore")
         File(dir, TrustStore.TRUSTED_FILE).writeText("{not json", Charsets.UTF_8)
         TrustStore.load(dir)
+    }
+
+    @Test
+    fun concurrentReadsAndWritesRemainConsistent() {
+        val peerDir = tempFolder.newFolder("peer_conc")
+        val peerId = DeviceIdentity.loadOrCreateIdentity(peerDir, PassthroughKeyWrapper())
+        val peerCert = DeviceIdentity.peerCertFromPem(peerId.certPem)
+        val storeDir = tempFolder.newFolder("store_conc")
+        val store = TrustStore.load(storeDir)
+        store.add(peerCert, "Peer")
+
+        val pool = Executors.newFixedThreadPool(4)
+        val start = CountDownLatch(1)
+        val done = CountDownLatch(4)
+        val failure = AtomicReference<Throwable?>(null)
+
+        repeat(2) { worker ->
+            pool.execute {
+                try {
+                    start.await()
+                    for (i in 1..25) {
+                        store.setLastAddress(peerCert.deviceId, "192.168.1.${10 + worker}", 47474 + i)
+                        store.rename(peerCert.deviceId, "Peer-$worker-$i")
+                    }
+                } catch (t: Throwable) {
+                    failure.compareAndSet(null, t)
+                } finally {
+                    done.countDown()
+                }
+            }
+        }
+        repeat(2) {
+            pool.execute {
+                try {
+                    start.await()
+                    repeat(50) {
+                        assertTrue(store.isTrusted(peerCert.fingerprint))
+                        assertEquals(1, store.devices().size)
+                    }
+                } catch (t: Throwable) {
+                    failure.compareAndSet(null, t)
+                } finally {
+                    done.countDown()
+                }
+            }
+        }
+        start.countDown()
+        assertTrue(done.await(15, TimeUnit.SECONDS))
+        pool.shutdownNow()
+        assertNull(failure.get())
+        assertEquals(1, TrustStore.load(storeDir).devices().size)
     }
 }

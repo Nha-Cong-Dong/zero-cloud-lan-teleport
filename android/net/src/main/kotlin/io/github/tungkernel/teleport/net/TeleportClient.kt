@@ -337,7 +337,7 @@ object TeleportClient {
     ): SSLSocket {
         val ip = parseStrictIpv4(address, "địa chỉ")
         try {
-            socketBinder.bind(rawSocket)
+            socketBinder.bind(rawSocket, ip)
             rawSocket.soTimeout = openingTimeoutMs
             rawSocket.connect(InetSocketAddress(ip, port), openingTimeoutMs)
             val sslSocket = sslContext.socketFactory.createSocket(rawSocket, address, port, true) as SSLSocket

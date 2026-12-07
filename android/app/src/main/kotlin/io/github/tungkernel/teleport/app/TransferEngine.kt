@@ -103,7 +103,7 @@ class TransferEngine(
     private val wakeGuard: TransferWakeGuard = config.wakeGuard
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val snapshotLock = Any()
-    private val activeTransfers = ConcurrentHashMap<String, ActiveTransfer>()
+    internal val activeTransfers = ConcurrentHashMap<String, ActiveTransfer>()
     private val controlEvents = Channel<QueuedControlEvent>(Channel.UNLIMITED)
     private val _transfers = MutableStateFlow<List<TransferSnapshot>>(emptyList())
     val transfers: StateFlow<List<TransferSnapshot>> = _transfers.asStateFlow()
@@ -218,10 +218,23 @@ class TransferEngine(
         activeTransfers[transferId] = transfer
         wakeGuard.acquire()
         publishSnapshots()
-        controlLink.sendControl(
-            peerDeviceId,
-            Offer(transferId = transferId, blockSize = Blocks.BLOCK_SIZE, files = entries),
-        )
+        try {
+            controlLink.sendControl(
+                peerDeviceId,
+                Offer(transferId = transferId, blockSize = Blocks.BLOCK_SIZE, files = entries),
+            )
+        } catch (e: Throwable) {
+            transfer.stateMutex.withLock {
+                if (transfer.state.status != TransferStatus.CANCELLED) {
+                    transfer.state.transitionTo(TransferStatus.FAILED)
+                }
+                transfer.statusNote = NOTE_SEND_FAILED
+                finalizeResources(transfer)
+            }
+            activeTransfers.remove(transferId)
+            publishSnapshots()
+            throw e
+        }
         return transferId
     }
 
@@ -268,6 +281,33 @@ class TransferEngine(
         val transfer = activeTransfers[transferId] ?: return
         transfer.stateMutex.withLock {
             rejectLocked(transfer, reason, needed, available)
+        }
+    }
+
+    /** Hủy toàn bộ lượt truyền chưa kết thúc của [peerDeviceId] (dùng khi hủy ghép đôi). */
+    suspend fun cancelTransfersForPeer(peerDeviceId: String) {
+        var changed = false
+        for (transfer in activeTransfers.values) {
+            if (transfer.state.peerDeviceId != peerDeviceId) {
+                continue
+            }
+            transfer.stateMutex.withLock {
+                val status = transfer.state.status
+                val isTerminal =
+                    status == TransferStatus.COMPLETED ||
+                        status == TransferStatus.CANCELLED ||
+                        status == TransferStatus.FAILED ||
+                        status == TransferStatus.REJECTED
+                if (!isTerminal) {
+                    transfer.state.transitionTo(TransferStatus.CANCELLED)
+                    transfer.statusNote = NOTE_CANCELLED
+                    finalizeResources(transfer)
+                    changed = true
+                }
+            }
+        }
+        if (changed) {
+            publishSnapshots()
         }
     }
 
@@ -619,6 +659,7 @@ class TransferEngine(
         if (transfer.releasedGuard.compareAndSet(false, true)) {
             wakeGuard.release()
         }
+        transfer.sentBlockDigests.clear()
     }
 
     private fun publishSnapshots() {
@@ -666,5 +707,6 @@ class TransferEngine(
         private const val NOTE_PEER_DISK_FULL = "Máy nhận không đủ chỗ trống"
         private const val NOTE_CANCELLED = "Đã hủy"
         private const val NOTE_PEER_CANCELLED = "Máy kia đã hủy"
+        private const val NOTE_SEND_FAILED = "Không gửi được lời mời truyền tệp"
     }
 }

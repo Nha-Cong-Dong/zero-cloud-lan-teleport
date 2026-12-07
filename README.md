@@ -283,7 +283,7 @@ Detailed progress per phase lives in [ke_hoach.md](docs/product/ke_hoach.md).
 - **Upgrade `v1.8.0 – v1.8.1`:** interface refresh with motion, a first-minute welcome for new users, a live radar for discovery, a device info side panel, optional sound effects, auto-dismissing notices, `F11` fullscreen, faster network rediscovery and automated package manifest generation (done).
 - **Upgrade `v1.8.5`:** Web LAN Hub & installable PWA with 6-digit PIN access, browser-to-browser pairing and direct memory relay, per-browser isolated chats with an **Auto-accept files** approval toggle, direct peer text messaging, auto-expanding multi-line chat composer with clipboard media paste on Web and desktop, always-on-top device floating drop bubble, and cleaner mouse focus & rounded context menus (done).
 - **Upgrade `v1.9.0`:** Deterministic `protocol = 1` golden test vectors (`tests/vectors/protocol_v1/`), native autostart for Linux (XDG `.desktop` / AppImage) and macOS (`LaunchAgents` `.plist`), macOS/Wayland background clipboard handling, duplicate peer cleanup hint after re-pairing, and standardized `N2` / `N11` measurement scripts (done).
-- **Next (`v2.0.0`):** Android Kotlin app built directly on the verified `protocol = 1` contract.
+- **Android (`v2.0.0`):** Kotlin + Jetpack Compose app in [`android/`](android/) built directly on the verified `protocol = 1` contract (feature-complete, completing field verification before tagged release; see [ke_hoach_android.md](docs/product/ke_hoach_android.md)).
 
 ---
 

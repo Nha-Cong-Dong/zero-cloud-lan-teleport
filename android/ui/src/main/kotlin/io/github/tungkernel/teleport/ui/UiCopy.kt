@@ -52,6 +52,12 @@ data class UiCopy(
     val themeLight: String,
     val themeDark: String,
     val accentLabel: String,
+    val accentOcean: String,
+    val accentForest: String,
+    val accentAmber: String,
+    val accentCoral: String,
+    val accentIndigo: String,
+    val accentSlate: String,
     val languageLabel: String,
     val languageVi: String,
     val languageEn: String,
@@ -62,6 +68,9 @@ data class UiCopy(
     val settingsSavedMsg: String,
     val incomingTransferTitle: String,
     val outgoingTransferTitle: String,
+    val localEndpointLabel: String,
+    val localEndpointEmpty: String,
+    val shareItemsCountTemplate: String,
 )
 
 private val VietnameseCopy =
@@ -117,6 +126,12 @@ private val VietnameseCopy =
         themeLight = "Sáng",
         themeDark = "Tối",
         accentLabel = "Màu nhấn",
+        accentOcean = "Đại dương",
+        accentForest = "Rừng xanh",
+        accentAmber = "Hổ phách",
+        accentCoral = "San hô",
+        accentIndigo = "Chàm",
+        accentSlate = "Đá xám",
         languageLabel = "Ngôn ngữ",
         languageVi = "Tiếng Việt",
         languageEn = "English",
@@ -127,6 +142,9 @@ private val VietnameseCopy =
         settingsSavedMsg = "Đã lưu cài đặt.",
         incomingTransferTitle = "Nhận tệp",
         outgoingTransferTitle = "Gửi tệp",
+        localEndpointLabel = "Địa chỉ máy này (nhập trên máy kia)",
+        localEndpointEmpty = "Chưa có địa chỉ Wi-Fi nội bộ",
+        shareItemsCountTemplate = "%d mục",
     )
 
 private val EnglishCopy =
@@ -179,6 +197,12 @@ private val EnglishCopy =
         themeLight = "Light",
         themeDark = "Dark",
         accentLabel = "Accent color",
+        accentOcean = "Ocean",
+        accentForest = "Forest",
+        accentAmber = "Amber",
+        accentCoral = "Coral",
+        accentIndigo = "Indigo",
+        accentSlate = "Slate",
         languageLabel = "Language",
         languageVi = "Tiếng Việt",
         languageEn = "English",
@@ -189,6 +213,9 @@ private val EnglishCopy =
         settingsSavedMsg = "Settings saved.",
         incomingTransferTitle = "Incoming files",
         outgoingTransferTitle = "Outgoing files",
+        localEndpointLabel = "This device address (for manual pairing)",
+        localEndpointEmpty = "No local Wi-Fi IPv4 address yet",
+        shareItemsCountTemplate = "%d item(s)",
     )
 
 /** Chọn bộ chuỗi giao diện tương ứng với mã ngôn ngữ [language]. */

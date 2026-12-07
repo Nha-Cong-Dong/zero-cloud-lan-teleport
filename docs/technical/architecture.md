@@ -38,6 +38,8 @@ Tài liệu này là **nguồn duy nhất** về trạng thái từng module. Tr
 3. Mọi module/gói ở cấp `teleport.*` phải thuộc một tầng, hoặc là tiện ích dùng chung (`paths`, `lock`, `atomic`) không import tầng nào. Tạo gói mới thì phải xếp nó vào sơ đồ, và vào `LAYERS` (hoặc `SHARED`) trong `tests/test_architecture.py`.
 4. Chỉ `ui` import `PySide6`: `core`, `trust`, `net`, `app`, `cli` và các tiện ích dùng chung thì không, để CLI chạy được khi chưa cài extra `gui` (`pyproject.toml`).
 
+**Bản Android (`android/`):** giữ nguyên ranh giới phụ thuộc một chiều `core <- trust <- net <- app <- ui` bằng 5 module Gradle tách biệt (`android/settings.gradle.kts`), trong đó `:core` là module `kotlin.jvm` sans-IO kiểm thử trên cùng bộ vector `tests/vectors/protocol_v1/`. Chi tiết kiến trúc module và các bẫy kỹ thuật Android xem [ke_hoach_android.md](../product/ke_hoach_android.md).
+
 ### Vì sao chia như vậy
 
 - **core sans-IO:** logic khó nhất là chọn khối nào gửi lại, xử lý `resume`, lượt đọc lại cuối, quyết định hủy khi file nguồn đổi. Phần này được viết thành **máy trạng thái thuần**: nhận sự kiện (message tới, khối tới), trả về hành động (gửi message, ghi khối, báo lỗi). Khi đó test ngẫu nhiên hàng nghìn kịch bản ngắt kết nối bằng `hypothesis` chạy trong vài mili giây, không cần socket.

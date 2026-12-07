@@ -10,6 +10,7 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.Socket
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /** Gắn socket TCP ra đúng card mạng LAN (Wi-Fi/Ethernet) trước khi kết nối. */
@@ -23,6 +24,9 @@ fun interface SocketBinder {
     ) {
         bind(socket)
     }
+
+    /** Giải phóng tài nguyên theo dõi mạng khi dừng node. */
+    fun close() = Unit
 }
 
 /** Không ràng buộc giao diện mạng (dùng trong unit test JVM hoặc môi trường thuần loopback). */
@@ -102,6 +106,8 @@ class AndroidWifiSocketBinder(
         val fallback = trackedNetworks.keys.firstOrNull() ?: activeLanNetwork()
         fallback?.bindSocket(socket)
     }
+
+    override fun close() = unregister()
 
     /** Hủy đăng ký `NetworkCallback` khi giải phóng binder. */
     fun unregister() {
@@ -193,6 +199,44 @@ class AndroidWifiSocketBinder(
         }
         return false
     }
+}
+
+/** Liệt kê các địa chỉ IPv4 LAN đang hoạt động trên máy (bỏ loopback và link-local). */
+fun listLocalLanIpv4Addresses(): List<String> {
+    val interfaces = runCatching { NetworkInterface.getNetworkInterfaces() }.getOrNull() ?: return emptyList()
+    val preferred = mutableListOf<String>()
+    val others = mutableListOf<String>()
+    for (nif in Collections.list(interfaces)) {
+        val addrs = collectLanIpv4Addresses(nif)
+        if (addrs.isEmpty()) {
+            continue
+        }
+        if (isPreferredLanInterface(nif.name)) {
+            preferred.addAll(addrs)
+        } else {
+            others.addAll(addrs)
+        }
+    }
+    return (preferred + others).distinct()
+}
+
+private fun isPreferredLanInterface(name: String): Boolean {
+    val lowerName = name.lowercase()
+    return lowerName.startsWith("wlan") || lowerName.startsWith("ap") || lowerName.startsWith("eth")
+}
+
+private fun collectLanIpv4Addresses(nif: NetworkInterface): List<String> {
+    val isActive = runCatching { nif.isUp && !nif.isLoopback }.getOrDefault(false)
+    if (!isActive) {
+        return emptyList()
+    }
+    val result = mutableListOf<String>()
+    for (addr in Collections.list(nif.inetAddresses)) {
+        if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+            addr.hostAddress?.let(result::add)
+        }
+    }
+    return result
 }
 
 private const val IPV4_BITS = 32

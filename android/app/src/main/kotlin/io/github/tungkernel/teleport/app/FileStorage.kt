@@ -508,8 +508,15 @@ class AndroidSafTreeExporter(
             resolver.openFileDescriptor(rootUri, "r")?.use { pfd ->
                 val stat = Os.fstatvfs(pfd.fileDescriptor)
                 stat.f_bavail * stat.f_frsize
-            } ?: (SpaceChecker.SAFETY_MARGIN_BYTES * SAF_FALLBACK_MULTIPLIER)
+            } ?: fallbackExternalAvailableBytes()
         } catch (_: Exception) {
+            fallbackExternalAvailableBytes()
+        }
+
+    private fun fallbackExternalAvailableBytes(): Long =
+        runCatching {
+            StatFs(Environment.getExternalStorageDirectory().path).availableBytes
+        }.getOrElse {
             SpaceChecker.SAFETY_MARGIN_BYTES * SAF_FALLBACK_MULTIPLIER
         }
 

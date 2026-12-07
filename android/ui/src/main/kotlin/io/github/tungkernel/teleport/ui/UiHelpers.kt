@@ -1,11 +1,13 @@
 package io.github.tungkernel.teleport.ui
 
 import android.net.Uri
+import io.github.tungkernel.teleport.app.AppSettings
 import io.github.tungkernel.teleport.app.ChatEntry
 import io.github.tungkernel.teleport.app.TransferSnapshot
 import io.github.tungkernel.teleport.core.Links
 import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.net.TeleportClient
+import java.net.URLDecoder
 import java.util.Locale
 
 private const val UNIT_STEP = 1024.0
@@ -83,6 +85,41 @@ fun filterTransfersForPeer(
     all: List<TransferSnapshot>,
     peerDeviceId: String,
 ): List<TransferSnapshot> = all.filter { it.peerDeviceId == peerDeviceId }
+
+/** Định dạng số lượng mục đang chờ gửi từ Share Sheet theo ngôn ngữ hiện hành. */
+fun formatShareItemsCount(
+    copy: UiCopy,
+    count: Int,
+): String = String.format(Locale.US, copy.shareItemsCountTemplate, count.coerceAtLeast(0))
+
+/** Rút gọn URI thư mục SAF (`content://...`) thành tên thư mục dễ đọc cho màn hình Cài đặt. */
+fun formatSafTreeLabel(rawUri: String?): String? {
+    val trimmed = rawUri?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val decoded = runCatching { URLDecoder.decode(trimmed, "UTF-8") }.getOrDefault(trimmed)
+    val colonIdx = decoded.lastIndexOf(':')
+    val segment =
+        if (colonIdx >= 0 && colonIdx + 1 < decoded.length) {
+            decoded.substring(colonIdx + 1)
+        } else {
+            decoded.substringAfterLast('/')
+        }
+    return segment.trim('/').ifEmpty { decoded }
+}
+
+/** Trả về tên màu nhấn theo ngôn ngữ hiện hành của [copy]. */
+fun accentLabelFor(
+    copy: UiCopy,
+    accent: String,
+): String =
+    when (accent) {
+        AppSettings.ACCENT_OCEAN -> copy.accentOcean
+        AppSettings.ACCENT_FOREST -> copy.accentForest
+        AppSettings.ACCENT_AMBER -> copy.accentAmber
+        AppSettings.ACCENT_CORAL -> copy.accentCoral
+        AppSettings.ACCENT_INDIGO -> copy.accentIndigo
+        AppSettings.ACCENT_SLATE -> copy.accentSlate
+        else -> accent.replaceFirstChar { it.uppercase() }
+    }
 
 /** Kiểm tra xem còn lượt truyền nào đang chạy để quyết định vòng đời `TeleportService`. */
 fun hasActiveTransfer(transfers: List<TransferSnapshot>): Boolean =

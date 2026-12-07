@@ -38,6 +38,7 @@ import io.github.tungkernel.teleport.app.PeerStatus
 import io.github.tungkernel.teleport.ui.PendingShare
 import io.github.tungkernel.teleport.ui.R
 import io.github.tungkernel.teleport.ui.UiCopy
+import io.github.tungkernel.teleport.ui.formatShareItemsCount
 
 /** Màn hình danh sách thiết bị đã ghép đôi và tiếp nhận Share Sheet chờ gửi. */
 @Composable
@@ -87,7 +88,7 @@ private fun SharePendingBanner(
     val summary =
         when (pendingShare) {
             is PendingShare.Text -> pendingShare.text.take(64)
-            is PendingShare.Files -> "${pendingShare.uris.size} item(s)"
+            is PendingShare.Files -> formatShareItemsCount(copy, pendingShare.uris.size)
         }
     Surface(
         color = MaterialTheme.colorScheme.primaryContainer,

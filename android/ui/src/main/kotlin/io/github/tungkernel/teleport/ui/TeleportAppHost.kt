@@ -21,6 +21,7 @@ import io.github.tungkernel.teleport.core.DiscoveredDevice
 import io.github.tungkernel.teleport.core.PairingOutcome
 import io.github.tungkernel.teleport.net.AndroidNsdDiscovery
 import io.github.tungkernel.teleport.net.AndroidWifiSocketBinder
+import io.github.tungkernel.teleport.net.listLocalLanIpv4Addresses
 import io.github.tungkernel.teleport.trust.AndroidKeyStoreWrapper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +88,15 @@ class TeleportAppHost private constructor(
 
     fun consumeNotice() {
         _noticeMessage.value = null
+    }
+
+    fun showNotice(message: String) {
+        _noticeMessage.value = message
+    }
+
+    fun localEndpoints(): List<String> {
+        val port = node.listeningPort
+        return listLocalLanIpv4Addresses().map { ip -> "$ip:$port" }
     }
 
     fun onIncomingShare(intent: Intent?) {

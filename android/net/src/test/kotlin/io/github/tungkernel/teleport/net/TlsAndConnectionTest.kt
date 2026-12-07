@@ -38,6 +38,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
 import java.net.InetAddress
+import java.net.ServerSocket
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -246,6 +247,29 @@ class TlsAndConnectionTest {
             ),
         )
     }
+
+    @Test
+    fun listenerFallsBackToEphemeralPortWhenPreferredPortIsBusy() =
+        runBlocking {
+            val wrapper = PassthroughKeyWrapper()
+            val id = DeviceIdentity.loadOrCreateIdentity(tempFolder.newFolder("busyPort"), wrapper)
+            ServerSocket(0, 1, InetAddress.getByName(LOOPBACK_IP)).use { occupied ->
+                val listener =
+                    TeleportListener(
+                        identity = id,
+                        keyWrapper = wrapper,
+                        hello = testHello(id.deviceId, "MayBusy"),
+                        initialTrusted = emptyList(),
+                        isTrusted = { false },
+                    ) { _ -> }
+                val actualPort = listener.start(host = LOOPBACK_IP, port = occupied.localPort)
+                try {
+                    assertTrue(actualPort > 0 && actualPort != occupied.localPort)
+                } finally {
+                    listener.close()
+                }
+            }
+        }
 
     private fun createControlListener(
         idB: Identity,

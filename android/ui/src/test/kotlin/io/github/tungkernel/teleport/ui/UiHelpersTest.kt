@@ -119,4 +119,20 @@ class UiHelpersTest {
         assertEquals("Album/photo.jpg", ShareIntentParser.joinOutgoingRelPath("Album", " photo.jpg "))
         assertEquals("photo.jpg", ShareIntentParser.joinOutgoingRelPath("", "photo.jpg"))
     }
+
+    @Test
+    fun safTreeLabelShareCountAndAccentNamesFormatCleanly() {
+        val safUri = "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FTeleport"
+        assertEquals("Download/Teleport", formatSafTreeLabel(safUri))
+        assertNull(formatSafTreeLabel("   "))
+
+        val vi = copyForLanguage(AppSettings.LANG_VI)
+        val en = copyForLanguage(AppSettings.LANG_EN)
+        assertEquals("3 mục", formatShareItemsCount(vi, 3))
+        assertEquals("3 item(s)", formatShareItemsCount(en, 3))
+        for (accent in AppSettings.VALID_ACCENTS) {
+            assertTrue(accentLabelFor(vi, accent).isNotBlank())
+            assertTrue(accentLabelFor(en, accent).isNotBlank())
+        }
+    }
 }
