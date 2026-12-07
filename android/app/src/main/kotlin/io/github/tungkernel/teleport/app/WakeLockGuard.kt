@@ -47,12 +47,21 @@ class AndroidTransferWakeGuard(
                         acquire()
                     }
                 val pl =
-                    powerManager.newWakeLock(
-                        PowerManager.PARTIAL_WAKE_LOCK,
-                        WAKE_LOCK_TAG,
-                    ).apply {
-                        setReferenceCounted(false)
-                        acquire(MAX_HOLD_MS)
+                    try {
+                        powerManager.newWakeLock(
+                            PowerManager.PARTIAL_WAKE_LOCK,
+                            WAKE_LOCK_TAG,
+                        ).apply {
+                            setReferenceCounted(false)
+                            acquire(MAX_HOLD_MS)
+                        }
+                    } catch (e: Throwable) {
+                        runCatching {
+                            if (wl.isHeld) {
+                                wl.release()
+                            }
+                        }
+                        throw e
                     }
                 wifiLock = wl
                 wakeLock = pl

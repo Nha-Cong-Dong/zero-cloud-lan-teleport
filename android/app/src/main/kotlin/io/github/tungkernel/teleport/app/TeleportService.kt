@@ -49,7 +49,13 @@ class TeleportService : Service() {
         val progress = intent?.getIntExtra(EXTRA_PROGRESS, INDETERMINATE_PROGRESS) ?: INDETERMINATE_PROGRESS
         val transferId = intent?.getStringExtra(EXTRA_TRANSFER_ID)
         val notification = buildNotification(title, detail, progress, transferId, strings.cancelLabel)
-        startForegroundCompat(notification)
+        try {
+            startForegroundCompat(notification)
+        } catch (_: SecurityException) {
+            stopSelf()
+        } catch (_: IllegalStateException) {
+            stopSelf()
+        }
         return START_NOT_STICKY
     }
 

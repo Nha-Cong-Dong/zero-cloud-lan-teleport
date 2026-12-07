@@ -12,6 +12,8 @@ import io.github.tungkernel.teleport.core.Discovery
 import io.github.tungkernel.teleport.core.DiscoveryRecordError
 import io.github.tungkernel.teleport.core.ResolvedService
 import java.net.InetAddress
+import java.util.Locale
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /** Tầng khám phá thiết bị LAN qua mDNS/DNS-SD. */
@@ -90,7 +92,7 @@ class AndroidNsdDiscovery(
     private val lock = Any()
     private val peers = LinkedHashMap<String, DiscoveredDevice>()
     private val resolveQueue = ArrayDeque<NsdServiceInfo>()
-    private val callbackExecutor = Executors.newSingleThreadExecutor()
+    private var callbackExecutor: ExecutorService? = null
 
     private var multicastLock: WifiManager.MulticastLock? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
@@ -217,6 +219,8 @@ class AndroidNsdDiscovery(
     override fun stop() {
         stopScanning()
         stopAdvertising()
+        val exec = synchronized(lock) { callbackExecutor.also { callbackExecutor = null } }
+        exec?.shutdownNow()
     }
 
     private fun acquireMulticastLock() {
@@ -244,7 +248,19 @@ class AndroidNsdDiscovery(
                 override fun onStartDiscoveryFailed(
                     serviceType: String,
                     errorCode: Int,
-                ) = Unit
+                ) {
+                    val mLock: WifiManager.MulticastLock?
+                    synchronized(lock) {
+                        scanning = false
+                        peersCallback = null
+                        discoveryListener = null
+                        mLock = multicastLock
+                        multicastLock = null
+                    }
+                    if (mLock != null && mLock.isHeld) {
+                        runCatching { mLock.release() }
+                    }
+                }
 
                 override fun onStopDiscoveryFailed(
                     serviceType: String,
@@ -273,14 +289,15 @@ class AndroidNsdDiscovery(
         name: String,
         serviceInfo: NsdServiceInfo,
     ) {
+        val key = name.lowercase(Locale.ROOT)
         synchronized(lock) {
-            if (!scanning || name in serviceInfoCallbacks) {
+            if (!scanning || key in serviceInfoCallbacks) {
                 return
             }
             val cb =
                 object : NsdManager.ServiceInfoCallback {
                     override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
-                        synchronized(lock) { serviceInfoCallbacks.remove(name) }
+                        synchronized(lock) { serviceInfoCallbacks.remove(key) }
                     }
 
                     override fun onServiceUpdated(updatedInfo: NsdServiceInfo) {
@@ -302,12 +319,21 @@ class AndroidNsdDiscovery(
                     }
 
                     override fun onServiceInfoCallbackUnregistered() {
-                        synchronized(lock) { serviceInfoCallbacks.remove(name) }
+                        synchronized(lock) { serviceInfoCallbacks.remove(key) }
                     }
                 }
-            serviceInfoCallbacks[name] = cb
-            nsdManager.registerServiceInfoCallback(serviceInfo, callbackExecutor, cb)
+            serviceInfoCallbacks[key] = cb
+            val executor = ensureCallbackExecutorLocked()
+            nsdManager.registerServiceInfoCallback(serviceInfo, executor, cb)
         }
+    }
+
+    private fun ensureCallbackExecutorLocked(): ExecutorService {
+        val existing = callbackExecutor
+        if (existing != null && !existing.isShutdown) {
+            return existing
+        }
+        return Executors.newSingleThreadExecutor().also { callbackExecutor = it }
     }
 
     private fun enqueueLegacyResolve(serviceInfo: NsdServiceInfo) {
@@ -376,18 +402,21 @@ class AndroidNsdDiscovery(
     }
 
     private fun handleServiceLost(serviceName: String?) {
-        val key = serviceName?.lowercase() ?: return
+        val key = serviceName?.lowercase(Locale.ROOT) ?: return
         val snapshot: List<DiscoveredDevice>
         val cb: ((List<DiscoveredDevice>) -> Unit)?
+        val removed: DiscoveredDevice?
         synchronized(lock) {
-            val removed = peers.remove(key) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                unregisterSingleCallbackApi33Locked(key)
+            }
+            removed = peers.remove(key)
             snapshot = peers.values.toList()
             cb = peersCallback
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                unregisterSingleCallbackApi33Locked(removed.deviceId)
-            }
         }
-        cb?.invoke(snapshot)
+        if (removed != null) {
+            cb?.invoke(snapshot)
+        }
     }
 
     @TargetApi(Build.VERSION_CODES.TIRAMISU)

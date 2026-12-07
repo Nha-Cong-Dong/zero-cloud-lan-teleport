@@ -22,12 +22,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import io.github.tungkernel.teleport.core.DiscoveredDevice
 import io.github.tungkernel.teleport.ui.UiCopy
 import io.github.tungkernel.teleport.ui.parseManualHostPort
@@ -36,6 +41,7 @@ import io.github.tungkernel.teleport.ui.parseManualHostPort
 @Composable
 fun RadarScreen(
     discovered: List<DiscoveredDevice>,
+    localEndpoints: List<String>,
     copy: UiCopy,
     onStartRadar: () -> Unit,
     onStopRadar: () -> Unit,
@@ -43,17 +49,34 @@ fun RadarScreen(
     onPairManual: (String, Int) -> Unit,
     onInvalidManualAddress: () -> Unit,
 ) {
-    DisposableEffect(Unit) {
+    val lifecycleOwner = LocalContext.current as? LifecycleOwner
+    DisposableEffect(lifecycleOwner) {
         onStartRadar()
-        onDispose { onStopRadar() }
+        val lifecycle = lifecycleOwner?.lifecycle
+        val observer =
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> onStartRadar()
+                    Lifecycle.Event.ON_STOP -> onStopRadar()
+                    else -> Unit
+                }
+            }
+        lifecycle?.addObserver(observer)
+        onDispose {
+            lifecycle?.removeObserver(observer)
+            onStopRadar()
+        }
     }
-    var manualInput by remember { mutableStateOf("") }
+    var manualInput by rememberSaveable { mutableStateOf("") }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item {
+            LocalEndpointsCard(localEndpoints = localEndpoints, copy = copy)
+        }
         item {
             Text(
                 text = copy.radarScanning,
@@ -88,6 +111,28 @@ fun RadarScreen(
                         onPairManual(endpoint.ip, endpoint.port)
                     }
                 },
+            )
+        }
+    }
+}
+
+@Composable
+private fun LocalEndpointsCard(
+    localEndpoints: List<String>,
+    copy: UiCopy,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+            Text(text = copy.localEndpointLabel, style = MaterialTheme.typography.titleSmall)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = localEndpoints.joinToString(", ").ifEmpty { copy.localEndpointEmpty },
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
     }

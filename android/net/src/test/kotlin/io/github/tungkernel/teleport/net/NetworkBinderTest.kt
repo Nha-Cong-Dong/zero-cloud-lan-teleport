@@ -1,11 +1,16 @@
 package io.github.tungkernel.teleport.net
 
+import io.github.tungkernel.teleport.core.Hello
+import io.github.tungkernel.teleport.core.ProtocolConstants
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.Socket
 
 class NetworkBinderTest {
@@ -49,9 +54,61 @@ class NetworkBinderTest {
         assertSame(socket, boundSocket)
     }
 
+    @Test
+    fun clientHandshakePassesTargetIpToSocketBinder() =
+        runBlocking {
+            val recordedTargets = mutableListOf<InetAddress?>()
+            val binder =
+                object : SocketBinder {
+                    override fun bind(socket: Socket) {
+                        recordedTargets.add(null)
+                    }
+
+                    override fun bind(
+                        socket: Socket,
+                        targetAddress: InetAddress?,
+                    ) {
+                        recordedTargets.add(targetAddress)
+                    }
+                }
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { ss ->
+                val hello =
+                    Hello(
+                        protocol = ProtocolConstants.PROTOCOL_VERSION,
+                        deviceId = "a".repeat(HEX32_LEN),
+                        name = "MayA",
+                        appVersion = "2.0.0",
+                        os = "android",
+                    )
+                runCatching {
+                    TeleportClient.openPairing(
+                        addresses = listOf("127.0.0.1"),
+                        port = ss.localPort,
+                        hello = hello,
+                        socketBinder = binder,
+                        openingTimeoutMs = SHORT_TIMEOUT_MS,
+                    )
+                }
+            }
+            assertEquals(listOf(InetAddress.getByName("127.0.0.1")), recordedTargets)
+        }
+
+    @Test
+    fun localLanIpv4AddressesExcludeLoopback() {
+        val addrs = listLocalLanIpv4Addresses()
+        assertTrue(
+            addrs.all { ip ->
+                val addr = InetAddress.getByName(ip)
+                addr is Inet4Address && !addr.isLoopbackAddress
+            },
+        )
+    }
+
     companion object {
         private const val PREFIX_16 = 16
         private const val PREFIX_24 = 24
         private const val INVALID_PREFIX = 33
+        private const val HEX32_LEN = 32
+        private const val SHORT_TIMEOUT_MS = 300
     }
 }

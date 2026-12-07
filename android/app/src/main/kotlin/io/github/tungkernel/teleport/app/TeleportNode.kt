@@ -1,5 +1,6 @@
 package io.github.tungkernel.teleport.app
 
+import io.github.tungkernel.teleport.core.AbortReason
 import io.github.tungkernel.teleport.core.ChatText
 import io.github.tungkernel.teleport.core.ConnectionKind
 import io.github.tungkernel.teleport.core.DataOpen
@@ -7,6 +8,7 @@ import io.github.tungkernel.teleport.core.DeviceCert
 import io.github.tungkernel.teleport.core.DiscoveredDevice
 import io.github.tungkernel.teleport.core.Hello
 import io.github.tungkernel.teleport.core.MessageRules
+import io.github.tungkernel.teleport.core.PairAbort
 import io.github.tungkernel.teleport.core.PairRequest
 import io.github.tungkernel.teleport.core.PairingAction
 import io.github.tungkernel.teleport.core.PairingCode
@@ -38,6 +40,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.security.SecureRandom
 import java.util.UUID
@@ -96,6 +100,7 @@ class TeleportNode(
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val stateLock = Any()
     private val discoveryLock = Any()
+    private val pairingMutex = Mutex()
     private val random = SecureRandom()
 
     private val _settings = MutableStateFlow(AppSettingsStore.load(config.configDir))
@@ -126,6 +131,9 @@ class TeleportNode(
 
     @Volatile
     private var boundPort: Int = TeleportListener.DEFAULT_PORT
+
+    val listeningPort: Int
+        get() = boundPort
 
     private val transferControlLink =
         object : ControlLinkProvider {
@@ -199,6 +207,7 @@ class TeleportNode(
         activeControlLinks.clear()
         listener?.close()
         listener = null
+        config.socketBinder.close()
         transferEngine.shutdown()
         scope.cancel()
         refreshPeersSnapshot()
@@ -274,23 +283,24 @@ class TeleportNode(
     suspend fun pairWith(
         addresses: List<String>,
         port: Int = TeleportClient.DEFAULT_PORT,
-    ): PairingOutcome {
-        val conn =
-            TeleportClient.openPairing(
-                addresses = addresses,
-                port = port,
-                hello = currentHello(),
-                socketBinder = config.socketBinder,
-            )
-        val peerCert = conn.peer.cert ?: error("Máy kia không gửi chứng chỉ")
-        return try {
-            runInitiatorPairingSession(conn, peerCert)
-        } finally {
-            _pairingPrompt.value = null
-            activePairingDecision = null
-            conn.close()
+    ): PairingOutcome =
+        pairingMutex.withLock {
+            val conn =
+                TeleportClient.openPairing(
+                    addresses = addresses,
+                    port = port,
+                    hello = currentHello(),
+                    socketBinder = config.socketBinder,
+                )
+            val peerCert = conn.peer.cert ?: error("Máy kia không gửi chứng chỉ")
+            try {
+                runInitiatorPairingSession(conn, peerCert)
+            } finally {
+                _pairingPrompt.value = null
+                activePairingDecision = null
+                conn.close()
+            }
         }
-    }
 
     /** Người dùng xác nhận mã 6 số trùng khớp trong hộp thoại ghép đôi. */
     fun confirmPairing() {
@@ -304,7 +314,10 @@ class TeleportNode(
 
     /** Hủy ghép đôi [deviceId]: xóa khỏi `trusted.json`, dựng lại `SSLContext` và cắt kết nối ngay. */
     suspend fun unpair(deviceId: String) {
-        trustStore.remove(deviceId)
+        transferEngine.cancelTransfersForPeer(deviceId)
+        if (trustStore.get(deviceId) != null) {
+            trustStore.remove(deviceId)
+        }
         listener?.revokeDevice(deviceId)
         activeControlLinks.remove(deviceId)?.connection?.abort()
         refreshPeersSnapshot()
@@ -399,14 +412,20 @@ class TeleportNode(
                 }
             }
         } finally {
-            activeControlLinks.remove(deviceId, link)
-            refreshPeersSnapshot()
-            transferEngine.onPeerDisconnected(deviceId)
+            val removed = activeControlLinks.remove(deviceId, link)
+            if (removed) {
+                refreshPeersSnapshot()
+                transferEngine.onPeerDisconnected(deviceId)
+            }
         }
     }
 
     private suspend fun handleIncomingPairing(conn: TeleportConnection) {
         val req = conn.opening as? PairRequest ?: return
+        if (!pairingMutex.tryLock()) {
+            runCatching { conn.writeMessage(PairAbort(AbortReason.BUSY.wire)) }
+            return
+        }
         val nonce = ByteArray(PairingCode.NONCE_SIZE).also { random.nextBytes(it) }
         val existingFp = trustStore.get(conn.peer.hello.deviceId)?.fingerprint
         val responder =
@@ -439,6 +458,7 @@ class TeleportNode(
         } finally {
             _pairingPrompt.value = null
             activePairingDecision = null
+            pairingMutex.unlock()
         }
     }
 

@@ -65,7 +65,7 @@ internal class TransferSender(
             if (src.isDir || src.size == 0L) {
                 Merkle.EMPTY_ROOT.toHexLower()
             } else {
-                computeSourceMerkleRootHex(src)
+                computeSourceMerkleRootHex(transfer, fileIndex, src)
             }
         transfer.state.files[fileIndex].verified = false
         config.controlLink.sendControl(
@@ -135,11 +135,15 @@ internal class TransferSender(
         val src = transfer.sendSources[fileIndex]
         val fileState = transfer.state.files[fileIndex]
         val md = MessageDigest.getInstance("SHA-256")
+        val digests = transfer.sentBlockDigests.getOrPut(fileIndex) { arrayOfNulls(fileState.blockCount) }
         val limit = config.settingsProvider().speedLimitBytesPerSec
         val bucket = if (limit > 0L) TokenBucket(rate = limit.toDouble()) else null
         for (idx in missing) {
             val payload = config.diskExecutor.submit { src.readBlock(idx, Blocks.BLOCK_SIZE) }
             val digest = md.digest(payload)
+            if (idx in digests.indices) {
+                digests[idx] = digest
+            }
             val header = BlockHeader(index = idx.toLong(), length = payload.size, sha256 = digest)
             conn.writeBlock(header, payload) { chunkBytes ->
                 applyRateLimit(bucket, chunkBytes)
@@ -165,17 +169,30 @@ internal class TransferSender(
         bucket.take(chunkBytes.toLong(), after)
     }
 
-    private suspend fun computeSourceMerkleRootHex(src: SendFileSource): String =
-        config.diskExecutor.submit {
-            val count = Blocks.blockCount(src.size)
+    private suspend fun computeSourceMerkleRootHex(
+        transfer: ActiveTransfer,
+        fileIndex: Int,
+        src: SendFileSource,
+    ): String {
+        val count = Blocks.blockCount(src.size)
+        val cached = transfer.sentBlockDigests[fileIndex]
+        return config.diskExecutor.submit {
             val md = MessageDigest.getInstance("SHA-256")
             val stream = MerkleStream()
             for (i in 0 until count) {
-                val block = src.readBlock(i, Blocks.BLOCK_SIZE)
-                stream.feed(md.digest(block))
+                val cachedDigest = cached?.getOrNull(i)
+                val leaf =
+                    if (cachedDigest != null) {
+                        cachedDigest
+                    } else {
+                        val block = src.readBlock(i, Blocks.BLOCK_SIZE)
+                        md.digest(block)
+                    }
+                stream.feed(leaf)
             }
             stream.root().toHexLower()
         }
+    }
 
     companion object {
         private const val DATA_OPEN_WAIT_MS = 10_000L

@@ -48,12 +48,15 @@ object ResumeState {
     const val MAX_NAME_RECORDS: Int = 1024
 
     private const val HEADER_BODY_SIZE = 37
+    private const val HEADER_SIZE_OFFSET = 25
+    private const val HEADER_BLOCK_SIZE_OFFSET = 33
     private const val RECORD_HEAD_SIZE = 3
     private const val RECORD_OVERHEAD = 7
     private const val CLEAR_ALL_SIZE = 5
     private const val MARK_ENTRY_SIZE = 36
     private const val U16_MAX = 0xFFFF
     private const val U32_SIZE = 4
+    private const val U64_SIZE = 8
     private const val LAST_U32_BYTE = 3
     private const val BYTE_MASK = 0xFF
     private const val BYTE_MASK_L = 0xFFL
@@ -157,9 +160,7 @@ object ResumeState {
         data: ByteArray,
         nBlocks: Int,
     ): ReplayResult {
-        if (data.size < HEADER_SIZE) {
-            throw StateError("file .state ngắn hơn header")
-        }
+        validateReplayHeader(data, nBlocks)
         val state = ReplayContext(nBlocks, Bitfield(nBlocks), ByteArray(nBlocks * Blocks.DIGEST_SIZE))
         var pos = HEADER_SIZE
         while (pos < data.size) {
@@ -168,6 +169,32 @@ object ResumeState {
         }
         val validReserved = state.reserved?.takeIf { it == state.target }
         return ReplayResult(state.bits, state.leaves, state.target, validReserved, pos)
+    }
+
+    private fun validateReplayHeader(
+        data: ByteArray,
+        nBlocks: Int,
+    ) {
+        if (data.size < HEADER_SIZE) {
+            throw StateError("file .state ngắn hơn header")
+        }
+        if (!data.copyOfRange(0, STATE_MAGIC.size).contentEquals(STATE_MAGIC)) {
+            throw StateError("sai magic trong header .state")
+        }
+        if ((data[STATE_MAGIC.size].toInt() and BYTE_MASK) != STATE_VERSION) {
+            throw StateError("sai phiên bản header .state")
+        }
+        if (!crcMatches(data, 0, HEADER_BODY_SIZE)) {
+            throw StateError("sai CRC32 header .state")
+        }
+        val size = ByteBuffer.wrap(data, HEADER_SIZE_OFFSET, U64_SIZE).long
+        val blockSize = ByteBuffer.wrap(data, HEADER_BLOCK_SIZE_OFFSET, U32_SIZE).int
+        if (blockSize != Blocks.BLOCK_SIZE || size !in 0L..Blocks.MAX_FILE_SIZE) {
+            throw StateError("kích thước trong header .state không hợp lệ")
+        }
+        if (Blocks.blockCount(size) != nBlocks) {
+            throw StateError("số khối trong header .state không khớp")
+        }
     }
 
     private class ReplayContext(
@@ -237,6 +264,7 @@ object ResumeState {
         if (isReserved) {
             state.reserved = name
         } else {
+            state.reserved = null
             state.target = name
         }
         return true

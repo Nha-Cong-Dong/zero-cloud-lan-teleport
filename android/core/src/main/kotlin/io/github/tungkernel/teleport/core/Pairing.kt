@@ -98,6 +98,7 @@ class PairingInitiator(
 
     private var commitment: String? = null
     private var deadline: Double? = null
+    private var shownAt: Double? = null
     private var localConfirmed: Boolean = false
     private var peerConfirmed: Boolean = false
     private var savedSent: Boolean = false
@@ -116,8 +117,22 @@ class PairingInitiator(
         }
         return when (event) {
             PairingEvent.Start -> onStart(now)
-            is PairingEvent.MessageReceived -> onMessage(event.message, now)
-            PairingEvent.UserConfirmed -> onUserConfirmed(now)
+            is PairingEvent.MessageReceived -> {
+                val dl = deadline
+                if (dl != null && now >= dl) {
+                    onTick(now)
+                } else {
+                    onMessage(event.message, now)
+                }
+            }
+            PairingEvent.UserConfirmed -> {
+                val dl = deadline
+                if (dl != null && now >= dl) {
+                    onTick(now)
+                } else {
+                    onUserConfirmed(now)
+                }
+            }
             PairingEvent.UserRejected -> abortWith(AbortReason.USER.wire, PairingOutcome.USER_REJECTED)
             PairingEvent.Tick -> onTick(now)
             PairingEvent.ConnectionLost -> close(PairingOutcome.CONNECTION_LOST)
@@ -200,6 +215,7 @@ class PairingInitiator(
         }
         val code = PairingCode.derive(selfFingerprint, peerCert.fingerprint, nonceInitiator, nonceB)
         state = PairingState.CONFIRMING
+        shownAt = now
         val dl = now + PairingTimings.CONFIRM_TIMEOUT
         deadline = dl
         return listOf(
@@ -233,7 +249,8 @@ class PairingInitiator(
         if (peerConfirmed) {
             actions.addAll(finishIfBothConfirmed())
         } else {
-            val dl = now + PairingTimings.CONFIRM_GRACE
+            val base = shownAt?.let { it + PairingTimings.CONFIRM_TIMEOUT } ?: now
+            val dl = base + PairingTimings.CONFIRM_GRACE
             deadline = dl
             actions.add(PairingAction.SetDeadline(dl))
         }
@@ -292,6 +309,7 @@ class PairingResponder(
     private val commitment: String = PairingCode.makeCommitment(selfFingerprint, nonceResponder)
     private var peerCert: DeviceCert? = null
     private var deadline: Double? = null
+    private var shownAt: Double? = null
     private var localConfirmed: Boolean = false
     private var peerConfirmed: Boolean = false
     private var savedSent: Boolean = false
@@ -310,8 +328,22 @@ class PairingResponder(
         }
         return when (event) {
             PairingEvent.Start -> emptyList()
-            is PairingEvent.MessageReceived -> onMessage(event.message, now)
-            PairingEvent.UserConfirmed -> onUserConfirmed(now)
+            is PairingEvent.MessageReceived -> {
+                val dl = deadline
+                if (dl != null && now >= dl) {
+                    onTick(now)
+                } else {
+                    onMessage(event.message, now)
+                }
+            }
+            PairingEvent.UserConfirmed -> {
+                val dl = deadline
+                if (dl != null && now >= dl) {
+                    onTick(now)
+                } else {
+                    onUserConfirmed(now)
+                }
+            }
             PairingEvent.UserRejected -> abortWith(AbortReason.USER.wire, PairingOutcome.USER_REJECTED)
             PairingEvent.Tick -> onTick(now)
             PairingEvent.ConnectionLost -> close(PairingOutcome.CONNECTION_LOST)
@@ -377,6 +409,7 @@ class PairingResponder(
         }
         val code = PairingCode.derive(cert.fingerprint, selfFingerprint, nonceA, nonceResponder)
         state = PairingState.CONFIRMING
+        shownAt = now
         val dl = now + PairingTimings.CONFIRM_TIMEOUT
         deadline = dl
         return listOf(
@@ -411,7 +444,8 @@ class PairingResponder(
         if (peerConfirmed) {
             actions.addAll(finishIfBothConfirmed())
         } else {
-            val dl = now + PairingTimings.CONFIRM_GRACE
+            val base = shownAt?.let { it + PairingTimings.CONFIRM_TIMEOUT } ?: now
+            val dl = base + PairingTimings.CONFIRM_GRACE
             deadline = dl
             actions.add(PairingAction.SetDeadline(dl))
         }

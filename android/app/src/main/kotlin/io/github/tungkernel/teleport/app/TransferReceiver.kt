@@ -102,13 +102,21 @@ internal class TransferReceiver(
         conn: TeleportConnection,
         opening: DataOpen,
     ) {
-        val session = transfer.stagingSession
-        val st = transfer.state
-        if (session == null || opening.fileIndex != st.currentFileIndex || opening.resumeSeq != st.resumeSeq) {
+        val session =
+            transfer.stateMutex.withLock {
+                val s = transfer.stagingSession
+                val st = transfer.state
+                if (s == null || opening.fileIndex != st.currentFileIndex || opening.resumeSeq != st.resumeSeq) {
+                    null
+                } else {
+                    transfer.activeDataConn = conn
+                    s
+                }
+            }
+        if (session == null) {
             conn.abort()
             return
         }
-        transfer.activeDataConn = conn
         val md = MessageDigest.getInstance("SHA-256")
         try {
             val completedCleanly = readAllBlocks(transfer, conn, session, opening.fileIndex, md)
@@ -117,10 +125,7 @@ internal class TransferReceiver(
             }
         } catch (_: ConnectionLostError) {
             conn.abort()
-            config.diskExecutor.submit { session.flushPendingSync() }
-            if (session.bitfield.allSet()) {
-                onStreamEof(transfer, session, opening.fileIndex)
-            }
+            onStreamEof(transfer, session, opening.fileIndex)
         } finally {
             conn.close()
             if (transfer.activeDataConn === conn) {
@@ -221,10 +226,12 @@ internal class TransferReceiver(
             }
             return false
         }
-        st.consecutiveBadBlocks = 0
         config.diskExecutor.submit { session.writeVerifiedBlock(idx, payload, header.sha256) }
-        syncBitfieldSnapshot(st.files[fileIndex], session.bitfield)
-        callbacks.publish(transfer)
+        transfer.stateMutex.withLock {
+            st.consecutiveBadBlocks = 0
+            syncBitfieldSnapshot(st.files[fileIndex], session.bitfield)
+            callbacks.publish(transfer)
+        }
         return true
     }
 

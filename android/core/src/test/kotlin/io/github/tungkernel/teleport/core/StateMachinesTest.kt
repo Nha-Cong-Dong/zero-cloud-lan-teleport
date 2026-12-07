@@ -2,6 +2,8 @@ package io.github.tungkernel.teleport.core
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -115,5 +117,84 @@ class StateMachinesTest {
         assertEquals("report.pdf", replay.target)
         assertEquals("report.pdf", replay.reserved)
         assertEquals(full.size - garbage.size, replay.goodEnd)
+    }
+
+    @Test
+    fun admissionGatePrunesIdleEntriesBeforeRejectingNewIps() {
+        val gate = AdmissionGate()
+        for (i in 0 until AdmissionGate.MAX_TRACKED_IPS) {
+            val ip = "10.${(i ushr 16) and 0xFF}.${(i ushr 8) and 0xFF}.${i and 0xFF}"
+            val res = gate.admit(ip, 0.0) as AdmitResult.Accepted
+            gate.finish(res.ticket, 0.0)
+        }
+        val next = gate.admit("192.168.50.10", 5.0)
+        assertTrue(next is AdmitResult.Accepted)
+    }
+
+    @Test
+    fun resumeStateReplayValidatesHeaderAndResetsReservedOnTarget() {
+        val header = ResumeState.encodeHeader(transferId, 0, Blocks.BLOCK_SIZE * 2L)
+        val badMagic = header.copyOf().also { it[0] = 'X'.code.toByte() }
+        assertThrows(StateError::class.java) { ResumeState.replay(badMagic, nBlocks = 2) }
+        val badCrc = header.copyOf().also { it[header.lastIndex] = (it[header.lastIndex].toInt() xor 0x01).toByte() }
+        assertThrows(StateError::class.java) { ResumeState.replay(badCrc, nBlocks = 2) }
+        assertThrows(StateError::class.java) { ResumeState.replay(header, nBlocks = 3) }
+
+        val reservedBeforeTarget =
+            header + ResumeState.encodeReserved("report.pdf") + ResumeState.encodeTarget("report.pdf")
+        val replayed = ResumeState.replay(reservedBeforeTarget, nBlocks = 2)
+        assertEquals("report.pdf", replayed.target)
+        assertNull(replayed.reserved)
+    }
+
+    @Test
+    fun pairingRejectsExpiredEventsAndPreservesConfirmWindow() {
+        val nonceA = ByteArray(PairingCode.NONCE_SIZE) { it.toByte() }
+        val nonceB = ByteArray(PairingCode.NONCE_SIZE) { (it + 32).toByte() }
+        val certA = DeviceCert(idA, fpA, "${MessageRules.CERT_PEM_HEADER}\nCERTA")
+        val certB = DeviceCert(idB, fpB, "${MessageRules.CERT_PEM_HEADER}\nCERTB")
+        val dummySig = ByteArray(PairingCode.PROOF_SIGNATURE_SIZE) { 1 }
+
+        val init =
+            PairingInitiator(
+                selfFingerprint = fpA,
+                selfCertPem = certA.pem,
+                peerCert = certB,
+                peerHello = Hello(1, idB, "PeerB", "2.0.0", "linux"),
+                nonceInitiator = nonceA,
+                signer = { dummySig },
+            )
+        val resp =
+            PairingResponder(
+                selfFingerprint = fpB,
+                peerHello = Hello(1, idA, "PeerA", "2.0.0", "android"),
+                nonceResponder = nonceB,
+                parsePeerCertPem = { if (it == certA.pem) certA else null },
+                verifyProof = { _, _, sig -> sig.contentEquals(dummySig) },
+            )
+        val req = init.handle(PairingEvent.Start, 0.0).filterIsInstance<PairingAction.SendMessage>().single().message
+        val commit =
+            resp.handle(PairingEvent.MessageReceived(req), 0.1)
+                .filterIsInstance<PairingAction.SendMessage>()
+                .single()
+                .message
+        val nonceMsg =
+            init.handle(PairingEvent.MessageReceived(commit), 0.2)
+                .filterIsInstance<PairingAction.SendMessage>()
+                .single()
+                .message
+        val revealMsg =
+            resp.handle(PairingEvent.MessageReceived(nonceMsg), 0.3)
+                .filterIsInstance<PairingAction.SendMessage>()
+                .single()
+                .message
+        init.handle(PairingEvent.MessageReceived(revealMsg), 1.0)
+        val confirmActions = init.handle(PairingEvent.UserConfirmed, 2.0)
+        val setDeadline = confirmActions.filterIsInstance<PairingAction.SetDeadline>().single()
+        assertEquals(1.0 + PairingTimings.CONFIRM_TIMEOUT + PairingTimings.CONFIRM_GRACE, setDeadline.deadline)
+
+        val lateConfirm = init.handle(PairingEvent.MessageReceived(PairConfirm), setDeadline.deadline + 0.1)
+        val close = lateConfirm.filterIsInstance<PairingAction.Close>().single()
+        assertEquals(PairingOutcome.TIMEOUT, close.outcome)
     }
 }

@@ -38,14 +38,18 @@ class TrustStore private constructor(
     val file: File,
     devicesMap: Map<String, TrustedDevice>,
 ) {
-    private val store: LinkedHashMap<String, TrustedDevice> = LinkedHashMap(devicesMap)
+    private val lock = Any()
+    private var store: Map<String, TrustedDevice> = LinkedHashMap(devicesMap)
 
     fun devices(): List<TrustedDevice> =
-        store.values.sortedWith(compareBy({ it.name.lowercase(Locale.ROOT) }, { it.deviceId }))
+        synchronized(lock) {
+            store.values.sortedWith(compareBy({ it.name.lowercase(Locale.ROOT) }, { it.deviceId }))
+        }
 
-    fun get(deviceId: String): TrustedDevice? = store[deviceId]
+    fun get(deviceId: String): TrustedDevice? = synchronized(lock) { store[deviceId] }
 
-    fun byFingerprint(fingerprint: String): TrustedDevice? = store.values.firstOrNull { it.fingerprint == fingerprint }
+    fun byFingerprint(fingerprint: String): TrustedDevice? =
+        synchronized(lock) { store.values.firstOrNull { it.fingerprint == fingerprint } }
 
     fun findByName(name: String): List<TrustedDevice> {
         val key = name.lowercase(Locale.ROOT)
@@ -74,26 +78,28 @@ class TrustStore private constructor(
         require(DeviceIdentity.peerCertFromPem(peer.pem) == peer) {
             "device_id/fingerprint không khớp với chứng chỉ"
         }
-        val old = store[peer.deviceId]
-        val keepAddress = old != null && old.fingerprint == peer.fingerprint
-        val device =
-            TrustedDevice(
-                deviceId = peer.deviceId,
-                name = name,
-                fingerprint = peer.fingerprint,
-                certPem = peer.pem,
-                pairedAt = Instant.ofEpochSecond(now.epochSecond),
-                lastAddress = if (keepAddress) old?.lastAddress else null,
-            )
-        val updated = LinkedHashMap<String, TrustedDevice>()
-        for ((k, d) in store) {
-            if (d.deviceId != device.deviceId && d.fingerprint != device.fingerprint) {
-                updated[k] = d
+        return synchronized(lock) {
+            val old = store[peer.deviceId]
+            val keepAddress = old != null && old.fingerprint == peer.fingerprint
+            val device =
+                TrustedDevice(
+                    deviceId = peer.deviceId,
+                    name = name,
+                    fingerprint = peer.fingerprint,
+                    certPem = peer.pem,
+                    pairedAt = Instant.ofEpochSecond(now.epochSecond),
+                    lastAddress = if (keepAddress) old?.lastAddress else null,
+                )
+            val updated = LinkedHashMap<String, TrustedDevice>()
+            for ((k, d) in store) {
+                if (d.deviceId != device.deviceId && d.fingerprint != device.fingerprint) {
+                    updated[k] = d
+                }
             }
+            updated[device.deviceId] = device
+            saveLocked(updated)
+            device
         }
-        updated[device.deviceId] = device
-        save(updated)
-        return device
     }
 
     fun rename(
@@ -101,13 +107,15 @@ class TrustStore private constructor(
         name: String,
     ): TrustedDevice {
         MessageRules.validateDeviceName(name)
-        val device = store[deviceId] ?: throw NoSuchElementException(deviceId)
-        if (device.name == name) return device
-        val updatedDevice = device.copy(name = name)
-        val updated = LinkedHashMap(store)
-        updated[deviceId] = updatedDevice
-        save(updated)
-        return updatedDevice
+        return synchronized(lock) {
+            val device = store[deviceId] ?: throw NoSuchElementException(deviceId)
+            if (device.name == name) return@synchronized device
+            val updatedDevice = device.copy(name = name)
+            val updated = LinkedHashMap(store)
+            updated[deviceId] = updatedDevice
+            saveLocked(updated)
+            updatedDevice
+        }
     }
 
     fun setLastAddress(
@@ -116,28 +124,31 @@ class TrustStore private constructor(
         port: Int,
     ): TrustedDevice {
         val endpoint = Links.checkEndpoint(ip, port)
-        val device = store[deviceId] ?: throw NoSuchElementException(deviceId)
-        if (device.lastAddress == endpoint) return device
-        val updatedDevice = device.copy(lastAddress = endpoint)
-        val updated = LinkedHashMap(store)
-        updated[deviceId] = updatedDevice
-        save(updated)
-        return updatedDevice
-    }
-
-    fun remove(deviceId: String): TrustedDevice {
-        val device = store[deviceId] ?: throw NoSuchElementException(deviceId)
-        val updated = LinkedHashMap<String, TrustedDevice>()
-        for ((k, d) in store) {
-            if (k != deviceId) {
-                updated[k] = d
-            }
+        return synchronized(lock) {
+            val device = store[deviceId] ?: throw NoSuchElementException(deviceId)
+            if (device.lastAddress == endpoint) return@synchronized device
+            val updatedDevice = device.copy(lastAddress = endpoint)
+            val updated = LinkedHashMap(store)
+            updated[deviceId] = updatedDevice
+            saveLocked(updated)
+            updatedDevice
         }
-        save(updated)
-        return device
     }
 
-    private fun save(next: Map<String, TrustedDevice>) {
+    fun remove(deviceId: String): TrustedDevice =
+        synchronized(lock) {
+            val device = store[deviceId] ?: throw NoSuchElementException(deviceId)
+            val updated = LinkedHashMap<String, TrustedDevice>()
+            for ((k, d) in store) {
+                if (k != deviceId) {
+                    updated[k] = d
+                }
+            }
+            saveLocked(updated)
+            device
+        }
+
+    private fun saveLocked(next: Map<String, TrustedDevice>) {
         val ordered = next.values.sortedWith(compareBy({ it.name.lowercase(Locale.ROOT) }, { it.deviceId }))
         val doc =
             buildJsonObject {
@@ -150,8 +161,7 @@ class TrustStore private constructor(
         } catch (e: IOException) {
             throw TrustStoreError("không ghi được $file: ${e.message}", e)
         }
-        store.clear()
-        store.putAll(next)
+        store = LinkedHashMap(next)
     }
 
     private fun encodeDeviceEntry(d: TrustedDevice): JsonObject =
@@ -203,6 +213,8 @@ class TrustStore private constructor(
                 try {
                     prettyJson.parseToJsonElement(text)
                 } catch (e: SerializationException) {
+                    throw TrustStoreError("$file không phải JSON hợp lệ", e)
+                } catch (e: IllegalArgumentException) {
                     throw TrustStoreError("$file không phải JSON hợp lệ", e)
                 }
             return TrustStore(file, parseStore(file, data))

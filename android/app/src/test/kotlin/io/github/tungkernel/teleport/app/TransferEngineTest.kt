@@ -23,6 +23,7 @@ import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class TransferEngineTest {
     @get:Rule
@@ -290,9 +291,92 @@ class TransferEngineTest {
             }
         }
 
+    @Test
+    fun midTransferDataSocketDropResumesAndCompletes() =
+        runBlocking {
+            val setup = setupPairedNodes(autoAcceptB = true)
+            try {
+                val payload = ByteArray(MULTI_BLOCK_BYTES) { idx -> ((idx * PRIME_MULT) and BYTE_MASK).toByte() }
+                val expectedHash = sha256(payload)
+                val abortedOnce = AtomicBoolean(false)
+                var transferId = ""
+                val flakySource =
+                    object : SendFileSource {
+                        override val name: String = "mid_drop.bin"
+                        override val relPath: String = "mid_drop.bin"
+                        override val size: Long = payload.size.toLong()
+                        override val mtimeSec: Long = 1_700_000_000L
+                        override val isDir: Boolean = false
+
+                        override fun readBlock(
+                            blockIndex: Int,
+                            blockSize: Int,
+                        ): ByteArray {
+                            if (blockIndex == 1 && abortedOnce.compareAndSet(false, true)) {
+                                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(MID_DROP_WAIT_SEC)
+                                while (System.nanoTime() < deadline) {
+                                    val rxSnap =
+                                        setup.nodeB.transfers.value.firstOrNull { it.transferId == transferId }
+                                    if (rxSnap != null && rxSnap.completedBytes >= Blocks.BLOCK_SIZE.toLong()) {
+                                        break
+                                    }
+                                    Thread.sleep(POLL_CLOSE_MS)
+                                }
+                                setup.nodeB.transferEngine.activeTransfers[transferId]?.activeDataConn?.abort()
+                            }
+                            val start = blockIndex * blockSize
+                            val end = minOf(payload.size, start + blockSize)
+                            return payload.copyOfRange(start, end)
+                        }
+                    }
+
+                transferId = setup.nodeA.sendFiles(setup.nodeB.identity.deviceId, listOf(flakySource))
+                val doneB = awaitTransferTerminal(setup.nodeB, transferId, EVENT_TIMEOUT_MS)
+                val doneA = awaitTransferTerminal(setup.nodeA, transferId, EVENT_TIMEOUT_MS)
+
+                assertTrue("Phải kích hoạt ngắt socket giữa lượt truyền", abortedOnce.get())
+                assertEquals(TransferStatus.COMPLETED, doneB.status)
+                assertEquals(TransferStatus.COMPLETED, doneA.status)
+                val outFile = File(setup.exportDirB, "mid_drop.bin")
+                assertTrue(outFile.exists())
+                assertArrayEquals(expectedHash, sha256(outFile.readBytes()))
+            } finally {
+                setup.close()
+            }
+        }
+
+    @Test
+    fun unpairAndSendFailureReleaseWakeGuardCleanly() =
+        runBlocking {
+            val wakeGuardA = CountingWakeGuard()
+            val setup = setupPairedNodes(autoAcceptB = false, wakeGuardA = wakeGuardA)
+            try {
+                val srcFile = File(tempFolder.newFolder("srcGuard"), "wait.bin")
+                srcFile.writeBytes(ByteArray(OVER_LIMIT_BYTES) { FILL_BYTE })
+                val transferId =
+                    setup.nodeA.sendFiles(setup.nodeB.identity.deviceId, listOf(LocalFileSource(srcFile)))
+                assertEquals(1, wakeGuardA.balance.get())
+
+                setup.nodeA.unpair(setup.nodeB.identity.deviceId)
+                val cancelled = awaitTransferTerminal(setup.nodeA, transferId)
+                assertEquals(TransferStatus.CANCELLED, cancelled.status)
+                assertEquals(0, wakeGuardA.balance.get())
+
+                val sendErr =
+                    runCatching {
+                        setup.nodeA.sendFiles("f".repeat(HEX32_LEN), listOf(LocalFileSource(srcFile)))
+                    }.exceptionOrNull()
+                assertTrue(sendErr != null)
+                assertEquals(0, wakeGuardA.balance.get())
+            } finally {
+                setup.close()
+            }
+        }
+
     private suspend fun setupPairedNodes(
         autoAcceptB: Boolean,
         customExporterB: (() -> ReceiveExporter)? = null,
+        wakeGuardA: TransferWakeGuard = NoOpWakeGuard,
     ): NodePairFixture {
         val wrapper = PassthroughKeyWrapper()
         val dirA = tempFolder.newFolder("cfgA")
@@ -313,6 +397,7 @@ class TransferEngineTest {
                     stagingDir = tempFolder.newFolder("stgA"),
                     keyWrapper = wrapper,
                     exporterProvider = { DirectoryReceiveExporter(exportA) },
+                    wakeGuard = wakeGuardA,
                 ),
             )
         val nodeB =
@@ -336,6 +421,18 @@ class TransferEngineTest {
     }
 
     private fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
+
+    private class CountingWakeGuard : TransferWakeGuard {
+        val balance = AtomicInteger(0)
+
+        override fun acquire() {
+            balance.incrementAndGet()
+        }
+
+        override fun release() {
+            balance.decrementAndGet()
+        }
+    }
 
     private class NodePairFixture(
         val nodeA: TeleportNode,
@@ -367,5 +464,7 @@ class TransferEngineTest {
         private const val LOW_FREE_BYTES = 10_000L
         private const val OVER_LIMIT_BYTES = 100_000
         private const val POLL_CLOSE_MS = 20L
+        private const val HEX32_LEN = 32
+        private const val MID_DROP_WAIT_SEC = 5L
     }
 }

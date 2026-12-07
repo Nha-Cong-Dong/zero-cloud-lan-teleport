@@ -23,6 +23,9 @@ fun interface SocketBinder {
     ) {
         bind(socket)
     }
+
+    /** Giải phóng tài nguyên theo dõi mạng khi dừng node. */
+    fun close() = Unit
 }
 
 /** Không ràng buộc giao diện mạng (dùng trong unit test JVM hoặc môi trường thuần loopback). */
@@ -102,6 +105,8 @@ class AndroidWifiSocketBinder(
         val fallback = trackedNetworks.keys.firstOrNull() ?: activeLanNetwork()
         fallback?.bindSocket(socket)
     }
+
+    override fun close() = unregister()
 
     /** Hủy đăng ký `NetworkCallback` khi giải phóng binder. */
     fun unregister() {
@@ -193,6 +198,31 @@ class AndroidWifiSocketBinder(
         }
         return false
     }
+}
+
+/** Liệt kê các địa chỉ IPv4 LAN đang hoạt động trên máy (bỏ loopback và link-local). */
+fun listLocalLanIpv4Addresses(): List<String> {
+    val interfaces = runCatching { NetworkInterface.getNetworkInterfaces() }.getOrNull() ?: return emptyList()
+    val preferred = mutableListOf<String>()
+    val others = mutableListOf<String>()
+    while (interfaces.hasMoreElements()) {
+        val nif = interfaces.nextElement()
+        val isActive = runCatching { nif.isUp && !nif.isLoopback }.getOrDefault(false)
+        if (!isActive) {
+            continue
+        }
+        val lowerName = nif.name.lowercase()
+        val isWifiOrAp = lowerName.startsWith("wlan") || lowerName.startsWith("ap") || lowerName.startsWith("eth")
+        val addrs = nif.inetAddresses
+        while (addrs.hasMoreElements()) {
+            val addr = addrs.nextElement()
+            if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                val host = addr.hostAddress ?: continue
+                if (isWifiOrAp) preferred.add(host) else others.add(host)
+            }
+        }
+    }
+    return (preferred + others).distinct()
 }
 
 private const val IPV4_BITS = 32

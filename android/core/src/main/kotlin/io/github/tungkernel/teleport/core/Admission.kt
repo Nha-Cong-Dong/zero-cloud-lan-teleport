@@ -128,6 +128,9 @@ class AdmissionGate {
         val entry = cfg.table[ip] ?: IpEntry(Bucket(cfg.burstPerIp.toDouble(), now))
         val curTotal = if (pool == Pool.PRIORITY) openingPriority else openingGeneral
         val totalBucket = totalBuckets.getOrPut(pool) { Bucket(cfg.burstTotal.toDouble(), now) }
+        if (cfg.table.size >= MAX_TRACKED_IPS && ip !in cfg.table) {
+            pruneIdleEntries(cfg.table, cfg, now)
+        }
 
         val refusal = checkRefusal(ip, cfg, entry, curTotal, totalBucket, now)
         if (refusal != null) {
@@ -215,6 +218,21 @@ class AdmissionGate {
             val cur = anonymousPerIp[ticket.ip] ?: 0
             if (cur <= 1) anonymousPerIp.remove(ticket.ip) else anonymousPerIp[ticket.ip] = cur - 1
             if (anonymousTotal > 0) anonymousTotal -= 1
+        }
+    }
+
+    private fun pruneIdleEntries(
+        table: MutableMap<String, IpEntry>,
+        cfg: PoolConfig,
+        now: Double,
+    ) {
+        val fullBurst = cfg.burstPerIp.toDouble()
+        val iter = table.entries.iterator()
+        while (iter.hasNext()) {
+            val item = iter.next().value
+            if (item.opening == 0 && item.bucket.available(now, cfg.ratePerIp, fullBurst) >= fullBurst) {
+                iter.remove()
+            }
         }
     }
 

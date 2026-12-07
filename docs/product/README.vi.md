@@ -273,7 +273,7 @@ Tiến độ chi tiết từng giai đoạn được cập nhật tại [docs/pr
 - **Bản nâng cấp `v1.8.0 – v1.8.1`:** Làm mới giao diện có chuyển động mượt, đón người dùng mới trong phút đầu tiên, radar tìm máy sống động, cột thông tin thiết bị bên phải, hiệu ứng âm thanh tùy chọn, thông báo tự tắt, toàn màn hình `F11`, vá tìm lại máy sau rớt mạng dài và tự động xuất manifest gói phát hành (Đã hoàn thành).
 - **Bản nâng cấp `v1.8.5`:** Mở rộng Chế độ khách thành Web LAN Hub & PWA kèm mã PIN 6 số, ghép đôi và truyền tệp qua RAM giữa các trình duyệt, tách riêng cuộc trò chuyện theo từng trình duyệt kèm công tắc **Tự động nhận file**, nhắn tin trực tiếp nhiều dòng tự giãn kèm dán ảnh/video từ clipboard trên Web và App, bong bóng thả file nổi gắn thiết bị, tinh chỉnh ẩn viền bấm chuột và menu ngữ cảnh bo tròn đồng bộ (Đã hoàn thành).
 - **Bản nâng cấp `v1.9.0`:** Bộ vector kiểm thử giao thức `protocol = 1` chuẩn hóa, tự khởi động cùng hệ điều hành trên Linux và macOS, xử lý đồng bộ clipboard nền cho macOS và Wayland, gợi ý dọn mục ghép đôi cũ trùng tên và bộ công cụ đo `N2` / `N11` (Đã hoàn thành).
-- **Hướng tiếp theo (`v2.0.0`):** Ứng dụng điện thoại Android (Kotlin) trên nền `protocol = 1` đã chuẩn hóa.
+- **Bản Android (`v2.0.0`):** Ứng dụng Kotlin + Jetpack Compose trong [`android/`](../../android/) chạy trực tiếp trên nền `protocol = 1` (đã hoàn thiện mã nguồn 5 module và đang hoàn tất kiểm thử thực địa trước khi gắn tag phát hành; chi tiết xem [ke_hoach_android.md](ke_hoach_android.md)).
 
 ---
 

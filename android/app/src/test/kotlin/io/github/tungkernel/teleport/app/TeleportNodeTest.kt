@@ -4,12 +4,14 @@ import io.github.tungkernel.teleport.core.DiscoveredDevice
 import io.github.tungkernel.teleport.core.Hello
 import io.github.tungkernel.teleport.core.PairingOutcome
 import io.github.tungkernel.teleport.core.ProtocolConstants
+import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.net.DiscoveryService
 import io.github.tungkernel.teleport.net.TeleportClient
 import io.github.tungkernel.teleport.trust.DeviceIdentity
 import io.github.tungkernel.teleport.trust.PassthroughKeyWrapper
 import io.github.tungkernel.teleport.trust.TrustStore
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -21,6 +23,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 class TeleportNodeTest {
@@ -174,6 +177,67 @@ class TeleportNodeTest {
             assertFalse(fakeDiscovery.scanning)
         }
 
+    @Test
+    fun supersededControlLinkDoesNotDisconnectTransfer() =
+        runBlocking {
+            val wrapper = PassthroughKeyWrapper()
+            val cfgA = tempFolder.newFolder("supA")
+            val cfgB = tempFolder.newFolder("supB")
+            val idA = DeviceIdentity.loadOrCreateIdentity(cfgA, wrapper)
+            val idB = DeviceIdentity.loadOrCreateIdentity(cfgB, wrapper)
+            TrustStore.load(cfgA).add(DeviceIdentity.peerCertFromPem(idB.certPem), "PeerB")
+            TrustStore.load(cfgB).add(DeviceIdentity.peerCertFromPem(idA.certPem), "PeerA")
+
+            val nodeA =
+                TeleportNode(
+                    TeleportNodeConfig(
+                        configDir = cfgA,
+                        stagingDir = tempFolder.newFolder("supStgA"),
+                        keyWrapper = wrapper,
+                        exporterProvider = { DirectoryReceiveExporter(tempFolder.newFolder("supOutA")) },
+                    ),
+                )
+            val nodeB =
+                TeleportNode(
+                    TeleportNodeConfig(
+                        configDir = cfgB,
+                        stagingDir = tempFolder.newFolder("supStgB"),
+                        keyWrapper = wrapper,
+                        exporterProvider = { DirectoryReceiveExporter(tempFolder.newFolder("supOutB")) },
+                    ),
+                )
+            nodeB.updateSettings { it.copy(autoAccept = true) }
+            try {
+                nodeA.start(host = LOOPBACK_IP, port = 0)
+                val portB = nodeB.start(host = LOOPBACK_IP, port = 0)
+                assertEquals(portB, nodeB.listeningPort)
+
+                nodeA.connectPeer(idB.deviceId, listOf(LOOPBACK_IP), portB)
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    nodeA.peers.first { list -> list.any { it.deviceId == idB.deviceId && it.online } }
+                }
+
+                // Mở kết nối điều khiển mới thay thế kết nối cũ, sau đó chờ luồng cũ thoát hẳn.
+                nodeA.connectPeer(idB.deviceId, listOf(LOOPBACK_IP), portB)
+                delay(SUPERSEDE_SETTLE_MS)
+                assertTrue(nodeA.peers.value.any { it.deviceId == idB.deviceId && it.online })
+
+                val srcFile = File(tempFolder.newFolder("supSrc"), "ok.txt")
+                srcFile.writeText("van giu ket noi moi")
+                val txId = nodeA.sendFiles(idB.deviceId, listOf(LocalFileSource(srcFile)))
+                val doneB =
+                    withTimeout(EVENT_TIMEOUT_MS) {
+                        nodeB.transfers.first { list ->
+                            list.any { it.transferId == txId && it.status == TransferStatus.COMPLETED }
+                        }
+                    }
+                assertTrue(doneB.isNotEmpty())
+            } finally {
+                nodeA.stop()
+                nodeB.stop()
+            }
+        }
+
     private fun createNode(
         prefix: String,
         discoveryFactory: (() -> DiscoveryService)? = null,
@@ -227,5 +291,6 @@ class TeleportNodeTest {
         private const val LOOPBACK_IP = "127.0.0.1"
         private const val GLOBAL_TIMEOUT_SEC = 60L
         private const val EVENT_TIMEOUT_MS = 10_000L
+        private const val SUPERSEDE_SETTLE_MS = 250L
     }
 }
