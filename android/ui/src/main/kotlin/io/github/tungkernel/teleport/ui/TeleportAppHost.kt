@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import io.github.tungkernel.teleport.app.AndroidMediaStoreExporter
 import io.github.tungkernel.teleport.app.AndroidSafTreeExporter
 import io.github.tungkernel.teleport.app.AndroidTransferWakeGuard
@@ -74,6 +75,7 @@ class TeleportAppHost private constructor(
 
     @Volatile
     private var serviceRunning = false
+    private val notifyThrottle = NotificationUpdateThrottle()
 
     init {
         ensureStarted()
@@ -133,6 +135,20 @@ class TeleportAppHost private constructor(
             runActionSafely {
                 val sources = ShareIntentParser.buildSendSources(appContext, uris)
                 node.sendFiles(peerDeviceId, sources)
+            }
+        }
+    }
+
+    fun sendTreeUri(
+        peerDeviceId: String,
+        treeUri: Uri,
+    ) {
+        scope.launch {
+            runActionSafely {
+                val sources = ShareIntentParser.buildSendTreeSources(appContext, treeUri)
+                if (sources.isNotEmpty()) {
+                    node.sendFiles(peerDeviceId, sources)
+                }
             }
         }
     }
@@ -257,6 +273,20 @@ class TeleportAppHost private constructor(
                 } else {
                     -1
                 }
+            val key =
+                NotificationKey(
+                    transferId = active.transferId,
+                    status = active.status,
+                    fileName = active.currentFileName,
+                    progressPercent = pct,
+                )
+            val shouldEmit =
+                synchronized(notifyThrottle) {
+                    notifyThrottle.shouldEmit(key, SystemClock.elapsedRealtime())
+                }
+            if (!shouldEmit) {
+                return
+            }
             runCatching {
                 TeleportService.startOrUpdate(
                     context = appContext,
@@ -264,10 +294,12 @@ class TeleportAppHost private constructor(
                     detail = active.statusMessage.ifBlank { active.status.name },
                     progressPercent = pct,
                     transferId = active.transferId,
+                    language = node.settings.value.language,
                 )
                 serviceRunning = true
             }
         } else if (serviceRunning) {
+            synchronized(notifyThrottle) { notifyThrottle.reset() }
             serviceRunning = false
             runCatching { TeleportService.stop(appContext) }
         }

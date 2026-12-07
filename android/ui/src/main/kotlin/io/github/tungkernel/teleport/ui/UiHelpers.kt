@@ -93,3 +93,53 @@ fun hasActiveTransfer(transfers: List<TransferSnapshot>): Boolean =
             t.status == TransferStatus.SAVING ||
             t.status == TransferStatus.RECONNECTING
     }
+
+/** Khóa trạng thái dùng để khử trùng và giới hạn tần suất cập nhật thông báo nền. */
+data class NotificationKey(
+    val transferId: String,
+    val status: TransferStatus,
+    val fileName: String,
+    val progressPercent: Int,
+)
+
+/** Giới hạn tần suất cập nhật thông báo nền để tránh hệ điều hành bóp thông báo khi truyền nhanh. */
+class NotificationUpdateThrottle(
+    private val minIntervalMs: Long = DEFAULT_NOTIFY_INTERVAL_MS,
+) {
+    private var lastKey: NotificationKey? = null
+    private var lastEmittedAtMs: Long = 0L
+
+    fun shouldEmit(
+        key: NotificationKey,
+        nowMs: Long,
+    ): Boolean {
+        val prev = lastKey
+        val forceEmit =
+            prev == null ||
+                prev.transferId != key.transferId ||
+                prev.status != key.status ||
+                prev.fileName != key.fileName ||
+                (key.progressPercent == PERCENT_COMPLETE && prev.progressPercent != PERCENT_COMPLETE)
+        if (forceEmit) {
+            lastKey = key
+            lastEmittedAtMs = nowMs
+            return true
+        }
+        if (key.progressPercent != prev.progressPercent && nowMs - lastEmittedAtMs >= minIntervalMs) {
+            lastKey = key
+            lastEmittedAtMs = nowMs
+            return true
+        }
+        return false
+    }
+
+    fun reset() {
+        lastKey = null
+        lastEmittedAtMs = 0L
+    }
+
+    companion object {
+        const val DEFAULT_NOTIFY_INTERVAL_MS: Long = 500L
+        private const val PERCENT_COMPLETE = 100
+    }
+}

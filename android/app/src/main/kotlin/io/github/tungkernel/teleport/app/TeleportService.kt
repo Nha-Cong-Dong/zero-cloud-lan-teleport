@@ -21,7 +21,7 @@ import androidx.core.app.ServiceCompat
 class TeleportService : Service() {
     override fun onCreate() {
         super.onCreate()
-        ensureChannel()
+        ensureChannel(CHANNEL_NAME_VI)
     }
 
     override fun onStartCommand(
@@ -29,6 +29,8 @@ class TeleportService : Service() {
         flags: Int,
         startId: Int,
     ): Int {
+        val strings = resolveServiceStrings(intent?.getStringExtra(EXTRA_LANGUAGE))
+        ensureChannel(strings.channelName)
         when (intent?.action) {
             ACTION_STOP -> {
                 stopForegroundCompat()
@@ -43,10 +45,10 @@ class TeleportService : Service() {
             }
         }
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: DEFAULT_TITLE
-        val detail = intent?.getStringExtra(EXTRA_DETAIL) ?: DEFAULT_DETAIL
+        val detail = intent?.getStringExtra(EXTRA_DETAIL) ?: strings.defaultDetail
         val progress = intent?.getIntExtra(EXTRA_PROGRESS, INDETERMINATE_PROGRESS) ?: INDETERMINATE_PROGRESS
         val transferId = intent?.getStringExtra(EXTRA_TRANSFER_ID)
-        val notification = buildNotification(title, detail, progress, transferId)
+        val notification = buildNotification(title, detail, progress, transferId, strings.cancelLabel)
         startForegroundCompat(notification)
         return START_NOT_STICKY
     }
@@ -72,15 +74,12 @@ class TeleportService : Service() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     }
 
-    private fun ensureChannel() {
+    private fun ensureChannel(channelName: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel(CHANNEL_ID) != null) {
-            return
-        }
         val channel =
             NotificationChannel(
                 CHANNEL_ID,
-                CHANNEL_NAME,
+                channelName,
                 NotificationManager.IMPORTANCE_LOW,
             )
         nm.createNotificationChannel(channel)
@@ -91,6 +90,7 @@ class TeleportService : Service() {
         detail: String,
         progress: Int,
         transferId: String?,
+        cancelLabel: String,
     ): Notification {
         val builder =
             NotificationCompat.Builder(this, CHANNEL_ID)
@@ -117,10 +117,16 @@ class TeleportService : Service() {
                     cancelIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
-            builder.addAction(0, ACTION_LABEL_CANCEL, pending)
+            builder.addAction(0, cancelLabel, pending)
         }
         return builder.build()
     }
+
+    private data class ServiceStrings(
+        val channelName: String,
+        val defaultDetail: String,
+        val cancelLabel: String,
+    )
 
     companion object {
         const val CHANNEL_ID: String = "zcl_teleport_transfer"
@@ -131,15 +137,34 @@ class TeleportService : Service() {
         const val EXTRA_DETAIL: String = "extra_detail"
         const val EXTRA_PROGRESS: String = "extra_progress"
         const val EXTRA_TRANSFER_ID: String = "extra_transfer_id"
+        const val EXTRA_LANGUAGE: String = "extra_language"
 
         private const val NOTIFICATION_ID = 47474
         private const val REQUEST_CODE_CANCEL = 47475
         private const val MAX_PROGRESS = 100
         private const val INDETERMINATE_PROGRESS = -1
-        private const val CHANNEL_NAME = "Truyền tệp ZCL Teleport"
         private const val DEFAULT_TITLE = "ZCL Teleport"
-        private const val DEFAULT_DETAIL = "Đang truyền tệp trong mạng LAN"
-        private const val ACTION_LABEL_CANCEL = "Hủy"
+        private const val CHANNEL_NAME_VI = "Truyền tệp ZCL Teleport"
+        private const val DEFAULT_DETAIL_VI = "Đang truyền tệp trong mạng LAN"
+        private const val ACTION_LABEL_CANCEL_VI = "Hủy"
+        private const val CHANNEL_NAME_EN = "ZCL Teleport File Transfer"
+        private const val DEFAULT_DETAIL_EN = "Transferring files over LAN"
+        private const val ACTION_LABEL_CANCEL_EN = "Cancel"
+
+        private fun resolveServiceStrings(language: String?): ServiceStrings =
+            if (language == AppSettings.LANG_EN) {
+                ServiceStrings(
+                    channelName = CHANNEL_NAME_EN,
+                    defaultDetail = DEFAULT_DETAIL_EN,
+                    cancelLabel = ACTION_LABEL_CANCEL_EN,
+                )
+            } else {
+                ServiceStrings(
+                    channelName = CHANNEL_NAME_VI,
+                    defaultDetail = DEFAULT_DETAIL_VI,
+                    cancelLabel = ACTION_LABEL_CANCEL_VI,
+                )
+            }
 
         @Volatile
         var cancelHandler: ((String) -> Unit)? = null
@@ -150,6 +175,7 @@ class TeleportService : Service() {
             detail: String,
             progressPercent: Int,
             transferId: String? = null,
+            language: String = AppSettings.LANG_VI,
         ) {
             val intent =
                 Intent(context, TeleportService::class.java).apply {
@@ -157,6 +183,7 @@ class TeleportService : Service() {
                     putExtra(EXTRA_TITLE, title)
                     putExtra(EXTRA_DETAIL, detail)
                     putExtra(EXTRA_PROGRESS, progressPercent)
+                    putExtra(EXTRA_LANGUAGE, language)
                     if (transferId != null) {
                         putExtra(EXTRA_TRANSFER_ID, transferId)
                     }

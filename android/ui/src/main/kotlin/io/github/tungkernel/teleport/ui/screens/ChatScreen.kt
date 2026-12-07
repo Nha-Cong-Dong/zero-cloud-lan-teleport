@@ -63,6 +63,7 @@ fun ChatScreen(
     onBack: () -> Unit,
     onSendChat: (String) -> Unit,
     onSendUris: (List<Uri>) -> Unit,
+    onSendTreeUri: (Uri) -> Unit,
     onAcceptTransfer: (String) -> Unit,
     onRejectTransfer: (String) -> Unit,
     onCancelTransfer: (String) -> Unit,
@@ -72,19 +73,16 @@ fun ChatScreen(
     var showUnpairConfirm by remember { mutableStateOf(false) }
     val picker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-            if (uris.isNotEmpty()) {
-                onSendUris(uris)
-            }
+            if (uris.isNotEmpty()) onSendUris(uris)
+        }
+    val folderPicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) onSendTreeUri(uri)
         }
 
     Scaffold(
         topBar = {
-            ChatTopBar(
-                peer = peer,
-                copy = copy,
-                onBack = onBack,
-                onRequestUnpair = { showUnpairConfirm = true },
-            )
+            ChatTopBar(peer = peer, copy = copy, onBack = onBack, onRequestUnpair = { showUnpairConfirm = true })
         },
         bottomBar = {
             ChatComposerBar(
@@ -93,6 +91,7 @@ fun ChatScreen(
                 enabled = peer.online,
                 onTextChange = { inputText = it },
                 onAttach = { picker.launch(arrayOf("*/*")) },
+                onAttachFolder = { folderPicker.launch(null) },
                 onSend = {
                     if (inputText.isNotBlank()) {
                         onSendChat(inputText)
@@ -295,6 +294,7 @@ private fun ChatComposerBar(
     enabled: Boolean,
     onTextChange: (String) -> Unit,
     onAttach: () -> Unit,
+    onAttachFolder: () -> Unit,
     onSend: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
@@ -306,6 +306,12 @@ private fun ChatComposerBar(
                 Icon(
                     painter = painterResource(id = R.drawable.ic_attach),
                     contentDescription = copy.attachLabel,
+                )
+            }
+            IconButton(onClick = onAttachFolder, enabled = enabled) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_folder),
+                    contentDescription = copy.attachFolderLabel,
                 )
             }
             OutlinedTextField(

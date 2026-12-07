@@ -62,6 +62,7 @@ class UiHelpersTest {
             assertTrue(copy.tabDevices.isNotBlank())
             assertTrue(copy.tabRadar.isNotBlank())
             assertTrue(copy.tabSettings.isNotBlank())
+            assertTrue(copy.attachFolderLabel.isNotBlank())
             assertTrue(copy.pairingTitle.isNotBlank())
             assertFalse(copy.stealthHint.contains("sinh thái", ignoreCase = true))
         }
@@ -94,5 +95,28 @@ class UiHelpersTest {
         assertEquals(1, filterTransfersForPeer(listOf(savingTx, completedTx), "peerA").size)
         assertTrue(hasActiveTransfer(listOf(savingTx, completedTx)))
         assertFalse(hasActiveTransfer(listOf(completedTx)))
+    }
+
+    @Test
+    fun notificationThrottleRateLimitsProgressAndFlushesStateChanges() {
+        val throttle = NotificationUpdateThrottle(minIntervalMs = 500L)
+        val start = NotificationKey("t1", TransferStatus.TRANSFERRING, "a.bin", 10)
+        assertTrue(throttle.shouldEmit(start, 1000L))
+        assertFalse(throttle.shouldEmit(start.copy(progressPercent = 12), 1100L))
+        assertFalse(throttle.shouldEmit(start.copy(progressPercent = 10), 1600L))
+        assertTrue(throttle.shouldEmit(start.copy(progressPercent = 25), 1600L))
+        assertFalse(throttle.shouldEmit(start.copy(progressPercent = 25), 2200L))
+        assertTrue(throttle.shouldEmit(start.copy(progressPercent = 100), 2250L))
+        assertTrue(throttle.shouldEmit(start.copy(status = TransferStatus.VERIFYING, progressPercent = 100), 2260L))
+        assertTrue(throttle.shouldEmit(start.copy(fileName = "b.bin", progressPercent = 0), 2270L))
+
+        throttle.reset()
+        assertTrue(throttle.shouldEmit(start, 2280L))
+    }
+
+    @Test
+    fun joinOutgoingRelPathNormalizesNestedFolderSegments() {
+        assertEquals("Album/photo.jpg", ShareIntentParser.joinOutgoingRelPath("Album", " photo.jpg "))
+        assertEquals("photo.jpg", ShareIntentParser.joinOutgoingRelPath("", "photo.jpg"))
     }
 }

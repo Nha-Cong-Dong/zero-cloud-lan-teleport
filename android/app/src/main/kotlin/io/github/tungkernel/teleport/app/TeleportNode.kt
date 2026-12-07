@@ -95,6 +95,7 @@ class TeleportNode(
     private val diskExecutor = DiskExecutor()
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val stateLock = Any()
+    private val discoveryLock = Any()
     private val random = SecureRandom()
 
     private val _settings = MutableStateFlow(AppSettingsStore.load(config.configDir))
@@ -181,13 +182,16 @@ class TeleportNode(
         val actualPort = newListener.start(host = host, port = port)
         listener = newListener
         boundPort = actualPort
+        syncAdvertising()
         refreshPeersSnapshot()
         return actualPort
     }
 
     /** Dừng cổng lắng nghe, tắt mDNS và giải phóng toàn bộ kết nối + tài nguyên truyền tệp. */
     suspend fun stop() {
-        stopDiscovery()
+        val svc = synchronized(discoveryLock) { discoveryService?.also { discoveryService = null } }
+        svc?.stop()
+        _discoveredPeers.value = emptyList()
         activePairingDecision?.complete(false)
         for (link in activeControlLinks.values) {
             link.connection.abort()
@@ -200,29 +204,42 @@ class TeleportNode(
         refreshPeersSnapshot()
     }
 
-    /** Bật quảng bá & quét mDNS khi mở màn hình Radar hoặc Chờ ghép đôi. */
+    /** Bật quét mDNS và `MulticastLock` khi mở màn hình Radar. */
     fun startDiscovery() {
-        if (discoveryService != null) {
-            return
-        }
-        val factory = config.discoveryFactory ?: return
-        val svc = factory()
-        discoveryService = svc
-        svc.start(
-            deviceId = identity.deviceId,
-            deviceName = _settings.value.deviceName,
-            port = boundPort,
-            stealth = _settings.value.stealth,
-        ) { found ->
+        val svc = getOrCreateDiscovery() ?: return
+        svc.startScanning(selfDeviceId = identity.deviceId) { found ->
             _discoveredPeers.value = found
         }
     }
 
-    /** Tắt mDNS và giải phóng `MulticastLock`. */
+    /** Tắt quét mDNS và giải phóng `MulticastLock` (giữ nguyên quảng bá nền nếu không ẩn). */
     fun stopDiscovery() {
-        val svc = discoveryService ?: return
-        discoveryService = null
-        svc.stop()
+        discoveryService?.stopScanning()
+        _discoveredPeers.value = emptyList()
+    }
+
+    private fun getOrCreateDiscovery(): DiscoveryService? {
+        val factory = config.discoveryFactory ?: return null
+        synchronized(discoveryLock) {
+            return discoveryService ?: factory().also { discoveryService = it }
+        }
+    }
+
+    private fun syncAdvertising() {
+        if (listener == null) {
+            return
+        }
+        val current = _settings.value
+        if (current.stealth) {
+            discoveryService?.stopAdvertising()
+        } else {
+            getOrCreateDiscovery()?.startAdvertising(
+                deviceId = identity.deviceId,
+                deviceName = current.deviceName,
+                port = boundPort,
+                stealth = false,
+            )
+        }
     }
 
     /** Mở chủ động kết nối điều khiển mTLS tới thiết bị đã ghép đôi [deviceId]. */
@@ -319,11 +336,23 @@ class TeleportNode(
 
     suspend fun cancelTransfer(transferId: String) = transferEngine.cancelTransfer(transferId)
 
-    /** Cập nhật cấu hình cục bộ theo nguyên tử và cập nhật `hello`/listener nếu cần. */
+    /** Cập nhật cấu hình cục bộ theo nguyên tử và cập nhật `hello`, `listener` và mDNS nếu cần. */
     fun updateSettings(transform: (AppSettings) -> AppSettings): AppSettings {
-        val updated = transform(_settings.value)
-        AppSettingsStore.save(config.configDir, updated)
-        _settings.value = updated
+        val previous: AppSettings
+        val updated: AppSettings
+        synchronized(stateLock) {
+            previous = _settings.value
+            updated = transform(previous)
+            AppSettingsStore.save(config.configDir, updated)
+            _settings.value = updated
+        }
+        if (updated.deviceName != previous.deviceName) {
+            listener?.updateHello(currentHello())
+        }
+        val advertisingChanged = updated.deviceName != previous.deviceName || updated.stealth != previous.stealth
+        if (listener != null && advertisingChanged) {
+            syncAdvertising()
+        }
         return updated
     }
 
@@ -481,14 +510,14 @@ class TeleportNode(
         val deferred = CompletableDeferred<Boolean>()
         activePairingDecision = deferred
         _pairingPrompt.value = prompt
-        val confirmed =
-            if (_settings.value.autoAccept) {
-                true
-            } else {
-                deferred.await()
+        return try {
+            deferred.await()
+        } finally {
+            _pairingPrompt.value = null
+            if (activePairingDecision === deferred) {
+                activePairingDecision = null
             }
-        _pairingPrompt.value = null
-        return confirmed
+        }
     }
 
     private fun savePairedPeer(
@@ -547,7 +576,7 @@ class TeleportNode(
             name = _settings.value.deviceName,
             appVersion = config.appVersion,
             os = config.osName,
-            capabilities = listOf(MessageRules.CAP_SWARM_V1),
+            capabilities = emptyList(),
         )
 
     private fun monotonicSec(): Double = System.nanoTime().toDouble() / NANOS_PER_SEC
