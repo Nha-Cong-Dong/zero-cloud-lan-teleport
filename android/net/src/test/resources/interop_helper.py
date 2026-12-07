@@ -154,6 +154,7 @@ async def _handle_server_pairing(
     )
     await _drive_pairing_session(conn, session, store, "Responder", loop)
     listener.update_trusted(store.cert_pems())
+    _emit({"event": "responder_trust_updated"})
     paired_done.set()
 
 
@@ -174,6 +175,9 @@ async def _run_python_client(home_dir: Path, port: int, server_name: str) -> Non
         sign_proof=signer.sign,
     )
     await _drive_pairing_session(pair_conn, session, store, server_name, loop)
+    # Chờ phía server đóng gọn kết nối ghép đôi (đã cập nhật danh sách tin cậy) trước khi mở control.
+    while await pair_conn.receive() is not None:
+        pass
     await pair_conn.close()
 
     ctrl = await open_control(

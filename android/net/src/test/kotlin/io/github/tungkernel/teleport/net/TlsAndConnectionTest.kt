@@ -36,13 +36,18 @@ import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
 import java.net.InetAddress
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 
 class TlsAndConnectionTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
+
+    @get:Rule
+    val globalTimeout: Timeout = Timeout(GLOBAL_TIMEOUT_SEC, TimeUnit.SECONDS)
 
     @Test
     fun trustedControlAndRevokeDeviceBehavior() =
@@ -441,5 +446,6 @@ class TlsAndConnectionTest {
         private const val STEP_SEC = 0.05
         private const val POLL_STEP_MS = 20L
         private const val TEST_TIMEOUT_MS = 10_000L
+        private const val GLOBAL_TIMEOUT_SEC = 45L
     }
 }

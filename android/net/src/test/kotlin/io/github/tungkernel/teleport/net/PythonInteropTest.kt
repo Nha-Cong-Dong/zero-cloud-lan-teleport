@@ -32,6 +32,7 @@ import org.junit.Assume
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
@@ -43,6 +44,9 @@ import java.util.concurrent.TimeUnit
 class PythonInteropTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
+
+    @get:Rule
+    val globalTimeout: Timeout = Timeout(GLOBAL_TIMEOUT_SEC, TimeUnit.SECONDS)
 
     @Test
     fun kotlinClientInteroperatesWithPythonServer() =
@@ -77,7 +81,7 @@ class PythonInteropTest {
         pairConn.close()
 
         assertEquals(awaitEvent(handle, "show_code")["code"]!!.jsonPrimitive.content, ktCode)
-        awaitEvent(handle, "paired")
+        awaitEvent(handle, "responder_trust_updated")
 
         val ctrl =
             TeleportClient.openControl(
@@ -446,5 +450,6 @@ class PythonInteropTest {
         private const val POLL_INTERVAL_MS = 100L
         private const val PROC_EXIT_SEC = 10L
         private const val THREAD_JOIN_MS = 2_000L
+        private const val GLOBAL_TIMEOUT_SEC = 45L
     }
 }

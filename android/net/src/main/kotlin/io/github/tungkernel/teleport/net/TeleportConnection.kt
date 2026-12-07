@@ -342,20 +342,29 @@ class ControlChannel(
             val timerTask = launch { timerChannel.send(keepaliveLoop(keepalive, keepaliveLock)) }
             val pongTask = launch { pongReasonChannel.send(pongLoop(pongChannel)) }
 
-            val winner =
-                select {
-                    readerChannel.onReceive { it }
-                    timerChannel.onReceive { it }
-                    pongReasonChannel.onReceive { it }
+            var winner: CloseReason? = null
+            try {
+                val res =
+                    select {
+                        readerChannel.onReceive { it }
+                        timerChannel.onReceive { it }
+                        pongReasonChannel.onReceive { it }
+                    }
+                winner = res
+                res
+            } finally {
+                readerTask.cancel()
+                timerTask.cancel()
+                pongTask.cancel()
+                pongChannel.close()
+                if (winner == null || winner == CloseReason.KEEPALIVE || winner == CloseReason.PROTOCOL_ERROR) {
+                    connection.abort()
+                } else {
+                    withContext(NonCancellable) {
+                        connection.close()
+                    }
                 }
-            readerTask.cancel()
-            timerTask.cancel()
-            pongTask.cancel()
-            pongChannel.close()
-            withContext(NonCancellable) {
-                connection.close()
             }
-            winner
         }
 
     private suspend fun readUntilDone(
