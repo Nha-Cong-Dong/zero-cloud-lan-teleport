@@ -201,10 +201,11 @@ internal class StagingFileSession(
             fos.flush()
             fos.fd.sync()
         }
-        partRaf = RandomAccessFile(partFile, "rw").also { raf ->
-            raf.setLength(fileSize)
-            raf.fd.sync()
-        }
+        partRaf =
+            RandomAccessFile(partFile, "rw").also { raf ->
+                raf.setLength(fileSize)
+                raf.fd.sync()
+            }
         bitfield = Bitfield(blockCount)
         leaves = ByteArray(blockCount * Blocks.DIGEST_SIZE)
     }

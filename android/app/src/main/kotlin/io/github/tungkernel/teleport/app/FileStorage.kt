@@ -374,17 +374,17 @@ class AndroidMediaStoreExporter(
         val args = arrayOf("1", "${Environment.DIRECTORY_DOWNLOADS}/$BASE_SUBDIR%")
         runCatching {
             resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection, args, null)
-            ?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-                while (cursor.moveToNext()) {
-                    val rowUri =
-                        ContentUris.withAppendedId(
-                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                            cursor.getLong(idCol),
-                        )
-                    resolver.delete(rowUri, null, null)
+                ?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                    while (cursor.moveToNext()) {
+                        val rowUri =
+                            ContentUris.withAppendedId(
+                                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                cursor.getLong(idCol),
+                            )
+                        resolver.delete(rowUri, null, null)
+                    }
                 }
-            }
         }
     }
 
