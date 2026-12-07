@@ -14,6 +14,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -291,24 +292,13 @@ class DirectoryReceiveExporter(
         src: File,
         dst: File,
     ) {
-        val buf = ByteArray(COPY_BUF_SIZE)
         FileInputStream(src).use { input ->
             FileOutputStream(dst).use { output ->
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) {
-                        break
-                    }
-                    output.write(buf, 0, n)
-                }
+                copyInputToOutput(input, output)
                 output.flush()
                 output.fd.sync()
             }
         }
-    }
-
-    companion object {
-        private const val COPY_BUF_SIZE = 64 * 1024
     }
 }
 
@@ -499,17 +489,24 @@ private fun copyFileToOutputStream(
     src: File,
     out: OutputStream,
 ) {
-    val buf = ByteArray(STREAM_COPY_BUFFER_SIZE)
     out.use { output ->
         FileInputStream(src).use { input ->
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) {
-                    break
-                }
-                output.write(buf, 0, n)
-            }
+            copyInputToOutput(input, output)
         }
         output.flush()
+    }
+}
+
+private fun copyInputToOutput(
+    input: InputStream,
+    output: OutputStream,
+) {
+    val buf = ByteArray(STREAM_COPY_BUFFER_SIZE)
+    while (true) {
+        val n = input.read(buf)
+        if (n < 0) {
+            break
+        }
+        output.write(buf, 0, n)
     }
 }
