@@ -99,7 +99,7 @@ object TeleportClient {
             }
             val rawSocket = Socket()
             try {
-                socketBinder.bind(rawSocket)
+                socketBinder.bind(rawSocket, ip)
                 rawSocket.soTimeout = openingTimeoutMs
                 rawSocket.connect(InetSocketAddress(ip, port), openingTimeoutMs)
                 val ctx = TlsConfig.anonymousClientContext()

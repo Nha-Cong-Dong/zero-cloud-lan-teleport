@@ -2,12 +2,27 @@ package io.github.tungkernel.teleport.net
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 
 /** Gắn socket TCP ra đúng card mạng LAN (Wi-Fi/Ethernet) trước khi kết nối. */
 fun interface SocketBinder {
     fun bind(socket: Socket)
+
+    /** Gắn socket kèm gợi ý địa chỉ đích để tránh ép bind sai card khi chạy Wi-Fi Hotspot. */
+    fun bind(
+        socket: Socket,
+        targetAddress: InetAddress?,
+    ) {
+        bind(socket)
+    }
 }
 
 /** Không ràng buộc giao diện mạng (dùng trong unit test JVM hoặc môi trường thuần loopback). */
@@ -17,25 +32,170 @@ object NoOpSocketBinder : SocketBinder {
     }
 }
 
+/** Kiểm tra [target] và [local] có thuộc cùng dải mạng IPv4 theo [prefixLength]. */
+internal fun isSameIpv4Subnet(
+    target: InetAddress,
+    local: InetAddress,
+    prefixLength: Int,
+): Boolean {
+    if (target !is Inet4Address || local !is Inet4Address) {
+        return false
+    }
+    if (prefixLength !in 1..IPV4_BITS) {
+        return false
+    }
+    val mask =
+        if (prefixLength == IPV4_BITS) {
+            FULL_IPV4_MASK
+        } else {
+            (FULL_IPV4_MASK shl (IPV4_BITS - prefixLength))
+        }
+    return (ipv4ToInt(target) and mask) == (ipv4ToInt(local) and mask)
+}
+
+private fun ipv4ToInt(addr: Inet4Address): Int {
+    var value = 0
+    for (byte in addr.address) {
+        value = (value shl BITS_PER_BYTE) or (byte.toInt() and BYTE_MASK)
+    }
+    return value
+}
+
 /**
  * Ràng buộc socket vào `Network` có `TRANSPORT_WIFI` hoặc `TRANSPORT_ETHERNET` đang hoạt động.
  *
- * Ngăn Android tự đẩy lưu lượng LAN/hotspot không có Internet sang mạng di động (4G/5G).
+ * Dùng `NetworkCallback` thay `allNetworks` (deprecated), chọn đúng card cùng subnet với máy đích,
+ * và giữ định tuyến mặc định nếu đích nằm trên giao diện Wi-Fi Hotspot (tethering) cục bộ.
  */
 class AndroidWifiSocketBinder(
     context: Context,
 ) : SocketBinder {
     private val connectivity =
         context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private val trackedNetworks = ConcurrentHashMap<Network, LinkProperties?>()
+    private val callbacks = mutableListOf<ConnectivityManager.NetworkCallback>()
+
+    init {
+        seedActiveNetwork()
+        registerLanCallbacks()
+    }
 
     override fun bind(socket: Socket) {
-        val lanNetwork =
-            connectivity.allNetworks.firstOrNull { network ->
-                val caps = connectivity.getNetworkCapabilities(network)
-                val hasWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-                val hasEth = caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
-                hasWifi || hasEth
+        bind(socket, null)
+    }
+
+    override fun bind(
+        socket: Socket,
+        targetAddress: InetAddress?,
+    ) {
+        if (targetAddress != null && targetAddress.isLoopbackAddress) {
+            return
+        }
+        val exactMatch = findMatchingTrackedNetwork(targetAddress)
+        if (exactMatch != null) {
+            exactMatch.bindSocket(socket)
+            return
+        }
+        if (targetAddress != null && isLocalNonTrackedSubnet(targetAddress)) {
+            return
+        }
+        val fallback = trackedNetworks.keys.firstOrNull() ?: activeLanNetwork()
+        fallback?.bindSocket(socket)
+    }
+
+    /** Hủy đăng ký `NetworkCallback` khi giải phóng binder. */
+    fun unregister() {
+        for (cb in callbacks) {
+            runCatching { connectivity.unregisterNetworkCallback(cb) }
+        }
+        callbacks.clear()
+        trackedNetworks.clear()
+    }
+
+    private fun seedActiveNetwork() {
+        val active = activeLanNetwork() ?: return
+        val props = runCatching { connectivity.getLinkProperties(active) }.getOrNull()
+        trackedNetworks[active] = props
+    }
+
+    private fun activeLanNetwork(): Network? {
+        val active = connectivity.activeNetwork ?: return null
+        val caps = connectivity.getNetworkCapabilities(active) ?: return null
+        val isLan =
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        return if (isLan) active else null
+    }
+
+    private fun registerLanCallbacks() {
+        registerForTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        registerForTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    private fun registerForTransport(transport: Int) {
+        val request = NetworkRequest.Builder().addTransportType(transport).build()
+        val cb =
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val props = runCatching { connectivity.getLinkProperties(network) }.getOrNull()
+                    trackedNetworks[network] = props
+                }
+
+                override fun onLinkPropertiesChanged(
+                    network: Network,
+                    linkProperties: LinkProperties,
+                ) {
+                    trackedNetworks[network] = linkProperties
+                }
+
+                override fun onLost(network: Network) {
+                    trackedNetworks.remove(network)
+                }
             }
-        lanNetwork?.bindSocket(socket)
+        runCatching {
+            connectivity.registerNetworkCallback(request, cb)
+            callbacks.add(cb)
+        }
+    }
+
+    private fun findMatchingTrackedNetwork(targetAddress: InetAddress?): Network? {
+        if (targetAddress == null) {
+            return null
+        }
+        for ((network, props) in trackedNetworks) {
+            val linkAddrs = props?.linkAddresses ?: continue
+            val matched =
+                linkAddrs.any { linkAddr ->
+                    isSameIpv4Subnet(targetAddress, linkAddr.address, linkAddr.prefixLength)
+                }
+            if (matched) {
+                return network
+            }
+        }
+        return null
+    }
+
+    private fun isLocalNonTrackedSubnet(targetAddress: InetAddress): Boolean {
+        val interfaces = runCatching { NetworkInterface.getNetworkInterfaces() }.getOrNull() ?: return false
+        while (interfaces.hasMoreElements()) {
+            val nif = interfaces.nextElement()
+            val isActive = runCatching { nif.isUp && !nif.isLoopback }.getOrDefault(false)
+            if (!isActive) {
+                continue
+            }
+            val matched =
+                nif.interfaceAddresses.any { ifAddr ->
+                    isSameIpv4Subnet(targetAddress, ifAddr.address, ifAddr.networkPrefixLength.toInt())
+                }
+            if (matched) {
+                return true
+            }
+        }
+        return false
     }
 }
+
+private const val IPV4_BITS = 32
+private const val FULL_IPV4_MASK = -1
+private const val BYTE_MASK = 0xFF
+private const val BITS_PER_BYTE = 8
