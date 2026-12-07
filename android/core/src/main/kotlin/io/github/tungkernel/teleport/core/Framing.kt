@@ -22,6 +22,7 @@ object Framing {
     private const val SHIFT_24 = 24
     private const val SHIFT_16 = 16
     private const val SHIFT_8 = 8
+    private const val LAST_LEN_BYTE = 3
     private const val BOM_LEN = 3
     private const val BOM_0 = 0xEF.toByte()
     private const val BOM_1 = 0xBB.toByte()
@@ -45,7 +46,7 @@ object Framing {
         out[0] = ((len ushr SHIFT_24) and BYTE_MASK.toInt()).toByte()
         out[1] = ((len ushr SHIFT_16) and BYTE_MASK.toInt()).toByte()
         out[2] = ((len ushr SHIFT_8) and BYTE_MASK.toInt()).toByte()
-        out[3] = (len and BYTE_MASK.toInt()).toByte()
+        out[LAST_LEN_BYTE] = (len and BYTE_MASK.toInt()).toByte()
         body.copyInto(out, destinationOffset = HEADER_SIZE)
         return out
     }
@@ -59,7 +60,7 @@ object Framing {
             ((header[0].toLong() and BYTE_MASK) shl SHIFT_24) or
                 ((header[1].toLong() and BYTE_MASK) shl SHIFT_16) or
                 ((header[2].toLong() and BYTE_MASK) shl SHIFT_8) or
-                (header[3].toLong() and BYTE_MASK)
+                (header[LAST_LEN_BYTE].toLong() and BYTE_MASK)
         if (length > maxSize.toLong()) {
             throw FramingError("message quá lớn: $length byte")
         }

@@ -60,6 +60,7 @@ object MessageRules {
         )
 
     private const val C0_END = 0x1F
+    private const val HEX_RADIX = 16
     private const val DEL = 0x7F
     private const val C1_END = 0x9F
 
@@ -122,7 +123,8 @@ object MessageRules {
         while (i < value.length) {
             val cp = value.codePointAt(i)
             if (cp in FORBIDDEN_DISPLAY_CHARS || isControlCodePoint(cp)) {
-                throw MessageError("$field chứa ký tự không được phép: U+${cp.toString(16).uppercase()}")
+                val hexCp = cp.toString(HEX_RADIX).uppercase()
+                throw MessageError("$field chứa ký tự không được phép: U+$hexCp")
             }
             i += Character.charCount(cp)
         }

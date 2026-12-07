@@ -119,16 +119,14 @@ object Filenames {
     fun sanitizeRelPath(path: String, maxDepth: Int = MAX_PATH_DEPTH): String {
         val segments = path.split(SEPARATORS_REGEX)
         val clean = ArrayList<String>()
-        for (raw in segments) {
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty() || trimmed == "." || trimmed == "..") {
-                continue
-            }
-            val cleanedSegment = sanitizeFilename(trimmed)
-            if (cleanedSegment.isNotEmpty()) {
-                clean.add(cleanedSegment)
-                if (clean.size >= maxDepth) {
-                    break
+        var i = 0
+        while (i < segments.size && clean.size < maxDepth) {
+            val trimmed = segments[i].trim()
+            i += 1
+            if (trimmed.isNotEmpty() && trimmed != "." && trimmed != "..") {
+                val cleanedSegment = sanitizeFilename(trimmed)
+                if (cleanedSegment.isNotEmpty()) {
+                    clean.add(cleanedSegment)
                 }
             }
         }
@@ -182,18 +180,17 @@ object Filenames {
         if (relPath.isEmpty()) {
             return ""
         }
+        val segments = relPath.split(SEPARATORS_REGEX)
         val cleanSegments = ArrayList<String>()
-        for (raw in relPath.split(SEPARATORS_REGEX)) {
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty() || trimmed == ".") {
-                continue
-            }
+        var i = 0
+        while (i < segments.size && cleanSegments.size < maxDepth) {
+            val trimmed = segments[i].trim()
+            i += 1
             if (trimmed == "..") {
                 throw OutgoingNameError("rel_path không được chứa đoạn '..'")
             }
-            cleanSegments.add(prepareOutgoingName(trimmed))
-            if (cleanSegments.size >= maxDepth) {
-                break
+            if (trimmed.isNotEmpty() && trimmed != ".") {
+                cleanSegments.add(prepareOutgoingName(trimmed))
             }
         }
         return cleanSegments.joinToString("/")

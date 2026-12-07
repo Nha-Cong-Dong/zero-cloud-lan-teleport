@@ -23,6 +23,7 @@ object PairingCode {
     private const val SHIFT_16 = 16
     private const val SHIFT_8 = 8
     private const val CODE_GROUP_SPLIT = 3
+    private const val LAST_HEAD_BYTE = 3
 
     /** Cam kết `SHA-256("teleport-commit-v1" || fp_responder || nonce)` dạng 64 hex thường. */
     fun makeCommitment(fpResponder: String, nonce: ByteArray): String {
@@ -70,7 +71,7 @@ object PairingCode {
             ((out[0].toLong() and BYTE_MASK) shl SHIFT_24) or
                 ((out[1].toLong() and BYTE_MASK) shl SHIFT_16) or
                 ((out[2].toLong() and BYTE_MASK) shl SHIFT_8) or
-                (out[3].toLong() and BYTE_MASK)
+                (out[LAST_HEAD_BYTE].toLong() and BYTE_MASK)
         return (head % CODE_MODULO).toString().padStart(CODE_DIGITS, '0')
     }
 
