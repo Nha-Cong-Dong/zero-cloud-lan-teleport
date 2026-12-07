@@ -103,7 +103,7 @@ class TransferEngine(
     private val wakeGuard: TransferWakeGuard = config.wakeGuard
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val snapshotLock = Any()
-    private val activeTransfers = ConcurrentHashMap<String, ActiveTransfer>()
+    internal val activeTransfers = ConcurrentHashMap<String, ActiveTransfer>()
     private val controlEvents = Channel<QueuedControlEvent>(Channel.UNLIMITED)
     private val _transfers = MutableStateFlow<List<TransferSnapshot>>(emptyList())
     val transfers: StateFlow<List<TransferSnapshot>> = _transfers.asStateFlow()

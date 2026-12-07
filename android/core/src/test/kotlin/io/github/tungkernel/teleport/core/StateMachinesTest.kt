@@ -123,11 +123,12 @@ class StateMachinesTest {
     fun admissionGatePrunesIdleEntriesBeforeRejectingNewIps() {
         val gate = AdmissionGate()
         for (i in 0 until AdmissionGate.MAX_TRACKED_IPS) {
+            val now = i.toDouble()
             val ip = "10.${(i ushr 16) and 0xFF}.${(i ushr 8) and 0xFF}.${i and 0xFF}"
-            val res = gate.admit(ip, 0.0) as AdmitResult.Accepted
-            gate.finish(res.ticket, 0.0)
+            val res = gate.admit(ip, now) as AdmitResult.Accepted
+            gate.finish(res.ticket, now)
         }
-        val next = gate.admit("192.168.50.10", 5.0)
+        val next = gate.admit("192.168.50.10", AdmissionGate.MAX_TRACKED_IPS.toDouble() + 5.0)
         assertTrue(next is AdmitResult.Accepted)
     }
 
