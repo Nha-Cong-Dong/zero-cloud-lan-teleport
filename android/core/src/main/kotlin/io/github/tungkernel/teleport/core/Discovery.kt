@@ -60,7 +60,6 @@ object Discovery {
     private const val MULTICAST_MIN = 224
     private const val ASCII_LIMIT = 128
     private const val BYTE_MASK = 0xFF
-    private const val BYTE_MASK_L = 0xFFL
     private const val SHIFT_24 = 24
     private const val SHIFT_16 = 16
     private const val SHIFT_8 = 8
@@ -232,41 +231,11 @@ object Discovery {
         }
 
     internal fun parseUsableIpv4(raw: String, lanOnly: Boolean): Pair<Long, String>? {
-        val parts = raw.split('.')
-        if (parts.size != IPV4_OCTETS) {
+        val octets = parseIpv4Octets(raw) ?: return null
+        if (!isUsableIpv4(octets[0], octets[1])) {
             return null
         }
-        val octets = IntArray(IPV4_OCTETS)
-        for (i in 0 until IPV4_OCTETS) {
-            val part = parts[i]
-            if (part.isEmpty() || (part.length > 1 && part[0] == '0')) {
-                return null
-            }
-            if (!part.all { it in '0'..'9' }) {
-                return null
-            }
-            val value = part.toIntOrNull() ?: return null
-            if (value !in 0..OCTET_MAX) {
-                return null
-            }
-            octets[i] = value
-        }
-        val b0 = octets[0]
-        val b1 = octets[1]
-        val excluded =
-            b0 == 0 ||
-                b0 == LOOPBACK_127 ||
-                (b0 == LINK_LOCAL_169 && b1 == LINK_LOCAL_254) ||
-                b0 >= MULTICAST_MIN
-        if (excluded) {
-            return null
-        }
-        val isLanPrivate =
-            b0 == RFC1918_10 ||
-                (b0 == RFC1918_172 && b1 in RFC1918_172_LO..RFC1918_172_HI) ||
-                (b0 == RFC1918_192 && b1 == RFC1918_168) ||
-                (b0 == CGNAT_100 && b1 in CGNAT_LO..CGNAT_HI)
-        if (lanOnly && !isLanPrivate) {
+        if (lanOnly && !isLanIpv4(octets[0], octets[1])) {
             return null
         }
         val numeric =
@@ -276,4 +245,40 @@ object Discovery {
                 octets[OCTET_LAST].toLong()
         return numeric to "${octets[0]}.${octets[1]}.${octets[2]}.${octets[OCTET_LAST]}"
     }
+
+    private fun parseIpv4Octets(raw: String): IntArray? {
+        val parts = raw.split('.')
+        if (parts.size != IPV4_OCTETS) {
+            return null
+        }
+        val octets = IntArray(IPV4_OCTETS)
+        for (i in 0 until IPV4_OCTETS) {
+            val part = parts[i]
+            val invalidSyntax =
+                part.isEmpty() ||
+                    (part.length > 1 && part[0] == '0') ||
+                    !part.all { it in '0'..'9' }
+            if (invalidSyntax) {
+                return null
+            }
+            val value = part.toIntOrNull()
+            if (value == null || value !in 0..OCTET_MAX) {
+                return null
+            }
+            octets[i] = value
+        }
+        return octets
+    }
+
+    private fun isUsableIpv4(b0: Int, b1: Int): Boolean =
+        b0 != 0 &&
+            b0 != LOOPBACK_127 &&
+            !(b0 == LINK_LOCAL_169 && b1 == LINK_LOCAL_254) &&
+            b0 < MULTICAST_MIN
+
+    private fun isLanIpv4(b0: Int, b1: Int): Boolean =
+        b0 == RFC1918_10 ||
+            (b0 == RFC1918_172 && b1 in RFC1918_172_LO..RFC1918_172_HI) ||
+            (b0 == RFC1918_192 && b1 == RFC1918_168) ||
+            (b0 == CGNAT_100 && b1 in CGNAT_LO..CGNAT_HI)
 }

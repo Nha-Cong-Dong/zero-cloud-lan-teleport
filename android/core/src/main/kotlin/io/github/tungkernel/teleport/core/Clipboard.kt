@@ -106,8 +106,14 @@ object ClipboardCodec {
     private const val CONTINUATION_LO = 0x80
     private const val CONTINUATION_HI = 0xBF
     private const val REPLACEMENT_CHAR = '\uFFFD'
+    private const val ASCII_LIMIT = 128
+    private const val BYTE_MASK_INT = 0xFF
     private const val BYTE_MASK = 0xFFL
     private const val DWORD_BYTES = 4
+    private const val LAST_DWORD_BYTE = 3
+    private const val SHIFT_8 = 8
+    private const val SHIFT_16 = 16
+    private const val SHIFT_24 = 24
     private const val JSON_ESCAPE_SHORT_LEN = 2
     private const val JSON_ESCAPE_UNICODE_LEN = 6
     private const val C0_LIMIT = 0x20
@@ -172,7 +178,7 @@ object ClipboardCodec {
     fun imageFingerprint(width: Int, height: Int, pixelFormat: String, pixels: ByteArray): String {
         require(width in 1..MAX_IMAGE_SIDE) { "width phải trong 1..$MAX_IMAGE_SIDE" }
         require(height in 1..MAX_IMAGE_SIDE) { "height phải trong 1..$MAX_IMAGE_SIDE" }
-        require(pixelFormat.isNotEmpty() && '\u0000' !in pixelFormat && pixelFormat.all { it.code < 128 }) {
+        require(pixelFormat.isNotEmpty() && '\u0000' !in pixelFormat && pixelFormat.all { it.code < ASCII_LIMIT }) {
             "pixelFormat phải là chuỗi ASCII khác rỗng, không chứa NUL"
         }
         val digest = MessageDigest.getInstance("SHA-256")
@@ -205,9 +211,9 @@ object ClipboardCodec {
             }
             val dword =
                 ((value[0].toLong() and BYTE_MASK)) or
-                    ((value[1].toLong() and BYTE_MASK) shl 8) or
-                    ((value[2].toLong() and BYTE_MASK) shl 16) or
-                    ((value[3].toLong() and BYTE_MASK) shl 24)
+                    ((value[1].toLong() and BYTE_MASK) shl SHIFT_8) or
+                    ((value[2].toLong() and BYTE_MASK) shl SHIFT_16) or
+                    ((value[LAST_DWORD_BYTE].toLong() and BYTE_MASK) shl SHIFT_24)
             if (dword == 0L) {
                 return true
             }
@@ -277,14 +283,14 @@ object ClipboardCodec {
             var end = pos
             var cost = 0
             while (end < raw.size) {
-                val byteCost = jsonCost(raw[end].toInt() and 0xFF)
+                val byteCost = jsonCost(raw[end].toInt() and BYTE_MASK_INT)
                 if (cost + byteCost > TEXT_BUDGET) {
                     break
                 }
                 cost += byteCost
                 end += 1
             }
-            while (end < raw.size && (raw[end].toInt() and 0xFF) in CONTINUATION_LO..CONTINUATION_HI) {
+            while (end < raw.size && (raw[end].toInt() and BYTE_MASK_INT) in CONTINUATION_LO..CONTINUATION_HI) {
                 end -= 1
             }
             pieces.add(String(raw, pos, end - pos, Charsets.UTF_8))
@@ -303,10 +309,10 @@ object ClipboardCodec {
 
     private fun intToBe4(v: Int): ByteArray =
         byteArrayOf(
-            ((v ushr 24) and 0xFF).toByte(),
-            ((v ushr 16) and 0xFF).toByte(),
-            ((v ushr 8) and 0xFF).toByte(),
-            (v and 0xFF).toByte(),
+            ((v ushr SHIFT_24) and BYTE_MASK_INT).toByte(),
+            ((v ushr SHIFT_16) and BYTE_MASK_INT).toByte(),
+            ((v ushr SHIFT_8) and BYTE_MASK_INT).toByte(),
+            (v and BYTE_MASK_INT).toByte(),
         )
 }
 
@@ -548,8 +554,7 @@ class ClipAssembler(
         return ClipDropped(deviceId, msg.clipId, msg.kind, reason)
     }
 
-    private fun isExpired(partial: Partial, now: Double): Boolean =
-        now >= partial.startedAt + timeout
+    private fun isExpired(partial: Partial, now: Double): Boolean = now >= partial.startedAt + timeout
 
     private fun clampNow(now: Double): Double {
         require(now.isFinite()) { "now phải là số hữu hạn" }

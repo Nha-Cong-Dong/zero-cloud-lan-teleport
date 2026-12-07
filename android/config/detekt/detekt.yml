@@ -13,10 +13,29 @@ style:
     ignoreAnnotated:
       - Composable
       - Test
+  ReturnCount:
+    active: false
+  ThrowsCount:
+    active: false
+
+exceptions:
+  TooGenericExceptionCaught:
+    active: false
 
 complexity:
   TooManyFunctions:
     active: false
+  LongParameterList:
+    active: true
+    functionThreshold: 8
+    constructorThreshold: 10
+    ignoreDataClasses: true
+    ignoreDefaultParameters: true
+    ignoreAnnotated:
+      - Composable
+  ComplexCondition:
+    active: true
+    threshold: 6
 
 naming:
   FunctionNaming:

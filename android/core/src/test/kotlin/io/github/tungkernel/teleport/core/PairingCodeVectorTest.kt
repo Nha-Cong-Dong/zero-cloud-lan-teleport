@@ -25,16 +25,16 @@ class PairingCodeVectorTest {
 
         assertEquals(commit, PairingCode.makeCommitment(fpB, nonceB))
         assertTrue(PairingCode.checkCommitment(fpB, nonceB, commit))
-        val code = PairingCode.pairingCode(fpA, fpB, nonceA, nonceB)
+        val code = PairingCode.derive(fpA, fpB, nonceA, nonceB)
         assertEquals(vec["code"]!!.jsonPrimitive.content, code)
         assertEquals(vec["formatted_code"]!!.jsonPrimitive.content, PairingCode.formatCode(code))
         assertEquals(
             vec["swapped_nonces_code"]!!.jsonPrimitive.content,
-            PairingCode.pairingCode(fpA, fpB, nonceB, nonceA),
+            PairingCode.derive(fpA, fpB, nonceB, nonceA),
         )
         assertEquals(
             vec["swapped_roles_code"]!!.jsonPrimitive.content,
-            PairingCode.pairingCode(fpB, fpA, nonceA, nonceB),
+            PairingCode.derive(fpB, fpA, nonceA, nonceB),
         )
         assertEquals(
             vec["proof_payload_hex"]!!.jsonPrimitive.content,
@@ -48,7 +48,7 @@ class PairingCodeVectorTest {
         val pFpB = pv["responder_fingerprint"]!!.jsonPrimitive.content
         val pCommit = pv["commitment_hex"]!!.jsonPrimitive.content
         assertTrue(PairingCode.checkCommitment(pFpB, pNonceB, pCommit))
-        assertEquals(pv["code"]!!.jsonPrimitive.content, PairingCode.pairingCode(pFpA, pFpB, pNonceA, pNonceB))
+        assertEquals(pv["code"]!!.jsonPrimitive.content, PairingCode.derive(pFpA, pFpB, pNonceA, pNonceB))
         assertEquals(
             pv["proof_payload_hex"]!!.jsonPrimitive.content,
             PairingCode.proofPayload(pFpA, pFpB, pNonceA, pCommit).toHexLower(),

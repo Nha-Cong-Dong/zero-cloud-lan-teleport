@@ -124,8 +124,8 @@ class Bitfield(val size: Int) {
             val raw = decodeBase64Strict(encoded)
             require(raw.size == expectedBytes) { "bitfield phải dài đúng $expectedBytes byte" }
             val rest = n % BITS_PER_BYTE
-            if (rest != 0 && ((raw.last().toInt() and BYTE_ALL) and (BYTE_ALL ushr rest)) != 0) {
-                throw IllegalArgumentException("các bit thừa ở cuối bitfield phải bằng 0")
+            require(rest == 0 || ((raw.last().toInt() and BYTE_ALL) and (BYTE_ALL ushr rest)) == 0) {
+                "các bit thừa ở cuối bitfield phải bằng 0"
             }
             raw.copyInto(field.bits)
             return field

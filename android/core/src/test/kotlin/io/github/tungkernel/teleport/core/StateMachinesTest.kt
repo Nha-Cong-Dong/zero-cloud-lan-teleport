@@ -32,13 +32,17 @@ class StateMachinesTest {
     }
 
     @Test
-    fun admissionAndPairingStateMachine() {
+    fun admissionGateLimitsAnonymous() {
         val gate = AdmissionGate()
         val res = gate.admit("192.168.1.50", 1.0) as AdmitResult.Accepted
         assertTrue(gate.anonymous(res.ticket, 1.0))
-        assertFalse(gate.anonymous(gate.admit("192.168.1.50", 1.0).let { (it as AdmitResult.Accepted).ticket }, 1.0))
+        val second = gate.admit("192.168.1.50", 1.0) as AdmitResult.Accepted
+        assertFalse(gate.anonymous(second.ticket, 1.0))
         gate.finish(res.ticket, 2.0)
+    }
 
+    @Test
+    fun pairingInitiatorAndResponderReachMutualConfirmation() {
         val nonceA = ByteArray(PairingCode.NONCE_SIZE) { it.toByte() }
         val nonceB = ByteArray(PairingCode.NONCE_SIZE) { (it + 32).toByte() }
         val certA = DeviceCert(idA, fpA, "${MessageRules.CERT_PEM_HEADER}\nCERTA")
@@ -62,8 +66,7 @@ class StateMachinesTest {
                 parsePeerCertPem = { if (it == certA.pem) certA else null },
                 verifyProof = { _, _, sig -> sig.contentEquals(dummySig) },
             )
-        val initStart = init.handle(PairingEvent.Start, 0.0)
-        val req = initStart.filterIsInstance<PairingAction.SendMessage>().single().message
+        val req = init.handle(PairingEvent.Start, 0.0).filterIsInstance<PairingAction.SendMessage>().single().message
         val commit =
             resp.handle(PairingEvent.MessageReceived(req), 0.1)
                 .filterIsInstance<PairingAction.SendMessage>()

@@ -109,6 +109,7 @@ class LinkTracker(private val selfDeviceId: String) {
     fun nextConnId(): Long = nextConnId++
 
     fun setTrusted(deviceIds: Set<String>, now: Double): List<LinkAction> {
+        checkNow(now)
         val actions = ArrayList<LinkAction>()
         for (id in deviceIds) {
             MessageRules.validateDeviceId(id)
@@ -116,31 +117,39 @@ class LinkTracker(private val selfDeviceId: String) {
                 devices.getOrPut(id) { DeviceState() }.trusted = true
             }
         }
-        val toRemove = ArrayList<String>()
+        pruneUntrusted(deviceIds, actions)
         for ((id, st) in devices) {
-            if (id !in deviceIds) {
-                st.trusted = false
-                st.attemptId?.let { actions.add(LinkAction.CancelConnect(id, it)) }
-                st.attemptId = null
-                st.current?.let {
-                    actions.add(LinkAction.CloseConnection(id, it.connId))
-                    actions.add(LinkAction.Notify(LinkEvent.LinkDown(id, it.connId)))
-                }
-                st.current = null
-                st.nextAt = null
-                if (st.seen == null) {
-                    toRemove.add(id)
-                }
-            }
-        }
-        toRemove.forEach { devices.remove(it) }
-        for ((id, st) in devices) {
-            if (st.trusted && st.current == null && st.attemptId == null && !st.blocked && st.nextAt == null) {
+            if (st.canAutoStart()) {
                 maybeStartConnect(id, st, fromHint = false, actions = actions)
             }
         }
-        checkNow(now)
         return actions
+    }
+
+    private fun pruneUntrusted(deviceIds: Set<String>, actions: MutableList<LinkAction>) {
+        val toRemove = ArrayList<String>()
+        for ((id, st) in devices) {
+            if (id in deviceIds) {
+                continue
+            }
+            st.trusted = false
+            st.attemptId?.let { actions.add(LinkAction.CancelConnect(id, it)) }
+            st.attemptId = null
+            st.current?.let {
+                actions.add(LinkAction.CloseConnection(id, it.connId))
+                actions.add(LinkAction.Notify(LinkEvent.LinkDown(id, it.connId)))
+            }
+            st.current = null
+            st.nextAt = null
+            if (st.seen == null) {
+                toRemove.add(id)
+            }
+        }
+        toRemove.forEach { devices.remove(it) }
+    }
+
+    private fun DeviceState.canAutoStart(): Boolean {
+        return trusted && current == null && attemptId == null && !blocked && nextAt == null
     }
 
     fun serviceSeen(deviceId: String, addresses: List<String>, port: Int, now: Double): List<LinkAction> {

@@ -54,6 +54,12 @@ object ResumeState {
     private const val MARK_ENTRY_SIZE = 36
     private const val U16_MAX = 0xFFFF
     private const val U32_SIZE = 4
+    private const val LAST_U32_BYTE = 3
+    private const val BYTE_MASK = 0xFF
+    private const val BYTE_MASK_L = 0xFFL
+    private const val SHIFT_8 = 8
+    private const val SHIFT_16 = 16
+    private const val SHIFT_24 = 24
     private const val ZERO_DIGEST = 0.toByte()
 
     fun encodeHeader(
@@ -153,79 +159,82 @@ object ResumeState {
         if (data.size < HEADER_SIZE) {
             throw StateError("file .state ngắn hơn header")
         }
-        val bits = Bitfield(nBlocks)
-        val leaves = ByteArray(nBlocks * Blocks.DIGEST_SIZE)
+        val state = ReplayContext(nBlocks, Bitfield(nBlocks), ByteArray(nBlocks * Blocks.DIGEST_SIZE))
+        var pos = HEADER_SIZE
+        while (pos < data.size) {
+            val nextPos = replayNextRecord(data, pos, state) ?: break
+            pos = nextPos
+        }
+        val validReserved = state.reserved?.takeIf { it == state.target }
+        return ReplayResult(state.bits, state.leaves, state.target, validReserved, pos)
+    }
+
+    private class ReplayContext(
+        val nBlocks: Int,
+        val bits: Bitfield,
+        val leaves: ByteArray,
+    ) {
         var target: String? = null
         var reserved: String? = null
-        var nameRecords = 0
-        var pos = HEADER_SIZE
+        var nameRecords: Int = 0
+    }
 
-        while (pos < data.size) {
-            val kind = data[pos].toInt() and 0xFF
-            if (kind == RECORD_CLEAR_ALL) {
-                if (pos + CLEAR_ALL_SIZE > data.size || !crcMatches(data, pos, 1)) {
-                    break
-                }
-                clearAll(bits, leaves)
-                pos += CLEAR_ALL_SIZE
-                continue
+    private fun replayNextRecord(data: ByteArray, pos: Int, state: ReplayContext): Int? {
+        val kind = data[pos].toInt() and BYTE_MASK
+        if (kind == RECORD_CLEAR_ALL) {
+            if (pos + CLEAR_ALL_SIZE > data.size || !crcMatches(data, pos, 1)) {
+                return null
             }
-            if (kind !in setOf(RECORD_MARK, RECORD_CLEAR, RECORD_TARGET, RECORD_RESERVED)) {
-                break
-            }
-            if (pos + RECORD_OVERHEAD > data.size) {
-                break
-            }
-            val count = ((data[pos + 1].toInt() and 0xFF) shl 8) or (data[pos + 2].toInt() and 0xFF)
-            val bodyLen = recordBodyLen(kind, count) ?: break
-            val recLen = RECORD_OVERHEAD + bodyLen
-            if (pos + recLen > data.size || !crcMatches(data, pos, RECORD_HEAD_SIZE + bodyLen)) {
-                break
-            }
-            val applied =
-                when (kind) {
-                    RECORD_MARK -> applyMark(data, pos + RECORD_HEAD_SIZE, count, nBlocks, bits, leaves)
-                    RECORD_CLEAR -> applyClear(data, pos + RECORD_HEAD_SIZE, count, nBlocks, bits, leaves)
-                    RECORD_TARGET -> {
-                        if (++nameRecords > MAX_NAME_RECORDS) {
-                            false
-                        } else {
-                            val name = decodeSanitizedName(data, pos + RECORD_HEAD_SIZE, bodyLen)
-                            if (name != null) {
-                                target = name
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                    }
-                    RECORD_RESERVED -> {
-                        if (++nameRecords > MAX_NAME_RECORDS) {
-                            false
-                        } else {
-                            val name = decodeSanitizedName(data, pos + RECORD_HEAD_SIZE, bodyLen)
-                            if (name != null) {
-                                reserved = name
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                    }
-                    else -> false
-                }
-            if (!applied) {
-                break
-            }
-            pos += recLen
+            clearAll(state.bits, state.leaves)
+            return pos + CLEAR_ALL_SIZE
         }
-        return ReplayResult(
-            bitfield = bits,
-            leaves = leaves,
-            target = target,
-            reserved = if (reserved != null && reserved == target) reserved else null,
-            goodEnd = pos,
-        )
+        if (pos + RECORD_OVERHEAD > data.size) {
+            return null
+        }
+        val count = ((data[pos + 1].toInt() and BYTE_MASK) shl SHIFT_8) or (data[pos + 2].toInt() and BYTE_MASK)
+        val bodyLen = recordBodyLen(kind, count) ?: return null
+        val recLen = RECORD_OVERHEAD + bodyLen
+        if (pos + recLen > data.size || !crcMatches(data, pos, RECORD_HEAD_SIZE + bodyLen)) {
+            return null
+        }
+        val applied = applyRecord(data, pos + RECORD_HEAD_SIZE, kind, count, bodyLen, state)
+        return if (applied) pos + recLen else null
+    }
+
+    private fun applyRecord(
+        data: ByteArray,
+        payloadOffset: Int,
+        kind: Int,
+        count: Int,
+        bodyLen: Int,
+        state: ReplayContext,
+    ): Boolean {
+        return when (kind) {
+            RECORD_MARK -> applyMark(data, payloadOffset, count, state.nBlocks, state.bits, state.leaves)
+            RECORD_CLEAR -> applyClear(data, payloadOffset, count, state.nBlocks, state.bits, state.leaves)
+            RECORD_TARGET -> applyNameRecord(data, payloadOffset, bodyLen, state, isReserved = false)
+            RECORD_RESERVED -> applyNameRecord(data, payloadOffset, bodyLen, state, isReserved = true)
+            else -> false
+        }
+    }
+
+    private fun applyNameRecord(
+        data: ByteArray,
+        payloadOffset: Int,
+        bodyLen: Int,
+        state: ReplayContext,
+        isReserved: Boolean,
+    ): Boolean {
+        if (++state.nameRecords > MAX_NAME_RECORDS) {
+            return false
+        }
+        val name = decodeSanitizedName(data, payloadOffset, bodyLen) ?: return false
+        if (isReserved) {
+            state.reserved = name
+        } else {
+            state.target = name
+        }
+        return true
     }
 
     private fun recordBodyLen(kind: Int, count: Int): Int? =
@@ -319,8 +328,8 @@ object ResumeState {
         require(count in 1..U16_MAX) { "count ngoài phạm vi u16" }
         val out = ByteArray(RECORD_HEAD_SIZE + body.size + U32_SIZE)
         out[0] = kind.toByte()
-        out[1] = ((count ushr 8) and 0xFF).toByte()
-        out[2] = (count and 0xFF).toByte()
+        out[1] = ((count ushr SHIFT_8) and BYTE_MASK).toByte()
+        out[2] = (count and BYTE_MASK).toByte()
         body.copyInto(out, destinationOffset = RECORD_HEAD_SIZE)
         val crc = crc32(out, 0, RECORD_HEAD_SIZE + body.size)
         ByteBuffer.wrap(out, RECORD_HEAD_SIZE + body.size, U32_SIZE).putInt(crc.toInt())
@@ -340,8 +349,8 @@ object ResumeState {
     }
 
     private fun readU32(data: ByteArray, offset: Int): Long =
-        ((data[offset].toLong() and 0xFFL) shl 24) or
-            ((data[offset + 1].toLong() and 0xFFL) shl 16) or
-            ((data[offset + 2].toLong() and 0xFFL) shl 8) or
-            (data[offset + 3].toLong() and 0xFFL)
+        ((data[offset].toLong() and BYTE_MASK_L) shl SHIFT_24) or
+            ((data[offset + 1].toLong() and BYTE_MASK_L) shl SHIFT_16) or
+            ((data[offset + 2].toLong() and BYTE_MASK_L) shl SHIFT_8) or
+            (data[offset + LAST_U32_BYTE].toLong() and BYTE_MASK_L)
 }

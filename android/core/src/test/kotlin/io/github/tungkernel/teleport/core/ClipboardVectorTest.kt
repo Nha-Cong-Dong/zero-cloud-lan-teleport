@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test
 
 class ClipboardVectorTest {
     @Test
-    fun normalizeFingerprintsSensitiveAndSplitAssembleMatchVector() {
+    fun normalizeAndFingerprintsMatchVector() {
         val root = VectorLoader.loadObject("clipboard_fp.json")
         val c = root["constants"]!!.jsonObject
         assertEquals(c["MAX_CLIP_MESSAGE_SIZE"]!!.jsonPrimitive.int, ClipboardCodec.MAX_CLIP_MESSAGE_SIZE)
@@ -42,6 +42,11 @@ class ClipboardVectorTest {
                 pixels = img["pixels_hex"]!!.jsonPrimitive.content.hexToBytesStrict(),
             ),
         )
+    }
+
+    @Test
+    fun sensitiveSplitAssembleAndLoopGuardMatchVector() {
+        val root = VectorLoader.loadObject("clipboard_fp.json")
         for (item in root.array("is_sensitive")) {
             val s = item.jsonObject
             val dwords =

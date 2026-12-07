@@ -215,24 +215,36 @@ object Filenames {
             if (high <= start) {
                 continue
             }
-            val bandKey = dedupeKey(fitInternal(name, MAX_NAME_BYTES, "\u0000".repeat(3 + (digits - 1))))
+            val bandKey = dedupeKey(fitInternal(name, MAX_NAME_BYTES, "\u0000".repeat(2 + digits)))
             val known = maxOf(low, bandNext[bandKey] ?: low)
-            var n = maxOf(start, known)
-            while (n < high) {
-                val candidate = numbered(name, n)
-                n += 1
-                if (dedupeKey(candidate) !in taken) {
-                    if (start <= known) {
-                        bandNext[bandKey] = n
-                    }
-                    groupNext[key] = n
-                    return candidate
-                }
+            val picked = findUnusedInBand(name, maxOf(start, known), high, taken)
+            if (picked != null) {
+                val (candidate, nextN) = picked
+                if (start <= known) bandNext[bandKey] = nextN
+                groupNext[key] = nextN
+                return candidate
             }
             if (start <= known) {
-                bandNext[bandKey] = n
+                bandNext[bandKey] = high
             }
         }
+    }
+
+    private fun findUnusedInBand(
+        name: String,
+        from: Int,
+        high: Int,
+        taken: Set<String>,
+    ): Pair<String, Int>? {
+        var n = from
+        while (n < high) {
+            val candidate = numbered(name, n)
+            n += 1
+            if (dedupeKey(candidate) !in taken) {
+                return candidate to n
+            }
+        }
+        return null
     }
 
     private fun pow10(exp: Int): Int {
@@ -246,24 +258,28 @@ object Filenames {
         var i = 0
         while (i < text.length) {
             val ch = text[i]
-            if (ch.isHighSurrogate()) {
-                if (i + 1 < text.length && text[i + 1].isLowSurrogate()) {
-                    val cp = Character.toCodePoint(ch, text[i + 1])
-                    if (cp !in DROPPED_CHARS && !MessageRules.isControlCodePoint(cp)) {
-                        out.appendCodePoint(cp)
-                    }
-                    i += 2
-                } else {
-                    i += 1
-                }
-                continue
+            val cp = nextValidCodePointOrNull(text, i)
+            if (cp != null) {
+                out.appendCodePoint(cp)
             }
-            if (!ch.isLowSurrogate() && ch.code !in DROPPED_CHARS && !MessageRules.isControlCodePoint(ch.code)) {
-                out.append(ch)
-            }
-            i += 1
+            i += if (ch.isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate()) 2 else 1
         }
         return out.toString()
+    }
+
+    private fun nextValidCodePointOrNull(text: String, index: Int): Int? {
+        val ch = text[index]
+        if (ch.isHighSurrogate()) {
+            val validPair = index + 1 < text.length && text[index + 1].isLowSurrogate()
+            if (!validPair) return null
+            val cp = Character.toCodePoint(ch, text[index + 1])
+            return cp.takeIf { it !in DROPPED_CHARS && !MessageRules.isControlCodePoint(it) }
+        }
+        if (ch.isLowSurrogate()) {
+            return null
+        }
+        val cp = ch.code
+        return cp.takeIf { it !in DROPPED_CHARS && !MessageRules.isControlCodePoint(it) }
     }
 
     private fun replaceWindowsForbidden(text: String): String {

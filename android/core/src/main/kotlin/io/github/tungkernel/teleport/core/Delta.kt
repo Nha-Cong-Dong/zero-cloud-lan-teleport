@@ -43,6 +43,7 @@ object Delta {
     private const val SAMPLE_DIVISOR = 3
     private const val SAMPLE_TWO = 2
     private const val NS_PER_SEC = 1_000_000_000L
+    private const val BOM_LEN = 3
     private const val BOM_0 = 0xEF.toByte()
     private const val BOM_1 = 0xBB.toByte()
     private const val BOM_2 = 0xBF.toByte()
@@ -175,12 +176,8 @@ object Delta {
     }
 
     private fun decodeUtf8AllowBom(raw: ByteArray): String? {
-        val offset =
-            if (raw.size >= 3 && raw[0] == BOM_0 && raw[1] == BOM_1 && raw[2] == BOM_2) {
-                3
-            } else {
-                0
-            }
+        val hasBom = raw.size >= BOM_LEN && raw[0] == BOM_0 && raw[1] == BOM_1 && raw[2] == BOM_2
+        val offset = if (hasBom) BOM_LEN else 0
         return try {
             Charsets.UTF_8
                 .newDecoder()

@@ -18,9 +18,7 @@ fun ByteArray.toHexLower(): String {
 
 /** Giải mã chuỗi hex độ dài chẵn sang mảng byte; ném [IllegalArgumentException] nếu sai dạng. */
 fun String.hexToBytesStrict(requireLowercase: Boolean = false): ByteArray {
-    if (length % 2 != 0) {
-        throw IllegalArgumentException("chuỗi hex phải có độ dài chẵn")
-    }
+    require(length % 2 == 0) { "chuỗi hex phải có độ dài chẵn" }
     val out = ByteArray(length / 2)
     for (i in out.indices) {
         val hi = hexNibble(this[i * 2], requireLowercase)
@@ -35,12 +33,10 @@ private fun hexNibble(ch: Char, requireLowercase: Boolean): Int {
         when (ch) {
             in '0'..'9' -> ch - '0'
             in 'a'..'f' -> ch - 'a' + DECIMAL_TEN
-            in 'A'..'F' ->
-                if (requireLowercase) {
-                    throw IllegalArgumentException("hex chỉ được dùng chữ thường: $ch")
-                } else {
-                    ch - 'A' + DECIMAL_TEN
-                }
+            in 'A'..'F' -> {
+                require(!requireLowercase) { "hex chỉ được dùng chữ thường: $ch" }
+                ch - 'A' + DECIMAL_TEN
+            }
             else -> throw IllegalArgumentException("ký tự hex không hợp lệ: $ch")
         }
     return if (digit in 0 until HEX_BASE) digit else error("unreachable")

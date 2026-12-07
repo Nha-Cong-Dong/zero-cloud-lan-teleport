@@ -27,6 +27,7 @@ object Blocks {
     private const val SWARM_INDEX_OFFSET = 5
     private const val SWARM_LENGTH_OFFSET = 9
     private const val SWARM_HASH_OFFSET = 13
+    private const val LAST_U32_BYTE = 3
     private const val HEX_RADIX = 16
 
     /** Số khối của tệp [size] byte (`ceil(size / BLOCK_SIZE)`). */
@@ -148,14 +149,14 @@ object Blocks {
         out[offset] = ((value ushr SHIFT_24) and BYTE_MASK_L).toByte()
         out[offset + 1] = ((value ushr SHIFT_16) and BYTE_MASK_L).toByte()
         out[offset + 2] = ((value ushr SHIFT_8) and BYTE_MASK_L).toByte()
-        out[offset + 3] = (value and BYTE_MASK_L).toByte()
+        out[offset + LAST_U32_BYTE] = (value and BYTE_MASK_L).toByte()
     }
 
     private fun readU32(data: ByteArray, offset: Int): Long =
         ((data[offset].toLong() and BYTE_MASK_L) shl SHIFT_24) or
             ((data[offset + 1].toLong() and BYTE_MASK_L) shl SHIFT_16) or
             ((data[offset + 2].toLong() and BYTE_MASK_L) shl SHIFT_8) or
-            (data[offset + 3].toLong() and BYTE_MASK_L)
+            (data[offset + LAST_U32_BYTE].toLong() and BYTE_MASK_L)
 }
 
 /** Header khối chuẩn 41 byte đã giải mã. */

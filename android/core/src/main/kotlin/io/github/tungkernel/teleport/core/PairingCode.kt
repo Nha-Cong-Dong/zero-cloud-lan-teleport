@@ -48,7 +48,7 @@ object PairingCode {
     }
 
     /** Tính mã ghép đôi 6 chữ số từ fingerprint và nonce theo đúng vai trò phiên. */
-    fun pairingCode(
+    fun derive(
         fpInitiator: String,
         fpResponder: String,
         nonceInitiator: ByteArray,

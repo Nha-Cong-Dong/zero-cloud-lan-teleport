@@ -1140,6 +1140,20 @@ object Messages {
 
     private fun JsonObjectBuilder.appendMessageFields(msg: WireMessage) {
         when (msg) {
+            is Hello, is PairRequest, is PairCommit, is PairNonce, is PairReveal, PairConfirm, is PairAbort,
+            ControlOpen, is Ping, is Pong, is Clipboard, is ChatText,
+            -> appendSessionOrChatFields(msg)
+            is DataOpen, is Offer, is Accept, is Reject, is Resume, is Complete, is Verified, is Cancel,
+            is DeltaProbe, is DeltaMatch,
+            -> appendTransferFields(msg)
+            is SwarmDataOpen, is SwarmJoin, is SwarmLeave, is SwarmHashes, is SwarmState, is SwarmHave,
+            is SwarmPull, is SwarmPullReject,
+            -> appendSwarmFields(msg)
+        }
+    }
+
+    private fun JsonObjectBuilder.appendSessionOrChatFields(msg: WireMessage) {
+        when (msg) {
             is Hello -> appendHello(msg)
             is PairRequest -> put("cert", msg.cert)
             is PairCommit -> put("commitment", msg.commitment)
@@ -1148,21 +1162,24 @@ object Messages {
                 put("signature", msg.signature)
             }
             is PairReveal -> put("nonce", msg.nonce)
-            PairConfirm -> Unit
             is PairAbort -> put("reason", msg.reason)
-            ControlOpen -> Unit
             is Ping -> put("t", msg.t)
             is Pong -> put("t", msg.t)
+            is Clipboard -> appendClipboard(msg)
+            is ChatText -> {
+                put("msg_id", msg.msgId)
+                put("text", msg.text)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun JsonObjectBuilder.appendTransferFields(msg: WireMessage) {
+        when (msg) {
             is DataOpen -> {
                 put("transfer_id", msg.transferId)
                 put("file_index", msg.fileIndex)
                 put("resume_seq", msg.resumeSeq)
-            }
-            is SwarmDataOpen -> {
-                put("origin_id", msg.originId)
-                put("group_id", msg.groupId)
-                put("puller_id", msg.pullerId)
-                put("seq", msg.seq)
             }
             is Offer -> appendOffer(msg)
             is Accept -> put("transfer_id", msg.transferId)
@@ -1188,6 +1205,18 @@ object Messages {
             }
             is DeltaProbe -> appendDeltaProbe(msg)
             is DeltaMatch -> appendDeltaMatch(msg)
+            else -> Unit
+        }
+    }
+
+    private fun JsonObjectBuilder.appendSwarmFields(msg: WireMessage) {
+        when (msg) {
+            is SwarmDataOpen -> {
+                put("origin_id", msg.originId)
+                put("group_id", msg.groupId)
+                put("puller_id", msg.pullerId)
+                put("seq", msg.seq)
+            }
             is SwarmJoin -> {
                 put("origin_id", msg.originId)
                 put("group_id", msg.groupId)
@@ -1209,11 +1238,7 @@ object Messages {
             is SwarmHave -> appendSwarmHave(msg)
             is SwarmPull -> appendSwarmPull(msg)
             is SwarmPullReject -> appendSwarmPullReject(msg)
-            is Clipboard -> appendClipboard(msg)
-            is ChatText -> {
-                put("msg_id", msg.msgId)
-                put("text", msg.text)
-            }
+            else -> Unit
         }
     }
 

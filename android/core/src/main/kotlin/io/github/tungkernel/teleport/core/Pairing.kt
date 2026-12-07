@@ -186,7 +186,7 @@ class PairingInitiator(
         if (!PairingCode.checkCommitment(peerCert.fingerprint, nonceB, commit)) {
             return abortWith(AbortReason.INVALID.wire, PairingOutcome.PROTOCOL_ERROR)
         }
-        val code = PairingCode.pairingCode(selfFingerprint, peerCert.fingerprint, nonceInitiator, nonceB)
+        val code = PairingCode.derive(selfFingerprint, peerCert.fingerprint, nonceInitiator, nonceB)
         state = PairingState.CONFIRMING
         val dl = now + PairingTimings.CONFIRM_TIMEOUT
         deadline = dl
@@ -348,7 +348,7 @@ class PairingResponder(
         if (!verifyProof(cert, payload, sig)) {
             return abortWith(AbortReason.INVALID.wire, PairingOutcome.PROTOCOL_ERROR)
         }
-        val code = PairingCode.pairingCode(cert.fingerprint, selfFingerprint, nonceA, nonceResponder)
+        val code = PairingCode.derive(cert.fingerprint, selfFingerprint, nonceA, nonceResponder)
         state = PairingState.CONFIRMING
         val dl = now + PairingTimings.CONFIRM_TIMEOUT
         deadline = dl

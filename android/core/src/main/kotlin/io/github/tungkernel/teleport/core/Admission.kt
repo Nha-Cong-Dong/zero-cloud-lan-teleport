@@ -72,40 +72,78 @@ class AdmissionGate {
         priorityIps.remove(ip)
     }
 
+    private class PoolConfig(
+        val maxPerIp: Int,
+        val maxTotal: Int,
+        val ratePerIp: Double,
+        val burstPerIp: Int,
+        val rateTotal: Double,
+        val burstTotal: Int,
+        val table: MutableMap<String, IpEntry>,
+    )
+
+    private fun poolConfig(pool: Pool): PoolConfig {
+        return if (pool == Pool.PRIORITY) {
+            PoolConfig(
+                PRIORITY_OPENING_PER_IP,
+                PRIORITY_OPENING_TOTAL,
+                PRIORITY_RATE_PER_IP,
+                PRIORITY_BURST_PER_IP,
+                PRIORITY_RATE_TOTAL,
+                PRIORITY_BURST_TOTAL,
+                priorityEntries,
+            )
+        } else {
+            PoolConfig(
+                MAX_OPENING_PER_IP,
+                MAX_OPENING_TOTAL,
+                HANDSHAKE_RATE_PER_IP,
+                HANDSHAKE_BURST_PER_IP,
+                HANDSHAKE_RATE_TOTAL,
+                HANDSHAKE_BURST_TOTAL,
+                generalEntries,
+            )
+        }
+    }
+
     fun admit(ip: String, now: Double): AdmitResult {
         checkNow(now)
         val pool = if (ip in priorityIps) Pool.PRIORITY else Pool.GENERAL
-        val maxPerIp = if (pool == Pool.PRIORITY) PRIORITY_OPENING_PER_IP else MAX_OPENING_PER_IP
-        val maxTotal = if (pool == Pool.PRIORITY) PRIORITY_OPENING_TOTAL else MAX_OPENING_TOTAL
-        val ratePerIp = if (pool == Pool.PRIORITY) PRIORITY_RATE_PER_IP else HANDSHAKE_RATE_PER_IP
-        val burstPerIp = if (pool == Pool.PRIORITY) PRIORITY_BURST_PER_IP else HANDSHAKE_BURST_PER_IP
-        val rateTotal = if (pool == Pool.PRIORITY) PRIORITY_RATE_TOTAL else HANDSHAKE_RATE_TOTAL
-        val burstTotal = if (pool == Pool.PRIORITY) PRIORITY_BURST_TOTAL else HANDSHAKE_BURST_TOTAL
-
-        val table = if (pool == Pool.PRIORITY) priorityEntries else generalEntries
-        val entry = table[ip] ?: IpEntry(Bucket(burstPerIp.toDouble(), now))
+        val cfg = poolConfig(pool)
+        val entry = cfg.table[ip] ?: IpEntry(Bucket(cfg.burstPerIp.toDouble(), now))
         val curTotal = if (pool == Pool.PRIORITY) openingPriority else openingGeneral
-        val totalBucket = totalBuckets.getOrPut(pool) { Bucket(burstTotal.toDouble(), now) }
+        val totalBucket = totalBuckets.getOrPut(pool) { Bucket(cfg.burstTotal.toDouble(), now) }
 
-        val refusal =
-            when {
-                entry.opening >= maxPerIp -> Refusal.OPENING_PER_IP
-                curTotal >= maxTotal || (table.size >= MAX_TRACKED_IPS && ip !in table) -> Refusal.OPENING_TOTAL
-                entry.bucket.available(now, ratePerIp, burstPerIp.toDouble()) < 1.0 -> Refusal.RATE_PER_IP
-                totalBucket.available(now, rateTotal, burstTotal.toDouble()) < 1.0 -> Refusal.RATE_TOTAL
-                else -> null
-            }
+        val refusal = checkRefusal(ip, cfg, entry, curTotal, totalBucket, now)
         if (refusal != null) {
             return AdmitResult.Rejected(refusal)
         }
-        entry.bucket.take(now, ratePerIp, burstPerIp.toDouble())
-        totalBucket.take(now, rateTotal, burstTotal.toDouble())
+        entry.bucket.take(now, cfg.ratePerIp, cfg.burstPerIp.toDouble())
+        totalBucket.take(now, cfg.rateTotal, cfg.burstTotal.toDouble())
         entry.opening += 1
-        table[ip] = entry
+        cfg.table[ip] = entry
         if (pool == Pool.PRIORITY) openingPriority += 1 else openingGeneral += 1
         val ticket = Ticket(id = nextId++, ip = ip, pool = pool)
         live[ticket.id] = LiveTicket(ticket)
         return AdmitResult.Accepted(ticket)
+    }
+
+    private fun checkRefusal(
+        ip: String,
+        cfg: PoolConfig,
+        entry: IpEntry,
+        curTotal: Int,
+        totalBucket: Bucket,
+        now: Double,
+    ): Refusal? {
+        return when {
+            entry.opening >= cfg.maxPerIp -> Refusal.OPENING_PER_IP
+            curTotal >= cfg.maxTotal || (cfg.table.size >= MAX_TRACKED_IPS && ip !in cfg.table) ->
+                Refusal.OPENING_TOTAL
+            entry.bucket.available(now, cfg.ratePerIp, cfg.burstPerIp.toDouble()) < 1.0 -> Refusal.RATE_PER_IP
+            totalBucket.available(now, cfg.rateTotal, cfg.burstTotal.toDouble()) < 1.0 -> Refusal.RATE_TOTAL
+            else -> null
+        }
     }
 
     fun anonymous(ticket: Ticket, now: Double): Boolean {

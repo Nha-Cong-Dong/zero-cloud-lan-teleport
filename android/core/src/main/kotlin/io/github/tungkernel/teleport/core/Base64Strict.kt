@@ -13,24 +13,18 @@ fun encodeBase64(bytes: ByteArray): String =
  * - Bit đệm phải bằng 0 (mã hóa lại phải khớp nguyên văn chuỗi đầu vào).
  */
 fun decodeBase64Strict(encoded: String): ByteArray {
-    if (!encoded.all { it.code < ASCII_LIMIT }) {
-        throw IllegalArgumentException("base64 chỉ gồm ký tự ASCII")
-    }
+    require(encoded.all { it.code < ASCII_LIMIT }) { "base64 chỉ gồm ký tự ASCII" }
     if (encoded.isEmpty()) {
         return ByteArray(0)
     }
-    if (encoded.length % BASE64_QUANTUM != 0) {
-        throw IllegalArgumentException("độ dài base64 không hợp lệ")
-    }
+    require(encoded.length % BASE64_QUANTUM == 0) { "độ dài base64 không hợp lệ" }
     val raw =
         try {
             Base64.getDecoder().decode(encoded)
         } catch (e: IllegalArgumentException) {
             throw IllegalArgumentException("base64 không hợp lệ", e)
         }
-    if (Base64.getEncoder().encodeToString(raw) != encoded) {
-        throw IllegalArgumentException("base64 không ở dạng chuẩn")
-    }
+    require(Base64.getEncoder().encodeToString(raw) == encoded) { "base64 không ở dạng chuẩn" }
     return raw
 }
 
