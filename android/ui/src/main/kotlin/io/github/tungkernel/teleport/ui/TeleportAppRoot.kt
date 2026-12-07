@@ -227,24 +227,8 @@ private fun TabScreenContent(
                     peers = peers,
                     pendingShare = pendingShare,
                     copy = copy,
-                    onSelectPeer = { peer ->
-                        if (pendingShare != null) {
-                            if (peer.online) {
-                                host.sendPendingShareTo(peer.deviceId)
-                            } else {
-                                host.showNotice(copy.peerOfflineError)
-                            }
-                        } else {
-                            host.selectPeer(peer.deviceId)
-                        }
-                    },
-                    onConnectPeer = { peer ->
-                        val addr = peer.address
-                        val port = peer.port
-                        if (addr != null && port != null) {
-                            host.connectPeer(peer.deviceId, listOf(addr), port)
-                        }
-                    },
+                    onSelectPeer = { peer -> handleSelectPeer(peer, pendingShare, host, copy) },
+                    onConnectPeer = { peer -> handleConnectPeer(peer, host) },
                     onCancelShare = { host.clearPendingShare() },
                 )
             MainTab.RADAR ->
@@ -274,5 +258,31 @@ private fun TabScreenContent(
                     onSelectLanguage = { lang -> host.updateSettings { it.copy(language = lang) } },
                 )
         }
+    }
+}
+
+private fun handleSelectPeer(
+    peer: io.github.tungkernel.teleport.app.PeerStatus,
+    pendingShare: PendingShare?,
+    host: TeleportAppHost,
+    copy: UiCopy,
+) {
+    if (pendingShare == null) {
+        host.selectPeer(peer.deviceId)
+    } else if (peer.online) {
+        host.sendPendingShareTo(peer.deviceId)
+    } else {
+        host.showNotice(copy.peerOfflineError)
+    }
+}
+
+private fun handleConnectPeer(
+    peer: io.github.tungkernel.teleport.app.PeerStatus,
+    host: TeleportAppHost,
+) {
+    val addr = peer.address
+    val port = peer.port
+    if (addr != null && port != null) {
+        host.connectPeer(peer.deviceId, listOf(addr), port)
     }
 }

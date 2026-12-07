@@ -49,24 +49,7 @@ fun RadarScreen(
     onPairManual: (String, Int) -> Unit,
     onInvalidManualAddress: () -> Unit,
 ) {
-    val lifecycleOwner = LocalContext.current as? LifecycleOwner
-    DisposableEffect(lifecycleOwner) {
-        onStartRadar()
-        val lifecycle = lifecycleOwner?.lifecycle
-        val observer =
-            LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_START -> onStartRadar()
-                    Lifecycle.Event.ON_STOP -> onStopRadar()
-                    else -> Unit
-                }
-            }
-        lifecycle?.addObserver(observer)
-        onDispose {
-            lifecycle?.removeObserver(observer)
-            onStopRadar()
-        }
-    }
+    RadarLifecycleEffect(onStartRadar = onStartRadar, onStopRadar = onStopRadar)
     var manualInput by rememberSaveable { mutableStateOf("") }
 
     LazyColumn(
@@ -112,6 +95,31 @@ fun RadarScreen(
                     }
                 },
             )
+        }
+    }
+}
+
+@Composable
+private fun RadarLifecycleEffect(
+    onStartRadar: () -> Unit,
+    onStopRadar: () -> Unit,
+) {
+    val lifecycleOwner = LocalContext.current as? LifecycleOwner
+    DisposableEffect(lifecycleOwner) {
+        onStartRadar()
+        val lifecycle = lifecycleOwner?.lifecycle
+        val observer =
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> onStartRadar()
+                    Lifecycle.Event.ON_STOP -> onStopRadar()
+                    else -> Unit
+                }
+            }
+        lifecycle?.addObserver(observer)
+        onDispose {
+            lifecycle?.removeObserver(observer)
+            onStopRadar()
         }
     }
 }
