@@ -41,7 +41,7 @@ class TeleportNodeTest {
             nodeA.updateSettings { it.copy(autoAccept = true) }
             nodeB.updateSettings { it.copy(autoAccept = true) }
             try {
-                nodeA.start(host = LOOPBACK_IP, port = 0)
+                val portA = nodeA.start(host = LOOPBACK_IP, port = 0)
                 val portB = nodeB.start(host = LOOPBACK_IP, port = 0)
 
                 val rejectedJob = async { nodeA.pairWith(listOf(LOOPBACK_IP), portB) }
@@ -61,7 +61,7 @@ class TeleportNodeTest {
                 assertTrue(nodeA.peers.value.isEmpty())
                 assertTrue(nodeB.peers.value.isEmpty())
 
-                val acceptedJob = async { nodeA.pairWith(listOf(LOOPBACK_IP), portB) }
+                val acceptedJob = async { nodeB.pairWith(listOf(LOOPBACK_IP), portA) }
                 withTimeout(EVENT_TIMEOUT_MS) {
                     nodeA.pairingPrompt.first { it != null }
                     nodeB.pairingPrompt.first { it != null }

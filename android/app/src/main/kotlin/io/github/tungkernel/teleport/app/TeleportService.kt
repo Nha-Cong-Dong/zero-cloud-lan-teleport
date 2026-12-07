@@ -66,8 +66,10 @@ class TeleportService : Service() {
         fgsType: Int,
     ) {
         timeoutHandler?.invoke()
-        stopForegroundCompat()
-        stopSelf(startId)
+        if (baseContext != null) {
+            stopForegroundCompat()
+            stopSelf(startId)
+        }
     }
 
     override fun onDestroy() {

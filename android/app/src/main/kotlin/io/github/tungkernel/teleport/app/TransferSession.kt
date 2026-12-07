@@ -111,21 +111,17 @@ internal suspend fun completeTransferCleanup(
         }
         val session = res.session
         if (session != null) {
-            runCatching {
-                diskExecutor.submit {
-                    session.deleteTempFiles()
-                    if (session.transferDir.exists()) {
-                        session.transferDir.deleteRecursively()
-                    }
+            diskExecutor.enqueue {
+                session.deleteTempFiles()
+                if (session.transferDir.exists()) {
+                    session.transferDir.deleteRecursively()
                 }
             }
         }
         if (res.sendSources.isNotEmpty()) {
-            runCatching {
-                diskExecutor.submit {
-                    for (src in res.sendSources) {
-                        runCatching { src.close() }
-                    }
+            diskExecutor.enqueue {
+                for (src in res.sendSources) {
+                    runCatching { src.close() }
                 }
             }
         }
@@ -136,7 +132,7 @@ internal suspend fun completeTransferCleanup(
     }
 }
 
-private const val FINALIZE_JOIN_TIMEOUT_MS = 3_000L
+private const val FINALIZE_JOIN_TIMEOUT_MS = 500L
 
 internal fun syncBitfieldSnapshot(
     fState: TransferFileState,
