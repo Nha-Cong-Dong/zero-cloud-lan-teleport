@@ -77,7 +77,7 @@ class TlsAndConnectionTest {
         val connA = openTestControl(idA, wrapper, port, certB, "MayA")
         connA.writeMessage(ChatText(msgId = "a".repeat(HEX32_LEN), text = "Xin chao tu A"))
         val ended = CompletableDeferred<CloseReason>()
-        val job = kotlinx.coroutines.coroutineScope {
+        kotlinx.coroutines.coroutineScope {
             val j = launch { ended.complete(ControlChannel(connA).run {}) }
             waitUntil { receivedOnB.any { it is ChatText } }
             assertEquals("Xin chao tu A", receivedOnB.filterIsInstance<ChatText>().first().text)
@@ -87,9 +87,7 @@ class TlsAndConnectionTest {
             val reason = withTimeout(TEST_TIMEOUT_MS) { ended.await() }
             assertTrue(reason == CloseReason.CONNECTION_LOST || reason == CloseReason.PEER_CLOSED)
             j.cancel()
-            j
         }
-        job.cancel()
         assertControlRejected { openTestControl(idA, wrapper, port, certB, "MayA") }
         assertEquals(idB.deviceId.length, HEX32_LEN)
     }
