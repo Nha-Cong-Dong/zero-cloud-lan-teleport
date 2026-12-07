@@ -1,0 +1,384 @@
+package io.github.tungkernel.teleport.net
+
+import android.annotation.SuppressLint
+import android.annotation.TargetApi
+import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import io.github.tungkernel.teleport.core.DiscoveredDevice
+import io.github.tungkernel.teleport.core.Discovery
+import io.github.tungkernel.teleport.core.DiscoveryRecordError
+import io.github.tungkernel.teleport.core.ResolvedService
+import java.net.InetAddress
+import java.util.concurrent.Executors
+
+/** Tầng khám phá thiết bị LAN qua mDNS/DNS-SD. */
+interface DiscoveryService {
+    fun start(
+        deviceId: String,
+        deviceName: String,
+        port: Int,
+        stealth: Boolean = false,
+        onPeersChanged: (List<DiscoveredDevice>) -> Unit,
+    )
+
+    fun stop()
+}
+
+/** Hàm thuần giúp chuẩn hóa dữ liệu phân giải của Android `NsdManager` để `:core` kiểm tra. */
+object NsdRecordAdapter {
+    /** Tạo tên dịch vụ đăng ký mDNS (32 ký tự hex của [deviceId]); `NsdManager` tự gắn hậu tố kiểu dịch vụ. */
+    fun instanceName(deviceId: String): String {
+        val fullName = Discovery.serviceName(deviceId)
+        return fullName.removeSuffix(".${Discovery.SERVICE_TYPE}")
+    }
+
+    /** Chuyển cặp tên/TXT/cổng/địa chỉ từ `NsdServiceInfo` thành [DiscoveredDevice], trả `null` nếu bản ghi sai. */
+    fun parseResolved(
+        serviceName: String,
+        attributes: Map<String, ByteArray?>,
+        port: Int,
+        hostAddresses: List<InetAddress>,
+    ): DiscoveredDevice? {
+        val normalizedName =
+            if (serviceName.endsWith(".${Discovery.SERVICE_TYPE}", ignoreCase = true)) {
+                serviceName
+            } else {
+                "$serviceName.${Discovery.SERVICE_TYPE}"
+            }
+        val ipStrings = hostAddresses.mapNotNull { it.hostAddress }
+        val resolved =
+            ResolvedService(
+                name = normalizedName,
+                txt = attributes,
+                port = port,
+                addresses = ipStrings,
+            )
+        return try {
+            Discovery.parseService(resolved)
+        } catch (_: DiscoveryRecordError) {
+            null
+        }
+    }
+}
+
+/**
+ * Triển khai khám phá mDNS trên Android bằng `NsdManager` + `WifiManager.MulticastLock`.
+ *
+ * - API 33+: dùng `registerServiceInfoCallback` để cập nhật địa chỉ theo thời gian thực.
+ * - API 29–32: dùng hàng đợi `resolveService` tuần tự từng mục để tránh rớt `FAILURE_ALREADY_ACTIVE`.
+ */
+class AndroidNsdDiscovery(
+    context: Context,
+) : DiscoveryService {
+    private val appContext = context.applicationContext
+    private val nsdManager = appContext.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private val wifiManager = appContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+    private val lock = Any()
+    private val peers = LinkedHashMap<String, DiscoveredDevice>()
+    private val resolveQueue = ArrayDeque<NsdServiceInfo>()
+    private val callbackExecutor = Executors.newSingleThreadExecutor()
+
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private var registrationListener: NsdManager.RegistrationListener? = null
+    private var discoveryListener: NsdManager.DiscoveryListener? = null
+    private var serviceInfoCallbacks = LinkedHashMap<String, Any>()
+    private var peersCallback: ((List<DiscoveredDevice>) -> Unit)? = null
+    private var selfDeviceId: String = ""
+    private var isResolving = false
+    private var running = false
+
+    override fun start(
+        deviceId: String,
+        deviceName: String,
+        port: Int,
+        stealth: Boolean,
+        onPeersChanged: (List<DiscoveredDevice>) -> Unit,
+    ) {
+        synchronized(lock) {
+            if (running) {
+                return
+            }
+            running = true
+            selfDeviceId = deviceId
+            peersCallback = onPeersChanged
+            acquireMulticastLock()
+            registerLocalService(deviceId, deviceName, port, stealth)
+            startDiscovery()
+        }
+    }
+
+    override fun stop() {
+        val mLock: WifiManager.MulticastLock?
+        val reg: NsdManager.RegistrationListener?
+        val disc: NsdManager.DiscoveryListener?
+        val infoCallbacks: List<Any>
+        synchronized(lock) {
+            if (!running) {
+                return
+            }
+            running = false
+            peersCallback = null
+            mLock = multicastLock
+            multicastLock = null
+            reg = registrationListener
+            registrationListener = null
+            disc = discoveryListener
+            discoveryListener = null
+            infoCallbacks = serviceInfoCallbacks.values.toList()
+            serviceInfoCallbacks.clear()
+            resolveQueue.clear()
+            peers.clear()
+            isResolving = false
+        }
+        unregisterCallbacksSafely(reg, disc, infoCallbacks, mLock)
+    }
+
+    private fun acquireMulticastLock() {
+        val ml = wifiManager.createMulticastLock(MULTICAST_LOCK_TAG)
+        ml.setReferenceCounted(false)
+        ml.acquire()
+        multicastLock = ml
+    }
+
+    private fun registerLocalService(
+        deviceId: String,
+        deviceName: String,
+        port: Int,
+        stealth: Boolean,
+    ) {
+        val txt = Discovery.buildTxt(deviceId = deviceId, name = deviceName, os = ANDROID_OS, stealth = stealth)
+        val info =
+            NsdServiceInfo().apply {
+                serviceName = NsdRecordAdapter.instanceName(deviceId)
+                serviceType = Discovery.SERVICE_TYPE_NO_DOT
+                this.port = port
+                for ((key, value) in txt) {
+                    setAttribute(key, value)
+                }
+            }
+        val listener =
+            object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(serviceInfo: NsdServiceInfo) = Unit
+
+                override fun onRegistrationFailed(
+                    serviceInfo: NsdServiceInfo,
+                    errorCode: Int,
+                ) = Unit
+
+                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) = Unit
+
+                override fun onUnregistrationFailed(
+                    serviceInfo: NsdServiceInfo,
+                    errorCode: Int,
+                ) = Unit
+            }
+        registrationListener = listener
+        nsdManager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+    }
+
+    private fun startDiscovery() {
+        val listener =
+            object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(regType: String) = Unit
+
+                override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                    handleServiceFound(serviceInfo)
+                }
+
+                override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                    handleServiceLost(serviceInfo.serviceName)
+                }
+
+                override fun onDiscoveryStopped(serviceType: String) = Unit
+
+                override fun onStartDiscoveryFailed(
+                    serviceType: String,
+                    errorCode: Int,
+                ) = Unit
+
+                override fun onStopDiscoveryFailed(
+                    serviceType: String,
+                    errorCode: Int,
+                ) = Unit
+            }
+        discoveryListener = listener
+        nsdManager.discoverServices(Discovery.SERVICE_TYPE_NO_DOT, NsdManager.PROTOCOL_DNS_SD, listener)
+    }
+
+    private fun handleServiceFound(serviceInfo: NsdServiceInfo) {
+        val name = serviceInfo.serviceName ?: return
+        if (name.equals(selfDeviceId, ignoreCase = true)) {
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            subscribeServiceInfoApi33(name, serviceInfo)
+        } else {
+            enqueueLegacyResolve(serviceInfo)
+        }
+    }
+
+    @TargetApi(Build.VERSION_CODES.TIRAMISU)
+    @SuppressLint("NewApi")
+    private fun subscribeServiceInfoApi33(
+        name: String,
+        serviceInfo: NsdServiceInfo,
+    ) {
+        synchronized(lock) {
+            if (!running || name in serviceInfoCallbacks) {
+                return
+            }
+            val cb =
+                object : NsdManager.ServiceInfoCallback {
+                    override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
+                        synchronized(lock) { serviceInfoCallbacks.remove(name) }
+                    }
+
+                    override fun onServiceUpdated(updatedInfo: NsdServiceInfo) {
+                        val addresses = updatedInfo.hostAddresses
+                        val parsed =
+                            NsdRecordAdapter.parseResolved(
+                                serviceName = updatedInfo.serviceName,
+                                attributes = updatedInfo.attributes,
+                                port = updatedInfo.port,
+                                hostAddresses = addresses,
+                            )
+                        if (parsed != null) {
+                            publishPeer(parsed)
+                        }
+                    }
+
+                    override fun onServiceLost() {
+                        handleServiceLost(name)
+                    }
+
+                    override fun onServiceInfoCallbackUnregistered() {
+                        synchronized(lock) { serviceInfoCallbacks.remove(name) }
+                    }
+                }
+            serviceInfoCallbacks[name] = cb
+            nsdManager.registerServiceInfoCallback(serviceInfo, callbackExecutor, cb)
+        }
+    }
+
+    private fun enqueueLegacyResolve(serviceInfo: NsdServiceInfo) {
+        synchronized(lock) {
+            if (!running) {
+                return
+            }
+            resolveQueue.addLast(serviceInfo)
+            if (!isResolving) {
+                isResolving = true
+                drainNextLegacyResolveLocked()
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun drainNextLegacyResolveLocked() {
+        val next = resolveQueue.removeFirstOrNull()
+        if (next == null || !running) {
+            isResolving = false
+            return
+        }
+        nsdManager.resolveService(
+            next,
+            object : NsdManager.ResolveListener {
+                override fun onResolveFailed(
+                    serviceInfo: NsdServiceInfo,
+                    errorCode: Int,
+                ) {
+                    synchronized(lock) { drainNextLegacyResolveLocked() }
+                }
+
+                override fun onServiceResolved(resolved: NsdServiceInfo) {
+                    val hostList = listOfNotNull(resolved.host)
+                    val parsed =
+                        NsdRecordAdapter.parseResolved(
+                            serviceName = resolved.serviceName,
+                            attributes = resolved.attributes,
+                            port = resolved.port,
+                            hostAddresses = hostList,
+                        )
+                    if (parsed != null) {
+                        publishPeer(parsed)
+                    }
+                    synchronized(lock) { drainNextLegacyResolveLocked() }
+                }
+            },
+        )
+    }
+
+    private fun publishPeer(device: DiscoveredDevice) {
+        if (device.deviceId == selfDeviceId) {
+            return
+        }
+        val snapshot: List<DiscoveredDevice>
+        val cb: ((List<DiscoveredDevice>) -> Unit)?
+        synchronized(lock) {
+            if (!running) {
+                return
+            }
+            peers[device.deviceId] = device
+            snapshot = peers.values.toList()
+            cb = peersCallback
+        }
+        cb?.invoke(snapshot)
+    }
+
+    private fun handleServiceLost(serviceName: String?) {
+        val key = serviceName?.lowercase() ?: return
+        val snapshot: List<DiscoveredDevice>
+        val cb: ((List<DiscoveredDevice>) -> Unit)?
+        synchronized(lock) {
+            val removed = peers.remove(key) ?: return
+            snapshot = peers.values.toList()
+            cb = peersCallback
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                unregisterSingleCallbackApi33Locked(removed.deviceId)
+            }
+        }
+        cb?.invoke(snapshot)
+    }
+
+    @TargetApi(Build.VERSION_CODES.TIRAMISU)
+    @SuppressLint("NewApi")
+    private fun unregisterSingleCallbackApi33Locked(name: String) {
+        val cb = serviceInfoCallbacks.remove(name) as? NsdManager.ServiceInfoCallback ?: return
+        try {
+            nsdManager.unregisterServiceInfoCallback(cb)
+        } catch (_: Exception) {
+            // Bỏ qua khi callback đã tự hủy trước đó.
+        }
+    }
+
+    private fun unregisterCallbacksSafely(
+        reg: NsdManager.RegistrationListener?,
+        disc: NsdManager.DiscoveryListener?,
+        infoCallbacks: List<Any>,
+        mLock: WifiManager.MulticastLock?,
+    ) {
+        try {
+            if (reg != null) runCatching { nsdManager.unregisterService(reg) }
+            if (disc != null) runCatching { nsdManager.stopServiceDiscovery(disc) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                infoCallbacks.forEach { cb ->
+                    runCatching {
+                        nsdManager.unregisterServiceInfoCallback(cb as NsdManager.ServiceInfoCallback)
+                    }
+                }
+            }
+        } finally {
+            if (mLock != null && mLock.isHeld) {
+                runCatching { mLock.release() }
+            }
+        }
+    }
+
+    companion object {
+        private const val MULTICAST_LOCK_TAG = "zcl-teleport-mdns"
+        private const val ANDROID_OS = "android"
+    }
+}

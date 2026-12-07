@@ -50,8 +50,19 @@ jobs:
       - name: Run :core protocol vector tests
         run: gradle :core:test --stacktrace
 
+      - name: Set up Python for interop tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install desktop package for interop tests
+        working-directory: .
+        run: python -m pip install -e .
+
       - name: Run Android module unit tests
-        run: gradle :trust:testDebugUnitTest :net:testDebugUnitTest :app:testDebugUnitTest :ui:testDebugUnitTest --stacktrace
+        run: |
+          PYTHON_EXE="$(command -v python3 || command -v python)"
+          gradle :trust:testDebugUnitTest :net:testDebugUnitTest :app:testDebugUnitTest :ui:testDebugUnitTest -Dteleport.pythonExe="$PYTHON_EXE" --stacktrace
 
       - name: Build debug APK
         run: gradle :ui:assembleDebug --stacktrace
