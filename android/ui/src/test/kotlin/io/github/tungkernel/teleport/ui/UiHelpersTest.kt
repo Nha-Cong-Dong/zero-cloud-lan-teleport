@@ -1,0 +1,98 @@
+package io.github.tungkernel.teleport.ui
+
+import androidx.compose.ui.graphics.toArgb
+import io.github.tungkernel.teleport.app.AppSettings
+import io.github.tungkernel.teleport.app.ChatEntry
+import io.github.tungkernel.teleport.app.TransferSnapshot
+import io.github.tungkernel.teleport.core.Direction
+import io.github.tungkernel.teleport.core.TransferStatus
+import io.github.tungkernel.teleport.net.TeleportClient
+import io.github.tungkernel.teleport.ui.theme.resolveColorScheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UiHelpersTest {
+    @Test
+    fun parseManualHostPortHandlesIpAndOptionalPort() {
+        val def = parseManualHostPort("192.168.43.1")
+        assertNotNull(def)
+        assertEquals("192.168.43.1", def!!.ip)
+        assertEquals(TeleportClient.DEFAULT_PORT, def.port)
+
+        val custom = parseManualHostPort(" 10.0.0.5 : 51234 ")
+        assertNotNull(custom)
+        assertEquals("10.0.0.5", custom!!.ip)
+        assertEquals(51234, custom.port)
+
+        assertNull(parseManualHostPort(""))
+        assertNull(parseManualHostPort("not-an-ip"))
+        assertNull(parseManualHostPort("192.168.1.2:0"))
+        assertNull(parseManualHostPort("192.168.1.2:70000"))
+    }
+
+    @Test
+    fun formatByteSizeFormatsExpectedUnits() {
+        assertEquals("0 B", formatByteSize(0L))
+        assertEquals("512 B", formatByteSize(512L))
+        assertEquals("1.0 KiB", formatByteSize(1024L))
+        assertEquals("2.5 MiB", formatByteSize(2L * 1024L * 1024L + 512L * 1024L))
+        assertEquals("1.50 GiB", formatByteSize(1536L * 1024L * 1024L))
+    }
+
+    @Test
+    fun themeCoversAllAccentsInLightAndDarkModes() {
+        for (accent in AppSettings.VALID_ACCENTS) {
+            val light = resolveColorScheme(darkTheme = false, accentColor = accent)
+            val dark = resolveColorScheme(darkTheme = true, accentColor = accent)
+            assertEquals(0xFFFAF7F2.toInt(), light.background.toArgb())
+            assertEquals(0xFF141416.toInt(), dark.background.toArgb())
+            assertTrue(light.primary != dark.primary)
+        }
+    }
+
+    @Test
+    fun localizedCopyIsCompleteAndCleanForBothLanguages() {
+        for (lang in listOf(AppSettings.LANG_VI, AppSettings.LANG_EN)) {
+            val copy = copyForLanguage(lang)
+            assertTrue(copy.appTitle.contains("ZCL Teleport"))
+            assertTrue(copy.tabDevices.isNotBlank())
+            assertTrue(copy.tabRadar.isNotBlank())
+            assertTrue(copy.tabSettings.isNotBlank())
+            assertTrue(copy.pairingTitle.isNotBlank())
+            assertFalse(copy.stealthHint.contains("sinh thái", ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun filtersAndActiveTransferStateWorkAsExpected() {
+        val msgs =
+            listOf(
+                ChatEntry("m1", "peerA", outgoing = true, text = "hello", timestampMs = 1L),
+                ChatEntry("m2", "peerB", outgoing = false, text = "hi", timestampMs = 2L),
+            )
+        assertEquals(1, filterMessagesForPeer(msgs, "peerA").size)
+
+        val savingTx =
+            TransferSnapshot(
+                transferId = "t1",
+                peerDeviceId = "peerA",
+                peerName = "Desktop",
+                direction = Direction.RECEIVE,
+                status = TransferStatus.SAVING,
+                statusMessage = "Đang lưu tệp...",
+                completedBytes = 1024L,
+                totalBytes = 1024L,
+                currentFileIndex = 0,
+                totalFiles = 1,
+                currentFileName = "doc.pdf",
+            )
+        val completedTx = savingTx.copy(transferId = "t2", peerDeviceId = "peerB", status = TransferStatus.COMPLETED)
+        assertEquals(1, filterTransfersForPeer(listOf(savingTx, completedTx), "peerA").size)
+        assertTrue(hasActiveTransfer(listOf(savingTx, completedTx)))
+        assertFalse(hasActiveTransfer(listOf(completedTx)))
+    }
+}

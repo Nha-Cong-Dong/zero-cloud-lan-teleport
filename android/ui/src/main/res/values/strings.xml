@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ZCL Teleport</string>
-    <string name="scaffold_subtitle">Khung ứng dụng Android giai đoạn G0 sẵn sàng.</string>
+    <string name="tab_devices">Thiết bị</string>
+    <string name="tab_radar">Radar</string>
+    <string name="tab_settings">Cài đặt</string>
 </resources>
