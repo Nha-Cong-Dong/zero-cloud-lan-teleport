@@ -529,8 +529,8 @@ class TeleportNode(
                     name = d.name,
                     shortFingerprint = DeviceIdentity.formatFingerprint(d.fingerprint.take(SHORT_FP_HEX_LEN)),
                     online = link != null,
-                    address = link?.endpoint?.address ?: d.lastAddress,
-                    port = link?.endpoint?.port ?: d.lastPort,
+                    address = link?.endpoint?.address ?: d.lastAddress?.first,
+                    port = link?.endpoint?.port ?: d.lastAddress?.second,
                 )
             }
     }
