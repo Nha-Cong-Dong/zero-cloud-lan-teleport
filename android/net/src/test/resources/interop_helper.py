@@ -239,14 +239,14 @@ async def _drive_pairing_session(
                     raise RuntimeError(f"ghép đôi thất bại: {act.outcome.value}")
                 done = True
         if should_confirm:
-            await process(session.handle(UserDecision(confirm=True, now=loop.time())))
+            await process(session.handle(UserDecision(accepted=True), loop.time()))
 
-    await process(session.handle(Start(now=loop.time())))
+    await process(session.handle(Start(), loop.time()))
     while not done:
         msg = await conn.receive()
         if msg is None:
             raise RuntimeError("EOF trong lúc ghép đôi")
-        await process(session.handle(MessageReceived(message=msg, now=loop.time())))
+        await process(session.handle(MessageReceived(message=msg), loop.time()))
 
 
 def main() -> None:
