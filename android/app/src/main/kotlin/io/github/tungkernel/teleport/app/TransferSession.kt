@@ -1,0 +1,125 @@
+package io.github.tungkernel.teleport.app
+
+import io.github.tungkernel.teleport.core.Bitfield
+import io.github.tungkernel.teleport.core.DataOpen
+import io.github.tungkernel.teleport.core.Resume
+import io.github.tungkernel.teleport.core.TransferFileState
+import io.github.tungkernel.teleport.core.TransferSessionState
+import io.github.tungkernel.teleport.core.TransferStatus
+import io.github.tungkernel.teleport.core.WireMessage
+import io.github.tungkernel.teleport.net.TeleportClient
+import io.github.tungkernel.teleport.net.TeleportConnection
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal class QueuedControlEvent(
+    val peerDeviceId: String,
+    val peerName: String,
+    val message: WireMessage,
+)
+
+internal class ActiveTransfer(
+    val state: TransferSessionState,
+    val peerName: String,
+    val sendSources: List<SendFileSource>,
+    val exporter: ReceiveExporter?,
+    @Volatile var statusNote: String = "",
+) {
+    val stateMutex = Mutex()
+    val exportedFiles = ArrayList<ExportedFile>()
+    val releasedGuard = AtomicBoolean(false)
+    private val resumeSignalLock = Any()
+    private var resumeWaiter = CompletableDeferred<Unit>()
+
+    @Volatile
+    var latestResume: Resume? = null
+        private set
+
+    @Volatile
+    var stagingSession: StagingFileSession? = null
+
+    @Volatile
+    var pendingCompleteRoot: String? = null
+
+    @Volatile
+    var verifyFailures: Int = 0
+
+    @Volatile
+    var activeDataConn: TeleportConnection? = null
+
+    @Volatile
+    var dataJob: Job? = null
+
+    fun updateLatestResume(resume: Resume) {
+        latestResume = resume
+        synchronized(resumeSignalLock) {
+            resumeWaiter.complete(Unit)
+            resumeWaiter = CompletableDeferred()
+        }
+    }
+
+    fun nextResumeWaiter(): CompletableDeferred<Unit> =
+        synchronized(resumeSignalLock) {
+            resumeWaiter
+        }
+}
+
+internal fun syncBitfieldSnapshot(
+    fState: TransferFileState,
+    source: Bitfield,
+) {
+    for (i in 0 until fState.blockCount) {
+        if (i in source) {
+            fState.bitfield.set(i)
+        } else {
+            fState.bitfield.clear(i)
+        }
+    }
+}
+
+internal suspend fun openDataWithFallback(
+    config: TransferEngineConfig,
+    transfer: ActiveTransfer,
+    endpoint: ConnectedPeerEndpoint,
+    fileIndex: Int,
+    seq: Long,
+): TeleportConnection? {
+    var opened: TeleportConnection? = null
+    var attempt = 0
+    while (attempt <= DATA_OPEN_RETRIES && opened == null && transfer.state.status == TransferStatus.TRANSFERRING) {
+        opened = tryOpenDataOnce(config, transfer, endpoint, fileIndex, seq)
+        if (opened == null && attempt < DATA_OPEN_RETRIES) {
+            delay(DATA_OPEN_RETRY_STEP_MS * (attempt + 1))
+        }
+        attempt += 1
+    }
+    return opened
+}
+
+private suspend fun tryOpenDataOnce(
+    config: TransferEngineConfig,
+    transfer: ActiveTransfer,
+    endpoint: ConnectedPeerEndpoint,
+    fileIndex: Int,
+    seq: Long,
+): TeleportConnection? =
+    try {
+        TeleportClient.openData(
+            address = endpoint.address,
+            port = endpoint.port,
+            identity = config.identity,
+            keyWrapper = config.keyWrapper,
+            hello = config.localHelloProvider(),
+            expectedServerCert = endpoint.peerCert,
+            opening = DataOpen(transfer.state.transferId, fileIndex, seq),
+            socketBinder = config.socketBinder,
+        )
+    } catch (_: Exception) {
+        null
+    }
+
+private const val DATA_OPEN_RETRIES = 3
+private const val DATA_OPEN_RETRY_STEP_MS = 250L

@@ -1,0 +1,186 @@
+package io.github.tungkernel.teleport.app
+
+import io.github.tungkernel.teleport.core.Bitfield
+import io.github.tungkernel.teleport.core.BlockHeader
+import io.github.tungkernel.teleport.core.Blocks
+import io.github.tungkernel.teleport.core.Complete
+import io.github.tungkernel.teleport.core.DataOpen
+import io.github.tungkernel.teleport.core.Merkle
+import io.github.tungkernel.teleport.core.MerkleStream
+import io.github.tungkernel.teleport.core.Resume
+import io.github.tungkernel.teleport.core.TokenBucket
+import io.github.tungkernel.teleport.core.toHexLower
+import io.github.tungkernel.teleport.net.TeleportConnection
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.security.MessageDigest
+
+/** Thực thi luồng đọc khối và truyền dữ liệu sang máy nhận cho [TransferEngine]. */
+internal class TransferSender(
+    private val config: TransferEngineConfig,
+    private val scope: CoroutineScope,
+    private val onProgress: (ActiveTransfer, String) -> Unit,
+) {
+    fun launchClientSendDataJob(
+        transfer: ActiveTransfer,
+        endpoint: ConnectedPeerEndpoint,
+        fileIndex: Int,
+        seq: Long,
+        missing: List<Int>,
+    ) {
+        transfer.dataJob?.cancel()
+        transfer.activeDataConn?.abort()
+        transfer.dataJob =
+            scope.launch {
+                val conn = openDataWithFallback(config, transfer, endpoint, fileIndex, seq) ?: return@launch
+                streamSession(transfer, conn, fileIndex, missing, rethrowCancellation = false)
+            }
+    }
+
+    suspend fun servePendingResumeOnServerDataConn(
+        transfer: ActiveTransfer,
+        conn: TeleportConnection,
+        opening: DataOpen,
+    ) {
+        val resume = awaitMatchingResume(transfer, opening.fileIndex, opening.resumeSeq)
+        if (resume == null) {
+            conn.abort()
+            return
+        }
+        val fileState = transfer.state.files[opening.fileIndex]
+        val bf = Bitfield.fromBase64(resume.bitfield, fileState.blockCount)
+        val missing = bf.missing()
+        streamSession(transfer, conn, opening.fileIndex, missing, rethrowCancellation = true)
+    }
+
+    suspend fun sendCompleteForFile(
+        transfer: ActiveTransfer,
+        fileIndex: Int,
+    ) {
+        val src = transfer.sendSources[fileIndex]
+        val rootHex =
+            if (src.isDir || src.size == 0L) {
+                Merkle.EMPTY_ROOT.toHexLower()
+            } else {
+                computeSourceMerkleRootHex(src)
+            }
+        transfer.state.files[fileIndex].verified = false
+        config.controlLink.sendControl(
+            transfer.state.peerDeviceId,
+            Complete(transfer.state.transferId, fileIndex, rootHex),
+        )
+    }
+
+    private suspend fun streamSession(
+        transfer: ActiveTransfer,
+        conn: TeleportConnection,
+        fileIndex: Int,
+        missing: List<Int>,
+        rethrowCancellation: Boolean,
+    ) {
+        transfer.activeDataConn?.abort()
+        transfer.activeDataConn = conn
+        var sentAll = false
+        try {
+            streamBlocksToPeer(transfer, conn, fileIndex, missing)
+            sentAll = true
+        } catch (e: CancellationException) {
+            conn.abort()
+            if (rethrowCancellation) {
+                throw e
+            }
+        } catch (_: Exception) {
+            conn.abort()
+        } finally {
+            conn.close()
+            if (transfer.activeDataConn === conn) {
+                transfer.activeDataConn = null
+            }
+        }
+        if (sentAll) {
+            sendCompleteForFile(transfer, fileIndex)
+        }
+    }
+
+    private suspend fun awaitMatchingResume(
+        transfer: ActiveTransfer,
+        fileIndex: Int,
+        resumeSeq: Long,
+    ): Resume? =
+        withTimeoutOrNull(DATA_OPEN_WAIT_MS) {
+            var resolved: Resume? = null
+            var stale = false
+            while (resolved == null && !stale) {
+                val cur = transfer.latestResume
+                if (cur != null && cur.fileIndex == fileIndex && cur.seq == resumeSeq) {
+                    resolved = cur
+                } else if (cur != null && cur.seq > resumeSeq) {
+                    stale = true
+                } else {
+                    transfer.nextResumeWaiter().await()
+                }
+            }
+            resolved
+        }
+
+    private suspend fun streamBlocksToPeer(
+        transfer: ActiveTransfer,
+        conn: TeleportConnection,
+        fileIndex: Int,
+        missing: List<Int>,
+    ) {
+        val src = transfer.sendSources[fileIndex]
+        val fileState = transfer.state.files[fileIndex]
+        val md = MessageDigest.getInstance("SHA-256")
+        val limit = config.settingsProvider().speedLimitBytesPerSec
+        val bucket = if (limit > 0L) TokenBucket(rate = limit.toDouble()) else null
+        for (idx in missing) {
+            val payload = config.diskExecutor.submit { src.readBlock(idx, Blocks.BLOCK_SIZE) }
+            val digest = md.digest(payload)
+            val header = BlockHeader(index = idx.toLong(), length = payload.size, sha256 = digest)
+            conn.writeBlock(header, payload) { chunkBytes ->
+                applyRateLimit(bucket, chunkBytes)
+            }
+            fileState.bitfield.set(idx)
+            onProgress(transfer, NOTE_SENDING)
+        }
+    }
+
+    private suspend fun applyRateLimit(
+        bucket: TokenBucket?,
+        chunkBytes: Int,
+    ) {
+        if (bucket == null || chunkBytes <= 0) {
+            return
+        }
+        val now = System.nanoTime().toDouble() / NANOS_PER_SEC
+        val delaySec = bucket.delay(chunkBytes.toLong(), now)
+        if (delaySec > 0.0) {
+            delay((delaySec * MILLIS_PER_SEC).toLong())
+        }
+        val after = System.nanoTime().toDouble() / NANOS_PER_SEC
+        bucket.take(chunkBytes.toLong(), after)
+    }
+
+    private suspend fun computeSourceMerkleRootHex(src: SendFileSource): String =
+        config.diskExecutor.submit {
+            val count = Blocks.blockCount(src.size)
+            val md = MessageDigest.getInstance("SHA-256")
+            val stream = MerkleStream()
+            for (i in 0 until count) {
+                val block = src.readBlock(i, Blocks.BLOCK_SIZE)
+                stream.feed(md.digest(block))
+            }
+            stream.root().toHexLower()
+        }
+
+    companion object {
+        private const val DATA_OPEN_WAIT_MS = 10_000L
+        private const val NANOS_PER_SEC = 1_000_000_000.0
+        private const val MILLIS_PER_SEC = 1_000.0
+        private const val NOTE_SENDING = "Đang gửi tệp..."
+    }
+}

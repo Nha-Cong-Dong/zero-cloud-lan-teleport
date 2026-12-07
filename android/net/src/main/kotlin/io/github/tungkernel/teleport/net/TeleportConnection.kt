@@ -143,11 +143,24 @@ class TeleportConnection internal constructor(
         }
         withContext(ioDispatcher) {
             try {
-                socket.soTimeout = CLOSE_TIMEOUT_MS
+                socket.soTimeout = if (kind == ConnectionKind.DATA) DRAIN_TIMEOUT_MS else CLOSE_TIMEOUT_MS
                 runCatching { output.flush() }
+                runCatching { socket.shutdownOutput() }
+                if (kind == ConnectionKind.DATA) {
+                    drainPeerCloseQuietly()
+                }
                 socket.close()
             } catch (_: IOException) {
                 // Bỏ qua lỗi khi đóng socket đã hỏng.
+            }
+        }
+    }
+
+    private fun drainPeerCloseQuietly() {
+        runCatching {
+            val sink = ByteArray(DRAIN_BUF_SIZE)
+            while (input.read(sink) >= 0) {
+                // Đợi máy nhận đọc hết dữ liệu đệm và đóng gọn đầu nối.
             }
         }
     }
@@ -235,6 +248,8 @@ class TeleportConnection internal constructor(
         const val SEND_CHUNK_SIZE: Int = 64 * 1024
         private const val IO_BUFFER_SIZE: Int = 64 * 1024
         private const val CLOSE_TIMEOUT_MS: Int = 3_000
+        private const val DRAIN_TIMEOUT_MS: Int = 15_000
+        private const val DRAIN_BUF_SIZE: Int = 4096
     }
 }
 
