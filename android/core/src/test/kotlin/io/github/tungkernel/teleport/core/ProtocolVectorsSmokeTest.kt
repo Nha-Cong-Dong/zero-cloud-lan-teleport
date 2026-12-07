@@ -1,30 +1,32 @@
 package io.github.tungkernel.teleport.core
 
-import java.io.File
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
 
 class ProtocolVectorsSmokeTest {
-    private val expectedVectorFiles = listOf(
-        "bitfield.json",
-        "blocks.json",
-        "clipboard_fp.json",
-        "discovery_txt.json",
-        "filenames.json",
-        "framing.json",
-        "merkle.json",
-        "messages.json",
-        "pairing_code.json",
-        "receipts.json",
-    )
+    private val expectedVectorFiles =
+        listOf(
+            "bitfield.json",
+            "blocks.json",
+            "clipboard_fp.json",
+            "discovery_txt.json",
+            "filenames.json",
+            "framing.json",
+            "merkle.json",
+            "messages.json",
+            "pairing_code.json",
+            "receipts.json",
+        )
 
     @Test
     fun vectorsDirectoryExistsAndContainsAllLockedJsonFiles() {
-        val vectorsPath = requireNotNull(System.getProperty("teleport.vectorsDir")) {
-            "Thiếu system property teleport.vectorsDir"
-        }
+        val vectorsPath =
+            requireNotNull(System.getProperty("teleport.vectorsDir")) {
+                "Thiếu system property teleport.vectorsDir"
+            }
         val vectorsDir = File(vectorsPath)
         assertTrue(vectorsDir.isDirectory, "Thư mục vector không tồn tại: ${vectorsDir.absolutePath}")
 

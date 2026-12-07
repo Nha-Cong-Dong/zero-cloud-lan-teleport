@@ -38,9 +38,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ScaffoldPlaceholder(protocolVersion: Int) {
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(ScreenPadding),
+        modifier = Modifier.fillMaxSize().padding(ScreenPadding),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
