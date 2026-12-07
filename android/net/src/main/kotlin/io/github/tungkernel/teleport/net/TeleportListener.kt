@@ -1,7 +1,7 @@
 package io.github.tungkernel.teleport.net
 
-import io.github.tungkernel.teleport.core.AdmitResult
 import io.github.tungkernel.teleport.core.AdmissionGate
+import io.github.tungkernel.teleport.core.AdmitResult
 import io.github.tungkernel.teleport.core.ConnectionKind
 import io.github.tungkernel.teleport.core.Framing
 import io.github.tungkernel.teleport.core.Hello

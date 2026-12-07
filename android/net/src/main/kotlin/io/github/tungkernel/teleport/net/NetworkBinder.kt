@@ -32,9 +32,9 @@ class AndroidWifiSocketBinder(
         val lanNetwork =
             connectivity.allNetworks.firstOrNull { network ->
                 val caps = connectivity.getNetworkCapabilities(network)
-                caps != null &&
-                    (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+                val hasWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                val hasEth = caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
+                hasWifi || hasEth
             }
         lanNetwork?.bindSocket(socket)
     }

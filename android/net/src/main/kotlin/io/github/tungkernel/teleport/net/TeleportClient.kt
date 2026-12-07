@@ -322,7 +322,15 @@ object TeleportClient {
             val rawSocket = Socket()
             val handle = coroutineContext.job.invokeOnCompletion { cause -> if (cause != null) closeQuietly(rawSocket) }
             try {
-                val sslSocket = connectAndHandshake(rawSocket, address, port, sslContext, socketBinder, openingTimeoutMs)
+                val sslSocket =
+                    connectAndHandshake(
+                        rawSocket,
+                        address,
+                        port,
+                        sslContext,
+                        socketBinder,
+                        openingTimeoutMs,
+                    )
                 val peerCert = verifyServerIdentity(sslSocket, address, expectedFingerprint)
                 val serverHello = exchangeOpeningHello(sslSocket, helloFrame, address, peerCert)
                 sslSocket.soTimeout = 0
