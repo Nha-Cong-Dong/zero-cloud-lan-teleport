@@ -25,6 +25,7 @@ import io.github.tungkernel.teleport.net.TeleportConnection
 import io.github.tungkernel.teleport.trust.Identity
 import io.github.tungkernel.teleport.trust.PeerCert
 import io.github.tungkernel.teleport.trust.PrivateKeyWrapper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -163,7 +164,13 @@ class TransferEngine(
     init {
         scope.launch {
             for (ev in controlEvents) {
-                dispatchControlEvent(ev)
+                try {
+                    dispatchControlEvent(ev)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Giữ vòng lặp điều khiển tiếp tục chạy nếu một sự kiện đơn lẻ lỗi.
+                }
             }
         }
     }

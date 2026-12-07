@@ -5,11 +5,13 @@ import io.github.tungkernel.teleport.core.DataOpen
 import io.github.tungkernel.teleport.core.Resume
 import io.github.tungkernel.teleport.core.TransferFileState
 import io.github.tungkernel.teleport.core.TransferSessionState
+import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.core.WireMessage
 import io.github.tungkernel.teleport.net.TeleportClient
 import io.github.tungkernel.teleport.net.TeleportConnection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -84,6 +86,25 @@ internal suspend fun openDataWithFallback(
     endpoint: ConnectedPeerEndpoint,
     fileIndex: Int,
     seq: Long,
+): TeleportConnection? {
+    var opened: TeleportConnection? = null
+    var attempt = 0
+    while (attempt <= DATA_OPEN_RETRIES && opened == null && transfer.state.status == TransferStatus.TRANSFERRING) {
+        opened = tryOpenDataOnce(config, transfer, endpoint, fileIndex, seq)
+        if (opened == null && attempt < DATA_OPEN_RETRIES) {
+            delay(DATA_OPEN_RETRY_STEP_MS * (attempt + 1))
+        }
+        attempt += 1
+    }
+    return opened
+}
+
+private suspend fun tryOpenDataOnce(
+    config: TransferEngineConfig,
+    transfer: ActiveTransfer,
+    endpoint: ConnectedPeerEndpoint,
+    fileIndex: Int,
+    seq: Long,
 ): TeleportConnection? =
     try {
         TeleportClient.openData(
@@ -99,3 +120,6 @@ internal suspend fun openDataWithFallback(
     } catch (_: Exception) {
         null
     }
+
+private const val DATA_OPEN_RETRIES = 3
+private const val DATA_OPEN_RETRY_STEP_MS = 250L

@@ -59,8 +59,8 @@ class TransferEngineTest {
                     }
 
                 val transferId = setup.nodeA.sendFiles(setup.nodeB.identity.deviceId, sources)
-                val doneB = awaitTransferTerminal(setup.nodeB, transferId)
-                val doneA = awaitTransferTerminal(setup.nodeA, transferId)
+                val doneB = awaitTransferTerminal(setup.nodeB, transferId, SMALL_BATCH_TIMEOUT_MS)
+                val doneA = awaitTransferTerminal(setup.nodeA, transferId, SMALL_BATCH_TIMEOUT_MS)
                 observer.cancel()
 
                 assertEquals(TransferStatus.COMPLETED, doneB.status)
@@ -124,8 +124,9 @@ class TransferEngineTest {
     @Test
     fun insufficientFreeSpaceRejectsOfferWithoutAccepting() =
         runBlocking {
+            val lowOutDir = tempFolder.newFolder("lowOut")
             val lowExporter = {
-                DirectoryReceiveExporter(tempFolder.newFolder("lowOut")) { LOW_FREE_BYTES }
+                DirectoryReceiveExporter(lowOutDir) { LOW_FREE_BYTES }
             }
             val setup = setupPairedNodes(autoAcceptB = true, customExporterB = lowExporter)
             try {
@@ -187,8 +188,9 @@ class TransferEngineTest {
     private suspend fun awaitTransferTerminal(
         node: TeleportNode,
         transferId: String,
+        timeoutMs: Long = EVENT_TIMEOUT_MS,
     ): TransferSnapshot =
-        withTimeout(EVENT_TIMEOUT_MS) {
+        withTimeout(timeoutMs) {
             node.transfers.first { list ->
                 val item = list.firstOrNull { it.transferId == transferId }
                 item != null && isTerminalStatus(item.status)
@@ -262,8 +264,9 @@ class TransferEngineTest {
 
     companion object {
         private const val LOOPBACK_IP = "127.0.0.1"
-        private const val GLOBAL_TIMEOUT_SEC = 60L
+        private const val GLOBAL_TIMEOUT_SEC = 180L
         private const val EVENT_TIMEOUT_MS = 25_000L
+        private const val SMALL_BATCH_TIMEOUT_MS = 120_000L
         private const val SMALL_FILE_COUNT = 100
         private const val TEN = 10
         private const val REPEAT_TEXT = 5

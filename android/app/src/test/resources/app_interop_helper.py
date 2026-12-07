@@ -24,7 +24,7 @@ from teleport.core.messages import (
     Resume,
     Verified,
 )
-from teleport.net.connection import Connection, ControlChannel, Listener
+from teleport.net.connection import Connection, ConnectionLostError, ControlChannel, Listener
 from teleport.trust.identity import load_or_create_identity, peer_cert_from_pem
 from teleport.trust.store import TrustStore
 
@@ -155,7 +155,12 @@ async def _read_incoming_blocks(conn: Connection, state: dict[str, object]) -> N
         and isinstance(leaves, list)
     )
     while True:
-        blk = await conn.read_block(size=file_size)
+        try:
+            blk = await conn.read_block(size=file_size)
+        except ConnectionLostError:
+            if not bf.all_set():
+                raise
+            break
         if blk is None:
             break
         header, payload = blk

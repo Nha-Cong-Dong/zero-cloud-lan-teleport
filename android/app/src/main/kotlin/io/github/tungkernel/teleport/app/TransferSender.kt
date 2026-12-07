@@ -83,9 +83,10 @@ internal class TransferSender(
     ) {
         transfer.activeDataConn?.abort()
         transfer.activeDataConn = conn
+        var sentAll = false
         try {
             streamBlocksToPeer(transfer, conn, fileIndex, missing)
-            sendCompleteForFile(transfer, fileIndex)
+            sentAll = true
         } catch (e: CancellationException) {
             conn.abort()
             if (rethrowCancellation) {
@@ -98,6 +99,9 @@ internal class TransferSender(
             if (transfer.activeDataConn === conn) {
                 transfer.activeDataConn = null
             }
+        }
+        if (sentAll) {
+            sendCompleteForFile(transfer, fileIndex)
         }
     }
 

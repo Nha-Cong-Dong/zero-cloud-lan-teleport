@@ -118,6 +118,9 @@ internal class TransferReceiver(
         } catch (_: ConnectionLostError) {
             conn.abort()
             config.diskExecutor.submit { session.flushPendingSync() }
+            if (session.bitfield.allSet()) {
+                onStreamEof(transfer, session, opening.fileIndex)
+            }
         } finally {
             conn.close()
             if (transfer.activeDataConn === conn) {
