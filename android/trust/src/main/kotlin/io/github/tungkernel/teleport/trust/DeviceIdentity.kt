@@ -337,7 +337,7 @@ object DeviceIdentity {
                 .build(signer)
 
         val certPem = encodePem(holder.encoded)
-        val privPkcs8 = PrivateKeyInfoFactory.createPrivateKeyInfo(priv).getEncoded(ASN1Encoding.PKCS8)
+        val privPkcs8 = PrivateKeyInfoFactory.createPrivateKeyInfo(priv).getEncoded(ASN1Encoding.DER)
         val wrappedKey =
             try {
                 keyWrapper.wrap(privPkcs8)
