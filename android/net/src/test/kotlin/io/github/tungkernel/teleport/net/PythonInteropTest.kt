@@ -256,19 +256,23 @@ class PythonInteropTest {
         storeA: TrustStore,
         holder: InitiatorStateHolder,
     ) {
+        var needConfirm = false
         for (action in actions) {
             when (action) {
                 is PairingAction.SendMessage -> conn.writeMessage(action.message)
                 is PairingAction.ShowCode -> {
                     holder.code = action.code
-                    val confirms = initiator.handle(PairingEvent.UserConfirmed, now)
-                    processInitiatorActions(conn, initiator, confirms, now, storeA, holder)
+                    needConfirm = true
                 }
                 is PairingAction.SavePeer ->
                     storeA.add(DeviceIdentity.peerCertFromPem(action.peer.pem), action.peerName)
                 is PairingAction.Close -> holder.done = action.outcome == PairingOutcome.PAIRED
                 else -> Unit
             }
+        }
+        if (needConfirm) {
+            val confirms = initiator.handle(PairingEvent.UserConfirmed, now)
+            processInitiatorActions(conn, initiator, confirms, now, storeA, holder)
         }
     }
 
@@ -321,13 +325,13 @@ class PythonInteropTest {
         showCodeOut: CompletableDeferred<String>,
         holder: ResponderStateHolder,
     ) {
+        var needConfirm = false
         for (action in actions) {
             when (action) {
                 is PairingAction.SendMessage -> conn.writeMessage(action.message)
                 is PairingAction.ShowCode -> {
                     showCodeOut.complete(action.code)
-                    val confirms = responder.handle(PairingEvent.UserConfirmed, now)
-                    processResponderActions(conn, responder, confirms, now, storeB, showCodeOut, holder)
+                    needConfirm = true
                 }
                 is PairingAction.SavePeer -> {
                     val saved = DeviceIdentity.peerCertFromPem(action.peer.pem)
@@ -337,6 +341,10 @@ class PythonInteropTest {
                 is PairingAction.Close -> holder.done = true
                 else -> Unit
             }
+        }
+        if (needConfirm) {
+            val confirms = responder.handle(PairingEvent.UserConfirmed, now)
+            processResponderActions(conn, responder, confirms, now, storeB, showCodeOut, holder)
         }
     }
 

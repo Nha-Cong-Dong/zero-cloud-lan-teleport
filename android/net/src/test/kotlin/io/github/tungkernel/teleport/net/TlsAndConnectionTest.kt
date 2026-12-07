@@ -339,13 +339,13 @@ class TlsAndConnectionTest {
         responderCode: CompletableDeferred<String>,
         serverSaved: CompletableDeferred<PeerCert>,
     ) {
+        var needConfirm = false
         for (action in actions) {
             when (action) {
                 is PairingAction.SendMessage -> conn.writeMessage(action.message)
                 is PairingAction.ShowCode -> {
                     responderCode.complete(action.code)
-                    val confirms = responder.handle(PairingEvent.UserConfirmed, now)
-                    applyResponderActions(conn, responder, confirms, now, storeB, responderCode, serverSaved)
+                    needConfirm = true
                 }
                 is PairingAction.SavePeer -> {
                     val saved = DeviceIdentity.peerCertFromPem(action.peer.pem)
@@ -354,6 +354,10 @@ class TlsAndConnectionTest {
                 }
                 else -> Unit
             }
+        }
+        if (needConfirm) {
+            val confirms = responder.handle(PairingEvent.UserConfirmed, now)
+            applyResponderActions(conn, responder, confirms, now, storeB, responderCode, serverSaved)
         }
     }
 
@@ -393,19 +397,23 @@ class TlsAndConnectionTest {
         storeA: TrustStore,
         holder: PairingStateHolder,
     ) {
+        var needConfirm = false
         for (action in actions) {
             when (action) {
                 is PairingAction.SendMessage -> conn.writeMessage(action.message)
                 is PairingAction.ShowCode -> {
                     holder.code = action.code
-                    val confirms = initiator.handle(PairingEvent.UserConfirmed, now)
-                    applyInitiatorActions(conn, initiator, confirms, now, storeA, holder)
+                    needConfirm = true
                 }
                 is PairingAction.SavePeer ->
                     storeA.add(DeviceIdentity.peerCertFromPem(action.peer.pem), action.peerName)
                 is PairingAction.Close -> holder.done = action.outcome == PairingOutcome.PAIRED
                 else -> Unit
             }
+        }
+        if (needConfirm) {
+            val confirms = initiator.handle(PairingEvent.UserConfirmed, now)
+            applyInitiatorActions(conn, initiator, confirms, now, storeA, holder)
         }
     }
 

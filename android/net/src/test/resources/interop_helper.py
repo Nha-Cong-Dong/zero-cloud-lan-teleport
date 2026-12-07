@@ -101,7 +101,7 @@ async def _run_python_server(home_dir: Path) -> None:
             "event": "ready",
             "port": port,
             "device_id": identity.device_id,
-            "cert_pem": identity.cert_pem,
+            "cert_pem": identity.cert_pem(),
         }
     )
 
@@ -146,7 +146,7 @@ async def _handle_server_pairing(
         return verify_pairing_proof(peer_cert_from_pem(peer_device_cert.pem), payload, sig)
 
     session = ResponderSession(
-        local=DeviceCert(identity.device_id, identity.fingerprint, identity.cert_pem),  # type: ignore[attr-defined]
+        local=DeviceCert(identity.device_id, identity.fingerprint, identity.cert_pem()),  # type: ignore[attr-defined]
         peer=peer_device_cert,
         peer_hello=conn.peer.hello,
         nonce=os.urandom(32),
@@ -168,7 +168,7 @@ async def _run_python_client(home_dir: Path, port: int, server_name: str) -> Non
     assert pair_conn.peer.cert is not None
     server_cert = pair_conn.peer.cert
     session = InitiatorSession(
-        local=DeviceCert(identity.device_id, identity.fingerprint, identity.cert_pem),
+        local=DeviceCert(identity.device_id, identity.fingerprint, identity.cert_pem()),
         peer=DeviceCert(server_cert.device_id, server_cert.fingerprint, server_cert.pem),
         peer_hello=pair_conn.peer.hello,
         nonce=os.urandom(32),
@@ -224,12 +224,13 @@ async def _drive_pairing_session(
 
     async def process(actions: list[object]) -> None:
         nonlocal done
+        should_confirm = False
         for act in actions:
             if isinstance(act, SendMessage):
                 await conn.send(act.message)
             elif isinstance(act, ShowCode):
                 _emit({"event": "show_code", "role": tag, "code": act.code})
-                await process(session.handle(UserDecision(confirm=True, now=loop.time())))
+                should_confirm = True
             elif isinstance(act, SavePeer):
                 store.add(peer_cert_from_pem(act.peer.pem), act.name)
                 _emit({"event": "paired", "role": tag, "peer_id": act.peer.device_id})
@@ -237,6 +238,8 @@ async def _drive_pairing_session(
                 if act.outcome is not Outcome.PAIRED:
                     raise RuntimeError(f"ghép đôi thất bại: {act.outcome.value}")
                 done = True
+        if should_confirm:
+            await process(session.handle(UserDecision(confirm=True, now=loop.time())))
 
     await process(session.handle(Start(now=loop.time())))
     while not done:
