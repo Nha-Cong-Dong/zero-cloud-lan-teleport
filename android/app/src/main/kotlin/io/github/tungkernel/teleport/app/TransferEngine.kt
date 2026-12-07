@@ -7,6 +7,7 @@ import io.github.tungkernel.teleport.core.Cancel
 import io.github.tungkernel.teleport.core.Complete
 import io.github.tungkernel.teleport.core.DataOpen
 import io.github.tungkernel.teleport.core.Direction
+import io.github.tungkernel.teleport.core.FileEntry
 import io.github.tungkernel.teleport.core.Filenames
 import io.github.tungkernel.teleport.core.MessageRules
 import io.github.tungkernel.teleport.core.Offer

@@ -156,7 +156,7 @@ class AdmissionGate {
         val priorityRec = activePriorityRecord(ip, now)
         val isLegacyPriority = priorityRec == null && ip in legacyPriorityIps && !isDemoted(ip, now)
         val pool = if (priorityRec != null || isLegacyPriority) Pool.PRIORITY else Pool.GENERAL
-        val params = buildPoolParams(pool, ip, priorityRec, now)
+        val params = buildPoolParams(pool, ip, priorityRec)
         val totalBucket = totalBuckets.getOrPut(pool) { Bucket(params.burstTotal.toDouble(), now) }
         val entryBucket =
             when {
@@ -201,7 +201,6 @@ class AdmissionGate {
         pool: Pool,
         ip: String,
         priorityRec: PriorityRecord?,
-        now: Double,
     ): PoolCheckParams {
         if (pool == Pool.PRIORITY) {
             val opening = priorityRec?.opening ?: priorityRecords[ip]?.opening ?: 0
@@ -288,6 +287,16 @@ class AdmissionGate {
     ) {
         checkNow(now)
         val entry = live.remove(ticket.id) ?: return
+        releaseOpening(ticket)
+        if (entry.anonymous) {
+            releaseAnonymous(ticket.ip)
+        }
+        if (ticket.pool == Pool.PRIORITY && !entry.refunded) {
+            applyPriorityStrike(ticket.ip, now)
+        }
+    }
+
+    private fun releaseOpening(ticket: Ticket) {
         if (ticket.pool == Pool.PRIORITY) {
             val rec = priorityRecords[ticket.ip]
             if (rec != null) {
@@ -305,14 +314,12 @@ class AdmissionGate {
             }
             if (openingGeneral > 0) openingGeneral -= 1
         }
-        if (entry.anonymous) {
-            val cur = anonymousPerIp[ticket.ip] ?: 0
-            if (cur <= 1) anonymousPerIp.remove(ticket.ip) else anonymousPerIp[ticket.ip] = cur - 1
-            if (anonymousTotal > 0) anonymousTotal -= 1
-        }
-        if (ticket.pool == Pool.PRIORITY && !entry.refunded) {
-            applyPriorityStrike(ticket.ip, now)
-        }
+    }
+
+    private fun releaseAnonymous(ip: String) {
+        val cur = anonymousPerIp[ip] ?: 0
+        if (cur <= 1) anonymousPerIp.remove(ip) else anonymousPerIp[ip] = cur - 1
+        if (anonymousTotal > 0) anonymousTotal -= 1
     }
 
     /** Cấp ưu tiên cho [ip] gắn với kết nối điều khiển mTLS của thiết bị [fingerprint]. Trả 0 nếu bị từ chối. */

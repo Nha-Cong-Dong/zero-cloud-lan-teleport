@@ -179,47 +179,65 @@ object ResumeState {
         val headBuf = ByteArray(RECORD_HEAD_SIZE)
         val clearAllTail = ByteArray(U32_SIZE)
         while (true) {
-            val first = input.read()
-            if (first < 0) {
+            val consumed = readAndApplyNextRecord(input, headBuf, clearAllTail, state)
+            if (consumed == 0) {
                 break
             }
-            val kind = first and BYTE_MASK
-            if (kind == RECORD_CLEAR_ALL) {
-                if (!readExactOrEof(input, clearAllTail, U32_SIZE)) {
-                    break
-                }
-                val rec = ByteArray(CLEAR_ALL_SIZE)
-                rec[0] = first.toByte()
-                clearAllTail.copyInto(rec, destinationOffset = 1)
-                if (!crcMatches(rec, 0, 1)) {
-                    break
-                }
-                clearAll(state.bits, state.leaves)
-                pos += CLEAR_ALL_SIZE
-                continue
-            }
-            if (!readExactOrEof(input, headBuf, RECORD_HEAD_SIZE - 1, offset = 1)) {
-                break
-            }
-            headBuf[0] = first.toByte()
-            val count = ((headBuf[1].toInt() and BYTE_MASK) shl SHIFT_8) or (headBuf[2].toInt() and BYTE_MASK)
-            val bodyLen = recordBodyLen(kind, count) ?: break
-            val recLen = RECORD_OVERHEAD + bodyLen
-            val rec = ByteArray(recLen)
-            headBuf.copyInto(rec, destinationOffset = 0)
-            if (!readExactOrEof(input, rec, bodyLen + U32_SIZE, offset = RECORD_HEAD_SIZE)) {
-                break
-            }
-            if (!crcMatches(rec, 0, RECORD_HEAD_SIZE + bodyLen)) {
-                break
-            }
-            if (!applyRecord(rec, RECORD_HEAD_SIZE, kind, count, bodyLen, state)) {
-                break
-            }
-            pos += recLen
+            pos += consumed
         }
         val validReserved = state.reserved?.takeIf { it == state.target }
         return ReplayResult(state.bits, state.leaves, state.target, validReserved, pos)
+    }
+
+    private fun readAndApplyNextRecord(
+        input: InputStream,
+        headBuf: ByteArray,
+        clearAllTail: ByteArray,
+        state: ReplayContext,
+    ): Int {
+        val first = input.read()
+        if (first < 0) {
+            return 0
+        }
+        val kind = first and BYTE_MASK
+        if (kind == RECORD_CLEAR_ALL) {
+            return readAndApplyClearAll(input, first, clearAllTail, state)
+        }
+        if (!readExactOrEof(input, headBuf, RECORD_HEAD_SIZE - 1, offset = 1)) {
+            return 0
+        }
+        headBuf[0] = first.toByte()
+        val count = ((headBuf[1].toInt() and BYTE_MASK) shl SHIFT_8) or (headBuf[2].toInt() and BYTE_MASK)
+        val bodyLen = recordBodyLen(kind, count) ?: return 0
+        val recLen = RECORD_OVERHEAD + bodyLen
+        val rec = ByteArray(recLen)
+        headBuf.copyInto(rec, destinationOffset = 0)
+        if (!readExactOrEof(input, rec, bodyLen + U32_SIZE, offset = RECORD_HEAD_SIZE)) {
+            return 0
+        }
+        if (!crcMatches(rec, 0, RECORD_HEAD_SIZE + bodyLen)) {
+            return 0
+        }
+        return if (applyRecord(rec, RECORD_HEAD_SIZE, kind, count, bodyLen, state)) recLen else 0
+    }
+
+    private fun readAndApplyClearAll(
+        input: InputStream,
+        first: Int,
+        clearAllTail: ByteArray,
+        state: ReplayContext,
+    ): Int {
+        if (!readExactOrEof(input, clearAllTail, U32_SIZE)) {
+            return 0
+        }
+        val rec = ByteArray(CLEAR_ALL_SIZE)
+        rec[0] = first.toByte()
+        clearAllTail.copyInto(rec, destinationOffset = 1)
+        if (!crcMatches(rec, 0, 1)) {
+            return 0
+        }
+        clearAll(state.bits, state.leaves)
+        return CLEAR_ALL_SIZE
     }
 
     /** Tính kích thước (byte, gồm header) của bản `.state` sau khi gộp gọn. */
