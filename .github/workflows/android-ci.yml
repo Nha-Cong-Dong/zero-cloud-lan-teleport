@@ -1,0 +1,65 @@
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "tests/vectors/protocol_v1/**"
+      - ".github/workflows/android-ci.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - "tests/vectors/protocol_v1/**"
+      - ".github/workflows/android-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  android-build-and-test:
+    name: Android Lint, Unit Test & Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Run ktlint and detekt
+        run: gradle ktlintCheck detekt --stacktrace
+
+      - name: Run :core protocol vector tests
+        run: gradle :core:test --stacktrace
+
+      - name: Run Android module unit tests
+        run: gradle :trust:testDebugUnitTest :net:testDebugUnitTest :app:testDebugUnitTest :ui:testDebugUnitTest --stacktrace
+
+      - name: Build debug APK
+        run: gradle :ui:assembleDebug --stacktrace
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: zcl-teleport-android-debug-apk
+          path: android/ui/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
