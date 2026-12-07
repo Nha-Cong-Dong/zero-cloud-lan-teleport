@@ -1,0 +1,229 @@
+package io.github.tungkernel.teleport.app
+
+import io.github.tungkernel.teleport.core.DiscoveredDevice
+import io.github.tungkernel.teleport.core.Hello
+import io.github.tungkernel.teleport.core.PairingOutcome
+import io.github.tungkernel.teleport.core.ProtocolConstants
+import io.github.tungkernel.teleport.net.DiscoveryService
+import io.github.tungkernel.teleport.net.TeleportClient
+import io.github.tungkernel.teleport.trust.DeviceIdentity
+import io.github.tungkernel.teleport.trust.PassthroughKeyWrapper
+import io.github.tungkernel.teleport.trust.TrustStore
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
+import java.util.concurrent.TimeUnit
+
+class TeleportNodeTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @get:Rule
+    val globalTimeout: Timeout = Timeout(GLOBAL_TIMEOUT_SEC, TimeUnit.SECONDS)
+
+    @Test
+    fun autoAcceptDoesNotBypassPairingConfirmation() =
+        runBlocking {
+            val nodeA = createNode("pairA")
+            val nodeB = createNode("pairB")
+            nodeA.updateSettings { it.copy(autoAccept = true) }
+            nodeB.updateSettings { it.copy(autoAccept = true) }
+            try {
+                nodeA.start(host = LOOPBACK_IP, port = 0)
+                val portB = nodeB.start(host = LOOPBACK_IP, port = 0)
+
+                val rejectedJob = async { nodeA.pairWith(listOf(LOOPBACK_IP), portB) }
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    nodeA.pairingPrompt.first { it != null }
+                    nodeB.pairingPrompt.first { it != null }
+                }
+                assertTrue("Không được tự ghép đôi khi chưa xác nhận mã 6 số", nodeB.peers.value.isEmpty())
+                nodeB.rejectPairing()
+                val rejectedOutcome = rejectedJob.await()
+                assertNotEquals(PairingOutcome.PAIRED, rejectedOutcome)
+                assertTrue(nodeA.peers.value.isEmpty())
+                assertTrue(nodeB.peers.value.isEmpty())
+
+                val acceptedJob = async { nodeA.pairWith(listOf(LOOPBACK_IP), portB) }
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    nodeA.pairingPrompt.first { it != null }
+                    nodeB.pairingPrompt.first { it != null }
+                }
+                nodeA.confirmPairing()
+                nodeB.confirmPairing()
+                assertEquals(PairingOutcome.PAIRED, acceptedJob.await())
+                assertTrue(nodeA.peers.value.any { it.deviceId == nodeB.identity.deviceId })
+                assertTrue(nodeB.peers.value.any { it.deviceId == nodeA.identity.deviceId })
+            } finally {
+                nodeA.stop()
+                nodeB.stop()
+            }
+        }
+
+    @Test
+    fun helloCapabilitiesAreEmptyAndNameHotUpdatesOnListener() =
+        runBlocking {
+            val wrapper = PassthroughKeyWrapper()
+            val cfgA = tempFolder.newFolder("helloA")
+            val cfgB = tempFolder.newFolder("helloB")
+            val idA = DeviceIdentity.loadOrCreateIdentity(cfgA, wrapper)
+            val idB = DeviceIdentity.loadOrCreateIdentity(cfgB, wrapper)
+            TrustStore.load(cfgA).add(DeviceIdentity.peerCertFromPem(idB.certPem), "PeerB")
+
+            val nodeA =
+                TeleportNode(
+                    TeleportNodeConfig(
+                        configDir = cfgA,
+                        stagingDir = tempFolder.newFolder("helloStgA"),
+                        keyWrapper = wrapper,
+                        exporterProvider = { DirectoryReceiveExporter(tempFolder.newFolder("helloOutA")) },
+                    ),
+                )
+            nodeA.updateSettings { it.copy(deviceName = "InitialPhone") }
+            try {
+                val portA = nodeA.start(host = LOOPBACK_IP, port = 0)
+                val helloB =
+                    Hello(
+                        protocol = ProtocolConstants.PROTOCOL_VERSION,
+                        deviceId = idB.deviceId,
+                        name = "DesktopTest",
+                        appVersion = "1.9.0",
+                        os = "linux",
+                        capabilities = emptyList(),
+                    )
+                val certA = DeviceIdentity.peerCertFromPem(idA.certPem)
+                val conn1 =
+                    TeleportClient.openControl(
+                        addresses = listOf(LOOPBACK_IP),
+                        port = portA,
+                        identity = idB,
+                        keyWrapper = wrapper,
+                        hello = helloB,
+                        expectedServerCert = certA,
+                    )
+                try {
+                    assertEquals("InitialPhone", conn1.peer.hello.name)
+                    assertTrue(conn1.peer.hello.capabilities.isEmpty())
+                } finally {
+                    conn1.close()
+                }
+
+                nodeA.updateSettings { it.copy(deviceName = "RenamedPhone") }
+                val conn2 =
+                    TeleportClient.openControl(
+                        addresses = listOf(LOOPBACK_IP),
+                        port = portA,
+                        identity = idB,
+                        keyWrapper = wrapper,
+                        hello = helloB,
+                        expectedServerCert = certA,
+                    )
+                try {
+                    assertEquals("RenamedPhone", conn2.peer.hello.name)
+                    assertTrue(conn2.peer.hello.capabilities.isEmpty())
+                } finally {
+                    conn2.close()
+                }
+            } finally {
+                nodeA.stop()
+            }
+        }
+
+    @Test
+    fun discoverySplitsAdvertisingFromScanningAndReactsToSettings() =
+        runBlocking {
+            val fakeDiscovery = RecordingDiscoveryService()
+            val node = createNode("disc", discoveryFactory = { fakeDiscovery })
+            node.updateSettings { it.copy(deviceName = "PixelStart", stealth = false) }
+            try {
+                val port = node.start(host = LOOPBACK_IP, port = 0)
+                assertEquals(listOf("PixelStart:$port:false"), fakeDiscovery.advertised)
+                assertFalse(fakeDiscovery.scanning)
+
+                node.startDiscovery()
+                assertTrue(fakeDiscovery.scanning)
+                node.stopDiscovery()
+                assertFalse(fakeDiscovery.scanning)
+                assertTrue(fakeDiscovery.advertising)
+
+                node.updateSettings { it.copy(deviceName = "PixelRenamed") }
+                assertEquals("PixelRenamed:$port:false", fakeDiscovery.advertised.last())
+                assertTrue(fakeDiscovery.advertising)
+
+                node.updateSettings { it.copy(stealth = true) }
+                assertFalse(fakeDiscovery.advertising)
+
+                node.updateSettings { it.copy(stealth = false) }
+                assertTrue(fakeDiscovery.advertising)
+                assertEquals("PixelRenamed:$port:false", fakeDiscovery.advertised.last())
+            } finally {
+                node.stop()
+            }
+            assertFalse(fakeDiscovery.advertising)
+            assertFalse(fakeDiscovery.scanning)
+        }
+
+    private fun createNode(
+        prefix: String,
+        discoveryFactory: (() -> DiscoveryService)? = null,
+    ): TeleportNode {
+        val cfg = tempFolder.newFolder("${prefix}_cfg")
+        val stg = tempFolder.newFolder("${prefix}_stg")
+        val out = tempFolder.newFolder("${prefix}_out")
+        return TeleportNode(
+            TeleportNodeConfig(
+                configDir = cfg,
+                stagingDir = stg,
+                keyWrapper = PassthroughKeyWrapper(),
+                exporterProvider = { DirectoryReceiveExporter(out) },
+                discoveryFactory = discoveryFactory,
+            ),
+        )
+    }
+
+    private class RecordingDiscoveryService : DiscoveryService {
+        val advertised = mutableListOf<String>()
+        var advertising: Boolean = false
+        var scanning: Boolean = false
+
+        override fun startAdvertising(
+            deviceId: String,
+            deviceName: String,
+            port: Int,
+            stealth: Boolean,
+        ) {
+            advertising = true
+            advertised.add("$deviceName:$port:$stealth")
+        }
+
+        override fun stopAdvertising() {
+            advertising = false
+        }
+
+        override fun startScanning(
+            selfDeviceId: String,
+            onPeersChanged: (List<DiscoveredDevice>) -> Unit,
+        ) {
+            scanning = true
+        }
+
+        override fun stopScanning() {
+            scanning = false
+        }
+    }
+
+    companion object {
+        private const val LOOPBACK_IP = "127.0.0.1"
+        private const val GLOBAL_TIMEOUT_SEC = 60L
+        private const val EVENT_TIMEOUT_MS = 10_000L
+    }
+}

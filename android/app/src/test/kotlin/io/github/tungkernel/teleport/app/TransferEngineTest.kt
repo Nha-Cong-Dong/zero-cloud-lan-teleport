@@ -257,6 +257,39 @@ class TransferEngineTest {
             }
         }
 
+    @Test
+    fun nestedFolderFilesAndEmptyDirPreserveRelativePaths() =
+        runBlocking {
+            val setup = setupPairedNodes(autoAcceptB = true)
+            try {
+                val rootDir = tempFolder.newFolder("albumSrc")
+                val subDir = File(rootDir, "sub").apply { mkdirs() }
+                val emptyDir = File(rootDir, "emptySub").apply { mkdirs() }
+                val noteFile = File(subDir, "note.txt")
+                val noteBytes = "Giu nguyen duong dan thu muc".toByteArray()
+                noteFile.writeBytes(noteBytes)
+
+                val sources =
+                    listOf(
+                        LocalFileSource(noteFile, "album/sub/note.txt"),
+                        LocalFileSource(emptyDir, "album/emptySub"),
+                    )
+                val transferId = setup.nodeA.sendFiles(setup.nodeB.identity.deviceId, sources)
+                val doneB = awaitTransferTerminal(setup.nodeB, transferId, EVENT_TIMEOUT_MS)
+                val doneA = awaitTransferTerminal(setup.nodeA, transferId, EVENT_TIMEOUT_MS)
+
+                assertEquals(TransferStatus.COMPLETED, doneB.status)
+                assertEquals(TransferStatus.COMPLETED, doneA.status)
+                val exportedNote = File(setup.exportDirB, "album/sub/note.txt")
+                val exportedEmpty = File(setup.exportDirB, "album/emptySub")
+                assertTrue("Thiếu tệp lồng thư mục", exportedNote.exists())
+                assertArrayEquals(noteBytes, exportedNote.readBytes())
+                assertTrue("Thiếu thư mục rỗng giữ rel_path", exportedEmpty.isDirectory)
+            } finally {
+                setup.close()
+            }
+        }
+
     private suspend fun setupPairedNodes(
         autoAcceptB: Boolean,
         customExporterB: (() -> ReceiveExporter)? = null,

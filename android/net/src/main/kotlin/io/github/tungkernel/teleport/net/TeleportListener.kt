@@ -51,7 +51,8 @@ class TeleportListener(
         }
     }
 
-    private val helloFrame = Messages.encodeWire(hello)
+    @Volatile
+    private var helloFrame: ByteArray = Messages.encodeWire(hello)
     private val stateLock = Any()
     private val gateLock = Any()
     private val admissionGate = AdmissionGate()
@@ -131,6 +132,14 @@ class TeleportListener(
         synchronized(gateLock) {
             admissionGate.markPriorityIp(ip)
         }
+    }
+
+    /** Cập nhật đồng bộ bản tin `hello` gửi cho các kết nối mới. */
+    fun updateHello(hello: Hello) {
+        require(hello.deviceId == identity.deviceId) {
+            "hello.device_id phải trùng identity.deviceId"
+        }
+        helloFrame = Messages.encodeWire(hello)
     }
 
     /** Dừng nhận kết nối mới và đóng mọi kết nối hiện có. An toàn khi gọi lặp. */

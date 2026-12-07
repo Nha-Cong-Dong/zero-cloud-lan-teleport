@@ -145,6 +145,7 @@ private fun PeerChatRoute(
         onBack = { host.selectPeer(null) },
         onSendChat = { host.sendChat(peer.deviceId, it) },
         onSendUris = { host.sendUris(peer.deviceId, it) },
+        onSendTreeUri = { host.sendTreeUri(peer.deviceId, it) },
         onAcceptTransfer = { host.acceptTransfer(it) },
         onRejectTransfer = { host.rejectTransfer(it) },
         onCancelTransfer = { host.cancelTransfer(it) },

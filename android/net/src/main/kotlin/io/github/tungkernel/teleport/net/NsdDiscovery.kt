@@ -16,15 +16,26 @@ import java.util.concurrent.Executors
 
 /** Tầng khám phá thiết bị LAN qua mDNS/DNS-SD. */
 interface DiscoveryService {
-    fun start(
+    fun startAdvertising(
         deviceId: String,
         deviceName: String,
         port: Int,
         stealth: Boolean = false,
+    )
+
+    fun stopAdvertising()
+
+    fun startScanning(
+        selfDeviceId: String,
         onPeersChanged: (List<DiscoveredDevice>) -> Unit,
     )
 
-    fun stop()
+    fun stopScanning()
+
+    fun stop() {
+        stopScanning()
+        stopAdvertising()
+    }
 }
 
 /** Hàm thuần giúp chuẩn hóa dữ liệu phân giải của Android `NsdManager` để `:core` kiểm tra. */
@@ -88,67 +99,25 @@ class AndroidNsdDiscovery(
     private var peersCallback: ((List<DiscoveredDevice>) -> Unit)? = null
     private var selfDeviceId: String = ""
     private var isResolving = false
-    private var running = false
+    private var advertising = false
+    private var scanning = false
 
-    override fun start(
+    override fun startAdvertising(
         deviceId: String,
         deviceName: String,
         port: Int,
         stealth: Boolean,
-        onPeersChanged: (List<DiscoveredDevice>) -> Unit,
     ) {
+        val oldReg: NsdManager.RegistrationListener?
         synchronized(lock) {
-            if (running) {
-                return
-            }
-            running = true
             selfDeviceId = deviceId
-            peersCallback = onPeersChanged
-            acquireMulticastLock()
-            registerLocalService(deviceId, deviceName, port, stealth)
-            startDiscovery()
-        }
-    }
-
-    override fun stop() {
-        val mLock: WifiManager.MulticastLock?
-        val reg: NsdManager.RegistrationListener?
-        val disc: NsdManager.DiscoveryListener?
-        val infoCallbacks: List<Any>
-        synchronized(lock) {
-            if (!running) {
-                return
-            }
-            running = false
-            peersCallback = null
-            mLock = multicastLock
-            multicastLock = null
-            reg = registrationListener
+            oldReg = registrationListener
             registrationListener = null
-            disc = discoveryListener
-            discoveryListener = null
-            infoCallbacks = serviceInfoCallbacks.values.toList()
-            serviceInfoCallbacks.clear()
-            resolveQueue.clear()
-            peers.clear()
-            isResolving = false
+            advertising = false
         }
-        unregisterCallbacksSafely(reg, disc, infoCallbacks, mLock)
-    }
-
-    private fun acquireMulticastLock() {
-        val ml = wifiManager.createMulticastLock(MULTICAST_LOCK_TAG)
-        ml.setReferenceCounted(false)
-        ml.acquire()
-        multicastLock = ml
-    }
-
-    private fun registerLocalService(
-        deviceId: String,
-        deviceName: String,
-        port: Int,
-        stealth: Boolean,
-    ) {
+        if (oldReg != null) {
+            runCatching { nsdManager.unregisterService(oldReg) }
+        }
         val txt = Discovery.buildTxt(deviceId = deviceId, name = deviceName, os = ANDROID_OS, stealth = stealth)
         val info =
             NsdServiceInfo().apply {
@@ -159,7 +128,7 @@ class AndroidNsdDiscovery(
                     setAttribute(key, value)
                 }
             }
-        val listener =
+        val regListener =
             object : NsdManager.RegistrationListener {
                 override fun onServiceRegistered(serviceInfo: NsdServiceInfo) = Unit
 
@@ -175,8 +144,86 @@ class AndroidNsdDiscovery(
                     errorCode: Int,
                 ) = Unit
             }
-        registrationListener = listener
-        nsdManager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+        synchronized(lock) {
+            registrationListener = regListener
+            advertising = true
+        }
+        runCatching {
+            nsdManager.registerService(info, NsdManager.PROTOCOL_DNS_SD, regListener)
+        }.onFailure {
+            synchronized(lock) {
+                if (registrationListener === regListener) {
+                    registrationListener = null
+                    advertising = false
+                }
+            }
+        }
+    }
+
+    override fun stopAdvertising() {
+        val reg: NsdManager.RegistrationListener?
+        synchronized(lock) {
+            if (!advertising && registrationListener == null) {
+                return
+            }
+            advertising = false
+            reg = registrationListener
+            registrationListener = null
+        }
+        if (reg != null) {
+            runCatching { nsdManager.unregisterService(reg) }
+        }
+    }
+
+    override fun startScanning(
+        selfDeviceId: String,
+        onPeersChanged: (List<DiscoveredDevice>) -> Unit,
+    ) {
+        synchronized(lock) {
+            if (scanning) {
+                return
+            }
+            scanning = true
+            this.selfDeviceId = selfDeviceId
+            peersCallback = onPeersChanged
+            acquireMulticastLock()
+            startDiscovery()
+        }
+    }
+
+    override fun stopScanning() {
+        val mLock: WifiManager.MulticastLock?
+        val disc: NsdManager.DiscoveryListener?
+        val infoCallbacks: List<Any>
+        synchronized(lock) {
+            if (!scanning) {
+                return
+            }
+            scanning = false
+            peersCallback = null
+            mLock = multicastLock
+            multicastLock = null
+            disc = discoveryListener
+            discoveryListener = null
+            infoCallbacks = serviceInfoCallbacks.values.toList()
+            serviceInfoCallbacks.clear()
+            resolveQueue.clear()
+            peers.clear()
+            isResolving = false
+        }
+        unregisterDiscoverySafely(disc, infoCallbacks, mLock)
+    }
+
+    override fun stop() {
+        stopScanning()
+        stopAdvertising()
+    }
+
+    private fun acquireMulticastLock() {
+        val ml = wifiManager.createMulticastLock(MULTICAST_LOCK_TAG)
+        ml.setReferenceCounted(false)
+        ml.acquire()
+        multicastLock = ml
     }
 
     private fun startDiscovery() {
@@ -227,7 +274,7 @@ class AndroidNsdDiscovery(
         serviceInfo: NsdServiceInfo,
     ) {
         synchronized(lock) {
-            if (!running || name in serviceInfoCallbacks) {
+            if (!scanning || name in serviceInfoCallbacks) {
                 return
             }
             val cb =
@@ -265,7 +312,7 @@ class AndroidNsdDiscovery(
 
     private fun enqueueLegacyResolve(serviceInfo: NsdServiceInfo) {
         synchronized(lock) {
-            if (!running) {
+            if (!scanning) {
                 return
             }
             resolveQueue.addLast(serviceInfo)
@@ -279,7 +326,7 @@ class AndroidNsdDiscovery(
     @Suppress("DEPRECATION")
     private fun drainNextLegacyResolveLocked() {
         val next = resolveQueue.removeFirstOrNull()
-        if (next == null || !running) {
+        if (next == null || !scanning) {
             isResolving = false
             return
         }
@@ -318,7 +365,7 @@ class AndroidNsdDiscovery(
         val snapshot: List<DiscoveredDevice>
         val cb: ((List<DiscoveredDevice>) -> Unit)?
         synchronized(lock) {
-            if (!running) {
+            if (!scanning) {
                 return
             }
             peers[device.deviceId] = device
@@ -354,14 +401,12 @@ class AndroidNsdDiscovery(
         }
     }
 
-    private fun unregisterCallbacksSafely(
-        reg: NsdManager.RegistrationListener?,
+    private fun unregisterDiscoverySafely(
         disc: NsdManager.DiscoveryListener?,
         infoCallbacks: List<Any>,
         mLock: WifiManager.MulticastLock?,
     ) {
         try {
-            if (reg != null) runCatching { nsdManager.unregisterService(reg) }
             if (disc != null) runCatching { nsdManager.stopServiceDiscovery(disc) }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 infoCallbacks.forEach { cb ->

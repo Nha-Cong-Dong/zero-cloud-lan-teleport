@@ -63,6 +63,7 @@ fun ChatScreen(
     onBack: () -> Unit,
     onSendChat: (String) -> Unit,
     onSendUris: (List<Uri>) -> Unit,
+    onSendTreeUri: (Uri) -> Unit,
     onAcceptTransfer: (String) -> Unit,
     onRejectTransfer: (String) -> Unit,
     onCancelTransfer: (String) -> Unit,
@@ -74,6 +75,12 @@ fun ChatScreen(
         rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (uris.isNotEmpty()) {
                 onSendUris(uris)
+            }
+        }
+    val folderPicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+            if (treeUri != null) {
+                onSendTreeUri(treeUri)
             }
         }
 
@@ -93,6 +100,7 @@ fun ChatScreen(
                 enabled = peer.online,
                 onTextChange = { inputText = it },
                 onAttach = { picker.launch(arrayOf("*/*")) },
+                onAttachFolder = { folderPicker.launch(null) },
                 onSend = {
                     if (inputText.isNotBlank()) {
                         onSendChat(inputText)
@@ -295,6 +303,7 @@ private fun ChatComposerBar(
     enabled: Boolean,
     onTextChange: (String) -> Unit,
     onAttach: () -> Unit,
+    onAttachFolder: () -> Unit,
     onSend: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
@@ -306,6 +315,12 @@ private fun ChatComposerBar(
                 Icon(
                     painter = painterResource(id = R.drawable.ic_attach),
                     contentDescription = copy.attachLabel,
+                )
+            }
+            IconButton(onClick = onAttachFolder, enabled = enabled) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_folder),
+                    contentDescription = copy.attachFolderLabel,
                 )
             }
             OutlinedTextField(
