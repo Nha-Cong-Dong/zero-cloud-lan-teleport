@@ -144,6 +144,7 @@ class TeleportConnection internal constructor(
         withContext(ioDispatcher) {
             try {
                 socket.soTimeout = CLOSE_TIMEOUT_MS
+                runCatching { output.flush() }
                 socket.close()
             } catch (_: IOException) {
                 // Bỏ qua lỗi khi đóng socket đã hỏng.

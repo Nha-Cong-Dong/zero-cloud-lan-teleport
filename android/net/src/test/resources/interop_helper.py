@@ -25,6 +25,7 @@ from teleport.core.pairing import (
 from teleport.net.connection import (
     ConnectError,
     Connection,
+    ConnectionLostError,
     ControlChannel,
     Listener,
     open_control,
@@ -176,7 +177,10 @@ async def _run_python_client(home_dir: Path, port: int, server_name: str) -> Non
     )
     await _drive_pairing_session(pair_conn, session, store, server_name, loop)
     # Chờ phía server đóng gọn kết nối ghép đôi (đã cập nhật danh sách tin cậy) trước khi mở control.
-    while await pair_conn.receive() is not None:
+    try:
+        while await pair_conn.receive() is not None:
+            pass
+    except ConnectionLostError:
         pass
     await pair_conn.close()
 
