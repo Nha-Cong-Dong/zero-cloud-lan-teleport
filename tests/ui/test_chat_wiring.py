@@ -1009,11 +1009,11 @@ def test_gui_push_clipboard_result_notices(env):
     assert env.view.info_bar.level is InfoLevel.WARNING
 
 
-def test_gui_header_clear_history_uses_inline_notice_not_popup(env):
-    from PySide6.QtWidgets import QMessageBox
+def test_gui_header_clear_history_uses_unified_confirm_box(env):
+    from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
 
+    from teleport.ui import theme
     from teleport.ui.app import GuiApp
-    from teleport.ui.widgets import InfoLevel
 
     env.model.reset([dview()])
     env.view.set_device(PEER_ID)
@@ -1030,13 +1030,19 @@ def test_gui_header_clear_history_uses_inline_notice_not_popup(env):
     app_stub._clear_device_history_now = lambda dev: GuiApp._clear_device_history_now(app_stub, dev)
 
     GuiApp._on_header_clear_history(app_stub, PEER_ID)
-    assert env.view.findChildren(QMessageBox) == []
-    assert env.view.info_bar.is_open
-    assert env.view.info_bar.level is InfoLevel.WARNING
-    assert PEER in env.view.info_bar.title
-    assert env.view.info_bar.action_button.isVisible()
+    assert not env.view.info_bar.is_open
+    box = env.view.findChild(QMessageBox, "clearDeviceHistoryBox")
+    assert box is not None
+    assert box.icon() == QMessageBox.Icon.NoIcon
+    assert PEER in box.text()
+    expected_pt = theme.font_for(theme.TextStyle.BODY, QApplication.font()).pointSizeF()
+    assert box.font().pointSizeF() == expected_pt
+    msg_lbl = box.findChild(QLabel, "qt_msgbox_label")
+    assert msg_lbl is not None and msg_lbl.font().pointSizeF() == expected_pt
+    accept_btns = [b for b in box.buttons() if box.buttonRole(b) == QMessageBox.ButtonRole.DestructiveRole]
+    assert len(accept_btns) == 1
+    assert accept_btns[0].property("danger") is True
     assert calls == []
 
-    env.view.info_bar.action_button.click()
-    assert not env.view.info_bar.is_open
+    accept_btns[0].click()
     assert len(calls) == 1

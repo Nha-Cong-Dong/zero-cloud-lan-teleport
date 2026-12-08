@@ -26,15 +26,15 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from teleport.ui import icons, motion, sounds, texts, theme
+from teleport.ui import icons, motion, texts, theme
 from teleport.ui.buttons import ButtonLevels
-from teleport.ui.sounds import SoundCue
 from teleport.ui.widgets import DeviceAvatar, Presence, ToggleSwitch, safe_tooltip
 
 PANEL_WIDTH = 268
@@ -469,7 +469,6 @@ class _AccordionSection(QWidget):
             self._anim.collapse()
 
     def _toggle(self, _checked: bool = False) -> None:
-        sounds.play(SoundCue.TOGGLE_TICK, window_visible=self.isVisible())
         self.set_expanded(not self._expanded, animate=True)
 
 
@@ -485,6 +484,8 @@ class DeviceInfoPanel(QFrame):
     clipboard_toggled = Signal(bool)
     auto_accept_toggled = Signal(bool)
     floating_bubble_toggled = Signal(bool)
+    device_receive_dir_requested = Signal()
+    device_receive_dir_reset_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -494,6 +495,7 @@ class DeviceInfoPanel(QFrame):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._key: str | None = None
         self._os_name: str | None = None
+        self._custom_receive_dir: str | None = None
 
         self.scroll_area = QScrollArea(self)
         self.scroll_area.setObjectName("deviceInfoScroll")
@@ -588,6 +590,37 @@ class DeviceInfoPanel(QFrame):
         bubble_row.addWidget(self.bubble_switch_label, 1)
         bubble_row.addWidget(self.floating_bubble_switch, 0, Qt.AlignmentFlag.AlignVCenter)
         self.prefs_section.body_layout.addWidget(bubble_row_w)
+
+        recv_dir_w = QWidget(self.prefs_section.body)
+        recv_dir_col = QVBoxLayout(recv_dir_w)
+        recv_dir_col.setContentsMargins(10, 6, 8, 4)
+        recv_dir_col.setSpacing(theme.SPACING[1])
+        self.receive_dir_title_label = _plain_label("", recv_dir_w)
+        self.receive_dir_value_label = _plain_label(
+            "",
+            recv_dir_w,
+            tone="muted",
+            style=theme.TextStyle.CAPTION,
+        )
+        self.receive_dir_value_label.setObjectName("panelReceiveDirValue")
+        self.receive_dir_value_label.setWordWrap(True)
+        self.receive_dir_value_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        recv_dir_btns = QHBoxLayout()
+        recv_dir_btns.setContentsMargins(0, 0, 0, 0)
+        recv_dir_btns.setSpacing(theme.SPACING[1])
+        self.receive_dir_change_btn = QPushButton("", recv_dir_w)
+        self.receive_dir_change_btn.setObjectName("panelReceiveDirChangeBtn")
+        self.receive_dir_change_btn.clicked.connect(self.device_receive_dir_requested)
+        self.receive_dir_reset_btn = QPushButton("", recv_dir_w)
+        self.receive_dir_reset_btn.setObjectName("panelReceiveDirResetBtn")
+        self.receive_dir_reset_btn.clicked.connect(self.device_receive_dir_reset_requested)
+        recv_dir_btns.addWidget(self.receive_dir_change_btn)
+        recv_dir_btns.addWidget(self.receive_dir_reset_btn)
+        recv_dir_btns.addStretch(1)
+        recv_dir_col.addWidget(self.receive_dir_title_label)
+        recv_dir_col.addWidget(self.receive_dir_value_label)
+        recv_dir_col.addLayout(recv_dir_btns)
+        self.prefs_section.body_layout.addWidget(recv_dir_w)
         col.addWidget(self.prefs_section)
 
         # ---- Nhóm 2: Kết nối và bảo mật --------------------------------------------------------
@@ -670,6 +703,24 @@ class DeviceInfoPanel(QFrame):
         with QSignalBlocker(self.floating_bubble_switch):
             self.floating_bubble_switch.setChecked(bool(active))
 
+    def set_receive_dir(self, custom_dir: str | None) -> None:
+        """Cập nhật hiển thị thư mục nhận riêng cho thiết bị đang xem (`None` = mặc định chung)."""
+        cleaned = custom_dir.strip() if isinstance(custom_dir, str) else ""
+        self._custom_receive_dir = cleaned or None
+        self._sync_receive_dir_label()
+
+    def _sync_receive_dir_label(self) -> None:
+        t = QCoreApplication.translate
+        if self._custom_receive_dir:
+            self.receive_dir_value_label.setText(self._custom_receive_dir)
+            self.receive_dir_value_label.setToolTip(safe_tooltip(self._custom_receive_dir))
+            self.receive_dir_reset_btn.setVisible(True)
+        else:
+            default_txt = t("DevicePanel", "Theo mặc định chung")
+            self.receive_dir_value_label.setText(default_txt)
+            self.receive_dir_value_label.setToolTip("")
+            self.receive_dir_reset_btn.setVisible(False)
+
     def _update_meta(self) -> None:
         t = QCoreApplication.translate
         parts: list[str] = []
@@ -719,6 +770,12 @@ class DeviceInfoPanel(QFrame):
         self.floating_bubble_switch.setAccessibleDescription(bubble_tip)
         self.floating_bubble_switch.setToolTip(safe_tooltip(bubble_tip))
         self.floating_bubble_switch.retranslate()
+        self.receive_dir_title_label.setText(t("DevicePanel", "Thư mục nhận"))
+        self.receive_dir_change_btn.setText(t("DevicePanel", "Đổi…"))
+        self.receive_dir_change_btn.setAccessibleName(t("DevicePanel", "Đổi thư mục nhận riêng"))
+        self.receive_dir_reset_btn.setText(t("DevicePanel", "Mặc định"))
+        self.receive_dir_reset_btn.setAccessibleName(t("DevicePanel", "Dùng thư mục nhận mặc định"))
+        self._sync_receive_dir_label()
 
         self.security_section.set_title(t("DevicePanel", "Kết nối và bảo mật"))
         self._update_meta()

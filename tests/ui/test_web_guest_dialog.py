@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -459,4 +460,387 @@ def test_web_guest_page_composer_multiline_autogrow(qtbot: pytest.FixtureRequest
     assert any("Hang 1\nHang 2" in lbl.text() for lbl in page.chat_list_widget.findChildren(QLabel))
 
     page.stop_session()
+    page.close_dialogs()
+
+
+def test_web_guest_page_groups_many_received_images(qtbot: pytest.FixtureRequest, tmp_path) -> None:
+    """Gửi nhiều ảnh liên tiếp qua Web Guest phải gom thành 1 bong bóng album kèm nút bung/thu gọn."""
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QFrame, QPushButton
+
+    from teleport.ui.web_guest_page import WebGuestPage
+
+    mock_host = MagicMock()
+    mock_host.running = True
+    page = WebGuestPage()
+    qtbot.addWidget(page)
+    page.attach_host(mock_host)
+    page.show()
+    page.ensure_started()
+    page.peers_changed.emit(
+        [{"id": "peer_a", "name": "Chrome · Android", "ip": "192.168.1.2", "online": True}]
+    )
+
+    for idx in range(10):
+        img_path = tmp_path / f"img_{idx}.jpg"
+        img = QImage(16, 16, QImage.Format.Format_RGB32)
+        img.fill(0x228855)
+        img.save(str(img_path), "JPG")
+        page.peer_upload_completed.emit(
+            "peer_a", "Chrome · Android", img_path.name, img_path.stat().st_size, str(img_path)
+        )
+
+    assert len(page.received_entries) == 10
+    group_rows = page.chat_list_widget.findChildren(QFrame, "webGuestReceivedGroupRow")
+    single_rows = page.chat_list_widget.findChildren(QFrame, "webGuestReceivedRow")
+    assert len(group_rows) == 1
+    assert len(single_rows) == 0
+
+    reveal_group_btns = page.chat_list_widget.findChildren(QPushButton, "webGuestRevealGroupBtn")
+    toggle_btns = page.chat_list_widget.findChildren(QPushButton, "webGuestToggleGroupBtn")
+    assert len(reveal_group_btns) == 1
+    assert len(toggle_btns) == 1
+    assert "(10)" in toggle_btns[0].text()
+
+    # Mở rộng rồi thu gọn danh sách
+    toggle_btns[0].click()
+    toggle_btns_expanded = page.chat_list_widget.findChildren(QPushButton, "webGuestToggleGroupBtn")
+    assert len(toggle_btns_expanded) == 1
+    assert "Thu gọn" in toggle_btns_expanded[0].text()
+
+    toggle_btns_expanded[0].click()
+    toggle_btns_collapsed = page.chat_list_widget.findChildren(QPushButton, "webGuestToggleGroupBtn")
+    assert "(10)" in toggle_btns_collapsed[0].text()
+
+    page.stop_session()
+    page.close_dialogs()
+
+
+def test_web_guest_page_parallel_upload_progress(qtbot: pytest.FixtureRequest, tmp_path) -> None:
+    """Thanh tiến độ tổng hợp đúng nhiều tệp tải lên song song và chỉ ẩn khi tất cả hoàn tất."""
+    from teleport.ui.web_guest_page import WebGuestPage
+
+    mock_host = MagicMock()
+    mock_host.running = True
+    page = WebGuestPage()
+    qtbot.addWidget(page)
+    page.attach_host(mock_host)
+    page.show()
+    page.ensure_started()
+    page.peers_changed.emit(
+        [{"id": "peer_a", "name": "Chrome · Android", "ip": "192.168.1.2", "online": True}]
+    )
+
+    page.upload_progress.emit("a.jpg", 50, 100)
+    page.upload_progress.emit("b.jpg", 50, 100)
+    assert page.progress_container.isVisibleTo(page)
+    assert page.progress_bar.value() == 50
+    assert "2 tệp" in page.progress_label.text()
+
+    f_a = tmp_path / "a.jpg"
+    f_b = tmp_path / "b.jpg"
+    f_a.write_bytes(b"a" * 100)
+    f_b.write_bytes(b"b" * 100)
+
+    # Tệp đầu xong, tệp thứ hai đang chạy -> vẫn giữ thanh tiến độ
+    page.peer_upload_completed.emit("peer_a", "Chrome · Android", "a.jpg", 100, str(f_a))
+    assert page.progress_container.isVisibleTo(page)
+    assert "b.jpg" in page.progress_label.text()
+
+    # Tệp thứ hai xong -> mới ẩn thanh tiến độ
+    page.peer_upload_completed.emit("peer_a", "Chrome · Android", "b.jpg", 100, str(f_b))
+    assert not page.progress_container.isVisibleTo(page)
+
+    page.stop_session()
+    page.close_dialogs()
+
+
+def test_web_guest_page_groups_many_shared_paths(qtbot: pytest.FixtureRequest, tmp_path) -> None:
+    """Chọn chia sẻ nhiều tệp cùng lúc phải gom thành 1 bong bóng và cho phép gỡ cả nhóm."""
+    from PySide6.QtWidgets import QFrame, QPushButton
+
+    from teleport.ui.web_guest_page import WebGuestPage
+
+    mock_host = MagicMock()
+    mock_host.running = True
+    page = WebGuestPage()
+    qtbot.addWidget(page)
+    page.attach_host(mock_host)
+    page.show()
+    page.ensure_started()
+
+    files = []
+    for idx in range(4):
+        f = tmp_path / f"share_{idx}.txt"
+        f.write_text(f"data {idx}", encoding="utf-8")
+        files.append(f)
+
+    assert page.add_shared_paths(files) == 4
+    group_rows = page.chat_list_widget.findChildren(QFrame, "webGuestSharedGroupRow")
+    single_rows = page.chat_list_widget.findChildren(QFrame, "webGuestSharedRow")
+    assert len(group_rows) == 1
+    assert len(single_rows) == 0
+
+    rm_all_btns = page.chat_list_widget.findChildren(QPushButton, "webGuestRemoveSharedGroupBtn")
+    assert len(rm_all_btns) == 1
+    rm_all_btns[0].click()
+    assert page.shared_paths == ()
+    assert page.chat_list_widget.findChildren(QFrame, "webGuestSharedGroupRow") == []
+
+    page.stop_session()
+    page.close_dialogs()
+
+
+def test_web_guest_page_per_peer_receive_dir(qtbot: pytest.FixtureRequest, tmp_path) -> None:
+    """Cột phải WebGuestPage cho phép đổi và đặt lại thư mục nhận riêng theo từng thiết bị."""
+    from pathlib import Path
+
+    from PySide6.QtWidgets import QPushButton
+
+    from teleport.ui.web_guest_page import WebGuestPage
+
+    mock_host = MagicMock()
+    mock_host.running = True
+    page = WebGuestPage()
+    qtbot.addWidget(page)
+    page.attach_host(mock_host)
+    page.show()
+    page.ensure_started()
+
+    # Chưa chọn thiết bị -> nút Đổi… bị vô hiệu
+    assert not page.peer_recv_dir_change_btn.isEnabled()
+    assert not page.peer_recv_dir_reset_btn.isVisible()
+
+    page.peers_changed.emit(
+        [
+            {"id": "peer_a", "name": "Edge · Windows", "ip": "192.168.1.10", "online": True},
+            {"id": "peer_b", "name": "Chrome · Android", "ip": "192.168.1.11", "online": True},
+        ]
+    )
+    assert page.peer_recv_dir_change_btn.isEnabled()
+    assert "mặc định" in page.peer_recv_dir_value.text().lower()
+
+    dir_a = tmp_path / "dir_a"
+    dir_a.mkdir()
+    page.set_peer_receive_dir("peer_a", dir_a)
+    assert page.peer_recv_dir_value.text() == str(dir_a)
+    assert page.peer_recv_dir_reset_btn.isVisibleTo(page)
+    assert mock_host.call.called
+
+    # Chuyển sang peer_b -> hiển thị mặc định chung (không lẫn với peer_a)
+    peer_btns = page.peer_list_widget.findChildren(QPushButton, "webGuestPeerItemBtn")
+    peer_btns[1].click()
+    assert "mặc định" in page.peer_recv_dir_value.text().lower()
+    assert not page.peer_recv_dir_reset_btn.isVisibleTo(page)
+
+    # Quay lại peer_a -> vẫn giữ đúng dir_a và nút Mặc định xóa về chung
+    peer_btns = page.peer_list_widget.findChildren(QPushButton, "webGuestPeerItemBtn")
+    peer_btns[0].click()
+    assert Path(page.peer_recv_dir_value.text()) == dir_a
+    page.peer_recv_dir_reset_btn.click()
+    assert "mặc định" in page.peer_recv_dir_value.text().lower()
+    assert not page.peer_recv_dir_reset_btn.isVisibleTo(page)
+
+    page.stop_session()
+    page.close_dialogs()
+
+
+def test_web_guest_group_expanded_scroll_isolation_and_elided_names(
+    qtbot: pytest.FixtureRequest, tmp_path
+) -> None:
+    """Danh sách mở rộng không làm lăn khung chat ngoài và không để tên file dài đẩy che nút."""
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QImage, QWheelEvent
+    from PySide6.QtWidgets import QApplication, QFrame, QPushButton, QScrollArea
+
+    from teleport.ui.web_guest_page import WebGuestPage
+
+    mock_host = MagicMock()
+    mock_host.running = True
+    page = WebGuestPage()
+    qtbot.addWidget(page)
+    page.attach_host(mock_host)
+    page.resize(1100, 700)
+    page.show()
+    page.ensure_started()
+    page.peers_changed.emit(
+        [{"id": "peer_a", "name": "Chrome · Android", "ip": "192.168.1.2", "online": True}]
+    )
+
+    for idx in range(8):
+        long_name = f"Messenger_creation_{'A' * 60}_{idx}.jpeg"
+        img_path = tmp_path / long_name
+        img = QImage(16, 16, QImage.Format.Format_RGB32)
+        img.fill(0x228855)
+        img.save(str(img_path), "JPG")
+        page.peer_upload_completed.emit(
+            "peer_a", "Chrome · Android", long_name, img_path.stat().st_size, str(img_path)
+        )
+
+    toggle_btns = page.chat_list_widget.findChildren(QPushButton, "webGuestToggleGroupBtn")
+    assert len(toggle_btns) == 1
+    toggle_btns[0].click()
+    QApplication.processEvents()
+
+    group_row = page.chat_list_widget.findChild(QFrame, "webGuestReceivedGroupRow")
+    assert group_row is not None
+    inner_scrolls = group_row.findChildren(QScrollArea)
+    assert len(inner_scrolls) == 1
+    inner_scroll = inner_scrolls[0]
+    assert inner_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+
+    # Gửi sự kiện lăn chuột vào vùng cuộn con -> phải được chấp nhận (không truyền lên chat_scroll)
+    wheel = QWheelEvent(
+        QPointF(10, 10),
+        QPointF(10, 10),
+        QPoint(0, 0),
+        QPoint(0, -120),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    inner_scroll.wheelEvent(wheel)
+    assert wheel.isAccepted()
+
+    # Các nút Mở file / Hiện trong thư mục trong danh sách con phải nằm trọn trong khung nhìn
+    vp_width = inner_scroll.viewport().width()
+    action_btns = [b for b in inner_scroll.findChildren(QPushButton)]
+    assert len(action_btns) >= 8
+    for btn in action_btns:
+        assert btn.geometry().right() <= vp_width + 4
+
+    page.stop_session()
+    page.close_dialogs()
+
+
+def test_web_guest_peer_card_new_message_notification(qtbot: pytest.FixtureRequest) -> None:
+    """Thẻ thiết bị hiện huy hiệu chưa đọc và hiệu ứng nhấp nháy khi có tin nhắn mới."""
+    from PySide6.QtWidgets import QPushButton
+
+    from teleport.ui.web_guest_page import WebGuestPage, _PeerItemButton
+
+    mock_host = MagicMock()
+    mock_host.running = True
+    page = WebGuestPage()
+    qtbot.addWidget(page)
+    page.attach_host(mock_host)
+    page.resize(1100, 700)
+    page.show()
+    page.ensure_started()
+    page.peers_changed.emit(
+        [
+            {"id": "peer_a", "name": "Edge · Windows", "ip": "192.168.1.10", "online": True},
+            {"id": "peer_b", "name": "Chrome · Android", "ip": "192.168.1.2", "online": True},
+        ]
+    )
+
+    # Tin từ thiết bị khác chưa chọn: tăng số chưa đọc, giữ "(1)" cho accessibility và bật hiệu ứng
+    page.peer_text_received.emit("peer_b", "Chrome · Android", "Tin mới từ Android")
+    peer_btns = page.peer_list_widget.findChildren(QPushButton, "webGuestPeerItemBtn")
+    assert len(peer_btns) == 2
+    btn_b = peer_btns[1]
+    assert isinstance(btn_b, _PeerItemButton)
+    assert btn_b.unread_count == 1
+    assert "(1)" in btn_b.text()
+    assert btn_b.flash_level > 0.0
+    assert page._peer_flash_timer.isActive()
+    assert not btn_b.grab().isNull()
+
+    # Tin từ thiết bị đang mở: vẫn bật chấm/viền nhấp nháy báo có tin mới dù unread == 0
+    page.peer_text_received.emit("peer_a", "Edge · Windows", "Tin mới ngay trên luồng đang xem")
+    peer_btns = page.peer_list_widget.findChildren(QPushButton, "webGuestPeerItemBtn")
+    btn_a = peer_btns[0]
+    assert isinstance(btn_a, _PeerItemButton)
+    assert btn_a.unread_count == 0
+    assert btn_a.flash_level > 0.0
+    assert not btn_a.grab().isNull()
+
+    # Chọn sang thiết bị B -> xóa số chưa đọc và tắt hiệu ứng nhấp nháy của B
+    btn_b.click()
+    peer_btns_after = page.peer_list_widget.findChildren(QPushButton, "webGuestPeerItemBtn")
+    btn_b_after = peer_btns_after[1]
+    assert isinstance(btn_b_after, _PeerItemButton)
+    assert btn_b_after.unread_count == 0
+    assert "(1)" not in btn_b_after.text()
+    assert btn_b_after.flash_level == 0.0
+
+    page.stop_session()
+    assert not page._peer_flash_timer.isActive()
+    page.close_dialogs()
+
+
+def test_web_guest_peer_receive_dir_picker_uses_native_dialog(
+    qtbot: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hộp chọn thư mục nhận cho máy Web Guest mở ở chế độ File Explorer gốc (không `NonModal`)."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QFileDialog
+
+    import teleport.ui.web_guest_page as wgp
+    from teleport.ui.web_guest_page import WebGuestPage
+
+    created: list[QFileDialog] = []
+    opened: list[QFileDialog] = []
+
+    def _factory(parent=None) -> QFileDialog:
+        dlg = QFileDialog(parent)
+        created.append(dlg)
+        return dlg
+
+    monkeypatch.setattr(wgp, "file_dialog_factory", _factory)
+    monkeypatch.setattr(QFileDialog, "open", lambda self: opened.append(self))
+
+    mock_host = MagicMock()
+    mock_host.running = True
+    page = WebGuestPage()
+    qtbot.addWidget(page)
+    page.attach_host(mock_host)
+    page.peers_changed.emit(
+        [{"id": "peer_a", "name": "Chrome · Android", "ip": "192.168.1.2", "online": True}]
+    )
+
+    page.peer_recv_dir_change_btn.click()
+    assert len(created) == 1
+    dlg = created[0]
+    assert opened == [dlg]
+    assert not dlg.testOption(QFileDialog.Option.DontUseNativeDialog)
+    assert dlg.windowModality() != Qt.WindowModality.NonModal
+    page.close_dialogs()
+
+
+def test_narrow_window_layout_no_horizontal_scroll_or_composer_overlap(qapp, qtbot, tmp_path: Path) -> None:
+    """Khi thu nhỏ cửa sổ về 720x460, khung chat không cuộn ngang và thanh nhập tin không bị chèn nút."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor, QImage
+
+    from teleport.ui.web_guest_page import WebGuestPage
+
+    mock_host = MagicMock()
+    mock_host.running = True
+    page = WebGuestPage()
+    qtbot.addWidget(page)
+    page.attach_host(mock_host)
+    page.peers_changed.emit(
+        [{"id": "peer_a", "name": "Chrome · Android", "ip": "192.168.1.2", "online": True}]
+    )
+    page.show()
+    page.resize(720, 460)
+    qtbot.wait(30)
+
+    for idx in range(3):
+        img_path = tmp_path / f"shot_{idx}.png"
+        img = QImage(80, 80, QImage.Format.Format_RGBA8888)
+        img.fill(QColor(20, 120, 200))
+        assert img.save(str(img_path), "PNG")
+        page.peer_upload_completed.emit("peer_a", "Chrome · Android", img_path.name, 1024, img_path)
+
+    qtbot.wait(30)
+
+    assert page.chat_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    assert page.left_panel.width() <= 170
+    assert page.right_panel.width() <= 232
+    assert page.send_text_btn.geometry().right() <= page.composer.rect().right()
+    assert page.text_input.geometry().right() < page.send_text_btn.geometry().left()
+    assert page.session_toggle_btn.geometry().right() <= page.right_panel.rect().right()
     page.close_dialogs()

@@ -34,8 +34,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
-from teleport.ui import motion, sounds, theme
-from teleport.ui.sounds import SoundCue
+from teleport.ui import motion, theme
 from teleport.ui.widgets_base import _PALETTE_EVENTS, _demibold, _plain_label, _repolish
 
 TOGGLE_TRACK = QSize(44, 24)  # px, rãnh của công tắc
@@ -67,9 +66,6 @@ class ToggleSwitch(QAbstractButton):
         self._knob = 1.0 if self.isChecked() else 0.0
         self._knob_target = self._knob
         self.toggled.connect(self._sync_knob)
-        self.clicked.connect(
-            lambda _checked=False: sounds.play(SoundCue.TOGGLE_TICK, window_visible=self.isVisible())
-        )
         self.retranslate()
 
     def knob_position(self) -> float:
@@ -610,7 +606,7 @@ class ChatInputEdit(QPlainTextEdit):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.document().setDocumentMargin(2.0)
+        self.document().setDocumentMargin(1.0)
         self.textChanged.connect(self._sync_height)
         self.document().documentLayout().documentSizeChanged.connect(self._sync_height)
         self._sync_height()
@@ -624,8 +620,11 @@ class ChatInputEdit(QPlainTextEdit):
         self.setPlainText(value)
 
     def _sync_height(self, *_args: object) -> None:
-        doc_h = self.document().documentLayout().documentSize().height()
-        raw_lines = max(self._min_lines, math.ceil(doc_h))
+        if not self.toPlainText():
+            raw_lines = self._min_lines
+        else:
+            doc_h = self.document().documentLayout().documentSize().height()
+            raw_lines = max(self._min_lines, math.ceil(doc_h - 1e-4))
         clamped = min(raw_lines, self._max_lines)
         policy = (
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
@@ -638,8 +637,8 @@ class ChatInputEdit(QPlainTextEdit):
         frame = self.frameWidth() * 2
         doc_margin = math.ceil(self.document().documentMargin() * 2)
         cm = self.contentsMargins()
-        pad = frame + doc_margin + cm.top() + cm.bottom() + 8
-        single_h = max(34, line_h + pad)
+        pad = doc_margin + max(frame, cm.top() + cm.bottom()) + 4
+        single_h = max(32, line_h + pad)
         target_h = single_h + (clamped - 1) * line_h
         if target_h != self._last_height:
             self._last_height = target_h

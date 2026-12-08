@@ -12,8 +12,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QCoreApplication, QTimer, QUrl
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog
+from PySide6.QtCore import QCoreApplication, Qt, QTimer, QUrl
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QWidget
 
 from teleport.app import autostart
 from teleport.app import node as app_node
@@ -22,7 +22,7 @@ from teleport.app.firewall import FirewallIssue, check_firewall_status
 from teleport.app.settings import DeviceSettings
 from teleport.app.transfers import TransferKey
 from teleport.trust.identity import CERT_FILE
-from teleport.ui import first_run, receive_dir, shell, texts
+from teleport.ui import first_run, motion, receive_dir, shell, texts
 from teleport.ui import transfers as ui_transfers
 from teleport.ui.app_selftest import (
     _first_run_autostart,
@@ -35,7 +35,7 @@ from teleport.ui.first_run import FirstRunChoice, TextSource
 from teleport.ui.main_window import Page, ViewState
 from teleport.ui.receive_dir import ChangeError
 from teleport.ui.settings import Section
-from teleport.ui.widgets import InfoLevel
+from teleport.ui.widgets import InfoLevel, style_confirm_box
 
 if TYPE_CHECKING:
     from teleport.ui.app import GuiApp
@@ -434,6 +434,7 @@ def _on_device_settings_synced(self: GuiApp, devices: object) -> None:
                 device_id,
                 clipboard=setting.clipboard,
                 auto_accept=not setting.ask_before_receive,
+                receive_dir=setting.receive_dir,
             )
 
 
@@ -455,6 +456,18 @@ def _on_header_auto_accept_toggled(self: GuiApp, device_id: str, enabled: bool) 
         return
     host.call(
         lambda node: node.set_ask_before_receive(device_id, not bool(enabled)),
+        functools.partial(self._on_header_setting_done, host),
+    )
+
+
+def _on_header_receive_dir_changed(self: GuiApp, device_id: str, path: object) -> None:
+    host = self.host
+    if host is None or self._quitting:
+        self.settings.refresh()
+        return
+    target = str(path) if isinstance(path, str) and path else None
+    host.call(
+        lambda node: node.set_device_receive_dir(device_id, target),
         functools.partial(self._on_header_setting_done, host),
     )
 
@@ -482,16 +495,44 @@ def _on_header_retry_connect(self: GuiApp, _device_id: str) -> None:
 def _on_header_clear_history(self: GuiApp, device_id: str) -> None:
     if self._quitting or self.host is None:
         return
+    old_box = getattr(self, "_clear_device_history_box", None)
+    if isinstance(old_box, QMessageBox):
+        old_box.close()
+        old_box.deleteLater()
+        self._clear_device_history_box = None
     t = QCoreApplication.translate
-    self.transfers.view.show_notice(
-        lambda: texts.fill(
+    win = getattr(self, "window", None)
+    view_widget = self.transfers.view if isinstance(self.transfers.view, QWidget) else None
+    parent: QWidget | None = win if isinstance(win, QWidget) else view_widget
+    box = QMessageBox(parent)
+    box.setObjectName("clearDeviceHistoryBox")
+    box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    box.setWindowTitle(t("GuiApp", "Xóa lịch sử"))
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setText(
+        texts.fill(
             t("GuiApp", "Xóa lịch sử truyền với {name}? Các file đã lưu vẫn giữ nguyên."),
             name=self._peer_label(device_id),
-        ),
-        lambda: t("GuiApp", "Xác nhận xóa"),
-        lambda: self._clear_device_history_now(device_id),
-        level=InfoLevel.WARNING,
+        )
     )
+    accept = box.addButton(t("GuiApp", "Xác nhận xóa"), QMessageBox.ButtonRole.DestructiveRole)
+    cancel = box.addButton(t("GuiApp", "Hủy"), QMessageBox.ButtonRole.RejectRole)
+    style_confirm_box(box, parent, action_button=accept, danger=True)
+    motion.fade_in_on_show(box)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+
+    def _finished(_result: int) -> None:
+        if getattr(self, "_clear_device_history_box", None) is box:
+            self._clear_device_history_box = None
+        clicked = box.clickedButton()
+        box.deleteLater()
+        if clicked is accept and not self._quitting:
+            self._clear_device_history_now(device_id)
+
+    box.finished.connect(_finished)
+    self._clear_device_history_box = box
+    box.open()
 
 
 def _clear_device_history_now(self: GuiApp, device_id: str) -> None:

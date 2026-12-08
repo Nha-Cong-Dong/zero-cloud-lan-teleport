@@ -108,6 +108,7 @@ class WebGuestManager:
 
         self._server: WebGuestHttpServer | None = None
         self._session_info: GuestSessionInfo | None = None
+        self._peer_upload_dirs: dict[str, Path] = {}
 
     @property
     def session_info(self) -> GuestSessionInfo | None:
@@ -162,6 +163,8 @@ class WebGuestManager:
             for p in shared_files:
                 if p.is_file() or p.is_dir():
                     self._server.add_shared_file(p)
+        for pid, pdir in self._peer_upload_dirs.items():
+            self._server.set_peer_upload_dir(pid, pdir)
 
         if port is None:
             try:
@@ -248,6 +251,19 @@ class WebGuestManager:
         self.auto_accept = bool(enabled)
         if self._server is not None:
             self._server.set_auto_accept(self.auto_accept)
+
+    def set_peer_upload_dir(self, peer_id: str, path: Path | None) -> None:
+        """Đặt hoặc gỡ (`None`) thư mục nhận riêng cho một thiết bị trình duyệt."""
+        if path is None:
+            self._peer_upload_dirs.pop(peer_id, None)
+        else:
+            self._peer_upload_dirs[peer_id] = path
+        if self._server is not None:
+            self._server.set_peer_upload_dir(peer_id, path)
+
+    def peer_upload_dir(self, peer_id: str) -> Path | None:
+        """Trả thư mục nhận riêng đã đặt cho `peer_id` (hoặc `None`)."""
+        return self._peer_upload_dirs.get(peer_id)
 
     def resolve_upload_request(self, upload_id: str, accept: bool) -> bool:
         """Phản hồi yêu cầu gửi tệp từ trình duyệt khi tắt tự động nhận tệp."""

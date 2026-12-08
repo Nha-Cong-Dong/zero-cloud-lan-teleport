@@ -667,6 +667,9 @@ class Node:
                 suspend_sends=self._suspend_sends,
                 delta_enabled=settings.delta_sync if self._delta_sync_arg is None else self._delta_sync_arg,
                 routing_rules=settings.routing_rules,
+                device_receive_dirs={
+                    did: ds.receive_dir for did, ds in settings.devices.items() if ds.receive_dir
+                },
                 swarm_enabled=self._swarm_enabled,
             )
             if settings.temp_retention_days is not None:
@@ -1208,6 +1211,7 @@ class Node:
     stop_guest_session = _settings.stop_guest_session
     set_ask_before_receive = _settings.set_ask_before_receive
     set_clipboard = _settings.set_clipboard
+    set_device_receive_dir = _settings.set_device_receive_dir
     set_visible = _settings.set_visible
     set_stealth = _settings.set_stealth
     set_create_subfolder = _settings.set_create_subfolder

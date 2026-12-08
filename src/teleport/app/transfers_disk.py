@@ -404,12 +404,17 @@ async def _lane_op(
                     filename=action.name,
                     rel_path=action.rel_path,
                 )
+                dest_path: Path | None = None
                 if rule is not None:
+                    dest_path = Path(rule.destination)
+                elif device_id in self._device_receive_dirs:
+                    dest_path = Path(self._device_receive_dirs[device_id])
+                if dest_path is not None:
                     sub_dir = (rd.root / lane.subfolder) if lane.subfolder else None
                     deliver = functools.partial(
                         _deliver_routed_and_prune,
                         path,
-                        Path(rule.destination),
+                        dest_path,
                         name=action.name,
                         rel_path=action.rel_path,
                         mtime_ms=action.mtime,

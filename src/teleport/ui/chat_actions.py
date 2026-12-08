@@ -16,6 +16,7 @@ from PySide6.QtGui import (
     QPixmap,
 )
 from PySide6.QtWidgets import (
+    QFileDialog,
     QWidget,
 )
 from shiboken6 import isValid
@@ -46,6 +47,7 @@ from teleport.ui.shortcuts import Shortcut
 from teleport.ui.thumbnails import (
     THUMB_DEFAULT_SIZE,
     QuickPreviewDialog,
+    is_thumbnailable,
 )
 from teleport.ui.widgets import (
     InfoLevel,
@@ -256,6 +258,25 @@ def _request_bubble_thumb(self: ChatView, bubble: TransferBubble | HistoryBubble
     )
 
 
+def _collect_preview_gallery(self: ChatView) -> list[Path]:
+    """Thu thập danh sách ảnh hiện có trong luồng đang mở (theo thứ tự cũ → mới)."""
+    thread = self._threads.get(self._device_id) if self._device_id is not None else None
+    source_bubbles = thread.bubbles() if thread is not None else self.rows()
+    gallery: list[Path] = []
+    for b in source_bubbles:
+        if isinstance(b, HistoryBubble):
+            saved = b.entry.saved_path
+            cands = [Path(saved)] if saved else []
+        elif isinstance(b, TransferBubble):
+            cands = list(b.saved_paths) if b.saved_paths else ([b.last_path] if b.last_path else [])
+        else:
+            continue
+        for p in cands:
+            if is_thumbnailable(p) and p.is_file():
+                gallery.append(p)
+    return gallery
+
+
 def _open_thumb_preview(self: ChatView, path: Path) -> None:
     old = self._preview_dialog
     if old is not None and isValid(old):
@@ -263,7 +284,9 @@ def _open_thumb_preview(self: ChatView, path: Path) -> None:
     dlg = QuickPreviewDialog(
         path,
         self,
+        paths=_collect_preview_gallery(self),
         on_open=lambda p: self._open_single_file(p, None),
+        on_reveal=lambda p: self._reveal((p,), self._receive_dir),
     )
     self._preview_dialog = dlg
     dlg.destroyed.connect(lambda _obj=None, target=dlg: self._clear_preview(target))
@@ -352,6 +375,53 @@ def _on_header_clear_history(self: ChatView) -> None:
 def _on_header_floating_bubble_toggled(self: ChatView, checked: bool) -> None:
     if self._device_id is not None:
         self.header_floating_bubble_toggled.emit(self._device_id, bool(checked))
+
+
+def _clear_device_dir_dialog(self: ChatView, dlg: QFileDialog) -> None:
+    if self._device_dir_dialog is dlg:
+        self._device_dir_dialog = None
+
+
+def _on_header_receive_dir_requested(self: ChatView) -> None:
+    device_id = self._device_id
+    if device_id is None:
+        return
+    old = self._device_dir_dialog
+    if old is not None and isValid(old):
+        old.close()
+    dlg = QFileDialog(self)
+    dlg.setObjectName("chatDeviceReceiveDirDialog")
+    dlg.setWindowTitle(QCoreApplication.translate("Chat", "Chọn thư mục nhận cho máy này"))
+    dlg.setFileMode(QFileDialog.FileMode.Directory)
+    dlg.setOption(QFileDialog.Option.ShowDirsOnly, True)
+    dlg.setWindowModality(Qt.WindowModality.WindowModal)
+    dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    cur = self._device_receive_dirs.get(device_id)
+    if cur:
+        dlg.setDirectory(cur)
+    elif self._receive_dir is not None:
+        dlg.setDirectory(str(self._receive_dir))
+    self._device_dir_dialog = dlg
+
+    def _on_selected(folder: str, did: str = device_id) -> None:
+        if folder:
+            self._device_receive_dirs[did] = folder
+            if did == self._device_id:
+                self.info_panel.set_receive_dir(folder)
+            self.header_receive_dir_changed.emit(did, folder)
+
+    dlg.fileSelected.connect(_on_selected)
+    dlg.finished.connect(lambda _res=0, target=dlg: self._clear_device_dir_dialog(target))
+    dlg.destroyed.connect(lambda _obj=None, target=dlg: self._clear_device_dir_dialog(target))
+    dlg.open()
+
+
+def _on_header_receive_dir_reset(self: ChatView) -> None:
+    if self._device_id is None:
+        return
+    self._device_receive_dirs.pop(self._device_id, None)
+    self.info_panel.set_receive_dir(None)
+    self.header_receive_dir_changed.emit(self._device_id, None)
 
 
 def _on_search_query(self: ChatView, query: str) -> None:

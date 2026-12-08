@@ -43,7 +43,7 @@ WEB_GUEST_HTML = """<!DOCTYPE html>
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <meta name="theme-color" content="#141416">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -73,7 +73,7 @@ WEB_GUEST_HTML = """<!DOCTYPE html>
 :root[data-theme="dark"][data-accent="rose"]{--accent:#6A2A3D;--accent-hover:#5E2536;--accent-pressed:#52202F;--accent-text:#F7B9CA;--accent-strong:#EE7D9E;--accent-subtle:#4F2330;}
 :root[data-theme="dark"][data-accent="amber"]{--accent:#5C4417;--accent-hover:#503B14;--accent-pressed:#443211;--accent-text:#F5D08A;--accent-strong:#E0A845;--accent-subtle:#45361A;}
 :root[data-theme="dark"][data-accent="graphite"]{--accent:#4A433A;--accent-hover:#413B33;--accent-pressed:#38332C;--accent-text:#E6DED1;--accent-strong:#B5AA98;--accent-subtle:#3A342D;}
-*{box-sizing:border-box;margin:0;padding:0;}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
 body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--surface);color:var(--text);line-height:1.5;padding:16px;display:flex;flex-direction:column;align-items:center;min-height:100vh;}
 :focus-visible{outline:2px solid var(--text);outline-offset:2px;}
 .container{width:100%;max-width:540px;display:flex;flex-direction:column;gap:14px;}
@@ -121,7 +121,7 @@ header{display:flex;justify-content:space-between;align-items:center;padding:12p
 .empty-state{text-align:center;color:var(--muted);padding:32px 16px;font-size:0.9rem;}
 footer{text-align:center;font-size:0.75rem;color:var(--muted);margin-top:auto;padding:14px 0;}
 .text-form{display:flex;flex-direction:column;gap:10px;margin-bottom:14px;}
-.text-input{width:100%;padding:10px 12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--text);font-family:inherit;font-size:0.92rem;resize:vertical;}
+.text-input{width:100%;padding:7px 12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--text);font-family:inherit;font-size:0.92rem;min-height:36px;resize:vertical;}
 .text-form-actions{display:flex;justify-content:flex-end;}
 .text-item{border:1px solid var(--border);padding:10px 13px;display:flex;flex-direction:column;gap:5px;max-width:88%;}
 .text-item.from-host{align-self:flex-start;background:var(--raised);border-radius:14px 14px 14px 4px;}
@@ -189,9 +189,9 @@ footer{text-align:center;font-size:0.75rem;color:var(--muted);margin-top:auto;pa
 </button>
 </div>
 <div class="card" id="uploadSection">
-<input type="file" id="filePicker" multiple class="hidden" onchange="handleFilesSelected(this.files);this.value=''">
-<input type="file" id="folderPicker" webkitdirectory directory multiple class="hidden" onchange="handleFilesSelected(this.files);this.value=''">
-<input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" onchange="handleFilesSelected(this.files);this.value=''">
+<input type="file" id="filePicker" multiple class="hidden" onchange="handleFilesSelected(Array.from(this.files||[]));this.value=''">
+<input type="file" id="folderPicker" webkitdirectory directory multiple class="hidden" onchange="handleFilesSelected(Array.from(this.files||[]));this.value=''">
+<input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" onchange="handleFilesSelected(Array.from(this.files||[]));this.value=''">
 <div class="dropzone" id="dropZone" onclick="document.getElementById('filePicker').click()">
 <div class="drop-badge">
 <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"></path><path d="m7 9 5-5 5 5"></path><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path></svg>
@@ -223,7 +223,7 @@ footer{text-align:center;font-size:0.75rem;color:var(--muted);margin-top:auto;pa
 </div>
 <div class="card hidden" id="textSection">
 <div class="text-form" id="textForm">
-<textarea class="text-input" id="textInput" rows="3" placeholder=""></textarea>
+<textarea class="text-input" id="textInput" rows="1" placeholder=""></textarea>
 <div class="text-form-actions"><button type="button" class="btn-action" id="sendTextBtn" onclick="sendText()"></button></div>
 </div>
 <div class="file-list" id="textList"><div class="empty-state" id="textEmpty"></div></div>
@@ -236,6 +236,9 @@ footer{text-align:center;font-size:0.75rem;color:var(--muted);margin-top:auto;pa
 </main>
 </div>
 <script>
+const $ = (id) => document.getElementById(id);
+const ce = (tag) => document.createElement(tag);
+const enc = encodeURIComponent;
 const urlParams = new URLSearchParams(window.location.search);
 const token = urlParams.get('token') || '';
 let currentLang = (() => { try { const s = localStorage.getItem('zcl_lang'); if (s === 'vi' || s === 'en') return s; } catch (_) {} return (navigator.language || '').toLowerCase().startsWith('vi') ? 'vi' : 'en'; })();
@@ -267,7 +270,7 @@ return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)')
 }
 
 function updateThemeBtn() {
-const btn = document.getElementById('themeBtn');
+const btn = $('themeBtn');
 if (!btn) return;
 const dk = isDarkNow();
 btn.title = currentLang === 'vi'
@@ -323,7 +326,7 @@ at += dur * 0.72;
 }
 
 function updateSoundBtn() {
-const btn = document.getElementById('soundBtn');
+const btn = $('soundBtn');
 if (!btn) return;
 btn.title = currentLang === 'vi' ? (soundEnabled ? 'Tắt âm thông báo' : 'Bật âm thông báo') : (soundEnabled ? 'Mute sound' : 'Unmute sound');
 btn.setAttribute('aria-label', btn.title);
@@ -428,27 +431,27 @@ if (window.ZclHub && window.ZclHub.onLangChange) window.ZclHub.onLangChange(curr
 function updateTexts() {
 const t = I18N[currentLang];
 document.documentElement.lang = currentLang;
-document.getElementById('langBtn').innerText = currentLang === 'vi' ? 'EN' : 'VI';
+$('langBtn').innerText = currentLang === 'vi' ? 'EN' : 'VI';
 if (peerDeviceName) {
-document.getElementById('hdrTitle').innerText = peerDeviceName;
+$('hdrTitle').innerText = peerDeviceName;
 if (!window.ZclHub || !window.ZclHub.isPeerSelected()) {
-document.getElementById('peerInfo').innerText = t.peer;
+$('peerInfo').innerText = t.peer;
 }
 }
-document.getElementById('tabUploadText').innerText = t.tabUpload;
-document.getElementById('tabDownloadText').innerText = t.tabDownload;
-document.getElementById('tabTextLabel').innerText = t.tabText;
-document.getElementById('dropzoneTitle').innerText = t.dropTitle;
-document.getElementById('dropzoneSub').innerText = t.dropSub;
-document.getElementById('winDropLabel').innerText = t.winDrop;
-document.getElementById('btnSelectText').innerText = t.btnSelect;
-document.getElementById('btnSelectFolderText').innerText = t.btnSelectFolder;
-document.getElementById('btnCameraText').innerText = t.btnCamera;
-document.getElementById('downloadAllText').innerText = t.downloadAll;
-document.getElementById('textInput').placeholder = t.textPlaceholder;
-document.getElementById('sendTextBtn').innerText = t.sendText;
+$('tabUploadText').innerText = t.tabUpload;
+$('tabDownloadText').innerText = t.tabDownload;
+$('tabTextLabel').innerText = t.tabText;
+$('dropzoneTitle').innerText = t.dropTitle;
+$('dropzoneSub').innerText = t.dropSub;
+$('winDropLabel').innerText = t.winDrop;
+$('btnSelectText').innerText = t.btnSelect;
+$('btnSelectFolderText').innerText = t.btnSelectFolder;
+$('btnCameraText').innerText = t.btnCamera;
+$('downloadAllText').innerText = t.downloadAll;
+$('textInput').placeholder = t.textPlaceholder;
+$('sendTextBtn').innerText = t.sendText;
 updateScopeBadge();
-if (sessionExpired) { document.getElementById('expiredBanner').innerText = t.expiredOneShot; }
+if (sessionExpired) { $('expiredBanner').innerText = t.expiredOneShot; }
 renderDownloadList(lastFiles);
 renderTextList(lastTexts);
 refreshUploadTexts();
@@ -457,8 +460,8 @@ updateThemeBtn();
 }
 
 function updateUnreadBadges() {
-const dlBadge = document.getElementById('badgeDownload');
-const txtBadge = document.getElementById('badgeText');
+const dlBadge = $('badgeDownload');
+const txtBadge = $('badgeText');
 if (unreadFiles > 0) {
 dlBadge.innerText = unreadFiles > 99 ? '99+' : String(unreadFiles);
 dlBadge.classList.remove('hidden');
@@ -508,7 +511,7 @@ renderTextList(incoming);
 
 function updateScopeBadge() {
 const t = I18N[currentLang];
-const badge = document.getElementById('scopeBadge');
+const badge = $('scopeBadge');
 const labels = [];
 if (currentScope === 'receive_only') labels.push(t.scopeReceiveOnly);
 else if (currentScope === 'send_only') labels.push(t.scopeSendOnly);
@@ -522,9 +525,9 @@ badge.classList.remove('hidden');
 function applyScope(scope, oneShot) {
 currentScope = scope || 'both';
 currentOneShot = !!oneShot;
-const upBtn = document.getElementById('tabUploadBtn');
-const dlBtn = document.getElementById('tabDownloadBtn');
-const textForm = document.getElementById('textForm');
+const upBtn = $('tabUploadBtn');
+const dlBtn = $('tabDownloadBtn');
+const textForm = $('textForm');
 upBtn.classList.toggle('hidden', currentScope === 'send_only');
 dlBtn.classList.toggle('hidden', currentScope === 'receive_only');
 textForm.classList.toggle('hidden', currentScope === 'send_only');
@@ -550,22 +553,22 @@ function hubNotify() { if (window.ZclHub && window.ZclHub.onHostUpdate) window.Z
 
 function markExpired() {
 sessionExpired = true;
-const banner = document.getElementById('expiredBanner');
+const banner = $('expiredBanner');
 banner.innerText = I18N[currentLang].expiredOneShot;
 banner.classList.remove('hidden');
-document.getElementById('sendTextBtn').disabled = true;
+$('sendTextBtn').disabled = true;
 hubNotify();
 }
 
 function switchTab(tab) {
 activeTab = tab;
 window._zclActiveTab = tab;
-document.getElementById('uploadSection').classList.toggle('hidden', tab !== 'upload');
-document.getElementById('downloadSection').classList.toggle('hidden', tab !== 'download');
-document.getElementById('textSection').classList.toggle('hidden', tab !== 'text');
-document.getElementById('tabUploadBtn').classList.toggle('active', tab === 'upload');
-document.getElementById('tabDownloadBtn').classList.toggle('active', tab === 'download');
-document.getElementById('tabTextBtn').classList.toggle('active', tab === 'text');
+$('uploadSection').classList.toggle('hidden', tab !== 'upload');
+$('downloadSection').classList.toggle('hidden', tab !== 'download');
+$('textSection').classList.toggle('hidden', tab !== 'text');
+$('tabUploadBtn').classList.toggle('active', tab === 'upload');
+$('tabDownloadBtn').classList.toggle('active', tab === 'download');
+$('tabTextBtn').classList.toggle('active', tab === 'text');
 if (tab === 'download') { unreadFiles = 0; updateUnreadBadges(); }
 else if (tab === 'text') { unreadTexts = 0; updateUnreadBadges(); }
 if (tab !== 'upload') fetchInfo();
@@ -581,7 +584,7 @@ return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
 
 async function fetchInfo() {
 try {
-const resp = await fetch('/api/info?token=' + encodeURIComponent(token));
+const resp = await fetch('/api/info?token=' + enc(token));
 if (resp.status === 410) { markExpired(); return; }
 if (!resp.ok) return;
 const data = await resp.json();
@@ -589,8 +592,8 @@ if (data.device_name) {
 peerDeviceName = data.device_name;
 const t = I18N[currentLang];
 if (!window.ZclHub || !window.ZclHub.isPeerSelected()) {
-document.getElementById('hdrTitle').innerText = data.device_name;
-document.getElementById('peerInfo').innerText = t.peer;
+$('hdrTitle').innerText = data.device_name;
+$('peerInfo').innerText = t.peer;
 }
 }
 applyHostAppearance(data.theme, data.accent);
@@ -628,7 +631,7 @@ if (navigator.clipboard && navigator.clipboard.writeText) {
 navigator.clipboard.writeText(val).then(done).catch(() => {});
 return;
 }
-const ta = document.createElement('textarea');
+const ta = ce('textarea');
 ta.value = val;
 ta.style.position = 'fixed';
 ta.style.opacity = '0';
@@ -641,10 +644,10 @@ document.body.removeChild(ta);
 function renderTextList(items) {
 lastTexts = items || [];
 const t = I18N[currentLang];
-const box = document.getElementById('textList');
+const box = $('textList');
 box.innerHTML = '';
 if (lastTexts.length === 0) {
-const empty = document.createElement('div');
+const empty = ce('div');
 empty.className = 'empty-state';
 empty.id = 'textEmpty';
 empty.innerText = t.emptyText;
@@ -652,20 +655,20 @@ box.appendChild(empty);
 return;
 }
 [...lastTexts].reverse().forEach((item) => {
-const card = document.createElement('div');
+const card = ce('div');
 card.className = 'text-item ' + (item.sender === 'host' ? 'from-host' : 'from-guest');
-const head = document.createElement('div');
+const head = ce('div');
 head.className = 'text-item-head';
-const who = document.createElement('span');
+const who = ce('span');
 who.innerText = item.sender === 'host' ? t.fromHost : t.fromGuest;
-const copyBtn = document.createElement('button');
+const copyBtn = ce('button');
 copyBtn.type = 'button';
 copyBtn.className = 'btn-mini';
 copyBtn.innerText = t.copy;
 copyBtn.onclick = () => copyTextValue(item.text || '', copyBtn);
 head.appendChild(who);
 head.appendChild(copyBtn);
-const body = document.createElement('div');
+const body = ce('div');
 body.className = 'text-body';
 appendLinkSafeText(body, item.text || '');
 card.appendChild(head);
@@ -676,11 +679,11 @@ hubNotify();
 }
 
 async function sendText() {
-const inp = document.getElementById('textInput');
+const inp = $('textInput');
 const val = (inp.value || '').trim();
 if (!val || sessionExpired) return;
 try {
-const resp = await fetch('/api/text?token=' + encodeURIComponent(token), {
+const resp = await fetch('/api/text?token=' + enc(token), {
 method: 'POST',
 headers: { 'Content-Type': 'application/json' },
 body: JSON.stringify({ text: val })
@@ -700,17 +703,17 @@ renderTextList(lastTexts);
 function renderDownloadList(files) {
 lastFiles = files || [];
 const t = I18N[currentLang];
-const toolbar = document.getElementById('downloadToolbar');
-const dlAll = document.getElementById('downloadAllBtn');
+const toolbar = $('downloadToolbar');
+const dlAll = $('downloadAllBtn');
 if (lastFiles.length >= 2) {
 toolbar.classList.remove('hidden');
-dlAll.href = '/api/download-zip?token=' + encodeURIComponent(token);
+dlAll.href = '/api/download-zip?token=' + enc(token);
 dlAll.setAttribute('download', 'teleport-files.zip');
 } else { toolbar.classList.add('hidden'); }
-const container = document.getElementById('downloadList');
+const container = $('downloadList');
 container.innerHTML = '';
 if (lastFiles.length === 0) {
-const emptyEl = document.createElement('div');
+const emptyEl = ce('div');
 emptyEl.className = 'empty-state';
 emptyEl.id = 'downloadEmpty';
 emptyEl.innerText = t.emptyDownload;
@@ -718,39 +721,39 @@ container.appendChild(emptyEl);
 return;
 }
 lastFiles.forEach(f => {
-const item = document.createElement('div');
+const item = ce('div');
 item.className = 'file-item';
 if (f.is_image && !f.is_dir) {
-const thumb = document.createElement('img');
+const thumb = ce('img');
 thumb.className = 'file-thumb';
 thumb.loading = 'lazy';
 thumb.alt = '';
-thumb.src = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(token) + '&inline=1';
+thumb.src = '/api/download/' + enc(f.id) + '?token=' + enc(token) + '&inline=1';
 thumb.onerror = () => thumb.classList.add('hidden');
 item.appendChild(thumb);
 } else if (window.ZclHub && window.ZclHub.fileIcon) {
-const ico = document.createElement('div');
+const ico = ce('div');
 ico.className = 'file-thumb-ico';
 ico.innerHTML = window.ZclHub.fileIcon(f.is_dir);
 item.appendChild(ico);
 }
-const details = document.createElement('div');
+const details = ce('div');
 details.className = 'file-details';
-const nameEl = document.createElement('div');
+const nameEl = ce('div');
 nameEl.className = 'file-name';
 nameEl.title = f.name;
 nameEl.innerText = f.name;
-const metaEl = document.createElement('div');
+const metaEl = ce('div');
 metaEl.className = 'file-meta';
 metaEl.innerText = f.is_dir ? (t.folderTag + ' · ' + formatBytes(f.size)) : formatBytes(f.size);
 details.appendChild(nameEl);
 details.appendChild(metaEl);
-const link = document.createElement('a');
+const link = ce('a');
 link.className = 'btn-action';
-link.href = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(token);
+link.href = '/api/download/' + enc(f.id) + '?token=' + enc(token);
 link.setAttribute('download', f.is_dir ? (f.name + '.zip') : f.name);
 link.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`;
-const btnText = document.createElement('span');
+const btnText = ce('span');
 btnText.innerText = f.is_dir ? (t.downloadBtn + ' (.zip)') : t.downloadBtn;
 link.appendChild(btnText);
 item.appendChild(details);
@@ -760,95 +763,80 @@ container.appendChild(item);
 hubNotify();
 }
 
+const UPLOAD_CONCURRENCY = 4, MEM_LIM = 32 * 1024 * 1024, MEM_BATCH = 64 * 1024 * 1024;
 const uploadQueue = [];
-let uploadSeq = 0;
-let isUploading = false;
-let batchStartTime = 0;
+let uploadSeq = 0, batchSeq = 0, activeUploads = 0, batchStartTime = 0;
 
 function formatEta(sec) {
 const s = Math.max(1, Math.round(sec));
 if (s < 60) return s + 's';
 const m = Math.floor(s / 60);
-const r = s % 60;
-return m + 'm ' + r + 's';
+return m + 'm ' + (s % 60) + 's';
 }
 
 function updateBatchProgress() {
-const box = document.getElementById('batchBox');
+const box = $('batchBox');
 const active = uploadQueue.filter((e) => e.status !== 'canceled');
 if (active.length <= 1 && !active.some((e) => e.status === 'uploading' || e.status === 'queued')) {
 if (active.length === 0) box.classList.add('hidden');
 return;
 }
 box.classList.remove('hidden');
-let total = 0;
-let done = 0;
+let total = 0, done = 0;
 for (const e of active) { total += e.total; done += e.status === 'done' ? e.total : e.loaded; }
 const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 100;
-document.getElementById('batchFill').style.width = pct + '%';
+$('batchFill').style.width = pct + '%';
 const t = I18N[currentLang];
-document.getElementById('batchLabel').innerText = t.batchProgress
-.replace('{percent}', pct)
-.replace('{done}', formatBytes(done))
-.replace('{total}', formatBytes(total));
-const etaEl = document.getElementById('batchEta');
+$('batchLabel').innerText = t.batchProgress.replace('{percent}', pct).replace('{done}', formatBytes(done)).replace('{total}', formatBytes(total));
 const elapsed = batchStartTime > 0 ? (Date.now() - batchStartTime) / 1000 : 0;
 const speed = elapsed > 0.2 ? done / elapsed : 0;
 const remain = total - done;
-etaEl.innerText = (remain > 0 && speed > 0) ? t.etaLeft.replace('{eta}', formatEta(remain / speed)) : '';
+$('batchEta').innerText = (remain > 0 && speed > 0) ? t.etaLeft.replace('{eta}', formatEta(remain / speed)) : '';
 }
 
-function createUploadEntry(file) {
+async function readEntryBlob(entry) {
+if (entry._blob) return entry._blob;
+const f = entry.file;
+if (!f || typeof f.arrayBuffer !== 'function' || (f.size || 0) > MEM_LIM) return f;
+try {
+const blob = new Blob([await f.arrayBuffer()], { type: f.type || 'application/octet-stream' });
+entry._blob = blob; entry.total = blob.size;
+return blob;
+} catch (_) { return f; }
+}
+
+function createUploadEntry(file, batchId) {
 const relPath = file._relPath || file.webkitRelativePath || '';
-const displayName = relPath || file.name;
-const list = document.getElementById('uploadList');
-const item = document.createElement('div');
+const list = $('uploadList'), item = ce('div');
 item.className = 'file-item';
-const details = document.createElement('div');
-details.className = 'file-details';
-const nameEl = document.createElement('div');
-nameEl.className = 'file-name';
-nameEl.innerText = displayName;
-const metaEl = document.createElement('div');
-metaEl.className = 'file-meta';
-const progressBg = document.createElement('div');
-progressBg.className = 'progress-bar-bg';
-const progressFill = document.createElement('div');
-progressFill.className = 'progress-bar-fill';
+const details = ce('div'); details.className = 'file-details';
+const nameEl = ce('div'); nameEl.className = 'file-name'; nameEl.innerText = relPath || file.name;
+const metaEl = ce('div'); metaEl.className = 'file-meta';
+const progressBg = ce('div'); progressBg.className = 'progress-bar-bg';
+const progressFill = ce('div'); progressFill.className = 'progress-bar-fill';
 progressBg.appendChild(progressFill);
-details.appendChild(nameEl);
-details.appendChild(metaEl);
-details.appendChild(progressBg);
-const statusEl = document.createElement('div');
-statusEl.className = 'file-actions';
-item.appendChild(details);
-item.appendChild(statusEl);
+details.append(nameEl, metaEl, progressBg);
+const statusEl = ce('div'); statusEl.className = 'file-actions';
+item.append(details, statusEl);
 list.prepend(item);
-const entry = { uid: ++uploadSeq, file, relPath, status: 'queued', loaded: 0, total: file.size || 0, xhr: null, itemEl: item, metaEl, fillEl: progressFill, statusEl, lastErr: '' };
+const entry = { uid: ++uploadSeq, batchId: batchId || '', file, relPath, status: 'queued', loaded: 0, total: file.size || 0, xhr: null, itemEl: item, metaEl, fillEl: progressFill, statusEl, lastErr: '', _blob: null, _blobPromise: null, _autoRetried: false };
 renderEntryState(entry);
 return entry;
 }
 
 function renderEntryState(entry) {
-const t = I18N[currentLang];
-const sizeStr = formatBytes(entry.total);
+const t = I18N[currentLang], sizeStr = formatBytes(entry.total);
 entry.statusEl.innerHTML = '';
 if (entry.status === 'queued') {
 entry.fillEl.style.width = '0%';
 entry.fillEl.style.background = 'var(--accent-strong)';
 entry.metaEl.innerText = sizeStr + ' · ' + t.waiting;
-const cancelBtn = document.createElement('button');
-cancelBtn.type = 'button';
-cancelBtn.className = 'btn-mini';
-cancelBtn.innerText = t.cancelBtn;
+const cancelBtn = ce('button'); cancelBtn.type = 'button'; cancelBtn.className = 'btn-mini'; cancelBtn.innerText = t.cancelBtn;
 cancelBtn.onclick = () => cancelUploadEntry(entry);
 entry.statusEl.appendChild(cancelBtn);
 } else if (entry.status === 'uploading') {
 entry.fillEl.style.background = 'var(--accent-strong)';
-const cancelBtn = document.createElement('button');
-cancelBtn.type = 'button';
-cancelBtn.className = 'btn-mini';
-cancelBtn.innerText = t.cancelBtn;
+const cancelBtn = ce('button'); cancelBtn.type = 'button'; cancelBtn.className = 'btn-mini'; cancelBtn.innerText = t.cancelBtn;
 cancelBtn.onclick = () => cancelUploadEntry(entry);
 entry.statusEl.appendChild(cancelBtn);
 } else if (entry.status === 'done') {
@@ -860,15 +848,11 @@ entry.statusEl.innerHTML = '<span class="badge badge-success">✓</span>';
 entry.fillEl.style.background = entry.status === 'canceled' ? 'var(--muted)' : 'var(--danger)';
 const note = entry.status === 'canceled' ? t.canceled : t.failed.replace('{err}', entry.lastErr || '?');
 entry.metaEl.innerText = sizeStr + ' · ' + note;
-const retryBtn = document.createElement('button');
-retryBtn.type = 'button';
-retryBtn.className = 'btn-mini';
-retryBtn.innerText = t.retryBtn;
+const retryBtn = ce('button'); retryBtn.type = 'button'; retryBtn.className = 'btn-mini'; retryBtn.innerText = t.retryBtn;
 retryBtn.onclick = () => retryUploadEntry(entry);
 entry.statusEl.appendChild(retryBtn);
 }
-updateBatchProgress();
-hubNotify();
+updateBatchProgress(); hubNotify();
 }
 
 function refreshUploadTexts() {
@@ -877,9 +861,10 @@ updateBatchProgress();
 }
 
 function cancelUploadEntry(entry) {
-if (entry.status === 'uploading' && entry.xhr) {
+if (entry.status === 'uploading') {
 entry.status = 'canceled';
-entry.xhr.abort();
+if (entry.xhr) entry.xhr.abort();
+else renderEntryState(entry);
 } else if (entry.status === 'queued') {
 entry.status = 'canceled';
 renderEntryState(entry);
@@ -887,18 +872,24 @@ renderEntryState(entry);
 }
 
 function retryUploadEntry(entry) {
-entry.status = 'queued';
-entry.loaded = 0;
-entry.lastErr = '';
-renderEntryState(entry);
-processUploadQueue();
+if (activeUploads === 0 && !uploadQueue.some((e) => e.status === 'uploading')) batchStartTime = Date.now();
+entry._autoRetried = false;
+entry.status = 'queued'; entry.loaded = 0; entry.lastErr = ''; renderEntryState(entry); processUploadQueue();
 }
-
 function handleFilesSelected(files) {
-if (!isUploading && !uploadQueue.some((e) => e.status === 'queued' || e.status === 'uploading')) { batchStartTime = Date.now(); }
-for (let i = 0; i < files.length; i++) { uploadQueue.push(createUploadEntry(files[i])); }
-updateBatchProgress();
-processUploadQueue();
+const list = Array.from(files || []);
+if (list.length === 0) return;
+if (activeUploads === 0 && !uploadQueue.some((e) => e.status === 'queued' || e.status === 'uploading')) batchStartTime = Date.now();
+const batchId = list.length >= 3 ? ('b-' + (++batchSeq)) : '';
+let bufferedBytes = uploadQueue.reduce((sum, e) => sum + (e._blob ? e._blob.size : 0), 0);
+for (let i = 0; i < list.length; i++) {
+const entry = createUploadEntry(list[i], batchId), sz = list[i].size || 0;
+if (sz <= MEM_LIM && bufferedBytes + sz <= MEM_BATCH) {
+bufferedBytes += sz; entry._blobPromise = readEntryBlob(entry);
+}
+uploadQueue.push(entry);
+}
+updateBatchProgress(); processUploadQueue();
 }
 
 async function readEntryFiles(entry, prefix) {
@@ -952,8 +943,8 @@ if (droppedFiles.length > 0) { handleFilesSelected(droppedFiles); return; }
 if (dt.files && dt.files.length > 0) { handleFilesSelected(dt.files); }
 }
 
-const dropZone = document.getElementById('dropZone');
-const winOverlay = document.getElementById('windowDropOverlay');
+const dropZone = $('dropZone');
+const winOverlay = $('windowDropOverlay');
 dropZone.addEventListener('dragover', (e) => {
 e.preventDefault();
 e.stopPropagation();
@@ -1026,26 +1017,25 @@ if (activeTab !== 'upload') switchTab('upload');
 handleFilesSelected(files);
 });
 
-async function processUploadQueue() {
-if (isUploading) return;
+function processUploadQueue() {
+while (activeUploads < UPLOAD_CONCURRENCY) {
 const next = uploadQueue.find((e) => e.status === 'queued');
-if (!next) { updateBatchProgress(); return; }
-isUploading = true;
-await uploadFile(next);
-isUploading = false;
-processUploadQueue();
+if (!next) break;
+activeUploads++;
+uploadFile(next).finally(() => { activeUploads--; processUploadQueue(); });
 }
-
-function uploadFile(entry) {
+updateBatchProgress();
+}
+async function uploadFile(entry) {
+if (entry.status === 'canceled') return;
+entry.status = 'uploading'; renderEntryState(entry);
+const payload = await (entry._blobPromise || readEntryBlob(entry));
+if (entry.status === 'canceled') return;
 return new Promise((resolve) => {
+const sendAttempt = () => {
 if (entry.status === 'canceled') { resolve(); return; }
-entry.status = 'uploading';
-renderEntryState(entry);
-const file = entry.file;
-const relPath = entry.relPath;
-const xhr = new XMLHttpRequest();
+const file = entry.file, relPath = entry.relPath, xhr = new XMLHttpRequest(), startTime = Date.now();
 entry.xhr = xhr;
-const startTime = Date.now();
 xhr.upload.onprogress = function(e) {
 if (e.lengthComputable && entry.status === 'uploading') {
 entry.loaded = e.loaded;
@@ -1054,35 +1044,40 @@ entry.fillEl.style.width = percent + '%';
 const elapsedSec = (Date.now() - startTime) / 1000;
 const speed = elapsedSec > 0 ? formatBytes(e.loaded / elapsedSec) + '/s' : '';
 entry.metaEl.innerText = formatBytes(entry.total) + ' · ' + I18N[currentLang].uploading.replace('{percent}', percent).replace('{speed}', speed);
-updateBatchProgress();
-hubNotify();
+updateBatchProgress(); hubNotify();
 }
 };
 xhr.onload = function() {
 entry.xhr = null;
-if (xhr.status >= 200 && xhr.status < 300) { entry.loaded = entry.total; entry.status = 'done'; playSfx('done'); }
-else { entry.status = 'error'; entry.lastErr = xhr.statusText || String(xhr.status); playSfx('err'); }
-renderEntryState(entry);
-resolve();
+if (xhr.status >= 200 && xhr.status < 300) {
+entry.loaded = entry.total; entry.status = 'done';
+entry._blob = null; entry._blobPromise = null;
+if (!uploadQueue.some((e) => e.status === 'queued' || e.status === 'uploading')) playSfx('done');
+} else { entry.status = 'error'; entry.lastErr = xhr.statusText || String(xhr.status); playSfx('err'); }
+renderEntryState(entry); resolve();
 };
 xhr.onerror = function() {
 entry.xhr = null;
+if (entry.status !== 'canceled' && !entry._autoRetried) {
+entry._autoRetried = true; entry.loaded = 0; setTimeout(sendAttempt, 350); return;
+}
 if (entry.status !== 'canceled') { entry.status = 'error'; entry.lastErr = 'Network'; playSfx('err'); }
-renderEntryState(entry);
-resolve();
+renderEntryState(entry); resolve();
 };
 xhr.onabort = function() { entry.xhr = null; entry.status = 'canceled'; renderEntryState(entry); resolve(); };
-let targetUrl = '/api/upload?name=' + encodeURIComponent(file.name) + '&token=' + encodeURIComponent(token);
-if (relPath && relPath.includes('/')) { targetUrl += '&rel_path=' + encodeURIComponent(relPath); }
+let targetUrl = '/api/upload?name=' + enc(file.name) + '&token=' + enc(token);
+if (relPath && relPath.includes('/')) { targetUrl += '&rel_path=' + enc(relPath); }
 xhr.open('POST', targetUrl, true);
 xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-xhr.send(file);
+xhr.send(payload);
+};
+sendAttempt();
 });
 }
 
 function connectEvents() {
 if (!window.EventSource) return;
-const es = new EventSource('/api/events?token=' + encodeURIComponent(token));
+const es = new EventSource('/api/events?token=' + enc(token));
 const onInit = (ev) => {
 try {
 const payload = JSON.parse(ev.data);
@@ -1112,7 +1107,7 @@ es.addEventListener(t, (ev) => { try { if (window.ZclHub) window.ZclHub.onEvent(
 });
 }
 
-window.ZclGuest = { getToken: () => token, getLang: () => currentLang, formatBytes, appendLinkSafeText, copyTextValue, playSfx, getHostState: () => ({ files: lastFiles, texts: lastTexts, uploads: uploadQueue, scope: currentScope, expired: sessionExpired }), sendHostText: (v) => { document.getElementById('textInput').value = v; return sendText(); }, cancelUpload: cancelUploadEntry, retryUpload: retryUploadEntry, i18n: () => I18N[currentLang] };
+window.ZclGuest = { getToken: () => token, getLang: () => currentLang, formatBytes, appendLinkSafeText, copyTextValue, playSfx, getHostState: () => ({ files: lastFiles, texts: lastTexts, uploads: uploadQueue, scope: currentScope, expired: sessionExpired }), sendHostText: (v) => { $('textInput').value = v; return sendText(); }, cancelUpload: cancelUploadEntry, retryUpload: retryUploadEntry, i18n: () => I18N[currentLang] };
 updateTexts();
 fetchInfo();
 connectEvents();
@@ -1140,8 +1135,9 @@ WEB_GUEST_PIN_HTML = """<!DOCTYPE html>
       :root:not([data-theme="light"]){--surface:#141416;--raised:#1D1D20;--sidebar:#0F0F11;--selected:#2B2B2F;--border:#2D2D32;--border-strong:#7A7A82;--text:#F0F0F2;--muted:#B0B0B8;--danger:#FDAAB3;--danger-bg:#381E23;--accent:#2B5A4A;--accent-hover:#25503F;--accent-pressed:#204636;--accent-text:#A3E6CB;--accent-strong:#5CC9A0;}
     }
     :root[data-theme="dark"]{--surface:#141416;--raised:#1D1D20;--sidebar:#0F0F11;--selected:#2B2B2F;--border:#2D2D32;--border-strong:#7A7A82;--text:#F0F0F2;--muted:#B0B0B8;--danger:#FDAAB3;--danger-bg:#381E23;--accent:#2B5A4A;--accent-hover:#25503F;--accent-pressed:#204636;--accent-text:#A3E6CB;--accent-strong:#5CC9A0;}
-    *{box-sizing:border-box;margin:0;padding:0;}
+    *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
     body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--surface);color:var(--text);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;}
+    button,.brand,h2,p{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
     :focus-visible{outline:2px solid var(--text);outline-offset:2px;}
     .box{width:100%;max-width:390px;background:var(--raised);border:1px solid var(--border);border-radius:12px;padding:24px;}
     .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;}

@@ -777,10 +777,10 @@ class SettingsController(QObject):
             return
         box = QMessageBox(self._message_parent())
         box.setObjectName("clearHistoryBox")
-        box.setIcon(QMessageBox.Icon.Warning)
         box.setTextFormat(Qt.TextFormat.PlainText)
         accept = box.addButton("", QMessageBox.ButtonRole.DestructiveRole)
         decline = box.addButton("", QMessageBox.ButtonRole.RejectRole)
+        widgets.style_confirm_box(box, self._message_parent(), action_button=accept, danger=True)
         _translate_clear_history_box(box)
         box.installEventFilter(self)  # đổi ngôn ngữ lúc hộp đang mở
         box.setDefaultButton(decline)
@@ -839,10 +839,10 @@ class SettingsController(QObject):
             box.deleteLater()
         box = QMessageBox(self._message_parent())
         box.setObjectName("cancelPendingBox")
-        box.setIcon(QMessageBox.Icon.Warning)
         box.setTextFormat(Qt.TextFormat.PlainText)
         accept = box.addButton("", QMessageBox.ButtonRole.DestructiveRole)
         decline = box.addButton("", QMessageBox.ButtonRole.RejectRole)
+        widgets.style_confirm_box(box, self._message_parent(), action_button=accept, danger=True)
         self._cancel_pending_target = target
         _translate_cancel_pending_box(box, target == "all")
         box.installEventFilter(self)
@@ -1018,10 +1018,10 @@ class SettingsController(QObject):
             return
         box = QMessageBox(self._message_parent())
         box.setObjectName("installUpdateBox")
-        box.setIcon(QMessageBox.Icon.Information)
         box.setTextFormat(Qt.TextFormat.PlainText)
         accept = box.addButton("", QMessageBox.ButtonRole.AcceptRole)
         decline = box.addButton("", QMessageBox.ButtonRole.RejectRole)
+        widgets.style_confirm_box(box, self._message_parent(), action_button=accept, danger=False)
         self._install_version = info.version
         _translate_install_update_box(box, info.version)
         box.installEventFilter(self)

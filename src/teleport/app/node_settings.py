@@ -231,6 +231,33 @@ def set_clipboard(self: Node, device_id: str, enabled: bool) -> None:
         self._clipboard.set_enabled(device_id, enabled)
 
 
+def set_device_receive_dir(self: Node, device_id: str, path: str | os.PathLike[str] | None) -> str | None:
+    """Đổi hoặc xóa (`None`) thư mục nhận riêng cho thiết bị tin cậy `device_id`; lưu và áp ngay."""
+    self._check_running()
+    assert self._settings is not None and self._store is not None
+    validate_device_id(device_id)
+    if self._store.get(device_id) is None:
+        raise KeyError(device_id)
+    norm: str | None
+    if path is None:
+        norm = None
+    else:
+        raw = os.fspath(path)
+        if not isinstance(raw, str) or "\x00" in raw or not os.path.isabs(raw):
+            raise ValueError("thư mục nhận phải là đường dẫn tuyệt đối hợp lệ")
+        target = Path(raw)
+        target.mkdir(parents=True, exist_ok=True)
+        norm = str(target.resolve())
+    current = self._settings.device(device_id)
+    value = dataclasses.replace(current, receive_dir=norm)
+    self._save_settings(self._settings.with_device(device_id, value))
+    if self._transfers is not None:
+        self._transfers.device_receive_dirs = {
+            did: ds.receive_dir for did, ds in self._settings.devices.items() if ds.receive_dir
+        }
+    return norm
+
+
 def set_visible(self: Node, visible: bool) -> None:
     """Bật/tắt chế độ ẩn (F10) và lưu; không phải bool → TypeError.
 

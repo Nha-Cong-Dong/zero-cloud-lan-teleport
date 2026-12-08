@@ -1599,3 +1599,26 @@ def test_chat_composer_multiline_autogrow_and_shift_enter(qtbot) -> None:
     inp.clear()
     settle()
     assert inp.height() == base_h
+
+
+def test_chat_device_receive_dir_uses_native_explorer_dialog(qtbot, monkeypatch) -> None:
+    """Hộp chọn thư mục nhận cho từng máy mở qua `open()` ở chế độ native (File Explorer)."""
+    from PySide6.QtWidgets import QFileDialog
+
+    h = Harness(qtbot)
+    h.show(qtbot, active=True)
+    v = h.view
+    v.set_device(PEER_ID)
+    settle()
+
+    opened: list[QFileDialog] = []
+    monkeypatch.setattr(QFileDialog, "open", lambda self: opened.append(self))
+
+    v.info_panel.receive_dir_change_btn.click()
+    dlg = v._device_dir_dialog
+    assert dlg is not None
+    assert dlg.objectName() == "chatDeviceReceiveDirDialog"
+    assert opened == [dlg]
+    assert not dlg.testOption(QFileDialog.Option.DontUseNativeDialog)
+    assert dlg.windowModality() != Qt.WindowModality.NonModal
+    dlg.close()

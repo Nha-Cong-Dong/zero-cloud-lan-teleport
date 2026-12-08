@@ -865,3 +865,137 @@ async def test_web_guest_reject_upload_split_header_body_receives_403_without_rs
     finally:
         send_body_event.set()
         await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_web_guest_parallel_uploads_same_and_distinct_names(
+    temp_dirs: tuple[Path, Path],
+) -> None:
+    """Upload song song nhiều tệp (kể cả trùng tên) không xung đột tệp tạm và lưu đủ toàn bộ."""
+    upload_dir, _ = temp_dirs
+    completed: list[tuple[str, int, Path]] = []
+
+    def on_comp(name: str, size: int, path: Path) -> None:
+        completed.append((name, size, path))
+
+    server = WebGuestHttpServer(
+        token="par_tok",
+        upload_dir=upload_dir,
+        on_upload_complete=on_comp,
+    )
+    port = await server.start(host="127.0.0.1", port=0)
+
+    items = [
+        ("photo.jpg", b"IMG_A_001"),
+        ("photo.jpg", b"IMG_A_002"),
+        ("photo.jpg", b"IMG_A_003"),
+        ("p1.png", b"PNG_ONE"),
+        ("p2.png", b"PNG_TWO"),
+        ("p3.png", b"PNG_THREE"),
+    ]
+
+    async def _send_one(name: str, payload: bytes) -> tuple[int, dict[str, object]]:
+        async with SimpleHttpClient(f"http://127.0.0.1:{port}") as client:
+            resp = await client.post(
+                "/api/upload",
+                params={"name": name, "token": "par_tok"},
+                content=payload,
+                headers={"Content-Type": "application/octet-stream"},
+            )
+            return resp.status_code, resp.json()
+
+    try:
+        results = await asyncio.gather(*(_send_one(n, data) for n, data in items))
+        for status, body in results:
+            assert status == 200
+            assert body.get("ok") is True
+
+        assert len(completed) == len(items)
+        saved_files = [p for p in upload_dir.iterdir() if p.is_file() and not p.name.startswith(".part_")]
+        assert len(saved_files) == len(items)
+        assert not [p for p in upload_dir.iterdir() if p.name.startswith(".part_")]
+        assert sorted(p.read_bytes() for p in saved_files) == sorted(data for _, data in items)
+    finally:
+        await server.stop()
+
+
+def test_web_guest_parallel_and_batch_assets() -> None:
+    """Kiểm tra trình duyệt bật tải lên song song và hub gom nhóm theo đợt."""
+    from teleport.net.web_hub_assets import WEB_HUB_JS
+
+    assert "UPLOAD_CONCURRENCY" in WEB_GUEST_HTML
+    assert "activeUploads < UPLOAD_CONCURRENCY" in WEB_GUEST_HTML
+    assert "batchId" in WEB_GUEST_HTML
+    assert "upload_batch" in WEB_HUB_JS
+    assert "hub-bubble-group" in WEB_HUB_JS
+
+
+@pytest.mark.asyncio
+async def test_web_guest_per_peer_upload_dirs(temp_dirs: tuple[Path, Path], tmp_path: Path) -> None:
+    """Mỗi thiết bị Web Guest nhận tệp vào thư mục riêng khi đã cấu hình, máy khác giữ mặc định."""
+    upload_dir, _ = temp_dirs
+    dir_a = tmp_path / "recv_a"
+    dir_b = tmp_path / "recv_b"
+    peer_a = "a" * 32
+    peer_b = "b" * 32
+    peer_c = "c" * 32
+
+    server = WebGuestHttpServer(token="peer_dir_tok", upload_dir=upload_dir)
+    server.set_peer_upload_dir(peer_a, dir_a)
+    server.set_peer_upload_dir(peer_b, dir_b)
+    port = await server.start(host="127.0.0.1", port=0)
+
+    try:
+        async with SimpleHttpClient(f"http://127.0.0.1:{port}") as client:
+            r_a = await client.post(
+                "/api/upload",
+                params={"name": "from_a.txt", "token": "peer_dir_tok"},
+                content=b"AAA",
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "Cookie": f"teleport_peer={peer_a}",
+                },
+            )
+            r_b = await client.post(
+                "/api/upload",
+                params={"name": "from_b.txt", "token": "peer_dir_tok"},
+                content=b"BBB",
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "Cookie": f"teleport_peer={peer_b}",
+                },
+            )
+            r_def = await client.post(
+                "/api/upload",
+                params={"name": "from_def.txt", "token": "peer_dir_tok"},
+                content=b"DEF",
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "Cookie": f"teleport_peer={peer_c}",
+                },
+            )
+            assert r_a.status_code == 200
+            assert r_b.status_code == 200
+            assert r_def.status_code == 200
+        assert (dir_a / "from_a.txt").read_bytes() == b"AAA"
+        assert (dir_b / "from_b.txt").read_bytes() == b"BBB"
+        assert (upload_dir / "from_def.txt").read_bytes() == b"DEF"
+        assert not (upload_dir / "from_a.txt").exists()
+        assert not (dir_a / "from_b.txt").exists()
+
+        # Xóa thư mục riêng của peer_a -> quay lại dùng upload_dir mặc định
+        server.set_peer_upload_dir(peer_a, None)
+        async with SimpleHttpClient(f"http://127.0.0.1:{port}") as client:
+            r_a2 = await client.post(
+                "/api/upload",
+                params={"name": "back_def.txt", "token": "peer_dir_tok"},
+                content=b"BACK",
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "Cookie": f"teleport_peer={peer_a}",
+                },
+            )
+            assert r_a2.status_code == 200
+        assert (upload_dir / "back_def.txt").read_bytes() == b"BACK"
+    finally:
+        await server.stop()

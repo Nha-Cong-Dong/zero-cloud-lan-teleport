@@ -152,6 +152,7 @@ from teleport.ui import motion, sounds, texts, theme
 from teleport.ui.buttons import AnimatedButton
 from teleport.ui.chat_bubbles import paint_thin_bar, set_tone
 from teleport.ui.sounds import SoundCue
+from teleport.ui.widgets import style_confirm_box
 
 log = logging.getLogger(__name__)
 
@@ -1497,13 +1498,13 @@ class PairingController(QObject):
         self._unpair_names[device_id] = label
         self._close_unpair_box()
         box = _new_box(self._message_parent(), self._unpair_finished)
-        box.setIcon(QMessageBox.Icon.Warning)
         check = QCheckBox()
         check.setObjectName("unpairClearHistory")
         check.setChecked(True)
         box.setCheckBox(check)
         accept = box.addButton("", QMessageBox.ButtonRole.DestructiveRole)
         decline = box.addButton("", QMessageBox.ButtonRole.RejectRole)
+        style_confirm_box(box, self._message_parent(), action_button=accept, danger=True)
         self._unpair_label = label
         _translate_unpair_box(box, label)
         box.installEventFilter(self)  # đổi ngôn ngữ lúc hộp đang mở

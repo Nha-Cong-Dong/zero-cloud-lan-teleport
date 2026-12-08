@@ -441,16 +441,22 @@ async def _serve_zip_stream(
 
 
 def _resolve_upload_target(
-    self: WebGuestHttpServer, raw_filename: str, raw_rel_path: str
+    self: WebGuestHttpServer,
+    raw_filename: str,
+    raw_rel_path: str,
+    *,
+    base_dir: Path | None = None,
 ) -> tuple[str, Path]:
     """Làm sạch tên tệp / đường dẫn tương đối và chọn đường dẫn đích an toàn không ghi đè."""
-    upload_root = self.upload_dir.resolve()
+    target_dir = base_dir or self.upload_dir
+    target_dir.mkdir(parents=True, exist_ok=True)
+    upload_root = target_dir.resolve()
     if raw_rel_path.strip():
         unquoted = urllib.parse.unquote(raw_rel_path).replace("\\", "/")
         clean_rel = sanitize_rel_path(unquoted)
         parts = clean_rel.split("/")
         if len(parts) >= 2:
-            target_parent = self.upload_dir.joinpath(*parts[:-1])
+            target_parent = target_dir.joinpath(*parts[:-1])
             target_parent.mkdir(parents=True, exist_ok=True)
             if not target_parent.resolve().is_relative_to(upload_root):
                 raise ValueError("Đường dẫn lưu trữ vượt ngoài thư mục nhận")
@@ -461,7 +467,7 @@ def _resolve_upload_target(
     else:
         filename = sanitize_filename(urllib.parse.unquote(raw_filename))
 
-    final_path = self._resolve_unique_path(self.upload_dir / filename)
+    final_path = self._resolve_unique_path(target_dir / filename)
     return final_path.name, final_path
 
 
@@ -625,9 +631,13 @@ async def _handle_post(
         await self._send_response(writer, 400, "text/plain", b"Invalid Content-Length\n")
         return
 
+    cookie_pid = self._cookie_peer_id(headers) or peer_id
+    target_dir = self.upload_dir_for(cookie_pid)
+    target_dir.mkdir(parents=True, exist_ok=True)
+
     if content_length > 0:
         try:
-            free_bytes = shutil.disk_usage(self.upload_dir).free
+            free_bytes = shutil.disk_usage(target_dir).free
         except OSError:
             free_bytes = content_length
         if free_bytes < content_length:
@@ -640,7 +650,9 @@ async def _handle_post(
             return
 
     try:
-        display_name, final_path = self._resolve_upload_target(raw_filename, raw_rel_path)
+        display_name, final_path = self._resolve_upload_target(
+            raw_filename, raw_rel_path, base_dir=target_dir
+        )
     except ValueError as e:
         await self._send_response(
             writer,
@@ -651,7 +663,6 @@ async def _handle_post(
         return
 
     if not self.auto_accept:
-        cookie_pid = self._cookie_peer_id(headers) or peer_id
         peer_obj = self._hub.get_peer(cookie_pid)
         peer_name = peer_obj.name if peer_obj is not None else client_ip
         if self.on_upload_request is None:
@@ -714,8 +725,9 @@ async def _handle_post(
         except Exception as e:
             log.error("Lỗi callback bắt đầu tải lên: %s", e)
 
-    # Ghi trực tiếp ra tệp tạm trong cùng thư mục đích
-    temp_path = final_path.parent / f".part_{final_path.name}_{int(time.time() * 1000)}"
+    # Ghi trực tiếp ra tệp tạm trong cùng thư mục đích (thêm hậu tố ngẫu nhiên tránh đụng khi gửi song song)
+    part_suffix = f"{int(time.time() * 1000)}_{secrets.token_hex(4)}"
+    temp_path = final_path.parent / f".part_{final_path.name}_{part_suffix}"
     hasher = hashlib.sha256()
     received = 0
 

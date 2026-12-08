@@ -154,3 +154,44 @@ def test_chat_view_right_panel_responsive_sync_and_toggle(qtbot) -> None:
     QApplication.processEvents()
     assert view.info_panel.isHidden()
     assert view.header.clipboard_button.isHidden()
+
+
+def test_device_info_panel_per_device_receive_dir(qtbot, tmp_path) -> None:
+    """DeviceInfoPanel hiển thị và phát signal đổi/đặt lại thư mục nhận riêng theo từng máy."""
+    from PySide6.QtWidgets import QApplication
+
+    from teleport.ui.chat import ChatView
+    from teleport.ui.radar import DeviceListModel
+
+    model = DeviceListModel()
+    model.reset([_device()])
+    view = ChatView(model)
+    qtbot.addWidget(view)
+    view.resize(1040, 620)
+    view.set_quick_actions_available(True)
+    view.set_device(PEER_ID)
+    view.show()
+    QApplication.processEvents()
+
+    assert "mặc định" in view.info_panel.receive_dir_value_label.text().lower()
+    assert not view.info_panel.receive_dir_reset_btn.isVisibleTo(view.info_panel)
+
+    custom_dir = str(tmp_path / "recv_minh")
+    view.set_device_quick_state(PEER_ID, clipboard=False, auto_accept=False, receive_dir=custom_dir)
+    assert view.info_panel.receive_dir_value_label.text() == custom_dir
+    assert view.info_panel.receive_dir_reset_btn.isVisibleTo(view.info_panel)
+
+    req_calls: list[bool] = []
+    changed_events: list[tuple[str, object]] = []
+    view.info_panel.device_receive_dir_requested.connect(lambda: req_calls.append(True))
+    view.header_receive_dir_changed.connect(lambda d, p: changed_events.append((d, p)))
+
+    view.info_panel.receive_dir_change_btn.click()
+    assert req_calls == [True]
+    if view._device_dir_dialog is not None:
+        view._device_dir_dialog.close()
+
+    view.info_panel.receive_dir_reset_btn.click()
+    assert changed_events == [(PEER_ID, None)]
+    assert "mặc định" in view.info_panel.receive_dir_value_label.text().lower()
+    assert not view.info_panel.receive_dir_reset_btn.isVisibleTo(view.info_panel)

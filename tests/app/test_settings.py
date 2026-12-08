@@ -1158,3 +1158,24 @@ def test_floating_bubble_pos_rejects_invalid_values(cfg, caplog, bad_pos):
     msgs = [r.getMessage() for r in warnings_of(caplog)]
     assert any("floating_bubble" in m for m in msgs)
     assert any("floating_bubble_pos" in m for m in msgs)
+
+
+def test_device_settings_receive_dir_roundtrip_and_validation(cfg, tmp_path, caplog):
+    from teleport.app.settings import DeviceSettings
+
+    caplog.set_level(logging.DEBUG)
+    device_id = "b" * 32
+    custom_dir = str((tmp_path / "custom_recv").resolve())
+    Settings(devices={device_id: DeviceSettings(receive_dir=custom_dir)}).save(cfg)
+    assert on_disk(cfg) == {"version": 1, "devices": {device_id: {"receive_dir": custom_dir}}}
+    loaded = Settings.load(cfg)
+    assert loaded.device(device_id).receive_dir == custom_dir
+
+    # Đường dẫn tương đối bị từ chối khi khởi tạo và khi đọc file
+    with pytest.raises(ValueError):
+        DeviceSettings(receive_dir="relative/dir")
+
+    write(cfg, json.dumps({"version": 1, "devices": {device_id: {"receive_dir": "relative/dir"}}}))
+    bad_loaded = Settings.load(cfg)
+    assert bad_loaded.device(device_id).receive_dir is None
+    assert any("receive_dir" in r.getMessage() for r in warnings_of(caplog))

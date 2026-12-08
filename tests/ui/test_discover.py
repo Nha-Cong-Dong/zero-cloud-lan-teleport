@@ -2169,13 +2169,13 @@ def test_rescan_button_and_center_click_emit_and_ping(ui, waves, monkeypatch):
 
     page.rescan_button.click()
     assert rescans == [True]
-    assert played == [SoundCue.RADAR_PING]
+    assert played == []
 
     page.canvas.stop_waves()
     played.clear()
     QTest.mouseClick(page.canvas.center_avatar, Qt.MouseButton.LeftButton)
     assert rescans == [True, True]
-    assert played == [SoundCue.RADAR_PING]
+    assert played == []
     assert page.canvas.wave_running
 
 
@@ -2190,7 +2190,7 @@ def test_new_device_when_visible_plays_device_found_and_tether(ui, monkeypatch):
     ui.load([view("May-1")])
     ui.page.show()
     settle(ui.qtbot)
-    assert SoundCue.RADAR_PING in played
+    assert SoundCue.RADAR_PING not in played
     played.clear()
 
     ui.model.apply(online(view("May-2")))

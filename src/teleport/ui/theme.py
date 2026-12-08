@@ -181,6 +181,7 @@ from PySide6.QtWidgets import (
 
 MIN_CONTRAST = 4.5
 PRIMARY_PROPERTY = "primary"  # dynamic property của nút chính (xem docstring module)
+DANGER_PROPERTY = "danger"  # dynamic property của nút hành động phá hủy (Xóa, Hủy ghép đôi, Thoát)
 TONE_PROPERTY = "tone"  # QLabel[tone="muted|success|warning|danger|accent"]
 SURFACE_PROPERTY = "surface"  # QFrame[surface="sidebar|raised|card"]
 ICON_BUTTON_PROPERTY = "iconButton"  # QToolButton[iconButton="true"] (widgets.IconButton)
@@ -201,6 +202,7 @@ _STYLE_PROPERTY = "teleport_theme_fusion"  # đã đặt style Fusion
 _FONT_PROPERTY = "teleport_theme_font"  # đã áp cỡ font thân tối thiểu
 BACKDROP_PROPERTY = "backdrop"  # QFrame[surface="sidebar"][backdrop="mica"] (ui/backdrop.py)
 MENU_PROPERTY = "teleport_menu"  # QMenu[teleport_menu="true"] cho menu ngữ cảnh nội tuyến
+CONFIRM_BOX_PROPERTY = "teleport_confirm_box"  # QMessageBox xác nhận (widgets.style_confirm_box)
 CHAT_INPUT_PROPERTY = "chatInput"  # QPlainTextEdit[chatInput="true"] (widgets.ChatInputEdit)
 MOUSE_FOCUS_PROPERTY = "mouseFocus"  # tiêu điểm đến từ chuột: ẩn vòng tiêu điểm dày
 _FOCUS_FILTER_PROPERTY = "teleport_theme_focus_filter"
@@ -796,6 +798,35 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
         f'{primary}[{MOUSE_FOCUS_PROPERTY}="true"]:focus {{ border-color: {edge}; text-decoration: none; }}',
         f"{primary}:disabled {{ background-color: {colors['disabled'][1].name()};"
         f" color: {colors['disabled'][0].name()}; border-color: {pal.color(_Role.Mid).name()}; }}",
+    ]
+    danger = f'QPushButton[{DANGER_PROPERTY}="true"]'
+    danger_edge = t.danger.name()
+    danger_bg = t.danger_bg.name()
+    danger_hover = blend(t.danger_bg, t.danger, 0.08).name()
+    danger_pressed = blend(t.danger_bg, t.danger, 0.15).name()
+    lines += [
+        f"{danger} {{",
+        f"  background-color: {danger_bg};",
+        f"  color: {danger_edge};",
+        f"  border: {PRIMARY_BORDER_WIDTH}px solid {danger_edge};",
+        f"  border-radius: {RADIUS_CONTROL}px;",
+        "  padding: 2px 16px;",
+        "  min-width: 64px;",
+        "  font-weight: 600;",
+        *([f"  min-height: {max(0, button_height - _PRIMARY_FRAME)}px;"] if button_height else []),
+        "}",
+        f"{danger}:hover {{ background-color: {danger_hover}; }}",
+        f"{danger}:pressed {{ background-color: {danger_pressed}; }}",
+        f"{danger}:focus {{ border-color: {ring}; text-decoration: underline; }}",
+        f'{danger}[{MOUSE_FOCUS_PROPERTY}="true"]:focus {{'
+        f" border-color: {danger_edge}; text-decoration: none; }}",
+        f"{danger}:disabled {{ background-color: {colors['disabled'][1].name()};"
+        f" color: {colors['disabled'][0].name()}; border-color: {pal.color(_Role.Mid).name()}; }}",
+    ]
+    confirm_box = f'QMessageBox[{CONFIRM_BOX_PROPERTY}="true"]'
+    lines += [
+        f"{confirm_box} {{ background-color: {pal.color(_Role.Window).name()}; }}",
+        f"{confirm_box} QPushButton {{ min-width: 84px; }}",
     ]
     icon_button = f'QToolButton[{ICON_BUTTON_PROPERTY}="true"]'
     lines += [
