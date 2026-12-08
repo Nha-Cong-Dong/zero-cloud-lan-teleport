@@ -11,12 +11,13 @@
 
 [![CI](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/actions/workflows/ci.yml/badge.svg)](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Nha-Cong-Dong/zero-cloud-lan-teleport?include_prereleases)](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases)
+[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-9P97Z0HJFV1W-0078D4?logo=microsoft&logoColor=white)](https://apps.microsoft.com/detail/9P97Z0HJFV1W)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)
 [![Sponsor](https://img.shields.io/badge/sponsor-tungkernel-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/tungkernel)
 
-**[Website](https://tungkernel.github.io/#apps/teleport)** · **[Download](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases)** · **[Documentation](docs/README.md)** · **[Sponsor](https://github.com/sponsors/tungkernel)**
+**[Website](https://tungkernel.github.io/#apps/teleport)** · **[Download](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases)** · **[Microsoft Store](https://apps.microsoft.com/detail/9P97Z0HJFV1W)** · **[Documentation](docs/README.md)** · **[Sponsor](https://github.com/sponsors/tungkernel)**
 
 </div>
 
@@ -96,7 +97,7 @@ Acceptance criteria for every feature: [mvp.md](docs/product/mvp.md).
 | **Customization** | Rename the device, choose the save folder, toggle options right on a device card, hide from unknown devices, light or dark theme. | Done |
 | **Two languages** | Vietnamese and English. | Done |
 | **Command line** | Commands for quick use and automation. | Done |
-| **Cross-platform packages** | Installers and standalone packages for Windows (`.exe`, portable `.zip`), macOS (`.dmg`) and Linux (`AppImage`). | Done |
+| **Cross-platform packages** | Installers and standalone packages for Windows (Microsoft Store, `.exe`, portable `.zip`), macOS (`.dmg`) and Linux (`AppImage`). | Done |
 
 <table>
 <tr>
@@ -127,11 +128,12 @@ You need **two computers on the same local network (Windows, macOS or Linux — 
 > **Platform testing status:** Windows 10/11 is the primary platform tested on real hardware. The macOS (`.dmg`) and Linux (`AppImage`) packages are built and tested automatically in CI, not yet verified on physical Macs or Linux desktops — bug reports from macOS and Linux users are very welcome.
 
 ### Windows (10 / 11, x64)
-- `teleport-setup-<version>-x64.exe`: standard installer (recommended).
+- **[Microsoft Store](https://apps.microsoft.com/detail/9P97Z0HJFV1W):** paid build signed by Microsoft with automatic updates and no SmartScreen warning (all features are identical to the free GitHub Releases builds; purchasing supports development).
+- `teleport-setup-<version>-x64.exe`: standard installer from GitHub Releases (recommended free option).
 - `teleport-gui-<version>-windows-x64.zip`: portable build, no installation.
 - `teleport-cli-<version>-windows-x64.zip`: command-line build.
 
-On first launch, Windows SmartScreen may warn that the app is unsigned (choose **More info → Run anyway**), and Windows Firewall may ask for permission — allow access on **Private networks**.
+On first launch of the unsigned GitHub Releases builds, Windows SmartScreen may warn that the app is unsigned (choose **More info → Run anyway**), and Windows Firewall may ask for permission — allow access on **Private networks**.
 
 ### macOS (12+)
 - `Teleport-<version>-macOS.dmg`: built on GitHub Actions (`macos-latest`).
@@ -289,9 +291,9 @@ Detailed progress per phase lives in [ke_hoach.md](docs/product/ke_hoach.md).
 
 ## Support the Project
 
-ZCL Teleport is free and open source, built and maintained by one person. If it saves you time, you can sponsor its development through [GitHub Sponsors](https://github.com/sponsors/tungkernel).
+ZCL Teleport is free and open source, built and maintained by one person. If it saves you time, you can support its development by purchasing it on the [Microsoft Store](https://apps.microsoft.com/detail/9P97Z0HJFV1W) (signed by Microsoft with automatic updates) or sponsoring through [GitHub Sponsors](https://github.com/sponsors/tungkernel).
 
-Sponsorship is optional. Nothing is locked behind it, and the app never asks for money. Details on what funds are used for and how they are reported: [SPONSORS.md](docs/community/SPONSORS.md).
+Supporting financially is optional. Every feature remains free on GitHub Releases, nothing is locked behind payment, and the app never asks for money. Details on what funds are used for and how they are reported: [SPONSORS.md](docs/community/SPONSORS.md).
 
 Not able to sponsor? A star on the repository, a bug report or a mention to a friend helps just as much.
 
@@ -332,7 +334,7 @@ The code is layered as `core <- trust <- net <- app <- ui / cli`. Lower layers n
 
 - **Contributing:** see [CONTRIBUTING.md](docs/community/CONTRIBUTING.md).
 - **Security and release integrity:** report security issues and read the public build process and privacy policy in [SECURITY.md](docs/community/SECURITY.md).
-- **Verifying downloads:** Windows code signing is postponed. Every release ships a `SHA256SUMS.txt` generated by GitHub Actions so you can check file integrity.
+- **Verifying downloads:** The [Microsoft Store](https://apps.microsoft.com/detail/9P97Z0HJFV1W) build is signed by Microsoft. Standalone Windows builds on GitHub Releases remain unsigned, and every release ships a `SHA256SUMS.txt` generated by GitHub Actions so you can check file integrity.
 - **Sponsoring:** [SPONSORS.md](docs/community/SPONSORS.md).
 - **License:** free and open source under [GPL-3.0-or-later](LICENSE).
 - **Author:** Copyright (C) 2026 Nguyễn Hoàng Tùng ([@tungkernel](https://github.com/tungkernel)).

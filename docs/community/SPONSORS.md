@@ -5,6 +5,7 @@ ZCL Teleport is free software (GPL-3.0-or-later). It has no ads, no accounts and
 ## How to sponsor
 
 - **GitHub Sponsors:** https://github.com/sponsors/tungkernel (monthly or one-time). You can also use the **Sponsor** button at the top of the repository.
+- **Microsoft Store:** https://apps.microsoft.com/detail/9P97Z0HJFV1W (one-time purchase of the Windows app signed by Microsoft with automatic updates; identical feature set to the free GitHub Releases builds).
 
 Sponsorship payments go to the maintainer, Nguyễn Hoàng Tùng ([@tungkernel](https://github.com/tungkernel)).
 

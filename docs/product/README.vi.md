@@ -11,12 +11,13 @@
 
 [![CI](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/actions/workflows/ci.yml/badge.svg)](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/actions/workflows/ci.yml)
 [![Bản phát hành](https://img.shields.io/github/v/release/Nha-Cong-Dong/zero-cloud-lan-teleport?include_prereleases&label=b%E1%BA%A3n%20ph%C3%A1t%20h%C3%A0nh)](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases)
+[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-9P97Z0HJFV1W-0078D4?logo=microsoft&logoColor=white)](https://apps.microsoft.com/detail/9P97Z0HJFV1W)
 ![Nền tảng](https://img.shields.io/badge/n%E1%BB%81n%20t%E1%BA%A3ng-Windows%20%7C%20macOS%20%7C%20Linux-555)
 [![Giấy phép](https://img.shields.io/badge/gi%E1%BA%A5y%20ph%C3%A9p-GPL--3.0-blue)](../../LICENSE)
 ![Python](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)
 [![Tài trợ](https://img.shields.io/badge/t%C3%A0i%20tr%E1%BB%A3-tungkernel-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/tungkernel)
 
-**[Trang web chính thức](https://tungkernel.github.io/#apps/teleport)** · **[Tải bản phát hành](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases)** · **[Tài liệu chi tiết](../README.md)**
+**[Trang web chính thức](https://tungkernel.github.io/#apps/teleport)** · **[Tải bản phát hành](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases)** · **[Microsoft Store](https://apps.microsoft.com/detail/9P97Z0HJFV1W)** · **[Tài liệu chi tiết](../README.md)**
 
 </div>
 
@@ -93,7 +94,7 @@ Tiêu chí chi tiết cho từng tính năng: [docs/product/mvp.md](mvp.md).
 | **Tùy biến linh hoạt** | Đổi tên máy, đổi thư mục lưu file nhận, bật/tắt nhanh trạng thái ngay trên thẻ máy, ẩn danh khỏi máy lạ, đổi giao diện sáng/tối. | Hoàn thành |
 | **Hỗ trợ hai ngôn ngữ** | Tiếng Việt và Tiếng Anh. | Hoàn thành |
 | **Hỗ trợ dòng lệnh** | Cung cấp lệnh điều khiển cho người thích thao tác nhanh hoặc tự động hóa công việc. | Hoàn thành |
-| **Gói cài đặt đa nền tảng** | Bộ cài đặt và gói chạy độc lập cho Windows (`.exe`, `.zip` chạy ngay), macOS (`.dmg`) và Linux (`AppImage`). | Hoàn thành |
+| **Gói cài đặt đa nền tảng** | Bộ cài đặt và gói chạy độc lập cho Windows (Microsoft Store, `.exe`, `.zip` chạy ngay), macOS (`.dmg`) và Linux (`AppImage`). | Hoàn thành |
 
 <table>
 <tr>
@@ -124,11 +125,12 @@ Cần **hai máy tính bất kỳ trong cùng một mạng nội bộ (Windows, 
 > **Mức độ kiểm thử theo nền tảng:** Windows 10/11 là nền tảng chính đã được thử trên máy thật. Gói macOS (`.dmg`) và Linux (`AppImage`) được build và kiểm thử tự động trên CI, chưa thử trên máy Mac hoặc Linux vật lý — rất hoan nghênh phản hồi lỗi từ người dùng hai hệ điều hành này.
 
 ### Windows (10 / 11, x64)
-- `teleport-setup-<phiên-bản>-x64.exe`: Bản cài đặt tiêu chuẩn (khuyên dùng).
+- **[Microsoft Store](https://apps.microsoft.com/detail/9P97Z0HJFV1W):** Bản trả phí để ủng hộ tác giả, có chữ ký của Microsoft (không hiện cảnh báo SmartScreen) và tự động cập nhật; đầy đủ tính năng giống bản miễn phí trên GitHub Releases.
+- `teleport-setup-<phiên-bản>-x64.exe`: Bản cài đặt tiêu chuẩn miễn phí trên GitHub Releases (khuyên dùng).
 - `teleport-gui-<phiên-bản>-windows-x64.zip`: Bản chạy ngay không cần cài đặt.
 - `teleport-cli-<phiên-bản>-windows-x64.zip`: Bản dòng lệnh.
 
-Lần đầu mở, Windows SmartScreen có thể cảnh báo vì bản chưa ký mã (chọn **More info → Run anyway**), và tường lửa có thể hỏi xác nhận — hãy chọn cho phép trên mạng riêng tư (**Private**).
+Lần đầu mở các bản tải từ GitHub Releases, Windows SmartScreen có thể cảnh báo vì bản chưa ký mã (chọn **More info → Run anyway**), và tường lửa có thể hỏi xác nhận — hãy chọn cho phép trên mạng riêng tư (**Private**).
 
 ### macOS (12+)
 - `Teleport-<phiên-bản>-macOS.dmg`: Đóng gói trên GitHub Actions (`macos-latest`).
@@ -311,8 +313,8 @@ Mã nguồn được phân tầng rõ ràng theo quy tắc `core <- trust <- net
 ## Đóng Góp · Bảo Mật · Giấy Phép
 
 - **Đóng góp:** Xem hướng dẫn tại [docs/community/CONTRIBUTING.md](../community/CONTRIBUTING.md).
-- **Ủng hộ dự án:** Phần mềm miễn phí, ủng hộ hoàn toàn tự nguyện qua [GitHub Sponsors](https://github.com/sponsors/tungkernel). Chi tiết: [SPONSORS.md](../community/SPONSORS.md).
+- **Ủng hộ dự án:** Phần mềm miễn phí trên GitHub Releases; bạn có thể ủng hộ hoàn toàn tự nguyện qua [GitHub Sponsors](https://github.com/sponsors/tungkernel) hoặc mua bản [Microsoft Store](https://apps.microsoft.com/detail/9P97Z0HJFV1W) (có chữ ký Microsoft và tự động cập nhật). Chi tiết: [SPONSORS.md](../community/SPONSORS.md).
 - **Bảo mật & Toàn vẹn phát hành:** Báo cáo vấn đề an toàn, quy trình build công khai và quyền riêng tư tại [docs/community/SECURITY.md](../community/SECURITY.md).
-- **Xác minh bản tải về:** Việc ký mã Windows được tạm hoãn; mọi bản phát hành đều đính kèm `SHA256SUMS.txt` sinh từ GitHub Actions để kiểm tra toàn vẹn.
+- **Xác minh bản tải về:** Bản trên [Microsoft Store](https://apps.microsoft.com/detail/9P97Z0HJFV1W) được Microsoft ký sẵn; các bản Windows độc lập trên GitHub Releases vẫn chưa ký mã và đều đính kèm `SHA256SUMS.txt` sinh từ GitHub Actions để kiểm tra toàn vẹn.
 - **Giấy phép:** Phần mềm được phát hành theo giấy phép tự do nguồn mở [GPL-3.0-or-later](../../LICENSE).
 - **Tác giả:** Bản quyền (C) 2026 Nguyễn Hoàng Tùng (@tungkernel).

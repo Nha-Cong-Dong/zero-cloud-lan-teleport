@@ -19,14 +19,15 @@ Tài liệu hướng dẫn chi tiết cách cài đặt, kết nối và sử d�
 
 ### 2.1. Tải về và cài đặt
 
-Tải bản phát hành mới nhất từ trang dự án:
+Tải bản phát hành mới nhất từ Microsoft Store hoặc trang dự án:
+- **Microsoft Store ([9P97Z0HJFV1W](https://apps.microsoft.com/detail/9P97Z0HJFV1W)):** Cài đặt một chạm cho Windows 10/11, đã có chữ ký của Microsoft và tự động cập nhật (bản trả phí để ủng hộ tác giả; mọi tính năng giống hoàn toàn bản tải miễn phí từ trang phát hành).
 - **Bản cài đặt tự động (`teleport-setup-x64.exe`):** Bấm đúp vào tệp và làm theo các bước hướng dẫn trên màn hình. Bản cài đặt sẽ tự động tạo biểu tượng trên màn hình chính và cấu hình cho phép kết nối trong mạng.
 - **Bản chạy ngay dạng nén (`teleport-gui-windows-x64.zip`):** Giải nén vào một thư mục trên máy (ví dụ `C:\Teleport\`) và mở trực tiếp tệp `Teleport.exe`.
 - **Trên macOS và Linux:** Mở trực tiếp gói `.dmg` (macOS) hoặc tệp `.AppImage` / `.deb` (Linux). Khi bật **Khởi động cùng hệ thống** trong Cài đặt hoặc ở lần chạy đầu, ứng dụng sẽ tự đăng ký chạy ngầm khi bạn đăng nhập trên cả Windows, macOS và Linux.
 
 ### 2.2. Xử lý cảnh báo mở lần đầu trên Windows
 
-- **Nếu màn hình hiện thông báo bảo vệ của Windows:** Bấm vào dòng chữ **Thêm thông tin (More info)**, sau đó bấm nút **Vẫn chạy (Run anyway)**.
+- **Nếu màn hình hiện thông báo bảo vệ của Windows** (chỉ gặp ở bản `.exe`/`.zip` tải miễn phí từ GitHub Releases, không xuất hiện trên bản Microsoft Store): Bấm vào dòng chữ **Thêm thông tin (More info)**, sau đó bấm nút **Vẫn chạy (Run anyway)**.
 - **Nếu hộp thoại tường lửa hỏi quyền truy cập:** Hãy tích chọn **Mạng riêng tư (Private networks)** và bấm **Cho phép truy cập (Allow access)**.
 
 ---
