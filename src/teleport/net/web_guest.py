@@ -184,7 +184,23 @@ class WebGuestHttpServer:
         self._hub = WebHubState()
         self._chunk_cache = _HostChunkCache()
         self._pending_uploads: dict[str, asyncio.Future[bool]] = {}
+        self._peer_upload_dirs: dict[str, Path] = {}
         self._closed = False
+
+    def set_peer_upload_dir(self, peer_id: str, path: Path | None) -> None:
+        """Đặt hoặc gỡ (`None`) thư mục nhận riêng cho một thiết bị trình duyệt."""
+        if path is None:
+            self._peer_upload_dirs.pop(peer_id, None)
+            return
+        resolved = path if path.is_absolute() else path.resolve()
+        resolved.mkdir(parents=True, exist_ok=True)
+        self._peer_upload_dirs[peer_id] = resolved
+
+    def upload_dir_for(self, peer_id: str | None) -> Path:
+        """Trả thư mục nhận áp dụng cho `peer_id` (mặc định là `self.upload_dir`)."""
+        if peer_id and peer_id in self._peer_upload_dirs:
+            return self._peer_upload_dirs[peer_id]
+        return self.upload_dir
 
     def set_auto_accept(self, enabled: bool) -> None:
         """Bật hoặc tắt chế độ tự động nhận tệp từ trình duyệt."""

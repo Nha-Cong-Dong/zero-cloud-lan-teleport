@@ -332,3 +332,6 @@ from teleport.ui.widgets_feedback import (
 from teleport.ui.widgets_feedback import (
     set_auto_dismiss_enabled as set_auto_dismiss_enabled,
 )
+from teleport.ui.widgets_feedback import (
+    style_confirm_box as style_confirm_box,
+)

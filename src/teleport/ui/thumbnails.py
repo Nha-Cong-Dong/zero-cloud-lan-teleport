@@ -15,18 +15,41 @@ from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QObject, QRunnable, QSize, Qt, QThreadPool, Signal
-from PySide6.QtGui import QImage, QImageReader, QKeyEvent, QPixmap, QResizeEvent
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
+    QObject,
+    QPoint,
+    QRunnable,
+    QSize,
+    Qt,
+    QThreadPool,
+    Signal,
+)
+from PySide6.QtGui import QImage, QImageReader, QKeyEvent, QMouseEvent, QPixmap, QResizeEvent, QWheelEvent
+from PySide6.QtWidgets import (
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 from shiboken6 import isValid
 
 from teleport.ui import motion, texts, theme
 from teleport.ui.buttons import AnimatedButton
+from teleport.ui.widgets import safe_tooltip
 
 THUMB_EXTENSIONS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico"})
 THUMB_MAX_FILE_BYTES = 25 * 1024 * 1024  # 25 MiB: tránh tốn RAM với ảnh RAW/PNG khổng lồ
 THUMB_CACHE_LIMIT = 32
 THUMB_DEFAULT_SIZE = 72
+_ZOOM_MIN = 0.25
+_ZOOM_MAX = 5.0
+_ZOOM_STEP = 1.25
 
 _enabled: bool = True  # seam cho test hoặc tắt nạp ảnh thu nhỏ
 
@@ -204,28 +227,71 @@ class QuickPreviewDialog(QDialog):
         self.setObjectName("quickPreviewDialog")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
         self._path = path
         self._on_open = on_open
         self._source = self._load_source(path)
+        self._zoom: float = 1.0
+        self._pan_origin: QPoint | None = None
+        self._pan_scroll_origin: tuple[int, int] = (0, 0)
 
         t = QCoreApplication.translate
         self.setWindowTitle(texts.file_label(path.name))
         self.setMinimumSize(420, 320)
         self.resize(640, 480)
 
-        self.image_label = QLabel(self)
+        self.scroll_area = QScrollArea(self)
+        self.scroll_area.setObjectName("quickPreviewScroll")
+        self.scroll_area.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setProperty(theme.SURFACE_PROPERTY, "raised")
+        self.scroll_area.setMinimumSize(200, 180)
+        self.scroll_area.setWidgetResizable(self._source.isNull())
+
+        self.image_label = QLabel(self.scroll_area)
         self.image_label.setObjectName("quickPreviewImage")
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.image_label.setProperty(theme.SURFACE_PROPERTY, "raised")
-        self.image_label.setMinimumSize(200, 180)
         if self._source.isNull():
             self.image_label.setText(t("Chat", "Không xem trước được ảnh."))
             self.image_label.setProperty(theme.TONE_PROPERTY, "muted")
+        self.scroll_area.setWidget(self.image_label)
+        self.scroll_area.viewport().installEventFilter(self)
 
         self.name_label = QLabel(texts.file_label(path.name), self)
         self.name_label.setObjectName("quickPreviewName")
         self.name_label.setTextFormat(Qt.TextFormat.PlainText)
         self.name_label.setProperty(theme.TONE_PROPERTY, "muted")
+
+        has_image = not self._source.isNull()
+        self.zoom_out_button = QPushButton("−", self)
+        self.zoom_out_button.setObjectName("quickPreviewZoomOutBtn")
+        zoom_out_tip = t("Chat", "Thu nhỏ")
+        self.zoom_out_button.setAccessibleName(zoom_out_tip)
+        self.zoom_out_button.setToolTip(safe_tooltip(zoom_out_tip))
+        self.zoom_out_button.setVisible(has_image)
+        self.zoom_out_button.clicked.connect(self.zoom_out)
+
+        self.zoom_reset_button = QPushButton("100%", self)
+        self.zoom_reset_button.setObjectName("quickPreviewZoomResetBtn")
+        zoom_reset_tip = t("Chat", "Vừa khung")
+        self.zoom_reset_button.setAccessibleName(zoom_reset_tip)
+        self.zoom_reset_button.setToolTip(safe_tooltip(zoom_reset_tip))
+        self.zoom_reset_button.setVisible(has_image)
+        self.zoom_reset_button.clicked.connect(self.reset_zoom)
+
+        self.zoom_in_button = QPushButton("+", self)
+        self.zoom_in_button.setObjectName("quickPreviewZoomInBtn")
+        zoom_in_tip = t("Chat", "Phóng to")
+        self.zoom_in_button.setAccessibleName(zoom_in_tip)
+        self.zoom_in_button.setToolTip(safe_tooltip(zoom_in_tip))
+        self.zoom_in_button.setVisible(has_image)
+        self.zoom_in_button.clicked.connect(self.zoom_in)
+
+        self.fullscreen_button = QPushButton(t("Chat", "Toàn màn hình"), self)
+        self.fullscreen_button.setObjectName("quickPreviewFullscreenBtn")
+        self.fullscreen_button.setVisible(has_image)
+        self.fullscreen_button.clicked.connect(self.toggle_fullscreen)
 
         self.open_button = AnimatedButton(t("Chat", "Mở file"), self)
         self.open_button.setObjectName("quickPreviewOpenBtn")
@@ -239,15 +305,23 @@ class QuickPreviewDialog(QDialog):
         footer = QHBoxLayout()
         footer.setSpacing(theme.SPACING[2])
         footer.addWidget(self.name_label, 1)
+        footer.addWidget(self.zoom_out_button)
+        footer.addWidget(self.zoom_reset_button)
+        footer.addWidget(self.zoom_in_button)
+        footer.addWidget(self.fullscreen_button)
         footer.addWidget(self.open_button)
         footer.addWidget(self.close_button)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(theme.SPACING[3], theme.SPACING[3], theme.SPACING[3], theme.SPACING[3])
         root.setSpacing(theme.SPACING[2])
-        root.addWidget(self.image_label, 1)
+        root.addWidget(self.scroll_area, 1)
         root.addLayout(footer)
         self._update_pixmap()
+
+    @property
+    def zoom_factor(self) -> float:
+        return self._zoom
 
     @staticmethod
     def _load_source(path: Path) -> QPixmap:
@@ -262,26 +336,138 @@ class QuickPreviewDialog(QDialog):
         if self._on_open is not None:
             self._on_open(self._path)
 
+    def set_zoom(self, factor: float) -> None:
+        """Đặt tỷ lệ thu phóng ảnh trong khoảng `_ZOOM_MIN`..`_ZOOM_MAX`."""
+        if self._source.isNull():
+            return
+        clamped = max(_ZOOM_MIN, min(_ZOOM_MAX, float(factor)))
+        self._zoom = clamped
+        self.zoom_reset_button.setText(f"{round(clamped * 100)}%")
+        vp = self.scroll_area.viewport()
+        if clamped > 1.0:
+            vp.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            vp.unsetCursor()
+            self._pan_origin = None
+        self._update_pixmap()
+
+    def zoom_in(self) -> None:
+        self.set_zoom(self._zoom * _ZOOM_STEP)
+
+    def zoom_out(self) -> None:
+        self.set_zoom(self._zoom / _ZOOM_STEP)
+
+    def reset_zoom(self) -> None:
+        self.set_zoom(1.0)
+
+    def toggle_fullscreen(self) -> None:
+        """Chuyển đổi qua lại giữa chế độ thường và toàn màn hình."""
+        t = QCoreApplication.translate
+        if self.isFullScreen():
+            self.showNormal()
+            self.fullscreen_button.setText(t("Chat", "Toàn màn hình"))
+        else:
+            self.showFullScreen()
+            self.fullscreen_button.setText(t("Chat", "Thoát toàn màn hình"))
+        self._update_pixmap()
+
     def _update_pixmap(self) -> None:
         if self._source.isNull():
             return
-        size = self.image_label.contentsRect().size()
-        if size.width() <= 0 or size.height() <= 0:
-            size = QSize(580, 360)
+        vp = self.scroll_area.viewport().size()
+        if vp.width() <= 0 or vp.height() <= 0:
+            vp = QSize(580, 360)
+        fit = self._source.size().scaled(vp, Qt.AspectRatioMode.KeepAspectRatio)
+        target = QSize(
+            max(1, round(fit.width() * self._zoom)),
+            max(1, round(fit.height() * self._zoom)),
+        )
         scaled = self._source.scaled(
-            size,
+            target,
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
         self.image_label.setPixmap(scaled)
+        self.image_label.resize(scaled.size())
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self.scroll_area.viewport() and not self._source.isNull():
+            etype = event.type()
+            if etype == QEvent.Type.Resize:
+                self._update_pixmap()
+            elif etype == QEvent.Type.Wheel and isinstance(event, QWheelEvent):
+                delta = event.angleDelta().y()
+                if delta > 0:
+                    self.zoom_in()
+                    return True
+                if delta < 0:
+                    self.zoom_out()
+                    return True
+            elif etype == QEvent.Type.MouseButtonDblClick and isinstance(event, QMouseEvent):
+                if event.button() == Qt.MouseButton.LeftButton:
+                    self.set_zoom(1.0 if self._zoom > 1.0 else 2.0)
+                    return True
+            elif (
+                etype == QEvent.Type.MouseButtonPress
+                and isinstance(event, QMouseEvent)
+                and event.button() == Qt.MouseButton.LeftButton
+                and self._zoom > 1.0
+            ):
+                self._pan_origin = event.globalPosition().toPoint()
+                hbar = self.scroll_area.horizontalScrollBar()
+                vbar = self.scroll_area.verticalScrollBar()
+                self._pan_scroll_origin = (hbar.value(), vbar.value())
+                self.scroll_area.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+                return True
+            elif (
+                etype == QEvent.Type.MouseMove
+                and isinstance(event, QMouseEvent)
+                and self._pan_origin is not None
+            ):
+                diff = event.globalPosition().toPoint() - self._pan_origin
+                self.scroll_area.horizontalScrollBar().setValue(self._pan_scroll_origin[0] - diff.x())
+                self.scroll_area.verticalScrollBar().setValue(self._pan_scroll_origin[1] - diff.y())
+                return True
+            elif (
+                etype == QEvent.Type.MouseButtonRelease
+                and isinstance(event, QMouseEvent)
+                and self._pan_origin is not None
+            ):
+                self._pan_origin = None
+                if self._zoom > 1.0:
+                    self.scroll_area.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+                else:
+                    self.scroll_area.viewport().unsetCursor()
+                return True
+        return super().eventFilter(watched, event)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._update_pixmap()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() == Qt.Key.Key_Escape:
-            self.close()
+        key = event.key()
+        if key == Qt.Key.Key_Escape:
+            if self.isFullScreen():
+                self.toggle_fullscreen()
+            else:
+                self.close()
+            event.accept()
+            return
+        if key == Qt.Key.Key_F11:
+            self.toggle_fullscreen()
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+            self.zoom_in()
+            event.accept()
+            return
+        if key == Qt.Key.Key_Minus:
+            self.zoom_out()
+            event.accept()
+            return
+        if key == Qt.Key.Key_0:
+            self.reset_zoom()
             event.accept()
             return
         super().keyPressEvent(event)

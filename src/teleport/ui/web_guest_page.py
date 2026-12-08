@@ -9,6 +9,8 @@ from __future__ import annotations
 import contextlib
 import functools
 import logging
+import math
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -30,11 +32,13 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QResizeEvent,
+    QWheelEvent,
 )
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -58,6 +62,7 @@ from teleport.ui.chat_bubbles import BubbleBar
 from teleport.ui.drop_overlay import DropOverlay
 from teleport.ui.illustrations import Illustration, Scene
 from teleport.ui.sounds import SoundCue
+from teleport.ui.thumbnails import QuickPreviewDialog, ThumbnailLoader, is_thumbnailable
 from teleport.ui.web_guest_dialog import _format_pin, _guest_appearance, qr_matrix_to_pixmap
 from teleport.ui.widgets import (
     AvatarKind,
@@ -81,6 +86,129 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 file_dialog_factory: Callable[[QWidget | None], QFileDialog] = QFileDialog
+
+_RECEIVED_GROUP_WINDOW = 30.0
+_SHARED_GROUP_WINDOW = 5.0
+_GROUP_MIN_ITEMS = 3
+_DONE_SOUND_INTERVAL = 1.5
+_THUMB_CELL_SIZE = 88
+_THUMB_SINGLE_SIZE = 48
+_THUMB_MAX_PREVIEW = 6
+
+
+class _InnerScrollArea(QScrollArea):
+    """Vùng cuộn con cho danh sách mở rộng; giữ lăn chuột bên trong, không cuộn lây ra khung chat."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setStyleSheet("QScrollArea { background: transparent; }")
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        super().wheelEvent(event)
+        event.accept()
+
+
+class _ElidedLabel(QLabel):
+    """Nhãn một dòng tự cắt gọn giữa (`ElideMiddle`) để tên tệp dài không đẩy lệch nút bên phải."""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(False)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, super().sizeHint().height())
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        tok = theme.tokens_for(self)
+        painter = QPainter(self)
+        try:
+            painter.setFont(self.font())
+            painter.setPen(tok.text)
+            text = self.fontMetrics().elidedText(
+                self.text(), Qt.TextElideMode.ElideMiddle, max(0, self.width())
+            )
+            painter.drawText(
+                self.rect(),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                text,
+            )
+        finally:
+            painter.end()
+
+
+class _ThumbTile(QPushButton):
+    """Ô ảnh thu nhỏ bấm để xem nhanh, hỗ trợ lớp phủ `+N` khi nhiều hơn 6 ảnh."""
+
+    def __init__(
+        self,
+        size: int,
+        tooltip: str,
+        parent: QWidget | None = None,
+        *,
+        extra_count: int = 0,
+    ) -> None:
+        super().__init__("", parent)
+        self._tile_size = size
+        self._pixmap: QPixmap | None = None
+        self._extra_count = max(0, int(extra_count))
+        self.setFixedSize(size, size)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(safe_tooltip(tooltip))
+        self.setAccessibleName(tooltip)
+
+    def set_pixmap(self, pixmap: QPixmap | None) -> None:
+        self._pixmap = pixmap
+        self.update()
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        tok = theme.tokens_for(self)
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            clip = QPainterPath()
+            clip.addRoundedRect(rect, 8.0, 8.0)
+            painter.fillPath(clip, tok.surface)
+            if self._pixmap is not None and not self._pixmap.isNull():
+                painter.save()
+                painter.setClipPath(clip)
+                pw = float(self._pixmap.width()) / max(1.0, self._pixmap.devicePixelRatioF())
+                ph = float(self._pixmap.height()) / max(1.0, self._pixmap.devicePixelRatioF())
+                if pw > 0 and ph > 0:
+                    scale = max(rect.width() / pw, rect.height() / ph)
+                    dw, dh = pw * scale, ph * scale
+                    dx = rect.x() + (rect.width() - dw) / 2.0
+                    dy = rect.y() + (rect.height() - dh) / 2.0
+                    painter.drawPixmap(QRectF(dx, dy, dw, dh), self._pixmap, QRectF(self._pixmap.rect()))
+                painter.restore()
+            else:
+                ico_sz = 20
+                ico_pix = icons.pixmap("document", ico_sz, tok.text_muted)
+                ix = (self.width() - ico_sz) / 2.0
+                iy = (self.height() - ico_sz) / 2.0
+                painter.drawPixmap(int(ix), int(iy), ico_pix)
+            if self._extra_count > 0:
+                painter.save()
+                painter.setClipPath(clip)
+                scrim = QColor(tok.surface_raised)
+                scrim.setAlpha(210)
+                painter.fillRect(rect, scrim)
+                font = theme.font_for(theme.TextStyle.SECTION, self.font())
+                font.setBold(True)
+                painter.setFont(font)
+                painter.setPen(tok.text)
+                painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, f"+{self._extra_count}")
+                painter.restore()
+            painter.setPen(QPen(tok.border, 1.0))
+            painter.drawPath(clip)
+        finally:
+            painter.end()
 
 
 def _plain_label(text: str = "", parent: QWidget | None = None, *, object_name: str = "") -> QLabel:
@@ -126,6 +254,12 @@ class _SidebarFrame(QFrame):
         return QSize(200, base.height())
 
 
+_PEER_FLASH_DURATION_S = 1.8
+_PEER_FLASH_PULSES = 2
+_PEER_FLASH_TICK_MS = 33
+_TEXT_SOUND_MIN_INTERVAL_S = 0.5
+
+
 class _PeerItemButton(QPushButton):
     """Nút thiết bị cột trái có avatar tròn, chấm trạng thái và hai dòng chữ đồng bộ MainWindow."""
 
@@ -136,13 +270,18 @@ class _PeerItemButton(QPushButton):
         subtitle: str,
         online: bool,
         selected: bool,
+        unread: int = 0,
+        flash_level: float = 0.0,
         parent: QWidget | None = None,
     ) -> None:
-        super().__init__(f"{title}\n{subtitle}", parent)
+        text = f"{title} ({unread})\n{subtitle}" if unread > 0 else f"{title}\n{subtitle}"
+        super().__init__(text, parent)
         self._title = title
         self._subtitle = subtitle
         self._online = online
         self._selected = selected
+        self._unread = max(0, int(unread))
+        self._flash_level = max(0.0, min(1.0, float(flash_level)))
         self.setObjectName("webGuestPeerItemBtn")
         self.setMinimumHeight(56)
         self.setMinimumWidth(0)
@@ -150,20 +289,38 @@ class _PeerItemButton(QPushButton):
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
+    @property
+    def unread_count(self) -> int:
+        """Số tin nhắn chưa đọc hiện trên thẻ thiết bị."""
+        return self._unread
+
+    @property
+    def flash_level(self) -> float:
+        """Cường độ hiệu ứng nhấp nháy báo tin mới hiện tại (`0.0..1.0`)."""
+        return self._flash_level
+
+    def set_flash_level(self, level: float) -> None:
+        """Cập nhật cường độ nhấp nháy báo tin mới (`0.0..1.0`)."""
+        clamped = max(0.0, min(1.0, float(level)))
+        if abs(clamped - self._flash_level) < 0.005:
+            return
+        self._flash_level = clamped
+        self.update()
+
     def paintEvent(self, _event: QPaintEvent) -> None:
         tok = theme.tokens_for(self)
         hovered = self.underMouse() and not self._selected
         if self._selected:
-            bg = QColor(tok.accent)
-            border = QColor(tok.accent_strong)
-        elif hovered:
             bg = QColor(tok.selected)
+            border = QColor(Qt.GlobalColor.transparent)
+        elif hovered:
+            bg = theme.blend(tok.sidebar, tok.selected, 0.55)
             border = QColor(Qt.GlobalColor.transparent)
         else:
             bg = QColor(Qt.GlobalColor.transparent)
             border = QColor(Qt.GlobalColor.transparent)
 
-        ring = QColor(tok.accent if self._selected else (tok.selected if hovered else tok.sidebar))
+        ring = bg if bg.alpha() > 0 else QColor(tok.sidebar)
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -172,7 +329,13 @@ class _PeerItemButton(QPushButton):
             path.addRoundedRect(rect, 10.0, 10.0)
             if bg.alpha() > 0:
                 painter.fillPath(path, bg)
-            if border.alpha() > 0:
+            if self._flash_level > 0.0:
+                flash_fill = QColor(tok.accent_strong)
+                flash_fill.setAlpha(int(46 * self._flash_level))
+                painter.fillPath(path, flash_fill)
+                painter.setPen(QPen(QColor(tok.accent_strong), 1.0 + 1.2 * self._flash_level))
+                painter.drawPath(path)
+            elif border.alpha() > 0:
                 painter.setPen(QPen(border, 1.0))
                 painter.drawPath(path)
 
@@ -184,25 +347,35 @@ class _PeerItemButton(QPushButton):
                 QRectF(av_x, av_y, av_size, av_size),
                 kind=AvatarKind.DESKTOP,
                 presence=Presence.ONLINE if self._online else Presence.OFFLINE,
-                emphasis=self._selected,
+                emphasis=False,
                 ring=ring,
                 tokens=tok,
                 dpr=self.devicePixelRatioF(),
             )
 
+            badge_font = theme.font_for(theme.TextStyle.CAPTION, self.font())
+            badge_font.setBold(True)
+            pill_w = 0.0
+            pill_h = 20.0
+            badge_txt = ""
+            if self._unread > 0:
+                badge_txt = "99+" if self._unread > 99 else str(self._unread)
+                painter.setFont(badge_font)
+                pill_w = max(20.0, float(painter.fontMetrics().horizontalAdvance(badge_txt) + 12))
+                badge_reserve = pill_w + 8.0
+            elif self._flash_level > 0.0:
+                badge_reserve = 20.0
+            else:
+                badge_reserve = 0.0
+
             text_x = av_x + av_size + 12.0
-            text_w = max(24.0, self.width() - text_x - 12.0)
+            text_w = max(24.0, self.width() - text_x - 12.0 - badge_reserve)
             title_font = theme.font_for(theme.TextStyle.BODY, self.font())
             title_font.setBold(True)
             sub_font = theme.font_for(theme.TextStyle.CAPTION, self.font())
 
-            if self._selected:
-                title_col = QColor(tok.accent_text)
-                sub_col = QColor(tok.accent_text)
-                sub_col.setAlphaF(0.85)
-            else:
-                title_col = QColor(tok.text)
-                sub_col = QColor(tok.text_muted)
+            title_col = QColor(tok.text)
+            sub_col = QColor(tok.text_muted)
 
             painter.setFont(title_font)
             fm_t = painter.fontMetrics()
@@ -230,6 +403,40 @@ class _PeerItemButton(QPushButton):
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                 elided_s,
             )
+
+            if self._unread > 0:
+                pill_x = self.width() - 12.0 - pill_w
+                pill_y = (self.height() - pill_h) / 2.0
+                pill_rect = QRectF(pill_x, pill_y, pill_w, pill_h)
+                if self._flash_level > 0.0:
+                    grow = 4.0 * (1.0 - self._flash_level)
+                    halo_rect = pill_rect.adjusted(-grow, -grow, grow, grow)
+                    halo_col = QColor(tok.danger)
+                    halo_col.setAlpha(int(95 * self._flash_level))
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(halo_col)
+                    painter.drawRoundedRect(
+                        halo_rect,
+                        (pill_h + 2.0 * grow) / 2.0,
+                        (pill_h + 2.0 * grow) / 2.0,
+                    )
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(tok.danger))
+                painter.drawRoundedRect(pill_rect, pill_h / 2.0, pill_h / 2.0)
+                painter.setFont(badge_font)
+                painter.setPen(QColor(tok.danger_bg))
+                painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, badge_txt)
+            elif self._flash_level > 0.0:
+                dot_cx = self.width() - 18.0
+                dot_cy = self.height() / 2.0
+                halo_r = 4.0 + 5.0 * (1.0 - self._flash_level)
+                halo_col = QColor(tok.danger)
+                halo_col.setAlpha(int(120 * self._flash_level))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(halo_col)
+                painter.drawEllipse(QRectF(dot_cx - halo_r, dot_cy - halo_r, halo_r * 2.0, halo_r * 2.0))
+                painter.setBrush(QColor(tok.danger))
+                painter.drawEllipse(QRectF(dot_cx - 4.0, dot_cy - 4.0, 8.0, 8.0))
         finally:
             painter.end()
 
@@ -270,10 +477,21 @@ class WebGuestPage(QWidget):
         self._selected_peer_id: str | None = None
         self._peer_timelines: dict[str, list[tuple[str, Any]]] = {}
         self._peer_unread: dict[str, int] = {}
+        self._peer_receive_dirs: dict[str, Path] = {}
         self._pending_uploads: dict[str, dict[str, Any]] = {}
         self._dialogs: list[QFileDialog] = []
-        self._progress_state: tuple[str, int, int] | None = None
+        self._active_uploads: dict[str, tuple[int, int]] = {}
+        self._expanded_groups: set[str] = set()
+        self._last_done_sound_at: float = 0.0
+        self._last_text_sound_at: float = 0.0
+        self._peer_flash_until: dict[str, float] = {}
+        self._peer_flash_timer = QTimer(self)
+        self._peer_flash_timer.setInterval(_PEER_FLASH_TICK_MS)
+        self._peer_flash_timer.timeout.connect(self._tick_peer_flash)
+        self._thumbs = ThumbnailLoader(self)
+        self._preview_dialog: QuickPreviewDialog | None = None
         self._progress_display = 0.0
+        self._last_progress_percent = -1
 
         self.header = PageHeader("", self)
         self.info_bar = InfoBar(self)
@@ -343,14 +561,14 @@ class WebGuestPage(QWidget):
         self.chat_header.setObjectName("webGuestChatHeader")
         self.chat_header.setMinimumHeight(64)
         chat_hdr_row = QHBoxLayout(self.chat_header)
-        chat_hdr_row.setContentsMargins(20, 12, 20, 12)
+        chat_hdr_row.setContentsMargins(20, 14, 20, 14)
         chat_hdr_row.setSpacing(12)
         self.chat_peer_avatar = DeviceAvatar(
             self.chat_header,
             diameter=36,
             kind=AvatarKind.DESKTOP,
             presence=Presence.ONLINE,
-            emphasis=True,
+            emphasis=False,
             ring="surface",
         )
         self.chat_peer_avatar.setObjectName("webGuestChatPeerAvatar")
@@ -360,7 +578,6 @@ class WebGuestPage(QWidget):
         chat_hdr_meta.setSpacing(2)
         self.chat_peer_title = _plain_label("", self.chat_header, object_name="webGuestChatPeerTitle")
         chat_peer_font = theme.font_for(theme.TextStyle.SECTION, self.chat_peer_title.font())
-        chat_peer_font.setBold(True)
         self.chat_peer_title.setFont(chat_peer_font)
         self.chat_peer_sub = _plain_label("", self.chat_header, object_name="webGuestChatPeerSub")
         self.chat_peer_sub.setProperty(theme.TONE_PROPERTY, "muted")
@@ -645,6 +862,36 @@ class WebGuestPage(QWidget):
         auto_accept_row.addWidget(self.auto_accept_check)
         sess_layout.addLayout(auto_accept_row)
 
+        peer_dir_col = QVBoxLayout()
+        peer_dir_col.setSpacing(theme.SPACING[1])
+        self.peer_recv_dir_label = _plain_label("", self.session_card)
+        self.peer_recv_dir_label.setProperty(theme.TONE_PROPERTY, "muted")
+        self.peer_recv_dir_value = _plain_label(
+            "",
+            self.session_card,
+            object_name="webGuestPeerReceiveDirLabel",
+        )
+        self.peer_recv_dir_value.setProperty(theme.TONE_PROPERTY, "muted")
+        self.peer_recv_dir_value.setFont(
+            theme.font_for(theme.TextStyle.CAPTION, self.peer_recv_dir_value.font())
+        )
+        self.peer_recv_dir_value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        peer_dir_btns = QHBoxLayout()
+        peer_dir_btns.setSpacing(theme.SPACING[1])
+        self.peer_recv_dir_change_btn = QPushButton("", self.session_card)
+        self.peer_recv_dir_change_btn.setObjectName("webGuestChangePeerDirBtn")
+        self.peer_recv_dir_change_btn.clicked.connect(self._choose_peer_receive_dir)
+        self.peer_recv_dir_reset_btn = QPushButton("", self.session_card)
+        self.peer_recv_dir_reset_btn.setObjectName("webGuestResetPeerDirBtn")
+        self.peer_recv_dir_reset_btn.clicked.connect(self._reset_peer_receive_dir)
+        peer_dir_btns.addWidget(self.peer_recv_dir_change_btn)
+        peer_dir_btns.addWidget(self.peer_recv_dir_reset_btn)
+        peer_dir_btns.addStretch(1)
+        peer_dir_col.addWidget(self.peer_recv_dir_label)
+        peer_dir_col.addWidget(self.peer_recv_dir_value)
+        peer_dir_col.addLayout(peer_dir_btns)
+        sess_layout.addLayout(peer_dir_col)
+
         col.addWidget(self.session_card)
         col.addStretch(1)
         self.scroll_area.setWidget(content)
@@ -713,11 +960,18 @@ class WebGuestPage(QWidget):
         self._selected_peer_id = None
         self._peer_timelines.clear()
         self._peer_unread.clear()
+        self._peer_flash_until.clear()
+        self._peer_flash_timer.stop()
+        self._peer_receive_dirs.clear()
         self._pending_uploads.clear()
+        self._active_uploads.clear()
+        self._expanded_groups.clear()
+        self._thumbs.clear_cache()
         self.qr_label.setPixmap(QPixmap())
         self.short_url_label.setText("")
         self.pin_label.setText("")
         self.short_access_box.setVisible(False)
+        self._render_progress()
         self._sync_session_controls()
         self._rebuild_peers_list()
         self._sync_chat_header()
@@ -734,6 +988,7 @@ class WebGuestPage(QWidget):
         """Thêm các tệp hoặc thư mục hợp lệ vào danh sách chia sẻ; trả số mục mới thêm."""
         target_pid = self._selected_peer_id
         bucket = target_pid or ""
+        batch_ts = time.monotonic()
         added: list[Path] = []
         for raw in paths:
             p = Path(raw)
@@ -747,7 +1002,7 @@ class WebGuestPage(QWidget):
                 continue
             self._shared_paths.append(p)
             self._shared_path_targets[p] = target_pid
-            self._peer_timelines.setdefault(bucket, []).append(("shared", p))
+            self._peer_timelines.setdefault(bucket, []).append(("shared", (p, batch_ts)))
             added.append(p)
         if not added:
             return 0
@@ -774,20 +1029,34 @@ class WebGuestPage(QWidget):
 
     def remove_shared_path(self, path: Path) -> None:
         """Gỡ một tệp/thư mục khỏi danh sách chia sẻ (cả máy chủ lẫn UI)."""
-        if path not in self._shared_paths:
+        self.remove_shared_paths([path])
+
+    def remove_shared_paths(self, paths: Sequence[Path]) -> None:
+        """Gỡ nhiều tệp/thư mục khỏi danh sách chia sẻ trong một lần cập nhật giao diện."""
+        targets = [p for p in paths if p in self._shared_paths]
+        if not targets:
             return
-        self._shared_paths.remove(path)
-        self._shared_path_targets.pop(path, None)
+        target_set = set(targets)
+        fids: list[str] = []
+        for path in targets:
+            with contextlib.suppress(ValueError):
+                self._shared_paths.remove(path)
+            self._shared_path_targets.pop(path, None)
+            fid = self._shared_ids.pop(path, None)
+            if fid:
+                fids.append(fid)
         for pid, items in list(self._peer_timelines.items()):
             self._peer_timelines[pid] = [
-                entry for entry in items if not (entry[0] == "shared" and entry[1] == path)
+                entry
+                for entry in items
+                if not (entry[0] == "shared" and self._unwrap_shared(entry[1])[0] in target_set)
             ]
-        fid = self._shared_ids.pop(path, None)
-        if fid and self._host is not None and self._session_active:
+        if fids and self._host is not None and self._session_active:
 
-            def _remove(node: Node, file_id: str = fid) -> None:
+            def _remove(node: Node, file_ids: list[str] = fids) -> None:
                 if node._guest_manager is not None:
-                    node._guest_manager.remove_shared_file(file_id)
+                    for fid in file_ids:
+                        node._guest_manager.remove_shared_file(fid)
 
             self._host.call(_remove)
         self._rebuild_chat_list()
@@ -800,7 +1069,10 @@ class WebGuestPage(QWidget):
         self._session_info = None
         self._connected_clients = 0
         self._shared_ids.clear()
+        self._active_uploads.clear()
         self._peers.clear()
+        self._peer_flash_until.clear()
+        self._peer_flash_timer.stop()
         for info in self._peer_info_map.values():
             info["online"] = False
         canceled_any = False
@@ -812,6 +1084,7 @@ class WebGuestPage(QWidget):
         self.short_url_label.setText("")
         self.pin_label.setText("")
         self.short_access_box.setVisible(False)
+        self._render_progress()
         self._sync_session_controls()
         self._rebuild_peers_list()
         self._sync_chat_header()
@@ -827,12 +1100,21 @@ class WebGuestPage(QWidget):
                 host.submit(_async_stop)
 
     def close_dialogs(self) -> None:
-        """Đóng mọi hộp chọn tệp/thư mục không chặn đang mở."""
+        """Đóng mọi hộp chọn tệp/thư mục và cửa sổ xem trước đang mở."""
         dialogs, self._dialogs = self._dialogs, []
         for dialog in dialogs:
             if isValid(dialog):
                 dialog.close()
                 dialog.deleteLater()
+        preview = self._preview_dialog
+        self._preview_dialog = None
+        if preview is not None and isValid(preview):
+            preview.close()
+        self._thumbs.clear_cache()
+
+    def shutdown_thumbnails(self) -> None:
+        """Dọn dẹp bộ nạp ảnh thu nhỏ khi đóng cửa sổ."""
+        self._thumbs.shutdown()
 
     # ---- Drag & Drop ---------------------------------------------------------------------------
 
@@ -960,6 +1242,7 @@ class WebGuestPage(QWidget):
         one_shot = self.one_shot_check.isChecked()
         auto_accept = self.auto_accept_check.isChecked()
         shared_snapshot = list(self._shared_paths)
+        peer_dirs_snapshot = dict(self._peer_receive_dirs)
 
         def on_prog(name: str, cur: int, tot: int) -> None:
             if isValid(self):
@@ -1019,6 +1302,8 @@ class WebGuestPage(QWidget):
                 scope=scope,
                 one_shot=one_shot,
             )
+            for pid, pdir in peer_dirs_snapshot.items():
+                node._guest_manager.set_peer_upload_dir(pid, pdir)
             mapped = [
                 (fid, path, is_dir)
                 for fid, _name, path, _size, is_dir in node._guest_manager.shared_files_snapshot()
@@ -1199,12 +1484,18 @@ class WebGuestPage(QWidget):
         self.progress_bar.update()
 
     def _on_upload_progress(self, filename: str, current: int, total: int) -> None:
-        self._progress_state = (filename, current, total)
+        self._active_uploads[filename] = (current, total)
         self._render_progress()
 
-    def _ensure_peer_record(self, peer_id: str, peer_name: str, *, online: bool = True) -> None:
+    def _play_transfer_done_sound(self) -> None:
+        now = time.monotonic()
+        if self._last_done_sound_at == 0.0 or (now - self._last_done_sound_at) >= _DONE_SOUND_INTERVAL:
+            self._last_done_sound_at = now
+            sounds.play(SoundCue.TRANSFER_DONE)
+
+    def _ensure_peer_record(self, peer_id: str, peer_name: str, *, online: bool = True) -> bool:
         if not peer_id:
-            return
+            return False
         cur = self._peer_info_map.get(peer_id)
         if cur is None:
             self._peer_info_map[peer_id] = {
@@ -1213,10 +1504,15 @@ class WebGuestPage(QWidget):
                 "ip": "",
                 "online": online,
             }
-        else:
-            if peer_name:
-                cur["name"] = peer_name
+            return True
+        changed = False
+        if peer_name and cur.get("name") != peer_name:
+            cur["name"] = peer_name
+            changed = True
+        if bool(cur.get("online")) != online:
             cur["online"] = online
+            changed = True
+        return changed
 
     def _on_peers_changed(self, peers_obj: object) -> None:
         incoming = [dict(p) for p in peers_obj] if isinstance(peers_obj, list) else []
@@ -1245,32 +1541,86 @@ class WebGuestPage(QWidget):
         self._sync_chat_header()
         self._rebuild_chat_list()
 
+    def _play_message_sound(self) -> None:
+        now = time.monotonic()
+        if now - self._last_text_sound_at >= _TEXT_SOUND_MIN_INTERVAL_S:
+            self._last_text_sound_at = now
+            sounds.play(SoundCue.OFFER_INCOMING)
+
+    def _peer_flash_level(self, peer_id: str, now: float | None = None) -> float:
+        deadline = self._peer_flash_until.get(peer_id)
+        if deadline is None:
+            return 0.0
+        cur = time.monotonic() if now is None else now
+        remaining = deadline - cur
+        if remaining <= 0.0:
+            self._peer_flash_until.pop(peer_id, None)
+            return 0.0
+        progress = max(0.0, min(1.0, 1.0 - (remaining / _PEER_FLASH_DURATION_S)))
+        wave = 0.5 * (1.0 + math.cos(2.0 * math.pi * _PEER_FLASH_PULSES * progress))
+        return max(0.0, min(1.0, wave * (1.0 - progress)))
+
+    def _trigger_peer_flash(self, peer_id: str) -> None:
+        if not peer_id:
+            return
+        now = time.monotonic()
+        self._peer_flash_until[peer_id] = now + _PEER_FLASH_DURATION_S
+        level = self._peer_flash_level(peer_id, now)
+        for i in range(self.peer_items_layout.count()):
+            item = self.peer_items_layout.itemAt(i)
+            w = item.widget() if item is not None else None
+            if isinstance(w, _PeerItemButton) and w.property("peerId") == peer_id:
+                w.set_flash_level(level)
+        if not self._peer_flash_timer.isActive():
+            self._peer_flash_timer.start()
+
+    def _tick_peer_flash(self) -> None:
+        if not isValid(self) or not isValid(self.peer_list_widget):
+            return
+        now = time.monotonic()
+        expired = [pid for pid, deadline in self._peer_flash_until.items() if now >= deadline]
+        for pid in expired:
+            self._peer_flash_until.pop(pid, None)
+        for i in range(self.peer_items_layout.count()):
+            item = self.peer_items_layout.itemAt(i)
+            w = item.widget() if item is not None else None
+            if isinstance(w, _PeerItemButton):
+                pid = str(w.property("peerId") or "")
+                w.set_flash_level(self._peer_flash_level(pid, now))
+        if not self._peer_flash_until:
+            self._peer_flash_timer.stop()
+
     def _select_peer(self, peer_id: str) -> None:
         self._selected_peer_id = peer_id
         self._peer_unread[peer_id] = 0
+        self._peer_flash_until.pop(peer_id, None)
+        if not self._peer_flash_until:
+            self._peer_flash_timer.stop()
         self._rebuild_peers_list()
         self._sync_chat_header()
         self._rebuild_chat_list(scroll_to_bottom=True)
 
     def _on_upload_completed(self, filename: str, size: int, path_str: str) -> None:
-        self._progress_state = None
+        self._active_uploads.pop(filename, None)
         self._render_progress()
-        sounds.play(SoundCue.TRANSFER_DONE)
-        entry = (filename, size, Path(path_str))
-        self._received_entries.insert(0, entry)
+        self._play_transfer_done_sound()
+        path_obj = Path(path_str)
+        self._received_entries.insert(0, (filename, size, path_obj))
         bucket = self._selected_peer_id or ""
-        self._peer_timelines.setdefault(bucket, []).append(("received", entry))
+        self._peer_timelines.setdefault(bucket, []).append(
+            ("received", (filename, size, path_obj, time.monotonic()))
+        )
         self._rebuild_chat_list(scroll_to_bottom=True)
 
     def _on_peer_upload_completed(
         self, peer_id: str, peer_name: str, filename: str, size: int, path_str: str
     ) -> None:
-        self._progress_state = None
+        self._active_uploads.pop(filename, None)
         self._render_progress()
-        sounds.play(SoundCue.TRANSFER_DONE)
-        self._ensure_peer_record(peer_id, peer_name, online=True)
-        entry = (filename, size, Path(path_str))
-        self._received_entries.insert(0, entry)
+        self._play_transfer_done_sound()
+        peer_changed = self._ensure_peer_record(peer_id, peer_name, online=True)
+        path_obj = Path(path_str)
+        self._received_entries.insert(0, (filename, size, path_obj))
         timeline = self._peer_timelines.setdefault(peer_id, [])
         for idx, (kind, payload) in enumerate(timeline):
             if kind == "pending_upload" and isinstance(payload, str):
@@ -1279,14 +1629,19 @@ class WebGuestPage(QWidget):
                     timeline.pop(idx)
                     self._pending_uploads.pop(payload, None)
                     break
-        timeline.append(("received", entry))
+        timeline.append(("received", (filename, size, path_obj, time.monotonic())))
+        sidebar_dirty = peer_changed
         if self._selected_peer_id is None:
             self._selected_peer_id = peer_id
             self._peer_unread[peer_id] = 0
+            sidebar_dirty = True
         elif self._selected_peer_id != peer_id:
             self._peer_unread[peer_id] = self._peer_unread.get(peer_id, 0) + 1
-        self._rebuild_peers_list()
-        self._sync_chat_header()
+            sidebar_dirty = True
+        if sidebar_dirty:
+            self._rebuild_peers_list()
+            self._sync_chat_header()
+        self._trigger_peer_flash(peer_id)
         if self._selected_peer_id == peer_id:
             self._rebuild_chat_list(scroll_to_bottom=True)
 
@@ -1308,6 +1663,7 @@ class WebGuestPage(QWidget):
         elif self._selected_peer_id != peer_id:
             self._peer_unread[peer_id] = self._peer_unread.get(peer_id, 0) + 1
         sounds.play(SoundCue.OFFER_INCOMING)
+        self._trigger_peer_flash(peer_id)
         self._rebuild_peers_list()
         self._sync_chat_header()
         if self._selected_peer_id == peer_id:
@@ -1329,9 +1685,18 @@ class WebGuestPage(QWidget):
 
     def _render_progress(self) -> None:
         t = QCoreApplication.translate
-        if self._progress_state is not None:
-            filename, current, total = self._progress_state
-            percent = int((current / total) * 100) if total > 0 else 0
+        if not self._active_uploads:
+            self._last_progress_percent = -1
+            self._progress_display = 0.0
+            if not self.progress_container.isHidden():
+                self.progress_container.setVisible(False)
+            return
+        count = len(self._active_uploads)
+        total = sum(max(0, tot) for _, tot in self._active_uploads.values())
+        current = sum(max(0, min(cur, tot) if tot > 0 else cur) for cur, tot in self._active_uploads.values())
+        percent = int((current / total) * 100) if total > 0 else 0
+        if percent != self._last_progress_percent:
+            self._last_progress_percent = percent
             self.progress_bar.setValue(percent)
             motion.animate_value(
                 self.progress_bar,
@@ -1341,19 +1706,24 @@ class WebGuestPage(QWidget):
                 self._set_progress_display,
                 key="web_guest_bar",
             )
-            size_info = f"({format_size(current)}/{format_size(total)})"
-            self.progress_label.setText(
-                texts.fill(
-                    t("WebGuest", "Đang nhận {filename}: {percent}% {size_info}"),
-                    filename=filename,
-                    percent=str(percent),
-                    size_info=size_info,
-                )
+        size_info = f"({format_size(current)}/{format_size(total)})"
+        if count == 1:
+            filename = next(iter(self._active_uploads))
+            label_text = texts.fill(
+                t("WebGuest", "Đang nhận {filename}: {percent}% {size_info}"),
+                filename=filename,
+                percent=str(percent),
+                size_info=size_info,
             )
-            self.progress_container.setVisible(True)
         else:
-            self._progress_display = 0.0
-            self.progress_container.setVisible(False)
+            label_text = texts.fill(
+                t("WebGuest", "Đang nhận %n tệp: {percent}% {size_info}", None, count),
+                percent=str(percent),
+                size_info=size_info,
+            )
+        self.progress_label.setText(label_text)
+        if self.progress_container.isHidden():
+            self.progress_container.setVisible(True)
 
     def _send_text(self) -> None:
         text = self.text_input.text().strip()
@@ -1376,6 +1746,9 @@ class WebGuestPage(QWidget):
         self._text_entries.insert(0, (False, text))
         bucket = self._selected_peer_id or ""
         self._peer_timelines.setdefault(bucket, []).append(("text", (False, text)))
+        self._play_message_sound()
+        if self._selected_peer_id:
+            self._trigger_peer_flash(self._selected_peer_id)
         self._rebuild_chat_list(scroll_to_bottom=True)
 
     def _on_peer_text_received(self, peer_id: str, peer_name: str, text: str) -> None:
@@ -1387,6 +1760,8 @@ class WebGuestPage(QWidget):
             self._peer_unread[peer_id] = 0
         elif self._selected_peer_id != peer_id:
             self._peer_unread[peer_id] = self._peer_unread.get(peer_id, 0) + 1
+        self._play_message_sound()
+        self._trigger_peer_flash(peer_id)
         self._rebuild_peers_list()
         self._sync_chat_header()
         if self._selected_peer_id == peer_id:
@@ -1520,15 +1895,32 @@ class WebGuestPage(QWidget):
         inner.addLayout(actions)
         return row
 
+    @staticmethod
+    def _apply_tile_pixmap(widget: _ThumbTile, pix: QPixmap | None) -> None:
+        if isValid(widget):
+            widget.set_pixmap(pix)
+
     def _build_received_bubble(self, name: str, size: int, path: Path, tok: theme.Tokens) -> QWidget:
         t = QCoreApplication.translate
         row, bubble, inner = self._make_bubble_row(outgoing=False, obj_name="webGuestReceivedRow", tok=tok)
         top = QHBoxLayout()
         top.setSpacing(theme.SPACING[2])
-        ico = QLabel(bubble)
-        ico.setPixmap(icons.pixmap("document", 20, tok.text_muted))
-        ico.setAlignment(Qt.AlignmentFlag.AlignTop)
-        top.addWidget(ico)
+        if is_thumbnailable(path):
+            tile = _ThumbTile(_THUMB_SINGLE_SIZE, name, bubble)
+            tile.clicked.connect(functools.partial(self._open_thumb_preview, path))
+            top.addWidget(tile, 0, Qt.AlignmentFlag.AlignTop)
+            req_path = path if path.is_absolute() else path.resolve()
+            self._thumbs.request(
+                req_path,
+                functools.partial(self._apply_tile_pixmap, tile),
+                size=_THUMB_SINGLE_SIZE,
+                dpr=self.devicePixelRatioF(),
+            )
+        else:
+            ico = QLabel(bubble)
+            ico.setPixmap(icons.pixmap("document", 20, tok.text_muted))
+            ico.setAlignment(Qt.AlignmentFlag.AlignTop)
+            top.addWidget(ico)
 
         info_col = QVBoxLayout()
         info_col.setSpacing(2)
@@ -1558,6 +1950,231 @@ class WebGuestPage(QWidget):
         reveal_btn.clicked.connect(functools.partial(self._reveal_received, path))
         actions.addWidget(reveal_btn)
         actions.addStretch(1)
+        inner.addLayout(actions)
+        return row
+
+    def _build_received_group_bubble(
+        self,
+        group_key: str,
+        entries: Sequence[tuple[str, int, Path]],
+        tok: theme.Tokens,
+    ) -> QWidget:
+        t = QCoreApplication.translate
+        row, bubble, inner = self._make_bubble_row(
+            outgoing=False, obj_name="webGuestReceivedGroupRow", tok=tok
+        )
+        count = len(entries)
+        total_size = sum(max(0, sz) for _, sz, _ in entries)
+        all_images = all(is_thumbnailable(p) for _, _, p in entries)
+        expanded = group_key in self._expanded_groups
+
+        top = QHBoxLayout()
+        top.setSpacing(theme.SPACING[2])
+        ico = QLabel(bubble)
+        ico.setPixmap(icons.pixmap("document", 20, tok.text_muted))
+        ico.setAlignment(Qt.AlignmentFlag.AlignTop)
+        top.addWidget(ico)
+
+        info_col = QVBoxLayout()
+        info_col.setSpacing(2)
+        title_text = (
+            t("WebGuest", "Đã nhận %n ảnh", None, count)
+            if all_images
+            else t("WebGuest", "Đã nhận %n tệp", None, count)
+        )
+        title_lbl = _plain_label(title_text, bubble)
+        title_font = theme.font_for(theme.TextStyle.BODY, title_lbl.font())
+        title_font.setBold(True)
+        title_lbl.setFont(title_font)
+        meta_lbl = _plain_label(format_size(total_size), bubble)
+        meta_lbl.setProperty(theme.TONE_PROPERTY, "muted")
+        info_col.addWidget(title_lbl)
+        info_col.addWidget(meta_lbl)
+        top.addLayout(info_col, 1)
+        inner.addLayout(top)
+
+        image_entries = [(n, s, p) for n, s, p in entries if is_thumbnailable(p)]
+        if image_entries:
+            grid_wrap = QWidget(bubble)
+            grid = QGridLayout(grid_wrap)
+            grid.setContentsMargins(0, 2, 0, 2)
+            grid.setSpacing(6)
+            show_n = min(_THUMB_MAX_PREVIEW, len(image_entries))
+            for idx in range(show_n):
+                img_name, _img_size, img_path = image_entries[idx]
+                extra = (
+                    len(image_entries) - (_THUMB_MAX_PREVIEW - 1)
+                    if idx == 5 and len(image_entries) > 6
+                    else 0
+                )
+                tile = _ThumbTile(_THUMB_CELL_SIZE, img_name, grid_wrap, extra_count=extra)
+                tile.clicked.connect(functools.partial(self._open_thumb_preview, img_path))
+                grid.addWidget(tile, idx // 3, idx % 3)
+                req_path = img_path if img_path.is_absolute() else img_path.resolve()
+                self._thumbs.request(
+                    req_path,
+                    functools.partial(self._apply_tile_pixmap, tile),
+                    size=_THUMB_CELL_SIZE,
+                    dpr=self.devicePixelRatioF(),
+                )
+            inner.addWidget(grid_wrap, 0, Qt.AlignmentFlag.AlignLeft)
+        elif not expanded:
+            preview_names = ", ".join(n for n, _, _ in entries[:3])
+            if count > 3:
+                preview_names += ", " + t("WebGuest", "và %n tệp khác", None, count - 3)
+            summary_lbl = _plain_label(preview_names, bubble)
+            summary_lbl.setProperty(theme.TONE_PROPERTY, "muted")
+            inner.addWidget(summary_lbl)
+
+        if expanded:
+            scroll = _InnerScrollArea(bubble)
+            scroll.setMaximumHeight(220)
+            list_body = QWidget(scroll)
+            list_body.setStyleSheet("background: transparent;")
+            list_lay = QVBoxLayout(list_body)
+            list_lay.setContentsMargins(0, 4, 4, 0)
+            list_lay.setSpacing(6)
+            for item_name, item_size, item_path in entries:
+                item_row = QWidget(list_body)
+                item_lay = QHBoxLayout(item_row)
+                item_lay.setContentsMargins(0, 0, 0, 0)
+                item_lay.setSpacing(theme.SPACING[1])
+                item_info = QVBoxLayout()
+                item_info.setSpacing(1)
+                in_lbl = _ElidedLabel(item_name, item_row)
+                in_lbl.setToolTip(safe_tooltip(str(item_path)))
+                im_lbl = _plain_label(format_size(item_size), item_row)
+                im_lbl.setProperty(theme.TONE_PROPERTY, "muted")
+                item_info.addWidget(in_lbl)
+                item_info.addWidget(im_lbl)
+                item_lay.addLayout(item_info, 1)
+                if shell.is_safe_to_open(item_path):
+                    o_btn = QPushButton(t("WebGuest", "Mở file"), item_row)
+                    o_btn.setProperty("bubbleAction", "true")
+                    o_btn.clicked.connect(functools.partial(self._open_received, item_path))
+                    item_lay.addWidget(o_btn, 0)
+                r_btn = QPushButton(t("WebGuest", "Hiện trong thư mục"), item_row)
+                r_btn.setProperty("bubbleAction", "true")
+                r_btn.clicked.connect(functools.partial(self._reveal_received, item_path))
+                item_lay.addWidget(r_btn, 0)
+                list_lay.addWidget(item_row)
+            list_lay.addStretch(1)
+            scroll.setWidget(list_body)
+            inner.addWidget(scroll)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(theme.SPACING[1])
+        reveal_btn = QPushButton(t("WebGuest", "Hiện trong thư mục"), bubble)
+        reveal_btn.setObjectName("webGuestRevealGroupBtn")
+        reveal_btn.setProperty("bubbleAction", "true")
+        reveal_btn.clicked.connect(functools.partial(self._reveal_received_group, [p for _, _, p in entries]))
+        actions.addWidget(reveal_btn)
+        toggle_lbl = (
+            t("WebGuest", "Thu gọn") if expanded else t("WebGuest", "Xem danh sách (%n)", None, count)
+        )
+        toggle_btn = QPushButton(toggle_lbl, bubble)
+        toggle_btn.setObjectName("webGuestToggleGroupBtn")
+        toggle_btn.setProperty("bubbleAction", "true")
+        toggle_btn.clicked.connect(functools.partial(self._toggle_group_expanded, group_key))
+        actions.addWidget(toggle_btn)
+        actions.addStretch(1)
+        inner.addLayout(actions)
+        return row
+
+    def _build_shared_group_bubble(
+        self,
+        group_key: str,
+        paths: Sequence[Path],
+        tok: theme.Tokens,
+    ) -> QWidget:
+        t = QCoreApplication.translate
+        row, bubble, inner = self._make_bubble_row(outgoing=True, obj_name="webGuestSharedGroupRow", tok=tok)
+        count = len(paths)
+        total_size = sum(_safe_path_size(p) for p in paths if not p.is_dir())
+        all_images = all(not p.is_dir() and is_thumbnailable(p) for p in paths)
+        expanded = group_key in self._expanded_groups
+
+        top = QHBoxLayout()
+        top.setSpacing(theme.SPACING[2])
+        ico = QLabel(bubble)
+        ico.setPixmap(icons.pixmap("document", 20, tok.text_muted))
+        ico.setAlignment(Qt.AlignmentFlag.AlignTop)
+        top.addWidget(ico)
+
+        info_col = QVBoxLayout()
+        info_col.setSpacing(2)
+        title_text = (
+            t("WebGuest", "Đã chia sẻ %n ảnh", None, count)
+            if all_images
+            else t("WebGuest", "Đã chia sẻ %n tệp", None, count)
+        )
+        title_lbl = _plain_label(title_text, bubble)
+        title_font = theme.font_for(theme.TextStyle.BODY, title_lbl.font())
+        title_font.setBold(True)
+        title_lbl.setFont(title_font)
+        meta_text = format_size(total_size) if total_size > 0 else t("WebGuest", "%n mục", None, count)
+        meta_lbl = _plain_label(meta_text, bubble)
+        meta_lbl.setProperty(theme.TONE_PROPERTY, "muted")
+        info_col.addWidget(title_lbl)
+        info_col.addWidget(meta_lbl)
+        top.addLayout(info_col, 1)
+        inner.addLayout(top)
+
+        if not expanded:
+            preview_names = ", ".join(p.name for p in paths[:3])
+            if count > 3:
+                preview_names += ", " + t("WebGuest", "và %n mục khác", None, count - 3)
+            summary_lbl = _plain_label(preview_names, bubble)
+            summary_lbl.setProperty(theme.TONE_PROPERTY, "muted")
+            inner.addWidget(summary_lbl)
+        else:
+            scroll = _InnerScrollArea(bubble)
+            scroll.setMaximumHeight(220)
+            list_body = QWidget(scroll)
+            list_body.setStyleSheet("background: transparent;")
+            list_lay = QVBoxLayout(list_body)
+            list_lay.setContentsMargins(0, 4, 4, 0)
+            list_lay.setSpacing(6)
+            for p in paths:
+                item_row = QWidget(list_body)
+                item_lay = QHBoxLayout(item_row)
+                item_lay.setContentsMargins(0, 0, 0, 0)
+                item_lay.setSpacing(theme.SPACING[1])
+                item_info = QVBoxLayout()
+                item_info.setSpacing(1)
+                pn_lbl = _ElidedLabel(p.name, item_row)
+                pn_lbl.setToolTip(safe_tooltip(str(p)))
+                pm_text = t("WebGuest", "Thư mục") if p.is_dir() else format_size(_safe_path_size(p))
+                pm_lbl = _plain_label(pm_text, item_row)
+                pm_lbl.setProperty(theme.TONE_PROPERTY, "muted")
+                item_info.addWidget(pn_lbl)
+                item_info.addWidget(pm_lbl)
+                item_lay.addLayout(item_info, 1)
+                rm_one = QPushButton(t("WebGuest", "Bỏ"), item_row)
+                rm_one.setProperty("bubbleAction", "true")
+                rm_one.clicked.connect(functools.partial(self.remove_shared_path, p))
+                item_lay.addWidget(rm_one, 0)
+                list_lay.addWidget(item_row)
+            list_lay.addStretch(1)
+            scroll.setWidget(list_body)
+            inner.addWidget(scroll)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(theme.SPACING[1])
+        actions.addStretch(1)
+        toggle_lbl = (
+            t("WebGuest", "Thu gọn") if expanded else t("WebGuest", "Xem danh sách (%n)", None, count)
+        )
+        toggle_btn = QPushButton(toggle_lbl, bubble)
+        toggle_btn.setObjectName("webGuestToggleSharedGroupBtn")
+        toggle_btn.setProperty("bubbleAction", "true")
+        toggle_btn.clicked.connect(functools.partial(self._toggle_group_expanded, group_key))
+        actions.addWidget(toggle_btn)
+        rm_all_btn = QPushButton(t("WebGuest", "Bỏ tất cả"), bubble)
+        rm_all_btn.setObjectName("webGuestRemoveSharedGroupBtn")
+        rm_all_btn.setProperty("bubbleAction", "true")
+        rm_all_btn.clicked.connect(functools.partial(self.remove_shared_paths, list(paths)))
+        actions.addWidget(rm_all_btn)
         inner.addLayout(actions)
         return row
 
@@ -1685,36 +2302,41 @@ class WebGuestPage(QWidget):
 
     def _rebuild_peers_list(self) -> None:
         t = QCoreApplication.translate
-        self._clear_layout(self.peer_items_layout)
-        peers = self._known_peers_for_sidebar()
-        self.peers_title_label.setText(t("WebGuest", "Thiết bị (%n)", None, len(peers)))
-        if not peers:
-            self.peers_empty_label.setVisible(True)
-            self.peer_list_widget.setVisible(False)
-            return
-        self.peers_empty_label.setVisible(False)
-        self.peer_list_widget.setVisible(True)
-        for p in peers:
-            pid = str(p.get("id", ""))
-            name = str(p.get("name") or pid[:8])
-            ip = str(p.get("ip") or "")
-            online = bool(p.get("online"))
-            unread = self._peer_unread.get(pid, 0)
-            status_lbl = t("WebGuest", "Trực tuyến") if online else t("WebGuest", "Ngoại tuyến")
-            sub = f"{ip} · {status_lbl}" if ip else status_lbl
-            title = f"{name} ({unread})" if unread > 0 else name
-            is_sel = pid == self._selected_peer_id
-            btn = _PeerItemButton(
-                title=title,
-                subtitle=sub,
-                online=online,
-                selected=is_sel,
-                parent=self.peer_list_widget,
-            )
-            btn.setAccessibleName(f"{name} - {sub}")
-            btn.setProperty("peerId", pid)
-            btn.clicked.connect(functools.partial(self._select_peer, pid))
-            self.peer_items_layout.addWidget(btn)
+        self.peers_scroll.setUpdatesEnabled(False)
+        try:
+            self._clear_layout(self.peer_items_layout)
+            peers = self._known_peers_for_sidebar()
+            self.peers_title_label.setText(t("WebGuest", "Thiết bị (%n)", None, len(peers)))
+            if not peers:
+                self.peers_empty_label.setVisible(True)
+                self.peer_list_widget.setVisible(False)
+                return
+            self.peers_empty_label.setVisible(False)
+            self.peer_list_widget.setVisible(True)
+            for p in peers:
+                pid = str(p.get("id", ""))
+                name = str(p.get("name") or pid[:8])
+                ip = str(p.get("ip") or "")
+                online = bool(p.get("online"))
+                unread = self._peer_unread.get(pid, 0)
+                status_lbl = t("WebGuest", "Trực tuyến") if online else t("WebGuest", "Ngoại tuyến")
+                sub = f"{ip} · {status_lbl}" if ip else status_lbl
+                is_sel = pid == self._selected_peer_id
+                btn = _PeerItemButton(
+                    title=name,
+                    subtitle=sub,
+                    online=online,
+                    selected=is_sel,
+                    unread=unread,
+                    flash_level=self._peer_flash_level(pid),
+                    parent=self.peer_list_widget,
+                )
+                btn.setAccessibleName(f"{name} - {sub}")
+                btn.setProperty("peerId", pid)
+                btn.clicked.connect(functools.partial(self._select_peer, pid))
+                self.peer_items_layout.addWidget(btn)
+        finally:
+            self.peers_scroll.setUpdatesEnabled(True)
 
     def _sync_chat_header(self) -> None:
         t = QCoreApplication.translate
@@ -1735,30 +2357,196 @@ class WebGuestPage(QWidget):
             self.chat_peer_title.setText(t("WebGuest", "Chưa chọn thiết bị"))
             self.chat_peer_sub.setText("")
             self.chat_peer_sub.setVisible(False)
+        self._sync_peer_receive_dir()
+
+    def set_peer_receive_dir(self, peer_id: str, path: Path | None) -> None:
+        """Đặt hoặc xóa (`None`) thư mục nhận riêng cho thiết bị Web Guest `peer_id`."""
+        if not peer_id:
+            return
+        if path is None:
+            self._peer_receive_dirs.pop(peer_id, None)
+        else:
+            self._peer_receive_dirs[peer_id] = Path(path)
+        if self._host is not None and self._session_active:
+            target = self._peer_receive_dirs.get(peer_id)
+
+            def _apply(node: Node, pid: str = peer_id, folder: Path | None = target) -> None:
+                if node._guest_manager is not None:
+                    node._guest_manager.set_peer_upload_dir(pid, folder)
+
+            self._host.call(_apply)
+        self._sync_peer_receive_dir()
+
+    def _choose_peer_receive_dir(self) -> None:
+        peer_id = self._selected_peer_id
+        if not peer_id:
+            return
+        dialog = file_dialog_factory(self)
+        dialog.setObjectName("webGuestPickPeerDirDialog")
+        dialog.setWindowTitle(QCoreApplication.translate("WebGuest", "Chọn thư mục nhận cho máy này"))
+        dialog.setFileMode(QFileDialog.FileMode.Directory)
+        dialog.setOption(QFileDialog.Option.ShowDirsOnly, True)
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        cur = self._peer_receive_dirs.get(peer_id)
+        if cur is not None:
+            dialog.setDirectory(str(cur))
+        dialog.fileSelected.connect(
+            lambda p, pid=peer_id: self.set_peer_receive_dir(pid, Path(p)) if p else None
+        )
+        dialog.finished.connect(functools.partial(self._on_dialog_finished, dialog))
+        self._dialogs.append(dialog)
+        dialog.open()
+
+    def _reset_peer_receive_dir(self) -> None:
+        if self._selected_peer_id:
+            self.set_peer_receive_dir(self._selected_peer_id, None)
+
+    def _sync_peer_receive_dir(self) -> None:
+        t = QCoreApplication.translate
+        pid = self._selected_peer_id
+        if not pid:
+            self.peer_recv_dir_value.setText(t("WebGuest", "Chọn thiết bị để đặt riêng"))
+            self.peer_recv_dir_value.setToolTip("")
+            self.peer_recv_dir_change_btn.setEnabled(False)
+            self.peer_recv_dir_reset_btn.setVisible(False)
+            return
+        self.peer_recv_dir_change_btn.setEnabled(True)
+        custom = self._peer_receive_dirs.get(pid)
+        if custom is not None:
+            path_str = str(custom)
+            self.peer_recv_dir_value.setText(path_str)
+            self.peer_recv_dir_value.setToolTip(safe_tooltip(path_str))
+            self.peer_recv_dir_reset_btn.setVisible(True)
+        else:
+            self.peer_recv_dir_value.setText(t("WebGuest", "Theo mặc định chung"))
+            self.peer_recv_dir_value.setToolTip("")
+            self.peer_recv_dir_reset_btn.setVisible(False)
+
+    @staticmethod
+    def _unwrap_received(payload: Any) -> tuple[str, int, Path, float]:
+        if len(payload) >= 4:
+            return str(payload[0]), int(payload[1]), Path(payload[2]), float(payload[3])
+        return str(payload[0]), int(payload[1]), Path(payload[2]), 0.0
+
+    @staticmethod
+    def _unwrap_shared(payload: Any) -> tuple[Path, float]:
+        if isinstance(payload, tuple) and len(payload) >= 2:
+            return Path(payload[0]), float(payload[1])
+        return Path(payload), 0.0
+
+    @staticmethod
+    def _within_group_window(ts_a: float, ts_b: float, window: float) -> bool:
+        if ts_a <= 0.0 and ts_b <= 0.0:
+            return True
+        if ts_a <= 0.0 or ts_b <= 0.0:
+            return False
+        return abs(ts_b - ts_a) <= window
+
+    def _group_timeline_items(self, bucket: str, items: Sequence[tuple[str, Any]]) -> list[tuple[str, Any]]:
+        grouped: list[tuple[str, Any]] = []
+        idx = 0
+        n = len(items)
+        while idx < n:
+            kind, payload = items[idx]
+            if kind == "received":
+                name0, size0, path0, ts0 = self._unwrap_received(payload)
+                run: list[tuple[str, int, Path]] = [(name0, size0, path0)]
+                prev_ts = ts0
+                j = idx + 1
+                while j < n and items[j][0] == "received":
+                    nj, sj, pj, tsj = self._unwrap_received(items[j][1])
+                    if not self._within_group_window(prev_ts, tsj, _RECEIVED_GROUP_WINDOW):
+                        break
+                    run.append((nj, sj, pj))
+                    prev_ts = tsj
+                    j += 1
+                if len(run) >= _GROUP_MIN_ITEMS:
+                    grouped.append(("received_group", (f"rg:{bucket}:{path0}", run)))
+                else:
+                    for item in run:
+                        grouped.append(("received", item))
+                idx = j
+            elif kind == "shared":
+                p0, ts0 = self._unwrap_shared(payload)
+                srun: list[Path] = [p0]
+                prev_ts = ts0
+                j = idx + 1
+                while j < n and items[j][0] == "shared":
+                    pj, tsj = self._unwrap_shared(items[j][1])
+                    if not self._within_group_window(prev_ts, tsj, _SHARED_GROUP_WINDOW):
+                        break
+                    srun.append(pj)
+                    prev_ts = tsj
+                    j += 1
+                if len(srun) >= _GROUP_MIN_ITEMS:
+                    grouped.append(("shared_group", (f"sg:{bucket}:{p0}", srun)))
+                else:
+                    for p_item in srun:
+                        grouped.append(("shared", p_item))
+                idx = j
+            else:
+                grouped.append((kind, payload))
+                idx += 1
+        return grouped
+
+    def _toggle_group_expanded(self, group_key: str) -> None:
+        if group_key in self._expanded_groups:
+            self._expanded_groups.discard(group_key)
+        else:
+            self._expanded_groups.add(group_key)
+        self._rebuild_chat_list()
+
+    def _open_thumb_preview(self, path: Path) -> None:
+        old = self._preview_dialog
+        if old is not None and isValid(old):
+            old.close()
+        dlg = QuickPreviewDialog(path, self, on_open=self._open_received)
+        self._preview_dialog = dlg
+        dlg.destroyed.connect(lambda _obj=None, target=dlg: self._clear_preview(target))
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def _clear_preview(self, dlg: QuickPreviewDialog) -> None:
+        if self._preview_dialog is dlg:
+            self._preview_dialog = None
 
     def _rebuild_chat_list(self, *, scroll_to_bottom: bool = False) -> None:
-        self._clear_layout(self.chat_items_layout)
-        bucket = self._selected_peer_id or ""
-        items = self._peer_timelines.get(bucket, [])
-        if not items:
-            self.chat_empty_label.setVisible(True)
-            self.chat_list_widget.setVisible(False)
-            return
-        self.chat_empty_label.setVisible(False)
-        self.chat_list_widget.setVisible(True)
-        tok = theme.tokens_for(self)
-        for kind, payload in items:
-            if kind == "shared":
-                widget = self._build_shared_bubble(payload, tok)
-            elif kind == "received":
-                name, size, path = payload
-                widget = self._build_received_bubble(name, size, path, tok)
-            elif kind == "pending_upload":
-                widget = self._build_pending_upload_bubble(payload, tok)
-            else:
-                is_host, text = payload
-                widget = self._build_text_bubble(is_host, text, tok)
-            self.chat_items_layout.addWidget(widget)
+        self.chat_scroll.setUpdatesEnabled(False)
+        self.chat_list_widget.setUpdatesEnabled(False)
+        try:
+            self._clear_layout(self.chat_items_layout)
+            bucket = self._selected_peer_id or ""
+            items = self._peer_timelines.get(bucket, [])
+            if not items:
+                self.chat_empty_label.setVisible(True)
+                self.chat_list_widget.setVisible(False)
+                return
+            self.chat_empty_label.setVisible(False)
+            self.chat_list_widget.setVisible(True)
+            tok = theme.tokens_for(self)
+            for kind, payload in self._group_timeline_items(bucket, items):
+                if kind == "shared":
+                    widget = self._build_shared_bubble(payload, tok)
+                elif kind == "shared_group":
+                    group_key, paths = payload
+                    widget = self._build_shared_group_bubble(group_key, paths, tok)
+                elif kind == "received":
+                    name, size, path = payload
+                    widget = self._build_received_bubble(name, size, path, tok)
+                elif kind == "received_group":
+                    group_key, entries = payload
+                    widget = self._build_received_group_bubble(group_key, entries, tok)
+                elif kind == "pending_upload":
+                    widget = self._build_pending_upload_bubble(payload, tok)
+                else:
+                    is_host, text = payload
+                    widget = self._build_text_bubble(is_host, text, tok)
+                self.chat_items_layout.addWidget(widget)
+        finally:
+            self.chat_list_widget.setUpdatesEnabled(True)
+            self.chat_scroll.setUpdatesEnabled(True)
         if scroll_to_bottom:
             QTimer.singleShot(0, self._scroll_chat_to_bottom)
 
@@ -1775,6 +2563,18 @@ class WebGuestPage(QWidget):
             resolved.parent,
             open_url=QDesktopServices.openUrl,
             folder=resolved.parent,
+        )
+
+    @staticmethod
+    def _reveal_received_group(paths: Sequence[Path]) -> None:
+        resolved = [p if p.is_absolute() else p.resolve() for p in paths]
+        if not resolved:
+            return
+        shell.show_in_folder(
+            resolved,
+            resolved[0].parent,
+            open_url=QDesktopServices.openUrl,
+            folder=resolved[0].parent,
         )
 
     @staticmethod
@@ -1833,6 +2633,12 @@ class WebGuestPage(QWidget):
         self.auto_accept_label.setText(auto_accept_text)
         self.auto_accept_check.setAccessibleName(auto_accept_text)
         self.auto_accept_check.retranslate()
+        self.peer_recv_dir_label.setText(t("WebGuest", "Thư mục nhận:"))
+        self.peer_recv_dir_change_btn.setText(t("WebGuest", "Đổi…"))
+        self.peer_recv_dir_change_btn.setAccessibleName(t("WebGuest", "Đổi thư mục nhận cho máy này"))
+        self.peer_recv_dir_reset_btn.setText(t("WebGuest", "Mặc định"))
+        self.peer_recv_dir_reset_btn.setAccessibleName(t("WebGuest", "Dùng thư mục nhận mặc định"))
+        self._sync_peer_receive_dir()
         self.pin_heading.setText(t("WebGuest", "PIN:"))
         self._render_copy_short_button()
         self.wifi_qr_btn.setText(t("WebGuest", "QR Wi-Fi…"))

@@ -8,11 +8,14 @@ from enum import StrEnum
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QAccessible, QAccessibleEvent, QColor, QHideEvent, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QApplication,
+    QCheckBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
@@ -611,3 +614,26 @@ class PageHeader(QWidget):
             self.update()
         elif event.type() == QEvent.Type.LanguageChange:
             self.retranslate()
+
+
+def style_confirm_box(
+    box: QMessageBox,
+    parent: QWidget | None,
+    *,
+    action_button: QAbstractButton | None = None,
+    danger: bool = False,
+) -> None:
+    """Đồng bộ giao diện `QMessageBox`: bỏ icon hệ thống, chuẩn hóa cỡ chữ, làm tối nền và tô nút chính."""
+    box.setIcon(QMessageBox.Icon.NoIcon)
+    body_font = theme.font_for(theme.TextStyle.BODY, QApplication.font())
+    box.setFont(body_font)
+    for child in (*box.findChildren(QLabel), *box.findChildren(QCheckBox)):
+        child.setFont(body_font)
+    motion.dim_parent_on_show(box, parent)
+    if action_button is not None:
+        action_button.setProperty(theme.DANGER_PROPERTY if danger else theme.PRIMARY_PROPERTY, True)
+        st = action_button.style()
+        if st is not None:
+            st.unpolish(action_button)
+            st.polish(action_button)
+        action_button.update()

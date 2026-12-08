@@ -131,3 +131,75 @@ def test_quick_preview_dialog_and_bubble_thumbnail_click(qapp, qtbot, tmp_path):
     bubble.thumbnail_clicked.connect(clicks.append)
     QTest.mouseClick(bubble.thumb_label, Qt.MouseButton.LeftButton)
     assert clicks == [img_path]
+
+
+def test_quick_preview_zoom_and_fullscreen(qapp, qtbot, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeyEvent
+
+    from teleport.ui.thumbnails import QuickPreviewDialog
+
+    img_path = tmp_path / "zoom_pic.png"
+    _make_png(img_path, 400, 300)
+
+    dlg = QuickPreviewDialog(img_path)
+    qtbot.addWidget(dlg)
+    dlg.show()
+    dlg.resize(600, 460)
+    qtbot.wait(20)
+
+    assert dlg.zoom_out_button.isVisible()
+    assert dlg.zoom_reset_button.isVisible()
+    assert dlg.zoom_in_button.isVisible()
+    assert dlg.fullscreen_button.isVisible()
+    assert dlg.zoom_factor == 1.0
+    base_w = dlg.image_label.pixmap().width()
+
+    # Phóng to bằng nút +
+    dlg.zoom_in_button.click()
+    assert dlg.zoom_factor > 1.0
+    assert dlg.image_label.pixmap().width() > base_w
+    assert dlg.zoom_reset_button.text() != "100%"
+
+    # Đặt lại 100%
+    dlg.zoom_reset_button.click()
+    assert dlg.zoom_factor == 1.0
+    assert dlg.zoom_reset_button.text() == "100%"
+
+    # Thu nhỏ bằng nút - và phím tắt
+    dlg.zoom_out_button.click()
+    assert dlg.zoom_factor < 1.0
+
+    plus = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Plus, Qt.KeyboardModifier.NoModifier)
+    dlg.keyPressEvent(plus)
+    assert plus.isAccepted()
+    assert abs(dlg.zoom_factor - 1.0) < 1e-6
+
+    minus = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Minus, Qt.KeyboardModifier.NoModifier)
+    dlg.keyPressEvent(minus)
+    assert minus.isAccepted()
+    assert dlg.zoom_factor < 1.0
+
+    zero = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_0, Qt.KeyboardModifier.NoModifier)
+    dlg.keyPressEvent(zero)
+    assert zero.isAccepted()
+    assert dlg.zoom_factor == 1.0
+
+    # Bật toàn màn hình rồi bấm Esc để thoát toàn màn hình (không đóng cửa sổ)
+    dlg.fullscreen_button.click()
+    qtbot.wait(30)
+    assert dlg.isFullScreen()
+    assert "Thoát" in dlg.fullscreen_button.text()
+
+    esc = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
+    dlg.keyPressEvent(esc)
+    qtbot.wait(30)
+    assert esc.isAccepted()
+    assert not dlg.isFullScreen()
+    assert dlg.isVisible()
+
+    # Ảnh lỗi -> ẩn thanh nút zoom và toàn màn hình
+    bad = QuickPreviewDialog(tmp_path / "missing.png")
+    qtbot.addWidget(bad)
+    assert not bad.zoom_in_button.isVisible()
+    assert not bad.fullscreen_button.isVisible()

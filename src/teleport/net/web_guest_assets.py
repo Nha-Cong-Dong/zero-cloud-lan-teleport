@@ -43,7 +43,7 @@ WEB_GUEST_HTML = """<!DOCTYPE html>
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <meta name="theme-color" content="#141416">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -121,7 +121,7 @@ header{display:flex;justify-content:space-between;align-items:center;padding:12p
 .empty-state{text-align:center;color:var(--muted);padding:32px 16px;font-size:0.9rem;}
 footer{text-align:center;font-size:0.75rem;color:var(--muted);margin-top:auto;padding:14px 0;}
 .text-form{display:flex;flex-direction:column;gap:10px;margin-bottom:14px;}
-.text-input{width:100%;padding:10px 12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--text);font-family:inherit;font-size:0.92rem;resize:vertical;}
+.text-input{width:100%;padding:7px 12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--text);font-family:inherit;font-size:0.92rem;min-height:36px;resize:vertical;}
 .text-form-actions{display:flex;justify-content:flex-end;}
 .text-item{border:1px solid var(--border);padding:10px 13px;display:flex;flex-direction:column;gap:5px;max-width:88%;}
 .text-item.from-host{align-self:flex-start;background:var(--raised);border-radius:14px 14px 14px 4px;}
@@ -223,7 +223,7 @@ footer{text-align:center;font-size:0.75rem;color:var(--muted);margin-top:auto;pa
 </div>
 <div class="card hidden" id="textSection">
 <div class="text-form" id="textForm">
-<textarea class="text-input" id="textInput" rows="3" placeholder=""></textarea>
+<textarea class="text-input" id="textInput" rows="1" placeholder=""></textarea>
 <div class="text-form-actions"><button type="button" class="btn-action" id="sendTextBtn" onclick="sendText()"></button></div>
 </div>
 <div class="file-list" id="textList"><div class="empty-state" id="textEmpty"></div></div>
@@ -760,9 +760,11 @@ container.appendChild(item);
 hubNotify();
 }
 
+const UPLOAD_CONCURRENCY = 4;
 const uploadQueue = [];
 let uploadSeq = 0;
-let isUploading = false;
+let batchSeq = 0;
+let activeUploads = 0;
 let batchStartTime = 0;
 
 function formatEta(sec) {
@@ -798,33 +800,21 @@ const remain = total - done;
 etaEl.innerText = (remain > 0 && speed > 0) ? t.etaLeft.replace('{eta}', formatEta(remain / speed)) : '';
 }
 
-function createUploadEntry(file) {
+function createUploadEntry(file, batchId) {
 const relPath = file._relPath || file.webkitRelativePath || '';
-const displayName = relPath || file.name;
-const list = document.getElementById('uploadList');
-const item = document.createElement('div');
+const list = document.getElementById('uploadList'), item = document.createElement('div');
 item.className = 'file-item';
-const details = document.createElement('div');
-details.className = 'file-details';
-const nameEl = document.createElement('div');
-nameEl.className = 'file-name';
-nameEl.innerText = displayName;
-const metaEl = document.createElement('div');
-metaEl.className = 'file-meta';
-const progressBg = document.createElement('div');
-progressBg.className = 'progress-bar-bg';
-const progressFill = document.createElement('div');
-progressFill.className = 'progress-bar-fill';
+const details = document.createElement('div'); details.className = 'file-details';
+const nameEl = document.createElement('div'); nameEl.className = 'file-name'; nameEl.innerText = relPath || file.name;
+const metaEl = document.createElement('div'); metaEl.className = 'file-meta';
+const progressBg = document.createElement('div'); progressBg.className = 'progress-bar-bg';
+const progressFill = document.createElement('div'); progressFill.className = 'progress-bar-fill';
 progressBg.appendChild(progressFill);
-details.appendChild(nameEl);
-details.appendChild(metaEl);
-details.appendChild(progressBg);
-const statusEl = document.createElement('div');
-statusEl.className = 'file-actions';
-item.appendChild(details);
-item.appendChild(statusEl);
+details.append(nameEl, metaEl, progressBg);
+const statusEl = document.createElement('div'); statusEl.className = 'file-actions';
+item.append(details, statusEl);
 list.prepend(item);
-const entry = { uid: ++uploadSeq, file, relPath, status: 'queued', loaded: 0, total: file.size || 0, xhr: null, itemEl: item, metaEl, fillEl: progressFill, statusEl, lastErr: '' };
+const entry = { uid: ++uploadSeq, batchId: batchId || '', file, relPath, status: 'queued', loaded: 0, total: file.size || 0, xhr: null, itemEl: item, metaEl, fillEl: progressFill, statusEl, lastErr: '' };
 renderEntryState(entry);
 return entry;
 }
@@ -887,18 +877,14 @@ renderEntryState(entry);
 }
 
 function retryUploadEntry(entry) {
-entry.status = 'queued';
-entry.loaded = 0;
-entry.lastErr = '';
-renderEntryState(entry);
-processUploadQueue();
+if (activeUploads === 0 && !uploadQueue.some((e) => e.status === 'uploading')) batchStartTime = Date.now();
+entry.status = 'queued'; entry.loaded = 0; entry.lastErr = ''; renderEntryState(entry); processUploadQueue();
 }
-
 function handleFilesSelected(files) {
-if (!isUploading && !uploadQueue.some((e) => e.status === 'queued' || e.status === 'uploading')) { batchStartTime = Date.now(); }
-for (let i = 0; i < files.length; i++) { uploadQueue.push(createUploadEntry(files[i])); }
-updateBatchProgress();
-processUploadQueue();
+if (activeUploads === 0 && !uploadQueue.some((e) => e.status === 'queued' || e.status === 'uploading')) batchStartTime = Date.now();
+const batchId = files && files.length >= 3 ? ('b-' + (++batchSeq)) : '';
+for (let i = 0; i < files.length; i++) uploadQueue.push(createUploadEntry(files[i], batchId));
+updateBatchProgress(); processUploadQueue();
 }
 
 async function readEntryFiles(entry, prefix) {
@@ -1026,26 +1012,21 @@ if (activeTab !== 'upload') switchTab('upload');
 handleFilesSelected(files);
 });
 
-async function processUploadQueue() {
-if (isUploading) return;
+function processUploadQueue() {
+while (activeUploads < UPLOAD_CONCURRENCY) {
 const next = uploadQueue.find((e) => e.status === 'queued');
-if (!next) { updateBatchProgress(); return; }
-isUploading = true;
-await uploadFile(next);
-isUploading = false;
-processUploadQueue();
+if (!next) break;
+activeUploads++;
+uploadFile(next).finally(() => { activeUploads--; processUploadQueue(); });
 }
-
+updateBatchProgress();
+}
 function uploadFile(entry) {
+if (entry.status === 'canceled') return Promise.resolve();
+entry.status = 'uploading'; renderEntryState(entry);
 return new Promise((resolve) => {
-if (entry.status === 'canceled') { resolve(); return; }
-entry.status = 'uploading';
-renderEntryState(entry);
-const file = entry.file;
-const relPath = entry.relPath;
-const xhr = new XMLHttpRequest();
+const file = entry.file, relPath = entry.relPath, xhr = new XMLHttpRequest(), startTime = Date.now();
 entry.xhr = xhr;
-const startTime = Date.now();
 xhr.upload.onprogress = function(e) {
 if (e.lengthComputable && entry.status === 'uploading') {
 entry.loaded = e.loaded;
@@ -1054,16 +1035,16 @@ entry.fillEl.style.width = percent + '%';
 const elapsedSec = (Date.now() - startTime) / 1000;
 const speed = elapsedSec > 0 ? formatBytes(e.loaded / elapsedSec) + '/s' : '';
 entry.metaEl.innerText = formatBytes(entry.total) + ' · ' + I18N[currentLang].uploading.replace('{percent}', percent).replace('{speed}', speed);
-updateBatchProgress();
-hubNotify();
+updateBatchProgress(); hubNotify();
 }
 };
 xhr.onload = function() {
 entry.xhr = null;
-if (xhr.status >= 200 && xhr.status < 300) { entry.loaded = entry.total; entry.status = 'done'; playSfx('done'); }
-else { entry.status = 'error'; entry.lastErr = xhr.statusText || String(xhr.status); playSfx('err'); }
-renderEntryState(entry);
-resolve();
+if (xhr.status >= 200 && xhr.status < 300) {
+entry.loaded = entry.total; entry.status = 'done';
+if (!uploadQueue.some((e) => e.status === 'queued' || e.status === 'uploading')) playSfx('done');
+} else { entry.status = 'error'; entry.lastErr = xhr.statusText || String(xhr.status); playSfx('err'); }
+renderEntryState(entry); resolve();
 };
 xhr.onerror = function() {
 entry.xhr = null;

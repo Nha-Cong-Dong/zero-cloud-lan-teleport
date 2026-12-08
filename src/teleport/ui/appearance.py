@@ -227,7 +227,6 @@ class AccentPicker(QWidget):
             return
         self._accent = accent
         self._stale = False
-        sounds.play(SoundCue.TOGGLE_TICK, window_visible=self.isVisible())
         self.accent_chosen.emit(accent)
 
 

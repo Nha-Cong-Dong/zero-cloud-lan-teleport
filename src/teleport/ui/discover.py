@@ -1473,7 +1473,6 @@ class DiscoverPage(QWidget):
 
     def _on_rescan(self) -> None:
         self.canvas.start_waves()
-        sounds.play(SoundCue.RADAR_PING)
         self.rescan_requested.emit()
 
     def _on_bubble_files_dropped(self, device_id: str, paths: object) -> None:
@@ -1572,8 +1571,6 @@ class DiscoverPage(QWidget):
         self._seen_ids = {v.device_id for v in discover_devices(self.model.devices())}
         self._watch_window()
         self._restart_waves()
-        if not event.spontaneous():
-            sounds.play(SoundCue.RADAR_PING)
 
     def hideEvent(self, event: QHideEvent) -> None:
         super().hideEvent(event)

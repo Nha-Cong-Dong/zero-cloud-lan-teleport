@@ -674,7 +674,8 @@ async def test_web_guest_per_peer_text_and_file_isolation(tmp_path: Path) -> Non
 def test_web_hub_assets_multiline_composer() -> None:
     from teleport.net.web_hub_assets import WEB_HUB_CSS, WEB_HUB_JS
 
-    assert ".hub-composer{min-height:60px;" in WEB_HUB_CSS
+    assert ".hub-composer{min-height:52px;" in WEB_HUB_CSS
+    assert "min-height:36px;height:36px;" in WEB_HUB_CSS
     assert "align-items:flex-end;" in WEB_HUB_CSS
     assert ".hub-composer textarea{" in WEB_HUB_CSS
     assert "white-space:pre-wrap;" in WEB_HUB_CSS
@@ -682,3 +683,26 @@ def test_web_hub_assets_multiline_composer() -> None:
     assert "document.createElement('textarea')" in WEB_HUB_JS
     assert "e.isComposing" in WEB_HUB_JS
     assert "!e.shiftKey" in WEB_HUB_JS
+
+
+def test_web_mobile_chat_viewport_and_bubbles() -> None:
+    from teleport.net.web_guest_assets import WEB_GUEST_HTML
+    from teleport.net.web_hub_assets import WEB_HUB_CSS, WEB_HUB_JS
+
+    assert "interactive-widget=resizes-content" in WEB_GUEST_HTML
+    assert "var(--app-h,100dvh)" in WEB_HUB_CSS
+    assert ".hub-text-bubble{max-width:78%;" in WEB_HUB_CSS
+    assert ".hub-bubble-file,.hub-bubble-group{max-width:84%;" in WEB_HUB_CSS
+    assert "env(safe-area-inset-bottom,0px)" in WEB_HUB_CSS
+    assert "syncMobileViewport" in WEB_HUB_JS
+    assert "window.visualViewport" in WEB_HUB_JS
+
+
+def test_web_hub_new_message_pulse_assets() -> None:
+    from teleport.net.web_hub_assets import WEB_HUB_CSS, WEB_HUB_JS
+
+    assert "@keyframes hubNotifyPulse" in WEB_HUB_CSS
+    assert ".hub-peer-card.has-new" in WEB_HUB_CSS
+    assert ".hub-peer-card.active{background:var(--selected);" in WEB_HUB_CSS
+    assert "flashPeer" in WEB_HUB_JS
+    assert "ICO_DEVICE" in WEB_HUB_JS

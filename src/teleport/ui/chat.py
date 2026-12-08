@@ -175,6 +175,7 @@ from PySide6.QtGui import (
     QShowEvent,
 )
 from PySide6.QtWidgets import (
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QVBoxLayout,
@@ -340,11 +341,13 @@ class ChatView(QWidget):
     header_device_settings_requested = Signal(str)
     header_clear_history_requested = Signal(str)
     header_floating_bubble_toggled = Signal(str, bool)
+    header_receive_dir_changed = Signal(str, object)  # device_id, str | None
     unpair_requested = Signal(str)
     export_receipt_requested = Signal(object)  # TransferKey
 
     _AUTO_PANEL_MIN_WIDTH = 780
     _MANUAL_PANEL_MIN_WIDTH = 660
+    _UNSET: object = object()
 
     def __init__(self, devices: DeviceListModel, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -376,9 +379,11 @@ class ChatView(QWidget):
         self._receipt_export_available = False
         self._device_clip_enabled: dict[str, bool] = {}
         self._device_auto_accept: dict[str, bool] = {}
+        self._device_receive_dirs: dict[str, str | None] = {}
         self._floating_bubble_device: str | None = None
         self._thumbs = ThumbnailLoader(self)
         self._preview_dialog: QuickPreviewDialog | None = None
+        self._device_dir_dialog: QFileDialog | None = None
 
         self._main_pane = QWidget(self)
         self._main_pane.setObjectName("chatMainPane")
@@ -441,6 +446,8 @@ class ChatView(QWidget):
         self.info_panel.clipboard_toggled.connect(self._on_header_clipboard_toggled)
         self.info_panel.auto_accept_toggled.connect(self._on_header_auto_accept_toggled)
         self.info_panel.floating_bubble_toggled.connect(self._on_header_floating_bubble_toggled)
+        self.info_panel.device_receive_dir_requested.connect(self._on_header_receive_dir_requested)
+        self.info_panel.device_receive_dir_reset_requested.connect(self._on_header_receive_dir_reset)
 
         info_wrap = QVBoxLayout()
         info_wrap.setContentsMargins(_MARGIN, theme.SPACING[2], _MARGIN, 0)
@@ -540,11 +547,14 @@ class ChatView(QWidget):
                 thread.scroll_to_bottom()
                 clip = self._device_clip_enabled.get(device_id, False)
                 auto = self._device_auto_accept.get(device_id, False)
+                recv_dir = self._device_receive_dirs.get(device_id)
                 self.header.set_quick_state(clipboard=clip, auto_accept=auto)
                 self.info_panel.set_quick_state(clipboard=clip, auto_accept=auto)
+                self.info_panel.set_receive_dir(recv_dir)
                 self._schedule_history()
             else:
                 self._history_timer.stop()
+                self.info_panel.set_receive_dir(None)
             self._update_header()
             self._update_page()
             self._sync_info_panel()
@@ -562,12 +572,25 @@ class ChatView(QWidget):
             for history in thread.history_bubbles():
                 history.set_receipt_available(self._receipt_export_available)
 
-    def set_device_quick_state(self, device_id: str, *, clipboard: bool, auto_accept: bool) -> None:
+    def set_device_quick_state(
+        self,
+        device_id: str,
+        *,
+        clipboard: bool,
+        auto_accept: bool,
+        receive_dir: object = _UNSET,
+    ) -> None:
         self._device_clip_enabled[device_id] = bool(clipboard)
         self._device_auto_accept[device_id] = bool(auto_accept)
+        if receive_dir is not self._UNSET:
+            self._device_receive_dirs[device_id] = (
+                str(receive_dir) if isinstance(receive_dir, str) and receive_dir else None
+            )
         if device_id == self._device_id:
             self.header.set_quick_state(clipboard=bool(clipboard), auto_accept=bool(auto_accept))
             self.info_panel.set_quick_state(clipboard=bool(clipboard), auto_accept=bool(auto_accept))
+            if receive_dir is not self._UNSET:
+                self.info_panel.set_receive_dir(self._device_receive_dirs.get(device_id))
 
     def set_floating_bubble_device(self, device_id: str | None) -> None:
         self._floating_bubble_device = device_id
@@ -882,6 +905,9 @@ class ChatView(QWidget):
     _on_header_device_settings = _chat_actions._on_header_device_settings
     _on_header_clear_history = _chat_actions._on_header_clear_history
     _on_header_floating_bubble_toggled = _chat_actions._on_header_floating_bubble_toggled
+    _on_header_receive_dir_requested = _chat_actions._on_header_receive_dir_requested
+    _on_header_receive_dir_reset = _chat_actions._on_header_receive_dir_reset
+    _clear_device_dir_dialog = _chat_actions._clear_device_dir_dialog
     _on_search_query = _chat_actions._on_search_query
     _reveal = _chat_actions._reveal
     _folder_warning = _chat_actions._folder_warning

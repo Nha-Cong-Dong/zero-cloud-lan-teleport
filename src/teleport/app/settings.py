@@ -101,7 +101,7 @@ _FIELDS = (
     "tray_hint_shown",
     "devices",
 )
-_DEVICE_FIELDS = ("ask_before_receive", "clipboard")
+_DEVICE_FIELDS = ("ask_before_receive", "clipboard", "receive_dir")
 _WINDOW_REQUIRED = ("x", "y", "width", "height")
 _WINDOW_OPTIONAL = ("maximized", "screen", "dpr")
 
@@ -410,16 +410,18 @@ class DeviceSettings:
 
     ask_before_receive: bool = True  # False = "Luôn nhận" từ thiết bị này
     clipboard: bool = False  # “Đồng bộ clipboard” với thiết bị này (`app.clipboard`)
+    receive_dir: str | None = None  # None = dùng thư mục nhận chung
     extra: Mapping[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         _check_bool("ask_before_receive", self.ask_before_receive)
         _check_bool("clipboard", self.clipboard)
+        object.__setattr__(self, "receive_dir", _check_receive_dir(self.receive_dir))
         object.__setattr__(self, "extra", _check_extra(self.extra, _DEVICE_FIELDS))
 
     def is_default(self) -> bool:
         """Không có gì để ghi: mọi trường mặc định, không có khóa lạ."""
-        return self.ask_before_receive and not self.clipboard and not self.extra
+        return self.ask_before_receive and not self.clipboard and self.receive_dir is None and not self.extra
 
 
 _DEFAULT_DEVICE = DeviceSettings()
@@ -641,6 +643,8 @@ def _device_dict(value: DeviceSettings) -> dict[str, Any]:
         data["ask_before_receive"] = False
     if value.clipboard:
         data["clipboard"] = True
+    if value.receive_dir is not None:
+        data["receive_dir"] = value.receive_dir
     return data
 
 
@@ -721,11 +725,19 @@ def _parse_devices(value: object, problems: list[str]) -> dict[str, DeviceSettin
         if not isinstance(entry, dict):
             problems.append("trường devices có mục không phải object, bỏ mục đó")
             continue
-        fields: dict[str, bool] = {}
+        fields: dict[str, Any] = {}
         extra: dict[str, Any] = {}
         for key, item in entry.items():
             if key in _DEVICE_FIELDS:
-                if type(item) is bool:
+                if key == "receive_dir":
+                    try:
+                        checked = _check_receive_dir(item)
+                    except (TypeError, ValueError):
+                        problems.append(f"trường devices.{key} không hợp lệ, dùng mặc định")
+                    else:
+                        if checked is not None:
+                            fields[key] = checked
+                elif type(item) is bool:
                     fields[key] = item
                 else:
                     problems.append(f"trường devices.{key} không hợp lệ, dùng mặc định")

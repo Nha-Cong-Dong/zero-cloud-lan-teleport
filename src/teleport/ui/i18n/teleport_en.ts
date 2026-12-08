@@ -153,6 +153,11 @@
         <translation>Choose a device on the left to see files you sent and received.</translation>
     </message>
     <message>
+        <location filename="../chat_actions.py"/>
+        <source>Chọn thư mục nhận cho máy này</source>
+        <translation>Choose receive folder for this device</translation>
+    </message>
+    <message>
         <location filename="../chat_bubbles_items.py"/>
         <source>Clipboard này không còn để chép lại.</source>
         <translation>This clipboard item is no longer available to copy again.</translation>
@@ -360,6 +365,11 @@
         <translation>Type a message…</translation>
     </message>
     <message>
+        <location filename="../thumbnails.py"/>
+        <source>Phóng to</source>
+        <translation>Zoom in</translation>
+    </message>
+    <message>
         <location filename="../chat_bubbles_items.py"/>
         <source>Sao chép</source>
         <translation>Copy</translation>
@@ -373,6 +383,16 @@
         <location filename="../chat_chrome.py"/>
         <source>Thao tác với thiết bị</source>
         <translation>Device actions</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Thoát toàn màn hình</source>
+        <translation>Exit fullscreen</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Thu nhỏ</source>
+        <translation>Zoom out</translation>
     </message>
     <message>
         <location filename="../chat_actions.py"/>
@@ -414,6 +434,11 @@
         <translation>Progress</translation>
     </message>
     <message>
+        <location filename="../thumbnails.py"/>
+        <source>Toàn màn hình</source>
+        <translation>Fullscreen</translation>
+    </message>
+    <message>
         <location filename="../chat_actions.py"/>
         <source>Trực tuyến</source>
         <translation>Online</translation>
@@ -432,6 +457,11 @@
         <location filename="../chat_bubbles_items.py"/>
         <source>Văn bản · {size}</source>
         <translation>Text · {size}</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Vừa khung</source>
+        <translation>Fit to window</translation>
     </message>
     <message numerus="yes">
         <location filename="../chat_bubbles_items.py"/>
@@ -771,6 +801,11 @@
     </message>
     <message>
         <location filename="../device_panel.py"/>
+        <source>Dùng thư mục nhận mặc định</source>
+        <translation>Use default receive folder</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
         <source>Hiện bong bóng tròn nổi khi thu nhỏ hoặc ẩn cửa sổ để kéo thả file gửi nhanh cho máy này.</source>
         <translation>Show a floating round bubble when the window is minimized or hidden to drag and drop files quickly to this device.</translation>
     </message>
@@ -806,6 +841,21 @@
     </message>
     <message>
         <location filename="../device_panel.py"/>
+        <source>Mặc định</source>
+        <translation>Default</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>Theo mặc định chung</source>
+        <translation>Follow global default</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>Thư mục nhận</source>
+        <translation>Receive folder</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
         <source>Thử kết nối lại với máy này</source>
         <translation>Try reconnecting to this device</translation>
     </message>
@@ -838,6 +888,16 @@
         <location filename="../device_panel.py"/>
         <source>Đồng bộ clipboard</source>
         <translation>Clipboard sync</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>Đổi thư mục nhận riêng</source>
+        <translation>Change custom receive folder</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>Đổi…</source>
+        <translation>Change…</translation>
     </message>
 </context>
 <context>
@@ -1357,6 +1417,11 @@
         <translation>Enable “Clipboard sync” for {name} to send clipboard content.</translation>
     </message>
     <message>
+        <location filename="../app_actions.py"/>
+        <source>Hủy</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
         <location filename="../app.py"/>
         <source>Không</source>
         <translation>No</translation>
@@ -1425,6 +1490,11 @@
         <location filename="../app_actions.py"/>
         <source>Xác nhận xóa</source>
         <translation>Confirm clear</translation>
+    </message>
+    <message>
+        <location filename="../app_actions.py"/>
+        <source>Xóa lịch sử</source>
+        <translation>Clear history</translation>
     </message>
     <message>
         <location filename="../app_actions.py"/>
@@ -4135,6 +4205,14 @@
 </context>
 <context>
     <name>WebGuest</name>
+    <message numerus="yes">
+        <location filename="../web_guest_page.py"/>
+        <source>%n mục</source>
+        <translation>
+            <numerusform>%n item</numerusform>
+            <numerusform>%n items</numerusform>
+        </translation>
+    </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
         <source>+ Thêm tệp chia sẻ...</source>
@@ -4149,6 +4227,11 @@
         <location filename="../web_guest_page.py"/>
         <source>Bỏ</source>
         <translation>Remove</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Bỏ tất cả</source>
+        <translation>Remove all</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -4211,8 +4294,18 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Chọn thiết bị để đặt riêng</source>
+        <translation>Select a device to customize</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Chọn thư mục chia sẻ qua trình duyệt</source>
         <translation>Choose folder to share via browser</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Chọn thư mục nhận cho máy này</source>
+        <translation>Choose receive folder for this device</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
@@ -4224,6 +4317,11 @@
         <location filename="../web_guest_page.py"/>
         <source>Chờ xác nhận</source>
         <translation>Waiting for approval</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Dùng thư mục nhận mặc định</source>
+        <translation>Use default receive folder</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -4262,6 +4360,11 @@
         <location filename="../web_guest_page.py"/>
         <source>Mật khẩu Wi-Fi</source>
         <translation>Wi-Fi password</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Mặc định</source>
+        <translation>Default</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -4336,6 +4439,11 @@
         <source>Sao chép địa chỉ</source>
         <translation>Copy address</translation>
     </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Theo mặc định chung</source>
+        <translation>Follow global default</translation>
+    </message>
     <message numerus="yes">
         <location filename="../web_guest_page.py"/>
         <source>Thiết bị (%n)</source>
@@ -4346,8 +4454,18 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Thu gọn</source>
+        <translation>Collapse</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Thư mục</source>
         <translation>Folder</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Thư mục nhận:</source>
+        <translation>Receive folder:</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -4416,6 +4534,30 @@
         <translation>Text sent to browser</translation>
     </message>
     <message numerus="yes">
+        <location filename="../web_guest_page.py"/>
+        <source>Xem danh sách (%n)</source>
+        <translation>
+            <numerusform>Show list (%n)</numerusform>
+            <numerusform>Show list (%n)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../web_guest_page.py"/>
+        <source>và %n mục khác</source>
+        <translation>
+            <numerusform>and %n more item</numerusform>
+            <numerusform>and %n more items</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../web_guest_page.py"/>
+        <source>và %n tệp khác</source>
+        <translation>
+            <numerusform>and %n more file</numerusform>
+            <numerusform>and %n more files</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <location filename="../web_guest_dialog.py"/>
         <source>Đang chia sẻ sẵn %n tệp qua trình duyệt.</source>
         <translation>
@@ -4428,6 +4570,14 @@
         <source>Đang chờ thiết bị kết nối</source>
         <translation>Waiting for device to connect</translation>
     </message>
+    <message numerus="yes">
+        <location filename="../web_guest_page.py"/>
+        <source>Đang nhận %n tệp: {percent}% {size_info}</source>
+        <translation>
+            <numerusform>Receiving %n file: {percent}% {size_info}</numerusform>
+            <numerusform>Receiving %n files: {percent}% {size_info}</numerusform>
+        </translation>
+    </message>
     <message>
         <location filename="../web_guest_dialog.py"/>
         <location filename="../web_guest_page.py"/>
@@ -4438,6 +4588,22 @@
         <location filename="../web_guest_page.py"/>
         <source>Đang nhận…</source>
         <translation>Receiving…</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../web_guest_page.py"/>
+        <source>Đã chia sẻ %n tệp</source>
+        <translation>
+            <numerusform>Shared %n file</numerusform>
+            <numerusform>Shared %n files</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../web_guest_page.py"/>
+        <source>Đã chia sẻ %n ảnh</source>
+        <translation>
+            <numerusform>Shared %n photo</numerusform>
+            <numerusform>Shared %n photos</numerusform>
+        </translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -4455,6 +4621,22 @@
         <translation>
             <numerusform>%n device connected</numerusform>
             <numerusform>%n devices connected</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../web_guest_page.py"/>
+        <source>Đã nhận %n tệp</source>
+        <translation>
+            <numerusform>Received %n file</numerusform>
+            <numerusform>Received %n files</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../web_guest_page.py"/>
+        <source>Đã nhận %n ảnh</source>
+        <translation>
+            <numerusform>Received %n photo</numerusform>
+            <numerusform>Received %n photos</numerusform>
         </translation>
     </message>
     <message>
@@ -4476,6 +4658,16 @@
         <location filename="../web_guest_dialog.py"/>
         <source>Địa chỉ ngắn: {url}  ·  Mã PIN: {pin}</source>
         <translation>Short URL: {url}  ·  PIN: {pin}</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Đổi thư mục nhận cho máy này</source>
+        <translation>Change receive folder for this device</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Đổi…</source>
+        <translation>Change…</translation>
     </message>
     <message>
         <location filename="../web_guest_dialog.py"/>

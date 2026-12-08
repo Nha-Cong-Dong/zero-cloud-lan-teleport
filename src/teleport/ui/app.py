@@ -589,6 +589,7 @@ class GuiApp(QObject):
         self._first_run: FirstRunChoice | None = None
         self._session_ending = False  # hệ điều hành đang tắt máy / đăng xuất (`commitDataRequest`)
         self._quit_box: QMessageBox | None = None
+        self._clear_device_history_box: QMessageBox | None = None
         self._receipt_dialog: QFileDialog | None = None
         self._temp_clip_files: list[Path] = []
         self._multi_menu: QMenu | None = None
@@ -686,6 +687,7 @@ class GuiApp(QObject):
         self.transfers.view.header_device_settings_requested.connect(self._open_device_settings)
         self.transfers.view.header_clear_history_requested.connect(self._on_header_clear_history)
         self.transfers.view.header_floating_bubble_toggled.connect(self._on_header_floating_bubble_toggled)
+        self.transfers.view.header_receive_dir_changed.connect(self._on_header_receive_dir_changed)
         self.transfers.view.set_floating_bubble_device(
             self._floating_bubble_device if self._floating_bubble_enabled else None
         )
@@ -943,13 +945,13 @@ class GuiApp(QObject):
         box = QMessageBox(self.window)
         motion.fade_in_on_show(box)
         box.setObjectName("quitConfirmBox")
-        box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle(title)
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setText(quit_confirm_text(names))
         box.setAccessibleName(title)
-        box.addButton(texts.menu_quit(), QMessageBox.ButtonRole.DestructiveRole)
+        quit_button = box.addButton(texts.menu_quit(), QMessageBox.ButtonRole.DestructiveRole)
         no_button = box.addButton(quit_cancel_text(), QMessageBox.ButtonRole.RejectRole)
+        widgets.style_confirm_box(box, self.window, action_button=quit_button, danger=True)
         box.setDefaultButton(no_button)
         box.setEscapeButton(no_button)
         box.finished.connect(functools.partial(self._on_quit_box_finished, box))
@@ -1344,6 +1346,7 @@ class GuiApp(QObject):
     _on_device_settings_synced = _actions._on_device_settings_synced
     _on_header_clipboard_toggled = _actions._on_header_clipboard_toggled
     _on_header_auto_accept_toggled = _actions._on_header_auto_accept_toggled
+    _on_header_receive_dir_changed = _actions._on_header_receive_dir_changed
     _on_header_setting_done = _actions._on_header_setting_done
     _on_header_connect_ip = _actions._on_header_connect_ip
     _on_header_retry_connect = _actions._on_header_retry_connect

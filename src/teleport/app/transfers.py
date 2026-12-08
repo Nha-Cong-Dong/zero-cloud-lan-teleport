@@ -103,7 +103,7 @@ import math
 import os
 import threading
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from uuid import uuid4 as uuid4
@@ -442,6 +442,7 @@ class TransferManager:
         suspend_sends: bool = False,
         delta_enabled: bool = True,
         routing_rules: Sequence[RoutingRule] = (),
+        device_receive_dirs: Mapping[str, str] | None = None,
         swarm_enabled: bool = True,
     ) -> None:
         """Gọi trong event loop. `new_id` cấp `data_id`; `set_hold(device_id, held)` → `LinkTracker.hold`.
@@ -472,6 +473,7 @@ class TransferManager:
         self._suspend_sends = suspend_sends
         self._delta_enabled = delta_enabled
         self._routing_rules: tuple[RoutingRule, ...] = tuple(routing_rules)
+        self._device_receive_dirs: dict[str, str] = dict(device_receive_dirs or {})
         self._loop = asyncio.get_running_loop()
         self._engine = TransferEngine(
             identity.device_id,
@@ -724,6 +726,15 @@ class TransferManager:
         if not all(isinstance(r, RoutingRule) for r in items):
             raise TypeError("routing_rules phải gồm các RoutingRule")
         self._routing_rules = items
+
+    @property
+    def device_receive_dirs(self) -> dict[str, str]:
+        """Thư mục nhận riêng theo `device_id` (lưu đè mặc định khi không khớp `routing_rules`)."""
+        return dict(self._device_receive_dirs)
+
+    @device_receive_dirs.setter
+    def device_receive_dirs(self, value: Mapping[str, str]) -> None:
+        self._device_receive_dirs = {str(k): str(v) for k, v in value.items() if v}
 
     @property
     def rate_limit(self) -> int | None:
