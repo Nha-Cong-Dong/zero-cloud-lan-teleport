@@ -235,13 +235,14 @@ class _SidebarFrame(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._preferred_width = 340
-        self.setMinimumWidth(200)
+        self.setMinimumWidth(160)
         self.setMaximumWidth(340)
 
     def set_preferred_width(self, width: int) -> None:
         if self._preferred_width == width:
             return
         self._preferred_width = width
+        self.setMinimumWidth(min(160, width))
         self.setMaximumWidth(width)
         self.updateGeometry()
 
@@ -251,7 +252,7 @@ class _SidebarFrame(QFrame):
 
     def minimumSizeHint(self) -> QSize:
         base = super().minimumSizeHint()
-        return QSize(200, base.height())
+        return QSize(160, base.height())
 
 
 _PEER_FLASH_DURATION_S = 1.8
@@ -492,6 +493,9 @@ class WebGuestPage(QWidget):
         self._preview_dialog: QuickPreviewDialog | None = None
         self._progress_display = 0.0
         self._last_progress_percent = -1
+        self._raw_qr_pixmap: QPixmap | None = None
+        self._last_thumb_cell: int = _THUMB_CELL_SIZE
+        self._compact_layout: bool | None = None
 
         self.header = PageHeader("", self)
         self.info_bar = InfoBar(self)
@@ -553,6 +557,7 @@ class WebGuestPage(QWidget):
         chat_pane = QFrame(body)
         chat_pane.setObjectName("webGuestChatPane")
         chat_pane.setProperty(theme.SURFACE_PROPERTY, "surface")
+        chat_pane.setMinimumWidth(0)
         chat_col = QVBoxLayout(chat_pane)
         chat_col.setContentsMargins(0, 0, 0, 0)
         chat_col.setSpacing(0)
@@ -563,6 +568,7 @@ class WebGuestPage(QWidget):
         chat_hdr_row = QHBoxLayout(self.chat_header)
         chat_hdr_row.setContentsMargins(20, 14, 20, 14)
         chat_hdr_row.setSpacing(12)
+        self._chat_header_layout = chat_hdr_row
         self.chat_peer_avatar = DeviceAvatar(
             self.chat_header,
             diameter=36,
@@ -590,6 +596,7 @@ class WebGuestPage(QWidget):
         self.chat_scroll.setObjectName("webGuestChatScroll")
         self.chat_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.chat_scroll.setWidgetResizable(True)
+        self.chat_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.chat_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.chat_scroll.setAutoFillBackground(False)
         self.chat_scroll.viewport().setAutoFillBackground(False)
@@ -597,6 +604,7 @@ class WebGuestPage(QWidget):
         chat_body = QWidget()
         chat_body.setObjectName("webGuestChatBody")
         chat_body.setAutoFillBackground(False)
+        chat_body.setMinimumWidth(0)
         chat_body_layout = QVBoxLayout(chat_body)
         chat_body_layout.setContentsMargins(
             theme.SPACING[3], theme.SPACING[3], theme.SPACING[3], theme.SPACING[3]
@@ -611,6 +619,7 @@ class WebGuestPage(QWidget):
 
         self.chat_list_widget = QWidget(chat_body)
         self.chat_list_widget.setObjectName("webGuestChatList")
+        self.chat_list_widget.setMinimumWidth(0)
         self.chat_items_layout = QVBoxLayout(self.chat_list_widget)
         self.chat_items_layout.setContentsMargins(0, 0, 0, 0)
         self.chat_items_layout.setSpacing(theme.SPACING[2])
@@ -643,6 +652,7 @@ class WebGuestPage(QWidget):
         comp_row = QHBoxLayout(self.composer)
         comp_row.setContentsMargins(20, 12, 20, 12)
         comp_row.setSpacing(10)
+        self._composer_layout = comp_row
 
         self.add_file_btn = IconButton(
             "attach",
@@ -662,12 +672,13 @@ class WebGuestPage(QWidget):
         self.add_folder_btn.clicked.connect(self._choose_folder)
         self.text_input = ChatInputEdit(self.composer)
         self.text_input.setObjectName("webGuestTextInput")
-        self.text_input.setMinimumWidth(80)
+        self.text_input.setMinimumWidth(60)
         self.text_input.installEventFilter(self)
         self.text_input.returnPressed.connect(self._send_text)
         self.text_input.height_changed.connect(self._on_composer_height_changed)
         self.send_text_btn = AnimatedButton("", self.composer, primary=True)
         self.send_text_btn.setObjectName("webGuestSendTextBtn")
+        self.send_text_btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.send_text_btn.clicked.connect(self._send_text)
         comp_row.addWidget(self.add_file_btn, 0, Qt.AlignmentFlag.AlignBottom)
         comp_row.addWidget(self.add_folder_btn, 0, Qt.AlignmentFlag.AlignBottom)
@@ -697,6 +708,7 @@ class WebGuestPage(QWidget):
         content.setObjectName("webGuestBody")
         content.setAutoFillBackground(False)
         content.setMaximumWidth(266)
+        self._right_content = content
         col = QVBoxLayout(content)
         col.setContentsMargins(theme.SPACING[2], theme.SPACING[2], theme.SPACING[2], theme.SPACING[2])
         col.setSpacing(theme.SPACING[2])
@@ -751,7 +763,6 @@ class WebGuestPage(QWidget):
         self.short_url_label = _plain_label("", self.short_access_box, object_name="webGuestShortUrlLabel")
         self.short_url_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.short_url_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.short_url_label.setMaximumWidth(185)
         self.short_url_label.setFont(url_font)
         short_row.addWidget(self.short_url_label, 1)
 
@@ -921,6 +932,7 @@ class WebGuestPage(QWidget):
         self.upload_requested.connect(self._on_upload_requested)
 
         self.retranslate()
+        self._apply_responsive_layout()
 
     # ---- Điều phối vòng đời phiên ---------------------------------------------------------------
 
@@ -967,6 +979,7 @@ class WebGuestPage(QWidget):
         self._active_uploads.clear()
         self._expanded_groups.clear()
         self._thumbs.clear_cache()
+        self._raw_qr_pixmap = None
         self.qr_label.setPixmap(QPixmap())
         self.short_url_label.setText("")
         self.pin_label.setText("")
@@ -1080,6 +1093,7 @@ class WebGuestPage(QWidget):
             if rec.get("status") == "pending":
                 rec["status"] = "canceled"
                 canceled_any = True
+        self._raw_qr_pixmap = None
         self.qr_label.setPixmap(QPixmap())
         self.short_url_label.setText("")
         self.pin_label.setText("")
@@ -1189,13 +1203,65 @@ class WebGuestPage(QWidget):
             self._rebuild_peers_list()
             self._rebuild_chat_list()
 
+    def _chat_bubble_max_width(self) -> int:
+        vp_w = self.chat_scroll.viewport().width()
+        if vp_w <= 0:
+            vp_w = max(260, self.width() - self.left_panel.maximumWidth() - self.right_panel.maximumWidth())
+        return min(480, max(200, vp_w - 2 * theme.SPACING[3] - 12))
+
+    def _thumb_cell_size(self) -> int:
+        avail = max(180, self._chat_bubble_max_width() - 28)
+        return min(_THUMB_CELL_SIZE, max(52, (avail - 12) // 3))
+
+    def _apply_qr_pixmap(self) -> None:
+        if self._raw_qr_pixmap is None or self._raw_qr_pixmap.isNull():
+            return
+        self.qr_label.setPixmap(
+            self._raw_qr_pixmap.scaled(
+                self.qr_label.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.FastTransformation,
+            )
+        )
+
+    def _apply_responsive_layout(self) -> None:
+        w = self.width()
+        compact = w < 900
+        left_w = 168 if compact else (340 if w >= 1120 else 200)
+        right_w = 228 if compact else 268
+        qr_size = 132 if compact else 160
+
+        left_changed = self.left_panel.maximumWidth() != left_w
+        self.left_panel.set_preferred_width(left_w)
+
+        right_changed = self.right_panel.maximumWidth() != right_w
+        if right_changed:
+            self.right_panel.setFixedWidth(right_w)
+            self._right_content.setMaximumWidth(right_w - 2)
+            self.qr_label.setFixedSize(qr_size, qr_size)
+            self._apply_qr_pixmap()
+
+        if self._compact_layout != compact:
+            self._compact_layout = compact
+            if compact:
+                self._composer_layout.setContentsMargins(10, 8, 10, 8)
+                self._composer_layout.setSpacing(6)
+                self._chat_header_layout.setContentsMargins(12, 10, 12, 10)
+            else:
+                self._composer_layout.setContentsMargins(20, 12, 20, 12)
+                self._composer_layout.setSpacing(10)
+                self._chat_header_layout.setContentsMargins(20, 14, 20, 14)
+
+        new_cell = self._thumb_cell_size()
+        if left_changed:
+            self._rebuild_peers_list()
+        if new_cell != self._last_thumb_cell or right_changed:
+            self._last_thumb_cell = new_cell
+            self._rebuild_chat_list()
+
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        target_w = 340 if self.width() >= 960 else 200
-        changed = self.left_panel.maximumWidth() != target_w
-        self.left_panel.set_preferred_width(target_w)
-        if changed:
-            self._rebuild_peers_list()
+        self._apply_responsive_layout()
         if not self._drop_overlay.isHidden():
             self._drop_overlay.setGeometry(self.rect())
 
@@ -1350,13 +1416,8 @@ class WebGuestPage(QWidget):
                     if isinstance(fid, str) and isinstance(p, Path):
                         self._shared_ids[p] = fid
         raw_qr = qr_matrix_to_pixmap(info_obj.qr_matrix, module_size=5, border=2)
-        self.qr_label.setPixmap(
-            raw_qr.scaled(
-                self.qr_label.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.FastTransformation,
-            )
-        )
+        self._raw_qr_pixmap = raw_qr
+        self._apply_qr_pixmap()
         has_short = bool(info_obj.short_url and info_obj.pin)
         if has_short:
             self.short_url_label.setText(info_obj.short_url)
@@ -1391,6 +1452,7 @@ class WebGuestPage(QWidget):
             if rec.get("status") == "pending":
                 rec["status"] = "canceled"
                 canceled_any = True
+        self._raw_qr_pixmap = None
         self.qr_label.setPixmap(QPixmap())
         self.short_url_label.setText("")
         self.pin_label.setText("")
@@ -1845,7 +1907,8 @@ class WebGuestPage(QWidget):
             f" border-radius: 12px;"
             f"}}"
         )
-        bubble.setMaximumWidth(480)
+        bubble.setMinimumWidth(0)
+        bubble.setMaximumWidth(self._chat_bubble_max_width())
         bubble.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         inner = QVBoxLayout(bubble)
         inner.setContentsMargins(theme.SPACING[2], theme.SPACING[2], theme.SPACING[2], theme.SPACING[2])
@@ -2000,6 +2063,7 @@ class WebGuestPage(QWidget):
             grid.setContentsMargins(0, 2, 0, 2)
             grid.setSpacing(6)
             show_n = min(_THUMB_MAX_PREVIEW, len(image_entries))
+            cell = self._thumb_cell_size()
             for idx in range(show_n):
                 img_name, _img_size, img_path = image_entries[idx]
                 extra = (
@@ -2007,14 +2071,14 @@ class WebGuestPage(QWidget):
                     if idx == 5 and len(image_entries) > 6
                     else 0
                 )
-                tile = _ThumbTile(_THUMB_CELL_SIZE, img_name, grid_wrap, extra_count=extra)
+                tile = _ThumbTile(cell, img_name, grid_wrap, extra_count=extra)
                 tile.clicked.connect(functools.partial(self._open_thumb_preview, img_path))
                 grid.addWidget(tile, idx // 3, idx % 3)
                 req_path = img_path if img_path.is_absolute() else img_path.resolve()
                 self._thumbs.request(
                     req_path,
                     functools.partial(self._apply_tile_pixmap, tile),
-                    size=_THUMB_CELL_SIZE,
+                    size=cell,
                     dpr=self.devicePixelRatioF(),
                 )
             inner.addWidget(grid_wrap, 0, Qt.AlignmentFlag.AlignLeft)
@@ -2244,7 +2308,7 @@ class WebGuestPage(QWidget):
 
         body_lbl = _plain_label(text, bubble)
         body_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        max_text_w = 420
+        max_text_w = max(140, self._chat_bubble_max_width() - 56)
         fm = body_lbl.fontMetrics()
         natural_w = max((fm.horizontalAdvance(line) for line in text.splitlines()), default=0)
         if natural_w <= max_text_w:
@@ -2252,7 +2316,7 @@ class WebGuestPage(QWidget):
         else:
             body_lbl.setWordWrap(True)
             vp_w = self.chat_scroll.viewport().width()
-            min_w = min(max_text_w, max(220, vp_w - 110)) if vp_w > 120 else 320
+            min_w = min(max_text_w, max(140, vp_w - 110)) if vp_w > 120 else max_text_w
             body_lbl.setMinimumWidth(min_w)
         content_row.addWidget(body_lbl, 1, Qt.AlignmentFlag.AlignVCenter)
 
@@ -2497,11 +2561,31 @@ class WebGuestPage(QWidget):
             self._expanded_groups.add(group_key)
         self._rebuild_chat_list()
 
+    def _collect_preview_gallery(self) -> list[Path]:
+        bucket = self._selected_peer_id or ""
+        gallery: list[Path] = []
+        for kind, payload in self._peer_timelines.get(bucket, []):
+            if kind == "received":
+                p = payload[2]
+            elif kind == "shared":
+                p = payload
+            else:
+                continue
+            if isinstance(p, Path) and is_thumbnailable(p) and p.is_file():
+                gallery.append(p)
+        return gallery
+
     def _open_thumb_preview(self, path: Path) -> None:
         old = self._preview_dialog
         if old is not None and isValid(old):
             old.close()
-        dlg = QuickPreviewDialog(path, self, on_open=self._open_received)
+        dlg = QuickPreviewDialog(
+            path,
+            self,
+            paths=self._collect_preview_gallery(),
+            on_open=self._open_received,
+            on_reveal=self._reveal_received,
+        )
         self._preview_dialog = dlg
         dlg.destroyed.connect(lambda _obj=None, target=dlg: self._clear_preview(target))
         dlg.show()

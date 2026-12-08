@@ -145,27 +145,41 @@ def test_quick_preview_zoom_and_fullscreen(qapp, qtbot, tmp_path):
     dlg = QuickPreviewDialog(img_path)
     qtbot.addWidget(dlg)
     dlg.show()
-    dlg.resize(600, 460)
+    dlg.resize(760, 540)
     qtbot.wait(20)
 
-    assert not hasattr(dlg, "zoom_out_button")
-    assert not hasattr(dlg, "zoom_reset_button")
-    assert not hasattr(dlg, "zoom_in_button")
-    assert not hasattr(dlg, "fullscreen_button")
-    assert not hasattr(dlg, "close_button")
+    assert dlg.zoom_out_button.isVisible()
+    assert dlg.zoom_reset_button.isVisible()
+    assert dlg.zoom_slider.isVisible()
+    assert dlg.zoom_in_button.isVisible()
+    assert dlg.fullscreen_button.isVisible()
+    assert dlg.rotate_button.isVisible()
     assert dlg.copy_button.isVisible()
+    assert not dlg.reveal_button.isVisible()
+    assert not dlg.prev_button.isVisible()
+    assert not dlg.next_button.isVisible()
+    assert "PNG" in dlg.meta_label.text()
+    assert "400 × 300" in dlg.meta_label.text()
     assert dlg.zoom_factor == 1.0
     base_w = dlg.image_label.pixmap().width()
 
-    # Phóng to, đặt lại 100%, thu nhỏ bằng hàm và phím tắt
-    dlg.zoom_in()
+    # Phóng to bằng nút +, đặt lại 100%, thu nhỏ bằng nút - và đồng bộ thanh trượt
+    dlg.zoom_in_button.click()
     assert dlg.zoom_factor > 1.0
     assert dlg.image_label.pixmap().width() > base_w
+    assert dlg.zoom_reset_button.text() != "100%"
+    assert dlg.zoom_slider.value() == round(dlg.zoom_factor * 100)
 
-    dlg.reset_zoom()
+    dlg.zoom_slider.setValue(200)
+    assert abs(dlg.zoom_factor - 2.0) < 1e-6
+    assert dlg.zoom_reset_button.text() == "200%"
+
+    dlg.zoom_reset_button.click()
     assert dlg.zoom_factor == 1.0
+    assert dlg.zoom_reset_button.text() == "100%"
+    assert dlg.zoom_slider.value() == 100
 
-    dlg.zoom_out()
+    dlg.zoom_out_button.click()
     assert dlg.zoom_factor < 1.0
 
     plus = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Plus, Qt.KeyboardModifier.NoModifier)
@@ -183,11 +197,24 @@ def test_quick_preview_zoom_and_fullscreen(qapp, qtbot, tmp_path):
     assert zero.isAccepted()
     assert dlg.zoom_factor == 1.0
 
-    # Bật toàn màn hình bằng F11 rồi bấm Esc để thoát toàn màn hình (không đóng cửa sổ)
-    f11 = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_F11, Qt.KeyboardModifier.NoModifier)
-    dlg.keyPressEvent(f11)
+    # Xoay phải bằng nút và phím R -> đổi kích thước ảnh + copy đúng ảnh đã xoay
+    dlg.rotate_button.click()
+    assert dlg.rotation_degrees == 90
+    assert "300 × 400" in dlg.meta_label.text()
+
+    r_ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_R, Qt.KeyboardModifier.NoModifier)
+    dlg.keyPressEvent(r_ev)
+    assert r_ev.isAccepted()
+    assert dlg.rotation_degrees == 180
+    assert "400 × 300" in dlg.meta_label.text()
+
+    dlg.rotate_button.click()
+    assert dlg.rotation_degrees == 270
+    assert "300 × 400" in dlg.meta_label.text()
+
+    # Bật toàn màn hình rồi bấm Esc để thoát toàn màn hình (không đóng cửa sổ)
+    dlg.fullscreen_button.click()
     qtbot.wait(30)
-    assert f11.isAccepted()
     assert dlg.isFullScreen()
 
     esc = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
@@ -197,12 +224,14 @@ def test_quick_preview_zoom_and_fullscreen(qapp, qtbot, tmp_path):
     assert not dlg.isFullScreen()
     assert dlg.isVisible()
 
-    # Sao chép ảnh vào clipboard qua nút và Ctrl+C
+    # Sao chép ảnh đã xoay vào clipboard qua nút và Ctrl+C
     clip = qapp.clipboard()
     clip.clear()
     dlg.copy_button.click()
-    assert not clip.image().isNull()
-    assert dlg.copy_button.text() == "Đã sao chép"
+    copied_img = clip.image()
+    assert not copied_img.isNull()
+    assert (copied_img.width(), copied_img.height()) == (300, 400)
+    assert dlg.copy_button.label == "Đã sao chép"
 
     clip.clear()
     copy_ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
@@ -210,7 +239,83 @@ def test_quick_preview_zoom_and_fullscreen(qapp, qtbot, tmp_path):
     assert copy_ev.isAccepted()
     assert not clip.image().isNull()
 
-    # Ảnh lỗi -> ẩn nút sao chép
+    # Ảnh lỗi -> ẩn thanh điều khiển ảnh
     bad = QuickPreviewDialog(tmp_path / "missing.png")
     qtbot.addWidget(bad)
+    assert not bad.rotate_button.isVisible()
     assert not bad.copy_button.isVisible()
+    assert not bad.zoom_in_button.isVisible()
+    assert not bad.zoom_slider.isVisible()
+    assert not bad.fullscreen_button.isVisible()
+
+
+def test_quick_preview_gallery_navigation_and_reveal(qapp, qtbot, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeyEvent
+
+    from teleport.ui.thumbnails import QuickPreviewDialog
+
+    p1 = tmp_path / "one.png"
+    p2 = tmp_path / "two.png"
+    p3 = tmp_path / "three.png"
+    _make_png(p1, 200, 120)
+    _make_png(p2, 320, 240)
+    _make_png(p3, 180, 180)
+
+    revealed: list[object] = []
+    dlg = QuickPreviewDialog(p1, paths=[p1, p2, p3], on_reveal=revealed.append)
+    qtbot.addWidget(dlg)
+    dlg.show()
+    dlg.resize(760, 540)
+    qtbot.wait(20)
+
+    assert dlg.reveal_button.isVisible()
+    assert dlg.prev_button.isVisible()
+    assert dlg.next_button.isVisible()
+    assert not dlg.prev_button.isEnabled()
+    assert dlg.next_button.isEnabled()
+    assert "1 / 3" in dlg.meta_label.text()
+
+    dlg.next_button.click()
+    assert dlg.current_path == p2
+    assert dlg.prev_button.isEnabled()
+    assert dlg.next_button.isEnabled()
+    assert "2 / 3" in dlg.meta_label.text()
+    assert "320 × 240" in dlg.meta_label.text()
+
+    right_ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier)
+    dlg.keyPressEvent(right_ev)
+    assert right_ev.isAccepted()
+    assert dlg.current_path == p3
+    assert not dlg.next_button.isEnabled()
+    assert "3 / 3" in dlg.meta_label.text()
+
+    dlg.reveal_button.click()
+    assert revealed == [p3]
+
+    left_ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Left, Qt.KeyboardModifier.NoModifier)
+    dlg.keyPressEvent(left_ev)
+    assert left_ev.isAccepted()
+    assert dlg.current_path == p2
+
+    dlg.prev_button.click()
+    assert dlg.current_path == p1
+    assert not dlg.prev_button.isEnabled()
+
+
+def test_quick_preview_opens_with_theme_applied(qapp, qtbot, tmp_path):
+    """Mở `QuickPreviewDialog` khi đã áp theme ứng dụng không bị `AttributeError` trong `changeEvent`."""
+    from teleport.ui import theme
+    from teleport.ui.thumbnails import QuickPreviewDialog
+
+    theme.apply(qapp)
+    img_path = tmp_path / "themed.png"
+    _make_png(img_path, 240, 160)
+
+    dlg = QuickPreviewDialog(img_path, paths=[img_path])
+    qtbot.addWidget(dlg)
+    dlg.show()
+    qtbot.wait(20)
+
+    assert dlg.isVisible()
+    assert not dlg.image_label.pixmap().isNull()

@@ -255,6 +255,7 @@
     <message>
         <location filename="../chat_bubbles_items.py"/>
         <location filename="../chat_bubbles_transfer.py"/>
+        <location filename="../thumbnails.py"/>
         <source>Hiện trong thư mục</source>
         <translation>Show in folder</translation>
     </message>
@@ -365,6 +366,11 @@
         <translation>Type a message…</translation>
     </message>
     <message>
+        <location filename="../thumbnails.py"/>
+        <source>Phóng to</source>
+        <translation>Zoom in</translation>
+    </message>
+    <message>
         <location filename="../chat_bubbles_items.py"/>
         <source>Sao chép</source>
         <translation>Copy</translation>
@@ -383,6 +389,16 @@
         <location filename="../chat_chrome.py"/>
         <source>Thao tác với thiết bị</source>
         <translation>Device actions</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Thoát toàn màn hình</source>
+        <translation>Exit full screen</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Thu nhỏ</source>
+        <translation>Zoom out</translation>
     </message>
     <message>
         <location filename="../chat_actions.py"/>
@@ -424,6 +440,11 @@
         <translation>Progress</translation>
     </message>
     <message>
+        <location filename="../thumbnails.py"/>
+        <source>Toàn màn hình</source>
+        <translation>Full screen</translation>
+    </message>
+    <message>
         <location filename="../chat_actions.py"/>
         <source>Trực tuyến</source>
         <translation>Online</translation>
@@ -443,6 +464,11 @@
         <source>Văn bản · {size}</source>
         <translation>Text · {size}</translation>
     </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Vừa khung</source>
+        <translation>Fit to window</translation>
+    </message>
     <message numerus="yes">
         <location filename="../chat_bubbles_items.py"/>
         <location filename="../chat_bubbles_transfer.py"/>
@@ -451,6 +477,11 @@
             <numerusform>Show %n file</numerusform>
             <numerusform>Show %n files</numerusform>
         </translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Xoay phải</source>
+        <translation>Rotate right</translation>
     </message>
     <message>
         <location filename="../chat_bubbles_items.py"/>
@@ -524,6 +555,16 @@
         <location filename="../chat_bubbles_base.py"/>
         <source>Đổi thư mục nhận</source>
         <translation>Change receive folder</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Ảnh sau</source>
+        <translation>Next image</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Ảnh trước</source>
+        <translation>Previous image</translation>
     </message>
     <message>
         <location filename="../chat_bubbles_items.py"/>

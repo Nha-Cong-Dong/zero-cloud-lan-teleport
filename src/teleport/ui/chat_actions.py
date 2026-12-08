@@ -47,6 +47,7 @@ from teleport.ui.shortcuts import Shortcut
 from teleport.ui.thumbnails import (
     THUMB_DEFAULT_SIZE,
     QuickPreviewDialog,
+    is_thumbnailable,
 )
 from teleport.ui.widgets import (
     InfoLevel,
@@ -257,6 +258,25 @@ def _request_bubble_thumb(self: ChatView, bubble: TransferBubble | HistoryBubble
     )
 
 
+def _collect_preview_gallery(self: ChatView) -> list[Path]:
+    """Thu thập danh sách ảnh hiện có trong luồng đang mở (theo thứ tự cũ → mới)."""
+    thread = self._threads.get(self._device_id) if self._device_id is not None else None
+    source_bubbles = thread.bubbles() if thread is not None else self.rows()
+    gallery: list[Path] = []
+    for b in source_bubbles:
+        if isinstance(b, HistoryBubble):
+            saved = b.entry.saved_path
+            cands = [Path(saved)] if saved else []
+        elif isinstance(b, TransferBubble):
+            cands = list(b.saved_paths) if b.saved_paths else ([b.last_path] if b.last_path else [])
+        else:
+            continue
+        for p in cands:
+            if is_thumbnailable(p) and p.is_file():
+                gallery.append(p)
+    return gallery
+
+
 def _open_thumb_preview(self: ChatView, path: Path) -> None:
     old = self._preview_dialog
     if old is not None and isValid(old):
@@ -264,7 +284,9 @@ def _open_thumb_preview(self: ChatView, path: Path) -> None:
     dlg = QuickPreviewDialog(
         path,
         self,
+        paths=_collect_preview_gallery(self),
         on_open=lambda p: self._open_single_file(p, None),
+        on_reveal=lambda p: self._reveal((p,), self._receive_dir),
     )
     self._preview_dialog = dlg
     dlg.destroyed.connect(lambda _obj=None, target=dlg: self._clear_preview(target))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -805,4 +806,41 @@ def test_web_guest_peer_receive_dir_picker_uses_native_dialog(
     assert opened == [dlg]
     assert not dlg.testOption(QFileDialog.Option.DontUseNativeDialog)
     assert dlg.windowModality() != Qt.WindowModality.NonModal
+    page.close_dialogs()
+
+
+def test_narrow_window_layout_no_horizontal_scroll_or_composer_overlap(qapp, qtbot, tmp_path: Path) -> None:
+    """Khi thu nhỏ cửa sổ về 720x460, khung chat không cuộn ngang và thanh nhập tin không bị chèn nút."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor, QImage
+
+    from teleport.ui.web_guest_page import WebGuestPage
+
+    mock_host = MagicMock()
+    mock_host.running = True
+    page = WebGuestPage()
+    qtbot.addWidget(page)
+    page.attach_host(mock_host)
+    page.peers_changed.emit(
+        [{"id": "peer_a", "name": "Chrome · Android", "ip": "192.168.1.2", "online": True}]
+    )
+    page.show()
+    page.resize(720, 460)
+    qtbot.wait(30)
+
+    for idx in range(3):
+        img_path = tmp_path / f"shot_{idx}.png"
+        img = QImage(80, 80, QImage.Format.Format_RGBA8888)
+        img.fill(QColor(20, 120, 200))
+        assert img.save(str(img_path), "PNG")
+        page.peer_upload_completed.emit("peer_a", "Chrome · Android", img_path.name, 1024, img_path)
+
+    qtbot.wait(30)
+
+    assert page.chat_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    assert page.left_panel.width() <= 170
+    assert page.right_panel.width() <= 232
+    assert page.send_text_btn.geometry().right() <= page.composer.rect().right()
+    assert page.text_input.geometry().right() < page.send_text_btn.geometry().left()
+    assert page.session_toggle_btn.geometry().right() <= page.right_panel.rect().right()
     page.close_dialogs()
