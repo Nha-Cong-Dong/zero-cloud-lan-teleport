@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
@@ -86,11 +87,13 @@ internal class CleanupResources(
     val session: StagingFileSession?,
     val sendSources: List<SendFileSource>,
     val deleteStaging: Boolean = true,
+    val transferDir: File? = null,
 )
 
 internal fun detachTransferResourcesLocked(
     transfer: ActiveTransfer,
     deleteStaging: Boolean = true,
+    transferDir: File? = null,
 ): CleanupResources {
     transfer.acceptTimeoutJob?.cancel()
     transfer.acceptTimeoutJob = null
@@ -108,6 +111,7 @@ internal fun detachTransferResourcesLocked(
         session = session,
         sendSources = transfer.sendSources,
         deleteStaging = deleteStaging,
+        transferDir = transferDir,
     )
 }
 
@@ -135,6 +139,13 @@ internal suspend fun completeTransferCleanup(
                 } else {
                     session.flushPendingSync()
                     session.closeHandles()
+                }
+            }
+        } else if (res.deleteStaging && res.transferDir != null) {
+            val dir = res.transferDir
+            diskExecutor.enqueue {
+                if (dir.exists()) {
+                    dir.deleteRecursively()
                 }
             }
         }

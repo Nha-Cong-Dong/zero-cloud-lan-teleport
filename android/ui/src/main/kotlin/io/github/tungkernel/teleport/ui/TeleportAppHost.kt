@@ -8,19 +8,24 @@ import android.os.SystemClock
 import io.github.tungkernel.teleport.app.AndroidMediaStoreExporter
 import io.github.tungkernel.teleport.app.AndroidSafTreeExporter
 import io.github.tungkernel.teleport.app.AndroidTransferWakeGuard
+import io.github.tungkernel.teleport.app.AndroidUriFileSource
 import io.github.tungkernel.teleport.app.AppSettings
 import io.github.tungkernel.teleport.app.AppSettingsStore
 import io.github.tungkernel.teleport.app.ChatEntry
 import io.github.tungkernel.teleport.app.PairingPrompt
 import io.github.tungkernel.teleport.app.PeerStatus
 import io.github.tungkernel.teleport.app.ReceiveExporter
+import io.github.tungkernel.teleport.app.SendFileSource
+import io.github.tungkernel.teleport.app.SendSourceDescriptor
 import io.github.tungkernel.teleport.app.TeleportNode
 import io.github.tungkernel.teleport.app.TeleportNodeConfig
 import io.github.tungkernel.teleport.app.TeleportService
 import io.github.tungkernel.teleport.app.TransferNoteKey
 import io.github.tungkernel.teleport.app.TransferSnapshot
+import io.github.tungkernel.teleport.app.defaultSendSourceResolver
 import io.github.tungkernel.teleport.app.formatTransferNote
 import io.github.tungkernel.teleport.core.DiscoveredDevice
+import io.github.tungkernel.teleport.core.FileEntry
 import io.github.tungkernel.teleport.core.MessageRules
 import io.github.tungkernel.teleport.core.PairingOutcome
 import io.github.tungkernel.teleport.net.AndroidNsdDiscovery
@@ -406,6 +411,7 @@ class TeleportAppHost private constructor(
                         discoveryFactory = { AndroidNsdDiscovery(appContext) },
                         appVersion = APP_VERSION,
                         osName = OS_NAME,
+                        sendSourceResolver = ::resolveSendSource,
                     ),
                 )
             } catch (e: IdentityError) {
@@ -469,10 +475,7 @@ class TeleportAppHost private constructor(
         }
         started = true
         TeleportService.cancelHandler = { transferId -> cancelTransfer(transferId) }
-        TeleportService.timeoutHandler = {
-            synchronized(notifyThrottle) { notifyThrottle.reset() }
-            serviceMode = ServiceMode.STOPPED
-        }
+        TeleportService.timeoutHandler = { handleForegroundServiceTimeout() }
         scope.launch {
             val defaultName = buildDeviceDefaultName()
             if (currentNode.settings.value.deviceName == AppSettings.DEFAULT_DEVICE_NAME) {
@@ -480,6 +483,19 @@ class TeleportAppHost private constructor(
             }
             runCatching { currentNode.start() }
                 .onFailure { err -> _noticeMessage.value = err.message ?: err.javaClass.simpleName }
+        }
+    }
+
+    internal fun handleForegroundServiceTimeout() {
+        synchronized(notifyThrottle) { notifyThrottle.reset() }
+        serviceMode = ServiceMode.STOPPED
+        val sync = computeBackgroundTimeoutSync(_settings.value) ?: return
+        _settings.value = sync.updatedSettings
+        _noticeMessage.value = sync.noticeMessage
+        scope.launch {
+            runCatching {
+                activeNode?.updateSettings { it.copy(backgroundListen = false) }
+            }
         }
     }
 
@@ -555,6 +571,48 @@ class TeleportAppHost private constructor(
         runCatching { TeleportService.stop(appContext) }
     }
 
+    private fun resolveSendSource(
+        descriptor: SendSourceDescriptor,
+        entry: FileEntry,
+    ): SendFileSource? {
+        if (descriptor.kind == SendSourceDescriptor.KIND_FILE) {
+            return defaultSendSourceResolver(descriptor, entry)
+        }
+        if (descriptor.kind != SendSourceDescriptor.KIND_URI) {
+            return null
+        }
+        val uri = runCatching { Uri.parse(descriptor.location) }.getOrNull() ?: return null
+        if (entry.isDir) {
+            return AndroidUriFileSource(
+                context = appContext,
+                uri = uri,
+                rawName = entry.name,
+                rawRelPath = entry.relPath,
+                size = 0L,
+                mtimeSec = entry.mtime,
+                isDir = true,
+            )
+        }
+        val openedOk =
+            runCatching {
+                appContext.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    pfd.statSize < 0L || pfd.statSize == entry.size
+                } ?: false
+            }.getOrDefault(false)
+        if (!openedOk) {
+            return null
+        }
+        return AndroidUriFileSource(
+            context = appContext,
+            uri = uri,
+            rawName = entry.name,
+            rawRelPath = entry.relPath,
+            size = entry.size,
+            mtimeSec = entry.mtime,
+            isDir = false,
+        )
+    }
+
     private fun resolveExporter(): ReceiveExporter {
         val rawTree = _settings.value.receiveTreeUri
         if (!rawTree.isNullOrBlank()) {
@@ -605,4 +663,19 @@ class TeleportAppHost private constructor(
                 instance ?: TeleportAppHost(context.applicationContext).also { instance = it }
             }
     }
+}
+
+internal data class TimeoutSyncResult(
+    val updatedSettings: AppSettings,
+    val noticeMessage: String,
+)
+
+internal fun computeBackgroundTimeoutSync(current: AppSettings): TimeoutSyncResult? {
+    if (!current.backgroundListen) {
+        return null
+    }
+    return TimeoutSyncResult(
+        updatedSettings = current.copy(backgroundListen = false),
+        noticeMessage = copyForLanguage(current.language).backgroundListenTimeoutNotice,
+    )
 }

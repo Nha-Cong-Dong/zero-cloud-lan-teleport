@@ -61,6 +61,8 @@ data class TeleportNodeConfig(
     val discoveryFactory: (() -> DiscoveryService)? = null,
     val appVersion: String = "2.0.0",
     val osName: String = "android",
+    val sendSourceResolver: (SendSourceDescriptor, io.github.tungkernel.teleport.core.FileEntry) -> SendFileSource? =
+        ::defaultSendSourceResolver,
 )
 
 /** Trạng thái thiết bị tin cậy kèm kết nối hiện tại để hiển thị trên danh sách máy. */
@@ -170,6 +172,7 @@ class TeleportNode(
                 socketBinder = config.socketBinder,
                 wakeGuard = config.wakeGuard,
                 onTerminalTransfer = ::onTransferTerminated,
+                sendSourceResolver = config.sendSourceResolver,
             ),
         )
 

@@ -2,20 +2,17 @@
 
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
-# Giữ lớp thực thể và bộ tuần tự hóa kotlinx.serialization
--keepclassmembers class * {
-    static <fields>;
-    static ** Companion;
-}
--keep,includedescriptorclasses class io.github.tungkernel.teleport.core.** { *; }
+# Tuần tự hóa JSON (dùng JsonObject thủ công, không giữ toàn bộ :core hay mọi Companion)
 -keepclassmembers class kotlinx.serialization.json.** { *; }
 -dontwarn kotlinx.serialization.**
 
-# BouncyCastle ECDSA P-256 & X.509
+# BouncyCastle ECDSA P-256 & X.509 (chỉ giữ các gói ASN.1 thực sự dùng trong DeviceIdentity)
 -dontwarn org.bouncycastle.**
--keep class org.bouncycastle.jcajce.provider.** { *; }
--keep class org.bouncycastle.asn1.** { *; }
--keep class org.bouncycastle.jce.provider.** { *; }
+-keep class org.bouncycastle.asn1.nist.** { *; }
+-keep class org.bouncycastle.asn1.sec.** { *; }
+-keep class org.bouncycastle.asn1.x9.** { *; }
+-keep class org.bouncycastle.asn1.x500.** { *; }
+-keep class org.bouncycastle.asn1.x509.** { *; }
 
 # Kotlin Coroutines
 -dontwarn kotlinx.coroutines.**

@@ -475,13 +475,13 @@ class TransferEngineTest {
                 nodeA.connectPeer(idB.deviceId, listOf(LOOPBACK_IP), portB2)
                 assertEquals(TransferStatus.COMPLETED, awaitTransferTerminal(nodeB2, txId, EVENT_TIMEOUT_MS).status)
                 assertEquals(TransferStatus.COMPLETED, awaitTransferTerminal(nodeA, txId, EVENT_TIMEOUT_MS).status)
-                assertEquals(0, wakeGuardB2.balance.get())
                 assertArrayEquals(sha256(payload), sha256(File(outB, "resume_restart.bin").readBytes()))
                 withTimeout(EVENT_TIMEOUT_MS) {
-                    while (persistedDir.exists()) {
+                    while (wakeGuardB2.balance.get() != 0 || persistedDir.exists()) {
                         delay(POLL_CLOSE_MS)
                     }
                 }
+                assertEquals(0, wakeGuardB2.balance.get())
             } finally {
                 nodeA.stop()
                 nodeB2?.stop()
@@ -578,7 +578,7 @@ class TransferEngineTest {
             val expiredDir = File(stg, "txexpired").apply { mkdirs() }
             TransferManifestStore.save(
                 expiredDir,
-                PendingReceiveManifest(
+                PendingTransferManifest(
                     transferId = "txexpired",
                     peerDeviceId = trustedPeer,
                     peerName = "Trusted",
@@ -591,7 +591,7 @@ class TransferEngineTest {
             val untrustedDir = File(stg, "txuntrusted").apply { mkdirs() }
             TransferManifestStore.save(
                 untrustedDir,
-                PendingReceiveManifest(
+                PendingTransferManifest(
                     transferId = "txuntrusted",
                     peerDeviceId = untrustedPeer,
                     peerName = "Stranger",

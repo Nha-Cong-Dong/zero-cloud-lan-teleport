@@ -127,6 +127,7 @@ data class TransferEngineConfig(
     val socketBinder: SocketBinder,
     val wakeGuard: TransferWakeGuard = NoOpWakeGuard,
     val onTerminalTransfer: ((TransferSnapshot) -> Unit)? = null,
+    val sendSourceResolver: (SendSourceDescriptor, FileEntry) -> SendFileSource? = ::defaultSendSourceResolver,
 )
 
 internal fun isTerminalTransferStatus(status: TransferStatus): Boolean =
