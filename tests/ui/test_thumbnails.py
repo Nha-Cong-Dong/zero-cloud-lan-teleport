@@ -148,26 +148,24 @@ def test_quick_preview_zoom_and_fullscreen(qapp, qtbot, tmp_path):
     dlg.resize(600, 460)
     qtbot.wait(20)
 
-    assert dlg.zoom_out_button.isVisible()
-    assert dlg.zoom_reset_button.isVisible()
-    assert dlg.zoom_in_button.isVisible()
-    assert dlg.fullscreen_button.isVisible()
+    assert not hasattr(dlg, "zoom_out_button")
+    assert not hasattr(dlg, "zoom_reset_button")
+    assert not hasattr(dlg, "zoom_in_button")
+    assert not hasattr(dlg, "fullscreen_button")
+    assert not hasattr(dlg, "close_button")
+    assert dlg.copy_button.isVisible()
     assert dlg.zoom_factor == 1.0
     base_w = dlg.image_label.pixmap().width()
 
-    # Phóng to bằng nút +
-    dlg.zoom_in_button.click()
+    # Phóng to, đặt lại 100%, thu nhỏ bằng hàm và phím tắt
+    dlg.zoom_in()
     assert dlg.zoom_factor > 1.0
     assert dlg.image_label.pixmap().width() > base_w
-    assert dlg.zoom_reset_button.text() != "100%"
 
-    # Đặt lại 100%
-    dlg.zoom_reset_button.click()
+    dlg.reset_zoom()
     assert dlg.zoom_factor == 1.0
-    assert dlg.zoom_reset_button.text() == "100%"
 
-    # Thu nhỏ bằng nút - và phím tắt
-    dlg.zoom_out_button.click()
+    dlg.zoom_out()
     assert dlg.zoom_factor < 1.0
 
     plus = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Plus, Qt.KeyboardModifier.NoModifier)
@@ -185,11 +183,12 @@ def test_quick_preview_zoom_and_fullscreen(qapp, qtbot, tmp_path):
     assert zero.isAccepted()
     assert dlg.zoom_factor == 1.0
 
-    # Bật toàn màn hình rồi bấm Esc để thoát toàn màn hình (không đóng cửa sổ)
-    dlg.fullscreen_button.click()
+    # Bật toàn màn hình bằng F11 rồi bấm Esc để thoát toàn màn hình (không đóng cửa sổ)
+    f11 = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_F11, Qt.KeyboardModifier.NoModifier)
+    dlg.keyPressEvent(f11)
     qtbot.wait(30)
+    assert f11.isAccepted()
     assert dlg.isFullScreen()
-    assert "Thoát" in dlg.fullscreen_button.text()
 
     esc = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
     dlg.keyPressEvent(esc)
@@ -198,8 +197,20 @@ def test_quick_preview_zoom_and_fullscreen(qapp, qtbot, tmp_path):
     assert not dlg.isFullScreen()
     assert dlg.isVisible()
 
-    # Ảnh lỗi -> ẩn thanh nút zoom và toàn màn hình
+    # Sao chép ảnh vào clipboard qua nút và Ctrl+C
+    clip = qapp.clipboard()
+    clip.clear()
+    dlg.copy_button.click()
+    assert not clip.image().isNull()
+    assert dlg.copy_button.text() == "Đã sao chép"
+
+    clip.clear()
+    copy_ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    dlg.keyPressEvent(copy_ev)
+    assert copy_ev.isAccepted()
+    assert not clip.image().isNull()
+
+    # Ảnh lỗi -> ẩn nút sao chép
     bad = QuickPreviewDialog(tmp_path / "missing.png")
     qtbot.addWidget(bad)
-    assert not bad.zoom_in_button.isVisible()
-    assert not bad.fullscreen_button.isVisible()
+    assert not bad.copy_button.isVisible()

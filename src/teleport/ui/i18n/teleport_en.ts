@@ -365,14 +365,14 @@
         <translation>Type a message…</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
-        <source>Phóng to</source>
-        <translation>Zoom in</translation>
-    </message>
-    <message>
         <location filename="../chat_bubbles_items.py"/>
         <source>Sao chép</source>
         <translation>Copy</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Sao chép ảnh</source>
+        <translation>Copy image</translation>
     </message>
     <message>
         <location filename="../chat_chrome.py"/>
@@ -383,16 +383,6 @@
         <location filename="../chat_chrome.py"/>
         <source>Thao tác với thiết bị</source>
         <translation>Device actions</translation>
-    </message>
-    <message>
-        <location filename="../thumbnails.py"/>
-        <source>Thoát toàn màn hình</source>
-        <translation>Exit fullscreen</translation>
-    </message>
-    <message>
-        <location filename="../thumbnails.py"/>
-        <source>Thu nhỏ</source>
-        <translation>Zoom out</translation>
     </message>
     <message>
         <location filename="../chat_actions.py"/>
@@ -434,11 +424,6 @@
         <translation>Progress</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
-        <source>Toàn màn hình</source>
-        <translation>Fullscreen</translation>
-    </message>
-    <message>
         <location filename="../chat_actions.py"/>
         <source>Trực tuyến</source>
         <translation>Online</translation>
@@ -457,11 +442,6 @@
         <location filename="../chat_bubbles_items.py"/>
         <source>Văn bản · {size}</source>
         <translation>Text · {size}</translation>
-    </message>
-    <message>
-        <location filename="../thumbnails.py"/>
-        <source>Vừa khung</source>
-        <translation>Fit to window</translation>
     </message>
     <message numerus="yes">
         <location filename="../chat_bubbles_items.py"/>
@@ -527,8 +507,8 @@
     </message>
     <message>
         <location filename="../thumbnails.py"/>
-        <source>Đóng</source>
-        <translation>Close</translation>
+        <source>Đã sao chép</source>
+        <translation>Copied</translation>
     </message>
     <message>
         <location filename="../chat_chrome.py"/>

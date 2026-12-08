@@ -202,6 +202,7 @@ _STYLE_PROPERTY = "teleport_theme_fusion"  # đã đặt style Fusion
 _FONT_PROPERTY = "teleport_theme_font"  # đã áp cỡ font thân tối thiểu
 BACKDROP_PROPERTY = "backdrop"  # QFrame[surface="sidebar"][backdrop="mica"] (ui/backdrop.py)
 MENU_PROPERTY = "teleport_menu"  # QMenu[teleport_menu="true"] cho menu ngữ cảnh nội tuyến
+CONFIRM_BOX_PROPERTY = "teleport_confirm_box"  # QMessageBox xác nhận (widgets.style_confirm_box)
 CHAT_INPUT_PROPERTY = "chatInput"  # QPlainTextEdit[chatInput="true"] (widgets.ChatInputEdit)
 MOUSE_FOCUS_PROPERTY = "mouseFocus"  # tiêu điểm đến từ chuột: ẩn vòng tiêu điểm dày
 _FOCUS_FILTER_PROPERTY = "teleport_theme_focus_filter"
@@ -821,8 +822,11 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
         f" border-color: {danger_edge}; text-decoration: none; }}",
         f"{danger}:disabled {{ background-color: {colors['disabled'][1].name()};"
         f" color: {colors['disabled'][0].name()}; border-color: {pal.color(_Role.Mid).name()}; }}",
-        f"QMessageBox {{ background-color: {pal.color(_Role.Window).name()}; }}",
-        "QMessageBox QPushButton { min-width: 84px; }",
+    ]
+    confirm_box = f'QMessageBox[{CONFIRM_BOX_PROPERTY}="true"]'
+    lines += [
+        f"{confirm_box} {{ background-color: {pal.color(_Role.Window).name()}; }}",
+        f"{confirm_box} QPushButton {{ min-width: 84px; }}",
     ]
     icon_button = f'QToolButton[{ICON_BUTTON_PROPERTY}="true"]'
     lines += [

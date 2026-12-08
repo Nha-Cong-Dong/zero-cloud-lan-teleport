@@ -624,6 +624,12 @@ def style_confirm_box(
     danger: bool = False,
 ) -> None:
     """Đồng bộ giao diện `QMessageBox`: bỏ icon hệ thống, chuẩn hóa cỡ chữ, làm tối nền và tô nút chính."""
+    box.setProperty(theme.CONFIRM_BOX_PROPERTY, True)
+    box_style = box.style()
+    if box_style is not None:
+        box_style.unpolish(box)
+        box_style.polish(box)
+    box.update()
     box.setIcon(QMessageBox.Icon.NoIcon)
     body_font = theme.font_for(theme.TextStyle.BODY, QApplication.font())
     box.setFont(body_font)

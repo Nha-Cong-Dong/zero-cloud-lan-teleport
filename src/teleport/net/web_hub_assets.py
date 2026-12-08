@@ -566,6 +566,9 @@ WEB_ICON_192_PNG = base64.b64decode(_ICON_192_B64)
 WEB_ICON_512_PNG = base64.b64decode(_ICON_512_B64)
 
 WEB_HUB_CSS = """
+*{-webkit-tap-highlight-color:transparent;}
+button,a,header,.tabs,.tab-btn,.dropzone,.btn-select,.btn-select-secondary,.btn-action,.btn-mini,.lang-btn,.badge,.empty-state,.hub-sidebar,.hub-peer-card,.hub-host-bar,.hub-composer,.hub-attach-btn,.hub-copy-ico,.hub-icon-mini,.hub-pill,.hub-group-thumbs,.hub-group-actions,.file-meta{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
+input,textarea,.text-body,.text-item-body,.hub-text-bubble .text-body,.hub-code,.file-name{-webkit-user-select:text;user-select:text;}
 html{font-size:17px;}
 html,body{overflow-x:clip;}
 .app-shell{width:100%;max-width:540px;display:flex;flex-direction:column;gap:14px;}
@@ -1947,7 +1950,7 @@ WEB_HUB_JS = r"""(function(){
       inpFile.type = 'file';
       inpFile.multiple = true;
       inpFile.className = 'hidden';
-      inpFile.onchange = () => { sendFiles(inpFile.files); inpFile.value = ''; };
+      inpFile.onchange = () => { const files = Array.from(inpFile.files || []); inpFile.value = ''; if (files.length) sendFiles(files); };
 
       const feed = document.createElement('div');
       feed.className = 'hub-feed';
@@ -1966,7 +1969,7 @@ WEB_HUB_JS = r"""(function(){
       inpGroup.type = 'file';
       inpGroup.multiple = true;
       inpGroup.className = 'hidden';
-      inpGroup.onchange = () => { sendFilesToGroup(inpGroup.files); inpGroup.value = ''; };
+      inpGroup.onchange = () => { const files = Array.from(inpGroup.files || []); inpGroup.value = ''; if (files.length) sendFilesToGroup(files); };
 
       const grpBtn = document.createElement('button');
       grpBtn.type = 'button';
@@ -2009,32 +2012,64 @@ WEB_HUB_JS = r"""(function(){
     renderPeerFeed(peer);
   }
 
-  function startRelayUpload(relayId){
+  const RELAY_IN_MEMORY_LIMIT = 32 * 1024 * 1024;
+  async function materializeRelayBlob(r){
+    if (r._blob) return r._blob;
+    const f = r.file;
+    if (!f || typeof f.arrayBuffer !== 'function' || (f.size || 0) > RELAY_IN_MEMORY_LIMIT) return f;
+    try {
+      const buf = await f.arrayBuffer();
+      const blob = new Blob([buf], { type: f.type || 'application/octet-stream' });
+      r._blob = blob;
+      return blob;
+    } catch (_) {
+      return f;
+    }
+  }
+
+  async function startRelayUpload(relayId){
     const r = st.relays[relayId];
     if (!r || !r.file || r.startedUpload) return;
     r.startedUpload = true;
     r.status = 'uploading';
     r.pct = 0;
     updateRelayInDom(relayId);
-    const xhr = new XMLHttpRequest();
-    xhr.upload.onprogress = (ev) => {
-      if (ev.lengthComputable && r.status === 'uploading') {
-        r.pct = ev.total > 0 ? Math.round((ev.loaded / ev.total) * 100) : 100;
+    const payload = await (r._blobPromise || materializeRelayBlob(r));
+    if (r.status === 'canceled' || r.status === 'error') return;
+    let retried = false;
+    const sendAttempt = () => {
+      if (r.status === 'canceled') return;
+      const xhr = new XMLHttpRequest();
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && r.status === 'uploading') {
+          r.pct = ev.total > 0 ? Math.round((ev.loaded / ev.total) * 100) : 100;
+          updateRelayInDom(relayId);
+        }
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          r.pct = 100;
+          r._blob = null;
+          r._blobPromise = null;
+          sfx('done');
+        } else if (r.status !== 'error') { r.status = 'error'; sfx('err'); }
         updateRelayInDom(relayId);
-      }
+      };
+      xhr.onerror = () => {
+        if (r.status !== 'canceled' && !retried) {
+          retried = true;
+          r.pct = 0;
+          setTimeout(sendAttempt, 350);
+          return;
+        }
+        if (r.status !== 'error') { r.status = 'error'; sfx('err'); }
+        updateRelayInDom(relayId);
+      };
+      xhr.open('POST', '/api/relay/upload/' + encodeURIComponent(relayId) + '?token=' + encodeURIComponent(tok()), true);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.send(payload);
     };
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) { r.pct = 100; sfx('done'); }
-      else if (r.status !== 'error') { r.status = 'error'; sfx('err'); }
-      updateRelayInDom(relayId);
-    };
-    xhr.onerror = () => {
-      if (r.status !== 'error') { r.status = 'error'; sfx('err'); }
-      updateRelayInDom(relayId);
-    };
-    xhr.open('POST', '/api/relay/upload/' + encodeURIComponent(relayId) + '?token=' + encodeURIComponent(tok()), true);
-    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-    xhr.send(r.file);
+    sendAttempt();
   }
 
   function canSendFiles(){
@@ -2042,14 +2077,28 @@ WEB_HUB_JS = r"""(function(){
     return !!st.peers.find((p) => p.id === st.selected && p.paired);
   }
 
+  function prepareRelayBlobs(list){
+    let bufSum = 0;
+    return list.map((f) => {
+      const sz = f.size || 0;
+      if (sz <= RELAY_IN_MEMORY_LIMIT && bufSum + sz <= 64 * 1024 * 1024) {
+        bufSum += sz;
+        return materializeRelayBlob({ file: f });
+      }
+      return null;
+    });
+  }
+
   async function sendFiles(files){
-    if (!files || st.selected === 'host') return;
+    const list = Array.from(files || []);
+    if (!list.length || st.selected === 'host') return;
     const targetId = st.selected;
     const peer = st.peers.find((p) => p.id === targetId);
     if (!peer || !peer.paired) return;
+    const preBlobs = prepareRelayBlobs(list);
     const t = tr();
-    for (let i = 0; i < files.length; i++) {
-      const f = files[i];
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i];
       let resp;
       try {
         resp = await apiPost('/api/relay/offer', { target_id: targetId, filename: f.name, size: f.size || 0 });
@@ -2097,6 +2146,7 @@ WEB_HUB_JS = r"""(function(){
         status: d.mode === 'buffer' ? 'uploading' : 'waiting',
         pct: 0,
         file: f,
+        _blobPromise: preBlobs[i],
       };
       st.relays[d.relay_id] = rec;
       pushFeed(targetId, rec);
@@ -2106,11 +2156,13 @@ WEB_HUB_JS = r"""(function(){
   }
 
   async function sendFilesToGroup(files){
-    if (!files || !files.length) return;
+    const list = Array.from(files || []);
+    if (!list.length) return;
     const targets = st.peers.filter((p) => p.paired && p.online !== false).map((p) => p.id);
-    if (targets.length < 2) { await sendFiles(files); return; }
-    for (let i = 0; i < files.length; i++) {
-      const f = files[i];
+    if (targets.length < 2) { await sendFiles(list); return; }
+    const preBlobs = prepareRelayBlobs(list);
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i];
       let resp;
       try {
         resp = await apiPost('/api/relay/offer-group', { target_ids: targets, filename: f.name, size: f.size || 0 });
@@ -2133,6 +2185,7 @@ WEB_HUB_JS = r"""(function(){
         status: d.mode === 'buffer' ? 'uploading' : 'waiting',
         pct: 0,
         file: f,
+        _blobPromise: preBlobs[i],
       };
       st.relays[d.relay_id] = rec;
       targets.forEach((tid) => pushFeed(tid, rec));

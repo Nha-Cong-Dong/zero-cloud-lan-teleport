@@ -24,15 +24,25 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QThreadPool,
+    QTimer,
     Signal,
 )
-from PySide6.QtGui import QImage, QImageReader, QKeyEvent, QMouseEvent, QPixmap, QResizeEvent, QWheelEvent
+from PySide6.QtGui import (
+    QImage,
+    QImageReader,
+    QKeyEvent,
+    QKeySequence,
+    QMouseEvent,
+    QPixmap,
+    QResizeEvent,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -41,7 +51,6 @@ from shiboken6 import isValid
 
 from teleport.ui import motion, texts, theme
 from teleport.ui.buttons import AnimatedButton
-from teleport.ui.widgets import safe_tooltip
 
 THUMB_EXTENSIONS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico"})
 THUMB_MAX_FILE_BYTES = 25 * 1024 * 1024  # 25 MiB: tránh tốn RAM với ảnh RAW/PNG khổng lồ
@@ -262,55 +271,28 @@ class QuickPreviewDialog(QDialog):
         self.name_label.setObjectName("quickPreviewName")
         self.name_label.setTextFormat(Qt.TextFormat.PlainText)
         self.name_label.setProperty(theme.TONE_PROPERTY, "muted")
+        self.name_label.setMinimumWidth(0)
 
         has_image = not self._source.isNull()
-        self.zoom_out_button = QPushButton("−", self)
-        self.zoom_out_button.setObjectName("quickPreviewZoomOutBtn")
-        zoom_out_tip = t("Chat", "Thu nhỏ")
-        self.zoom_out_button.setAccessibleName(zoom_out_tip)
-        self.zoom_out_button.setToolTip(safe_tooltip(zoom_out_tip))
-        self.zoom_out_button.setVisible(has_image)
-        self.zoom_out_button.clicked.connect(self.zoom_out)
+        self._copy_reset_timer = QTimer(self)
+        self._copy_reset_timer.setSingleShot(True)
+        self._copy_reset_timer.timeout.connect(self._reset_copy_label)
 
-        self.zoom_reset_button = QPushButton("100%", self)
-        self.zoom_reset_button.setObjectName("quickPreviewZoomResetBtn")
-        zoom_reset_tip = t("Chat", "Vừa khung")
-        self.zoom_reset_button.setAccessibleName(zoom_reset_tip)
-        self.zoom_reset_button.setToolTip(safe_tooltip(zoom_reset_tip))
-        self.zoom_reset_button.setVisible(has_image)
-        self.zoom_reset_button.clicked.connect(self.reset_zoom)
+        self.copy_button = AnimatedButton(t("Chat", "Sao chép ảnh"), self)
+        self.copy_button.setObjectName("quickPreviewCopyBtn")
+        self.copy_button.setVisible(has_image)
+        self.copy_button.clicked.connect(self.copy_image)
 
-        self.zoom_in_button = QPushButton("+", self)
-        self.zoom_in_button.setObjectName("quickPreviewZoomInBtn")
-        zoom_in_tip = t("Chat", "Phóng to")
-        self.zoom_in_button.setAccessibleName(zoom_in_tip)
-        self.zoom_in_button.setToolTip(safe_tooltip(zoom_in_tip))
-        self.zoom_in_button.setVisible(has_image)
-        self.zoom_in_button.clicked.connect(self.zoom_in)
-
-        self.fullscreen_button = QPushButton(t("Chat", "Toàn màn hình"), self)
-        self.fullscreen_button.setObjectName("quickPreviewFullscreenBtn")
-        self.fullscreen_button.setVisible(has_image)
-        self.fullscreen_button.clicked.connect(self.toggle_fullscreen)
-
-        self.open_button = AnimatedButton(t("Chat", "Mở file"), self)
+        self.open_button = AnimatedButton(t("Chat", "Mở file"), self, primary=True)
         self.open_button.setObjectName("quickPreviewOpenBtn")
         self.open_button.setVisible(on_open is not None)
         self.open_button.clicked.connect(self._handle_open)
 
-        self.close_button = AnimatedButton(t("Chat", "Đóng"), self, primary=True)
-        self.close_button.setObjectName("quickPreviewCloseBtn")
-        self.close_button.clicked.connect(self.close)
-
         footer = QHBoxLayout()
         footer.setSpacing(theme.SPACING[2])
         footer.addWidget(self.name_label, 1)
-        footer.addWidget(self.zoom_out_button)
-        footer.addWidget(self.zoom_reset_button)
-        footer.addWidget(self.zoom_in_button)
-        footer.addWidget(self.fullscreen_button)
+        footer.addWidget(self.copy_button)
         footer.addWidget(self.open_button)
-        footer.addWidget(self.close_button)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(theme.SPACING[3], theme.SPACING[3], theme.SPACING[3], theme.SPACING[3])
@@ -336,13 +318,27 @@ class QuickPreviewDialog(QDialog):
         if self._on_open is not None:
             self._on_open(self._path)
 
+    def copy_image(self) -> bool:
+        """Sao chép ảnh hiện tại vào clipboard hệ thống."""
+        if self._source.isNull():
+            return False
+        clipboard = QApplication.clipboard()
+        if clipboard is None:
+            return False
+        clipboard.setImage(self._source.toImage())
+        self.copy_button.setText(QCoreApplication.translate("Chat", "Đã sao chép"))
+        self._copy_reset_timer.start(1500)
+        return True
+
+    def _reset_copy_label(self) -> None:
+        self.copy_button.setText(QCoreApplication.translate("Chat", "Sao chép ảnh"))
+
     def set_zoom(self, factor: float) -> None:
         """Đặt tỷ lệ thu phóng ảnh trong khoảng `_ZOOM_MIN`..`_ZOOM_MAX`."""
         if self._source.isNull():
             return
         clamped = max(_ZOOM_MIN, min(_ZOOM_MAX, float(factor)))
         self._zoom = clamped
-        self.zoom_reset_button.setText(f"{round(clamped * 100)}%")
         vp = self.scroll_area.viewport()
         if clamped > 1.0:
             vp.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -362,13 +358,10 @@ class QuickPreviewDialog(QDialog):
 
     def toggle_fullscreen(self) -> None:
         """Chuyển đổi qua lại giữa chế độ thường và toàn màn hình."""
-        t = QCoreApplication.translate
         if self.isFullScreen():
             self.showNormal()
-            self.fullscreen_button.setText(t("Chat", "Toàn màn hình"))
         else:
             self.showFullScreen()
-            self.fullscreen_button.setText(t("Chat", "Thoát toàn màn hình"))
         self._update_pixmap()
 
     def _update_pixmap(self) -> None:
@@ -468,6 +461,9 @@ class QuickPreviewDialog(QDialog):
             return
         if key == Qt.Key.Key_0:
             self.reset_zoom()
+            event.accept()
+            return
+        if event.matches(QKeySequence.StandardKey.Copy) and self.copy_image():
             event.accept()
             return
         super().keyPressEvent(event)
