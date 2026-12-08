@@ -10,10 +10,12 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.system.Os
 import io.github.tungkernel.teleport.core.Blocks
+import io.github.tungkernel.teleport.core.FileEntry
 import io.github.tungkernel.teleport.core.Filenames
 import java.io.Closeable
 import java.io.File
@@ -25,6 +27,18 @@ import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.util.concurrent.ConcurrentHashMap
+
+/** Mô tả nguồn tệp để khôi phục lượt gửi dở sau khi khởi động lại ứng dụng. */
+data class SendSourceDescriptor(
+    val kind: String,
+    val location: String,
+) {
+    companion object {
+        const val KIND_FILE: String = "file"
+        const val KIND_URI: String = "uri"
+    }
+}
 
 /** Nguồn dữ liệu tệp phía gửi đọc trực tiếp từng khối 1 MiB, không sao chép ra bộ nhớ đệm. */
 interface SendFileSource : Closeable {
@@ -33,6 +47,8 @@ interface SendFileSource : Closeable {
     val size: Long
     val mtimeSec: Long
     val isDir: Boolean
+    val persistenceDescriptor: SendSourceDescriptor?
+        get() = null
 
     fun readBlock(
         blockIndex: Int,
@@ -40,6 +56,24 @@ interface SendFileSource : Closeable {
     ): ByteArray
 
     override fun close() = Unit
+}
+
+/** Khôi phục nguồn tệp cục bộ mặc định từ [SendSourceDescriptor] khi ứng dụng khởi động lại. */
+fun defaultSendSourceResolver(
+    descriptor: SendSourceDescriptor,
+    entry: FileEntry,
+): SendFileSource? {
+    if (descriptor.kind != SendSourceDescriptor.KIND_FILE) {
+        return null
+    }
+    val file = File(descriptor.location)
+    if (!file.exists() || file.isDirectory != entry.isDir) {
+        return null
+    }
+    if (!entry.isDir && file.length() != entry.size) {
+        return null
+    }
+    return LocalFileSource(file, entry.relPath)
 }
 
 /** Nguồn gửi đọc trực tiếp từ [File] cục bộ bằng [RandomAccessFile] tái sử dụng giữa các khối. */
@@ -57,6 +91,8 @@ class LocalFileSource(
         }
     override val size: Long = if (isDir) 0L else file.length()
     override val mtimeSec: Long = (file.lastModified() / MILLIS_PER_SEC).coerceAtLeast(0L)
+    override val persistenceDescriptor: SendSourceDescriptor =
+        SendSourceDescriptor(SendSourceDescriptor.KIND_FILE, file.absolutePath)
 
     private val ioLock = Any()
     private var openRaf: RandomAccessFile? = null
@@ -112,6 +148,8 @@ class AndroidUriFileSource(
     override val mtimeSec: Long = 0L,
     override val isDir: Boolean = false,
 ) : SendFileSource {
+    override val persistenceDescriptor: SendSourceDescriptor =
+        SendSourceDescriptor(SendSourceDescriptor.KIND_URI, uri.toString())
     private val resolver = context.applicationContext.contentResolver
     override val name: String = Filenames.prepareOutgoingName(rawName)
     override val relPath: String =
@@ -269,6 +307,9 @@ data class ExportedFile(
 
 /** Cổng xuất tệp đã kiểm tra toàn vẹn từ thư mục tạm `.part` sang nơi lưu cuối cùng. */
 interface ReceiveExporter {
+    val sharesStagingVolume: Boolean
+        get() = true
+
     fun availableBytes(): Long
 
     fun exportFile(
@@ -281,35 +322,51 @@ interface ReceiveExporter {
     fun cleanupOrphaned() = Unit
 }
 
-/** Kiểm tra chỗ trống tính cả hệ số dự phòng gấp đôi khi sao chép từ `filesDir` sang `MediaStore`/SAF. */
+/** Kiểm tra chỗ trống dựa trên tổng dung lượng lô và kích thước tệp lớn nhất đang xử lý trong `staging`. */
 object SpaceChecker {
     const val SAFETY_MARGIN_BYTES: Long = 64L * 1024L * 1024L
     const val EXPORT_FACTOR: Long = 2L
+    const val UNKNOWN_FREE_BYTES: Long = -1L
 
-    fun requiredBytesForReceive(promisedBytes: Long): Long {
+    fun requiredBytesForReceive(
+        promisedBytes: Long,
+        largestFileBytes: Long = promisedBytes,
+    ): Long {
         if (promisedBytes <= 0L) {
             return SAFETY_MARGIN_BYTES
         }
-        val doubled =
-            if (promisedBytes > Long.MAX_VALUE / EXPORT_FACTOR) {
-                Long.MAX_VALUE
-            } else {
-                promisedBytes * EXPORT_FACTOR
-            }
-        return if (doubled > Long.MAX_VALUE - SAFETY_MARGIN_BYTES) {
-            Long.MAX_VALUE
-        } else {
-            doubled + SAFETY_MARGIN_BYTES
-        }
+        val clampedLargest = largestFileBytes.coerceIn(0L, promisedBytes)
+        return safeAdd(safeAdd(promisedBytes, clampedLargest), SAFETY_MARGIN_BYTES)
     }
 
     fun hasEnoughSpace(
         promisedBytes: Long,
         stagingFreeBytes: Long,
         exportFreeBytes: Long,
+        largestFileBytes: Long = promisedBytes,
+        sameVolume: Boolean = true,
     ): Boolean {
-        val neededTotal = requiredBytesForReceive(promisedBytes)
-        return stagingFreeBytes >= neededTotal && exportFreeBytes >= promisedBytes + SAFETY_MARGIN_BYTES
+        val safePromised = promisedBytes.coerceAtLeast(0L)
+        val clampedLargest = largestFileBytes.coerceIn(0L, safePromised)
+        val stagingOnlyNeeded = safeAdd(clampedLargest, SAFETY_MARGIN_BYTES)
+        if (exportFreeBytes < 0L) {
+            return stagingFreeBytes >= stagingOnlyNeeded
+        }
+        val exportNeeded = safeAdd(safePromised, SAFETY_MARGIN_BYTES)
+        if (!sameVolume) {
+            return stagingFreeBytes >= stagingOnlyNeeded && exportFreeBytes >= exportNeeded
+        }
+        val neededTotal = requiredBytesForReceive(safePromised, clampedLargest)
+        return stagingFreeBytes >= neededTotal && exportFreeBytes >= exportNeeded
+    }
+
+    private fun safeAdd(
+        a: Long,
+        b: Long,
+    ): Long {
+        val safeA = a.coerceAtLeast(0L)
+        val safeB = b.coerceAtLeast(0L)
+        return if (safeA > Long.MAX_VALUE - safeB) Long.MAX_VALUE else safeA + safeB
     }
 
     fun freeBytesOf(dir: File): Long {
@@ -518,7 +575,15 @@ class AndroidSafTreeExporter(
     context: Context,
     private val treeUri: Uri,
 ) : ReceiveExporter {
-    private val resolver = context.applicationContext.contentResolver
+    private val appContext = context.applicationContext
+    private val resolver = appContext.contentResolver
+    private val dirCache = ConcurrentHashMap<String, Uri>()
+
+    override val sharesStagingVolume: Boolean
+        get() =
+            runCatching {
+                DocumentsContract.getTreeDocumentId(treeUri).startsWith(PRIMARY_VOLUME_PREFIX)
+            }.getOrDefault(false)
 
     override fun availableBytes(): Long =
         try {
@@ -527,17 +592,50 @@ class AndroidSafTreeExporter(
             resolver.openFileDescriptor(rootUri, "r")?.use { pfd ->
                 val stat = Os.fstatvfs(pfd.fileDescriptor)
                 stat.f_bavail * stat.f_frsize
-            } ?: fallbackExternalAvailableBytes()
+            } ?: fallbackSafAvailableBytes()
         } catch (_: Exception) {
-            fallbackExternalAvailableBytes()
+            fallbackSafAvailableBytes()
         }
 
-    private fun fallbackExternalAvailableBytes(): Long =
-        runCatching {
-            StatFs(Environment.getExternalStorageDirectory().path).availableBytes
-        }.getOrElse {
-            SpaceChecker.SAFETY_MARGIN_BYTES * SAF_FALLBACK_MULTIPLIER
+    private fun fallbackSafAvailableBytes(): Long {
+        val treeDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+        if (treeDocId != null && treeDocId.startsWith(PRIMARY_VOLUME_PREFIX)) {
+            return statFsAvailableBytes(Environment.getExternalStorageDirectory().path)
+                ?: SpaceChecker.UNKNOWN_FREE_BYTES
         }
+        val volumeId = treeDocId?.substringBefore(VOLUME_SEPARATOR)?.takeIf { it.isNotBlank() }
+        if (volumeId != null) {
+            resolveVolumePath(volumeId)?.let { volumePath ->
+                statFsAvailableBytes(volumePath)?.let { return it }
+            }
+        }
+        return SpaceChecker.UNKNOWN_FREE_BYTES
+    }
+
+    private fun resolveVolumePath(volumeId: String): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val sm = appContext.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+            val matchedDir =
+                sm?.storageVolumes
+                    ?.firstOrNull { it.uuid?.equals(volumeId, ignoreCase = true) == true }
+                    ?.directory
+            if (matchedDir != null) {
+                return matchedDir.path
+            }
+        }
+        val marker = "/$volumeId/"
+        val externalDirs = runCatching { appContext.getExternalFilesDirs(null) }.getOrNull().orEmpty()
+        for (dir in externalDirs) {
+            val path = dir?.absolutePath ?: continue
+            val idx = path.indexOf(marker, ignoreCase = true)
+            if (idx >= 0) {
+                return path.substring(0, idx + marker.length - 1)
+            }
+        }
+        return null
+    }
+
+    private fun statFsAvailableBytes(path: String): Long? = runCatching { StatFs(path).availableBytes }.getOrNull()
 
     override fun exportFile(
         partFile: File,
@@ -548,19 +646,21 @@ class AndroidSafTreeExporter(
         val cleanRel = Filenames.sanitizeRelPath(relPath)
         val segments = cleanRel.split('/').filter { it.isNotEmpty() }
         val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        var parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+        val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
         val dirSegments = if (isDir) segments else segments.dropLast(1)
-        for (dirName in dirSegments) {
-            parentDocUri = findOrCreateDir(parentDocUri, dirName)
-        }
+        var parentDocUri = resolveTargetParentUri(rootDocUri, dirSegments)
         if (isDir) {
             return ExportedFile(segments.lastOrNull() ?: "folder", cleanRel, parentDocUri.toString())
         }
         val fileName = segments.lastOrNull() ?: Filenames.FALLBACK_NAME
         val targetMime = mimeType ?: "application/octet-stream"
-        val docUri =
-            DocumentsContract.createDocument(resolver, parentDocUri, targetMime, fileName)
-                ?: throw IOException("SAF không tạo được tệp đích $fileName")
+        var created = DocumentsContract.createDocument(resolver, parentDocUri, targetMime, fileName)
+        if (created == null && dirSegments.isNotEmpty()) {
+            invalidateDirCache(dirSegments)
+            parentDocUri = resolveTargetParentUri(rootDocUri, dirSegments)
+            created = DocumentsContract.createDocument(resolver, parentDocUri, targetMime, fileName)
+        }
+        val docUri = created ?: throw IOException("SAF không tạo được tệp đích $fileName")
         try {
             if (!writeFileViaDescriptor(resolver, partFile, docUri)) {
                 val out =
@@ -572,6 +672,33 @@ class AndroidSafTreeExporter(
         } catch (e: Exception) {
             runCatching { DocumentsContract.deleteDocument(resolver, docUri) }
             throw e
+        }
+    }
+
+    private fun resolveTargetParentUri(
+        rootUri: Uri,
+        dirSegments: List<String>,
+    ): Uri {
+        var parentDocUri = rootUri
+        var currentKey = ""
+        for (dirName in dirSegments) {
+            currentKey = if (currentKey.isEmpty()) dirName else "$currentKey/$dirName"
+            val cached = dirCache[currentKey]
+            parentDocUri =
+                if (cached != null) {
+                    cached
+                } else {
+                    findOrCreateDir(parentDocUri, dirName).also { dirCache[currentKey] = it }
+                }
+        }
+        return parentDocUri
+    }
+
+    private fun invalidateDirCache(dirSegments: List<String>) {
+        var currentKey = ""
+        for (dirName in dirSegments) {
+            currentKey = if (currentKey.isEmpty()) dirName else "$currentKey/$dirName"
+            dirCache.remove(currentKey)
         }
     }
 
@@ -609,7 +736,8 @@ class AndroidSafTreeExporter(
     }
 
     companion object {
-        private const val SAF_FALLBACK_MULTIPLIER = 4L
+        private const val PRIMARY_VOLUME_PREFIX = "primary:"
+        private const val VOLUME_SEPARATOR = ':'
     }
 }
 

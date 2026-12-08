@@ -3,6 +3,7 @@ package io.github.tungkernel.teleport.app
 import io.github.tungkernel.teleport.core.Direction
 import io.github.tungkernel.teleport.core.TransferStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,5 +61,92 @@ class AppModuleTest {
         assertEquals(listOf(chat), loaded.chats)
         assertEquals(1, loaded.transfers.size)
         assertEquals("t1", loaded.transfers.first().transferId)
+    }
+
+    @Test
+    fun teleportServiceOnTimeoutInvokesRegisteredHandler() {
+        val previous = TeleportService.timeoutHandler
+        var called = 0
+        try {
+            TeleportService.timeoutHandler = { called += 1 }
+            TeleportService().onTimeout(startId = 1, fgsType = 0)
+            assertEquals(1, called)
+        } finally {
+            TeleportService.timeoutHandler = previous
+        }
+    }
+
+    @Test
+    fun spaceCheckerUsesLargestFileOverheadOnSameVolume() {
+        val mib = 1024L * 1024L
+        val promised = 1_000L * mib
+        val largest = 100L * mib
+        val margin = SpaceChecker.SAFETY_MARGIN_BYTES
+
+        assertEquals(promised * 2L + margin, SpaceChecker.requiredBytesForReceive(promised))
+        assertEquals(promised + largest + margin, SpaceChecker.requiredBytesForReceive(promised, largest))
+
+        assertTrue(
+            SpaceChecker.hasEnoughSpace(
+                promisedBytes = promised,
+                stagingFreeBytes = 1_200L * mib,
+                exportFreeBytes = 1_200L * mib,
+                largestFileBytes = largest,
+                sameVolume = true,
+            ),
+        )
+        assertFalse(
+            SpaceChecker.hasEnoughSpace(
+                promisedBytes = promised,
+                stagingFreeBytes = 1_100L * mib,
+                exportFreeBytes = 1_200L * mib,
+                largestFileBytes = largest,
+                sameVolume = true,
+            ),
+        )
+    }
+
+    @Test
+    fun spaceCheckerHandlesCrossVolumeAndUnknownExportFree() {
+        val mib = 1024L * 1024L
+        val promised = 1_000L * mib
+        val largest = 100L * mib
+
+        assertTrue(
+            SpaceChecker.hasEnoughSpace(
+                promisedBytes = promised,
+                stagingFreeBytes = 200L * mib,
+                exportFreeBytes = 1_100L * mib,
+                largestFileBytes = largest,
+                sameVolume = false,
+            ),
+        )
+        assertFalse(
+            SpaceChecker.hasEnoughSpace(
+                promisedBytes = promised,
+                stagingFreeBytes = 120L * mib,
+                exportFreeBytes = 1_100L * mib,
+                largestFileBytes = largest,
+                sameVolume = false,
+            ),
+        )
+        assertTrue(
+            SpaceChecker.hasEnoughSpace(
+                promisedBytes = promised,
+                stagingFreeBytes = 200L * mib,
+                exportFreeBytes = SpaceChecker.UNKNOWN_FREE_BYTES,
+                largestFileBytes = largest,
+                sameVolume = false,
+            ),
+        )
+        assertFalse(
+            SpaceChecker.hasEnoughSpace(
+                promisedBytes = promised,
+                stagingFreeBytes = 120L * mib,
+                exportFreeBytes = SpaceChecker.UNKNOWN_FREE_BYTES,
+                largestFileBytes = largest,
+                sameVolume = false,
+            ),
+        )
     }
 }

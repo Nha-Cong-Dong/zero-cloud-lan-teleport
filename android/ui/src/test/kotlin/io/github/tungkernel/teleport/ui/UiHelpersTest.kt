@@ -70,6 +70,7 @@ class UiHelpersTest {
             assertTrue(copy.startupResetAction.isNotBlank())
             assertTrue(copy.backgroundListenLabel.isNotBlank())
             assertTrue(copy.backgroundListenHint.isNotBlank())
+            assertTrue(copy.backgroundListenTimeoutNotice.isNotBlank())
             assertTrue(copy.acceptTimeoutLabel.isNotBlank())
             assertTrue(copy.connectingToPeerMsg.isNotBlank())
             assertFalse(copy.stealthHint.contains("sinh thái", ignoreCase = true))
@@ -143,5 +144,23 @@ class UiHelpersTest {
             assertTrue(accentLabelFor(vi, accent).isNotBlank())
             assertTrue(accentLabelFor(en, accent).isNotBlank())
         }
+    }
+
+    @Test
+    fun computeBackgroundTimeoutSyncDisablesBackgroundListenAndBuildsNotice() {
+        val disabled = AppSettings(backgroundListen = false, language = AppSettings.LANG_VI)
+        assertNull(computeBackgroundTimeoutSync(disabled))
+
+        val enabledVi = AppSettings(backgroundListen = true, language = AppSettings.LANG_VI)
+        val syncVi = computeBackgroundTimeoutSync(enabledVi)
+        assertNotNull(syncVi)
+        assertFalse(syncVi!!.updatedSettings.backgroundListen)
+        assertEquals(copyForLanguage(AppSettings.LANG_VI).backgroundListenTimeoutNotice, syncVi.noticeMessage)
+
+        val enabledEn = AppSettings(backgroundListen = true, language = AppSettings.LANG_EN)
+        val syncEn = computeBackgroundTimeoutSync(enabledEn)
+        assertNotNull(syncEn)
+        assertFalse(syncEn!!.updatedSettings.backgroundListen)
+        assertEquals(copyForLanguage(AppSettings.LANG_EN).backgroundListenTimeoutNotice, syncEn.noticeMessage)
     }
 }

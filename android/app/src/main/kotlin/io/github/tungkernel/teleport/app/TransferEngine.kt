@@ -136,14 +136,20 @@ class TransferEngine(
         val lang = settingsProvider().language
         for (manifest in manifests) {
             val transfer =
-                restorePendingReceiveTransfer(
+                restoreManifestTransfer(
                     manifest = manifest,
                     stagingRoot = stagingRoot,
                     diskExecutor = diskExecutor,
                     exporterProvider = exporterProvider,
+                    sendSourceResolver = config.sendSourceResolver,
                     language = lang,
                 )
-            activeTransfers[manifest.transferId] = transfer
+            if (transfer != null) {
+                activeTransfers[manifest.transferId] = transfer
+            } else {
+                val staleDir = File(stagingRoot, manifest.transferId)
+                diskExecutor.enqueue { staleDir.deleteRecursively() }
+            }
         }
         publishSnapshots()
     }
@@ -221,12 +227,9 @@ class TransferEngine(
                 transfer.acceptTimeoutJob?.cancel()
                 transfer.acceptTimeoutJob = null
                 val exporter = transfer.exporter ?: exporterProvider()
-                val promisedBytes = transfer.state.totalBytes
-                val stagingFree = SpaceChecker.freeBytesOf(stagingRoot)
-                val exportFree = exporter.availableBytes()
-                if (!SpaceChecker.hasEnoughSpace(promisedBytes, stagingFree, exportFree)) {
-                    val needed = SpaceChecker.requiredBytesForReceive(promisedBytes)
-                    cleanup = rejectLocked(transfer, REASON_DISK_FULL, needed, exportFree)
+                val spaceShortage = checkReceiveDiskSpace(stagingRoot, transfer, exporter)
+                if (spaceShortage != null) {
+                    cleanup = rejectLocked(transfer, REASON_DISK_FULL, spaceShortage.first, spaceShortage.second)
                     return@withLock
                 }
                 transfer.state.transitionTo(TransferStatus.TRANSFERRING)
@@ -478,14 +481,16 @@ class TransferEngine(
     ) {
         val exporter = exporterProvider()
         val transfer = createIncomingTransfer(peerDeviceId, peerName, offer, exporter, settingsProvider().language)
-        val promisedBytes = transfer.state.totalBytes
-        val stagingFree = SpaceChecker.freeBytesOf(stagingRoot)
-        val exportFree = exporter.availableBytes()
-        if (!SpaceChecker.hasEnoughSpace(promisedBytes, stagingFree, exportFree)) {
-            val needed = SpaceChecker.requiredBytesForReceive(promisedBytes)
+        val spaceShortage = checkReceiveDiskSpace(stagingRoot, transfer, exporter)
+        if (spaceShortage != null) {
             controlLink.sendControl(
                 peerDeviceId,
-                Reject(offer.transferId, REASON_DISK_FULL, needed = needed, available = exportFree),
+                Reject(
+                    transferId = offer.transferId,
+                    reason = REASON_DISK_FULL,
+                    needed = spaceShortage.first,
+                    available = spaceShortage.second,
+                ),
             )
             return
         }
@@ -515,6 +520,7 @@ class TransferEngine(
         transfer.stateMutex.withLock {
             if (transfer.state.direction == Direction.SEND && transfer.state.status == TransferStatus.WAITING) {
                 transfer.state.transitionTo(TransferStatus.TRANSFERRING)
+                persistSendManifestAsync(stagingRoot, diskExecutor, transfer)
                 setStatusNote(transfer, TransferNoteKey.SENDING)
                 publishSnapshots()
             }
@@ -572,6 +578,9 @@ class TransferEngine(
                 return
             }
             if (st.status == TransferStatus.WAITING || st.status == TransferStatus.RECONNECTING) {
+                if (st.status == TransferStatus.RECONNECTING && transfer.releasedGuard.compareAndSet(true, false)) {
+                    wakeGuard.acquire()
+                }
                 st.transitionTo(TransferStatus.TRANSFERRING)
             }
             if (st.status != TransferStatus.TRANSFERRING) {
@@ -579,6 +588,7 @@ class TransferEngine(
             }
             st.currentFileIndex = resume.fileIndex
             st.resumeSeq = resume.seq
+            persistSendManifestAsync(stagingRoot, diskExecutor, transfer)
             val fileState = st.files[resume.fileIndex]
             val bf = Bitfield.fromBase64(resume.bitfield, fileState.blockCount)
             transfer.updateLatestResume(resume)
@@ -657,7 +667,12 @@ class TransferEngine(
     private fun detachResourcesLocked(
         transfer: ActiveTransfer,
         deleteStaging: Boolean = true,
-    ): CleanupResources = detachTransferResourcesLocked(transfer, deleteStaging = deleteStaging)
+    ): CleanupResources =
+        detachTransferResourcesLocked(
+            transfer = transfer,
+            deleteStaging = deleteStaging,
+            transferDir = File(stagingRoot, transfer.state.transferId),
+        )
 
     private suspend fun completeCleanup(res: CleanupResources) {
         completeTransferCleanup(res, diskExecutor, wakeGuard)
@@ -701,4 +716,68 @@ class TransferEngine(
         const val REASON_ERROR: String = "error"
         private const val MS_PER_SEC: Long = 1000L
     }
+}
+
+private suspend fun restoreManifestTransfer(
+    manifest: PendingTransferManifest,
+    stagingRoot: File,
+    diskExecutor: DiskExecutor,
+    exporterProvider: () -> ReceiveExporter,
+    sendSourceResolver: (SendSourceDescriptor, io.github.tungkernel.teleport.core.FileEntry) -> SendFileSource?,
+    language: String,
+): ActiveTransfer? =
+    if (manifest.direction == Direction.SEND) {
+        restorePendingSendTransfer(
+            manifest = manifest,
+            sendSourceResolver = sendSourceResolver,
+            language = language,
+        )
+    } else {
+        restorePendingReceiveTransfer(
+            manifest = manifest,
+            stagingRoot = stagingRoot,
+            diskExecutor = diskExecutor,
+            exporterProvider = exporterProvider,
+            language = language,
+        )
+    }
+
+private fun checkReceiveDiskSpace(
+    stagingRoot: File,
+    transfer: ActiveTransfer,
+    exporter: ReceiveExporter,
+): Pair<Long, Long>? {
+    val promisedBytes = transfer.state.totalBytes
+    val largestFileBytes = transfer.state.files.maxOfOrNull { it.entry.size } ?: 0L
+    val stagingFree = SpaceChecker.freeBytesOf(stagingRoot)
+    val exportFree = exporter.availableBytes()
+    if (
+        SpaceChecker.hasEnoughSpace(
+            promisedBytes = promisedBytes,
+            stagingFreeBytes = stagingFree,
+            exportFreeBytes = exportFree,
+            largestFileBytes = largestFileBytes,
+            sameVolume = exporter.sharesStagingVolume,
+        )
+    ) {
+        return null
+    }
+    val needed =
+        if (exporter.sharesStagingVolume) {
+            SpaceChecker.requiredBytesForReceive(promisedBytes, largestFileBytes)
+        } else {
+            SpaceChecker.requiredBytesForReceive(promisedBytes, 0L)
+        }
+    val available = if (exportFree >= 0L) exportFree else stagingFree.coerceAtLeast(0L)
+    return needed to available
+}
+
+private fun persistSendManifestAsync(
+    stagingRoot: File,
+    diskExecutor: DiskExecutor,
+    transfer: ActiveTransfer,
+) {
+    val manifest = buildManifestFromTransfer(transfer, System.currentTimeMillis()) ?: return
+    val dir = File(stagingRoot, transfer.state.transferId)
+    diskExecutor.enqueue { TransferManifestStore.save(dir, manifest) }
 }

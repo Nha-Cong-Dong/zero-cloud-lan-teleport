@@ -19,6 +19,9 @@ import androidx.core.app.ServiceCompat
  * Tự dừng gọn ngay khi không còn lượt truyền hoạt động để tuân thủ hạn mức Android 14–15.
  */
 class TeleportService : Service() {
+    @Volatile
+    private var lastLanguage: String = AppSettings.LANG_VI
+
     override fun onCreate() {
         super.onCreate()
         ensureChannel(CHANNEL_NAME_VI)
@@ -29,7 +32,9 @@ class TeleportService : Service() {
         flags: Int,
         startId: Int,
     ): Int {
-        val strings = resolveServiceStrings(intent?.getStringExtra(EXTRA_LANGUAGE))
+        val lang = intent?.getStringExtra(EXTRA_LANGUAGE) ?: lastLanguage
+        lastLanguage = lang
+        val strings = resolveServiceStrings(lang)
         ensureChannel(strings.channelName)
         when (intent?.action) {
             ACTION_STOP -> {
@@ -44,6 +49,7 @@ class TeleportService : Service() {
                 }
             }
         }
+        dismissTimeoutNotification()
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: DEFAULT_TITLE
         val detail = intent?.getStringExtra(EXTRA_DETAIL) ?: strings.defaultDetail
         val progress = intent?.getIntExtra(EXTRA_PROGRESS, INDETERMINATE_PROGRESS) ?: INDETERMINATE_PROGRESS
@@ -66,8 +72,10 @@ class TeleportService : Service() {
         fgsType: Int,
     ) {
         timeoutHandler?.invoke()
-        if (baseContext != null) {
+        val hasContext = runCatching { baseContext != null }.getOrDefault(false)
+        if (hasContext) {
             stopForegroundCompat()
+            postTimeoutNotification(resolveServiceStrings(lastLanguage))
             stopSelf(startId)
         }
     }
@@ -150,11 +158,46 @@ class TeleportService : Service() {
         return builder.build()
     }
 
+    private fun postTimeoutNotification(strings: ServiceStrings) {
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val builder =
+                NotificationCompat.Builder(this, CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.stat_sys_warning)
+                    .setContentTitle(strings.timeoutTitle)
+                    .setContentText(strings.timeoutDetail)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(strings.timeoutDetail))
+                    .setOngoing(false)
+                    .setAutoCancel(true)
+            val launchIntent = packageManager?.getLaunchIntentForPackage(packageName)
+            if (launchIntent != null) {
+                val launchPending =
+                    PendingIntent.getActivity(
+                        this,
+                        REQUEST_CODE_TIMEOUT_OPEN,
+                        launchIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                builder.setContentIntent(launchPending)
+            }
+            nm.notify(TIMEOUT_NOTIFICATION_ID, builder.build())
+        }
+    }
+
+    private fun dismissTimeoutNotification() {
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(TIMEOUT_NOTIFICATION_ID)
+        }
+    }
+
     private data class ServiceStrings(
         val channelName: String,
         val defaultDetail: String,
         val listeningDetail: String,
         val cancelLabel: String,
+        val timeoutTitle: String,
+        val timeoutDetail: String,
     )
 
     companion object {
@@ -172,6 +215,8 @@ class TeleportService : Service() {
         private const val NOTIFICATION_ID = 47474
         private const val REQUEST_CODE_CANCEL = 47475
         private const val REQUEST_CODE_OPEN = 47476
+        private const val TIMEOUT_NOTIFICATION_ID = 47477
+        private const val REQUEST_CODE_TIMEOUT_OPEN = 47478
         private const val MAX_PROGRESS = 100
         private const val INDETERMINATE_PROGRESS = -1
         private const val DEFAULT_TITLE = "ZCL Teleport"
@@ -179,10 +224,16 @@ class TeleportService : Service() {
         private const val DEFAULT_DETAIL_VI = "Đang truyền tệp trong mạng LAN"
         private const val LISTENING_DETAIL_VI = "Đang lắng nghe trong mạng LAN"
         private const val ACTION_LABEL_CANCEL_VI = "Hủy"
+        private const val TIMEOUT_TITLE_VI = "Đã tạm dừng lắng nghe nền"
+        private const val TIMEOUT_DETAIL_VI =
+            "Hệ thống tạm dừng do hết hạn mức chạy nền. Mở ứng dụng để bật lại khi cần."
         private const val CHANNEL_NAME_EN = "ZCL Teleport File Transfer"
         private const val DEFAULT_DETAIL_EN = "Transferring files over LAN"
         private const val LISTENING_DETAIL_EN = "Listening on LAN"
         private const val ACTION_LABEL_CANCEL_EN = "Cancel"
+        private const val TIMEOUT_TITLE_EN = "Background listening paused"
+        private const val TIMEOUT_DETAIL_EN =
+            "Paused due to Android background limits. Open the app to turn it back on."
 
         private fun resolveServiceStrings(language: String?): ServiceStrings =
             if (language == AppSettings.LANG_EN) {
@@ -191,6 +242,8 @@ class TeleportService : Service() {
                     defaultDetail = DEFAULT_DETAIL_EN,
                     listeningDetail = LISTENING_DETAIL_EN,
                     cancelLabel = ACTION_LABEL_CANCEL_EN,
+                    timeoutTitle = TIMEOUT_TITLE_EN,
+                    timeoutDetail = TIMEOUT_DETAIL_EN,
                 )
             } else {
                 ServiceStrings(
@@ -198,6 +251,8 @@ class TeleportService : Service() {
                     defaultDetail = DEFAULT_DETAIL_VI,
                     listeningDetail = LISTENING_DETAIL_VI,
                     cancelLabel = ACTION_LABEL_CANCEL_VI,
+                    timeoutTitle = TIMEOUT_TITLE_VI,
+                    timeoutDetail = TIMEOUT_DETAIL_VI,
                 )
             }
 

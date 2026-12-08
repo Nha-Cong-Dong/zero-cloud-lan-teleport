@@ -2,6 +2,7 @@ package io.github.tungkernel.teleport.app
 
 import io.github.tungkernel.teleport.core.Bitfield
 import io.github.tungkernel.teleport.core.Blocks
+import io.github.tungkernel.teleport.core.Direction
 import io.github.tungkernel.teleport.core.Merkle
 import io.github.tungkernel.teleport.core.MerkleStream
 import io.github.tungkernel.teleport.core.ResumeState
@@ -275,17 +276,17 @@ internal sealed interface DiskVerifyOutcome {
     data object RootMismatch : DiskVerifyOutcome
 }
 
-/** Quét thư mục tạm khi khởi động: giữ lượt nhận dở hợp lệ mới nhất mỗi peer tin cậy, dọn rác cũ/hết hạn. */
+/** Quét thư mục tạm khi khởi động: giữ lượt truyền dở hợp lệ mới nhất mỗi peer/chiều, dọn rác cũ/hết hạn. */
 internal fun scanResumableTransfers(
     stagingRoot: File,
     trustedDeviceIds: Set<String>,
     nowMs: Long = System.currentTimeMillis(),
-): List<PendingReceiveManifest> {
+): List<PendingTransferManifest> {
     if (!stagingRoot.exists()) {
         return emptyList()
     }
     val children = stagingRoot.listFiles() ?: return emptyList()
-    val keptByPeer = LinkedHashMap<String, Pair<File, PendingReceiveManifest>>()
+    val keptByPeer = LinkedHashMap<Pair<String, Direction>, Pair<File, PendingTransferManifest>>()
     for (child in children) {
         if (child.isDirectory) {
             processStagingChild(child, trustedDeviceIds, nowMs, keptByPeer)
@@ -298,17 +299,18 @@ private fun processStagingChild(
     child: File,
     trustedDeviceIds: Set<String>,
     nowMs: Long,
-    keptByPeer: MutableMap<String, Pair<File, PendingReceiveManifest>>,
+    keptByPeer: MutableMap<Pair<String, Direction>, Pair<File, PendingTransferManifest>>,
 ) {
     val manifest = loadValidManifest(child, trustedDeviceIds, nowMs)
     if (manifest == null) {
         child.deleteRecursively()
         return
     }
-    val existing = keptByPeer[manifest.peerDeviceId]
+    val key = manifest.peerDeviceId to manifest.direction
+    val existing = keptByPeer[key]
     if (existing == null || manifest.updatedAtMs > existing.second.updatedAtMs) {
         existing?.first?.deleteRecursively()
-        keptByPeer[manifest.peerDeviceId] = child to manifest
+        keptByPeer[key] = child to manifest
     } else {
         child.deleteRecursively()
     }
@@ -318,7 +320,7 @@ private fun loadValidManifest(
     dir: File,
     trustedDeviceIds: Set<String>,
     nowMs: Long,
-): PendingReceiveManifest? {
+): PendingTransferManifest? {
     val manifest = TransferManifestStore.load(dir) ?: return null
     val withinTtl =
         nowMs - manifest.updatedAtMs <= TransferManifestStore.RESUME_TTL_MS &&

@@ -65,7 +65,7 @@ internal class TransferReceiver(
                 isDir = fState.entry.isDir,
             )
         val manifest =
-            PendingReceiveManifest(
+            PendingTransferManifest(
                 transferId = st.transferId,
                 peerDeviceId = st.peerDeviceId,
                 peerName = transfer.peerName,

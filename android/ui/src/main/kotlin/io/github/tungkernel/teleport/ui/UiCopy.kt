@@ -41,6 +41,7 @@ data class UiCopy(
     val stealthHint: String,
     val backgroundListenLabel: String,
     val backgroundListenHint: String,
+    val backgroundListenTimeoutNotice: String,
     val autoAcceptLabel: String,
     val autoAcceptHint: String,
     val acceptTimeoutLabel: String,
@@ -129,6 +130,8 @@ private val VietnameseCopy =
         stealthHint = "Ẩn khỏi Radar; chỉ nhận kết nối từ thiết bị đã ghép đôi.",
         backgroundListenLabel = "Lắng nghe nền",
         backgroundListenHint = "Giữ ứng dụng sẵn sàng nhận tệp khi đóng màn hình bằng thông báo thường trực.",
+        backgroundListenTimeoutNotice =
+            "Hệ thống đã tạm dừng lắng nghe nền do hết hạn mức chạy nền. Bật lại khi cần.",
         autoAcceptLabel = "Tự động nhận tệp",
         autoAcceptHint = "Bỏ qua bước hỏi xác nhận khi máy tin cậy gửi tệp.",
         acceptTimeoutLabel = "Thời hạn chờ xác nhận nhận tệp",
@@ -218,6 +221,8 @@ private val EnglishCopy =
         stealthHint = "Hide from Radar; only paired devices may connect.",
         backgroundListenLabel = "Background listening",
         backgroundListenHint = "Keep the app reachable for incoming files via a persistent notification.",
+        backgroundListenTimeoutNotice =
+            "Android paused background listening due to background time limits. Turn it back on when needed.",
         autoAcceptLabel = "Auto-accept incoming files",
         autoAcceptHint = "Accept files from paired devices without prompting.",
         acceptTimeoutLabel = "Incoming file accept timeout",
