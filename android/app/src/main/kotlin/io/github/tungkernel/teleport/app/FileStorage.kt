@@ -14,6 +14,7 @@ import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.system.Os
+import android.webkit.MimeTypeMap
 import io.github.tungkernel.teleport.core.Blocks
 import io.github.tungkernel.teleport.core.FileEntry
 import io.github.tungkernel.teleport.core.Filenames
@@ -475,7 +476,7 @@ class AndroidMediaStoreExporter(
             val stat = StatFs(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path)
             stat.availableBytes
         } catch (_: Exception) {
-            0L
+            SpaceChecker.UNKNOWN_FREE_BYTES
         }
 
     override fun exportFile(
@@ -496,13 +497,14 @@ class AndroidMediaStoreExporter(
             } else {
                 "${Environment.DIRECTORY_DOWNLOADS}/$BASE_SUBDIR/$subFolder"
             }
+        val resolvedMime = mimeType?.takeIf { it.isNotBlank() } ?: guessMimeType(displayName)
         val values =
             ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
-                if (!mimeType.isNullOrBlank()) {
-                    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                if (resolvedMime != null) {
+                    put(MediaStore.MediaColumns.MIME_TYPE, resolvedMime)
                 }
             }
         val insertedUri =
@@ -653,7 +655,7 @@ class AndroidSafTreeExporter(
             return ExportedFile(segments.lastOrNull() ?: "folder", cleanRel, parentDocUri.toString())
         }
         val fileName = segments.lastOrNull() ?: Filenames.FALLBACK_NAME
-        val targetMime = mimeType ?: "application/octet-stream"
+        val targetMime = mimeType?.takeIf { it.isNotBlank() } ?: guessMimeType(fileName) ?: DEFAULT_MIME_TYPE
         var created = DocumentsContract.createDocument(resolver, parentDocUri, targetMime, fileName)
         if (created == null && dirSegments.isNotEmpty()) {
             invalidateDirCache(dirSegments)
@@ -738,7 +740,56 @@ class AndroidSafTreeExporter(
     companion object {
         private const val PRIMARY_VOLUME_PREFIX = "primary:"
         private const val VOLUME_SEPARATOR = ':'
+        private const val DEFAULT_MIME_TYPE = "application/octet-stream"
     }
+}
+
+private val FALLBACK_MIME_TYPES: Map<String, String> =
+    mapOf(
+        "apk" to "application/vnd.android.package-archive",
+        "csv" to "text/csv",
+        "doc" to "application/msword",
+        "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "gif" to "image/gif",
+        "gz" to "application/gzip",
+        "html" to "text/html",
+        "jpeg" to "image/jpeg",
+        "jpg" to "image/jpeg",
+        "json" to "application/json",
+        "md" to "text/markdown",
+        "mp3" to "audio/mpeg",
+        "mp4" to "video/mp4",
+        "pdf" to "application/pdf",
+        "png" to "image/png",
+        "ppt" to "application/vnd.ms-powerpoint",
+        "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "7z" to "application/x-7z-compressed",
+        "tar" to "application/x-tar",
+        "txt" to "text/plain",
+        "wav" to "audio/wav",
+        "webp" to "image/webp",
+        "xls" to "application/vnd.ms-excel",
+        "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "xml" to "application/xml",
+        "zip" to "application/zip",
+    )
+
+/** Suy đoán MIME type từ đuôi tệp để tránh SAF Provider tự gắn `.bin` khi tạo tài liệu mới. */
+fun guessMimeType(fileName: String): String? {
+    val cleanName = fileName.substringAfterLast('/')
+    val dotIdx = cleanName.lastIndexOf('.')
+    if (dotIdx <= 0 || dotIdx == cleanName.lastIndex) {
+        return null
+    }
+    val ext = cleanName.substring(dotIdx + 1).lowercase()
+    if (!ext.all { it.isLetterOrDigit() }) {
+        return null
+    }
+    val systemMime =
+        runCatching {
+            MimeTypeMap.getSingleton()?.getMimeTypeFromExtension(ext)
+        }.getOrNull()
+    return systemMime?.takeIf { it.isNotBlank() } ?: FALLBACK_MIME_TYPES[ext]
 }
 
 private const val STREAM_COPY_BUFFER_SIZE = 64 * 1024

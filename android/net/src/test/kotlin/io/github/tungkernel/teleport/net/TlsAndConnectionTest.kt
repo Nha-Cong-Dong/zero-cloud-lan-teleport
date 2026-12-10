@@ -6,8 +6,10 @@ import io.github.tungkernel.teleport.core.ConnectionKind
 import io.github.tungkernel.teleport.core.DataOpen
 import io.github.tungkernel.teleport.core.DeviceCert
 import io.github.tungkernel.teleport.core.Discovery
+import io.github.tungkernel.teleport.core.Framing
 import io.github.tungkernel.teleport.core.Hello
 import io.github.tungkernel.teleport.core.MessageRules
+import io.github.tungkernel.teleport.core.Messages
 import io.github.tungkernel.teleport.core.PairRequest
 import io.github.tungkernel.teleport.core.PairingAction
 import io.github.tungkernel.teleport.core.PairingCode
@@ -42,10 +44,13 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.HandshakeCompletedListener
 import javax.net.ssl.SSLSession
 import javax.net.ssl.SSLSocket
@@ -336,6 +341,148 @@ class TlsAndConnectionTest {
             )
         }
 
+    @Test
+    fun openingAndIoTimeoutsMatchSpecAndListenerCutsSlowloris() =
+        runBlocking {
+            assertEquals(EXPECTED_OPENING_TIMEOUT_MS, TeleportListener.DEFAULT_OPENING_TIMEOUT_MS)
+            assertEquals(EXPECTED_OPENING_TIMEOUT_MS, TeleportClient.DEFAULT_OPENING_TIMEOUT_MS)
+            assertEquals(EXPECTED_IO_TIMEOUT_MS, TeleportConnection.DEFAULT_IO_TIMEOUT_MS)
+
+            val wrapper = PassthroughKeyWrapper()
+            val id = DeviceIdentity.loadOrCreateIdentity(tempFolder.newFolder("slowloris"), wrapper)
+            val listener =
+                TeleportListener(
+                    identity = id,
+                    keyWrapper = wrapper,
+                    hello = testHello(id.deviceId, "MaySlow"),
+                    initialTrusted = emptyList(),
+                    isTrusted = { false },
+                    openingTimeoutMs = SHORT_OPENING_TIMEOUT_MS,
+                ) { _ -> }
+            val port = listener.start(host = LOOPBACK_IP, port = 0)
+            try {
+                val raw = Socket(LOOPBACK_IP, port)
+                raw.soTimeout = SHORT_SOCKET_WAIT_MS
+                val elapsedMs =
+                    measureTimeMillis {
+                        val ctx = TlsConfig.anonymousClientContext()
+                        val ssl = ctx.socketFactory.createSocket(raw, LOOPBACK_IP, port, true) as SSLSocket
+                        TlsConfig.configureSocket(ssl, isClient = true)
+                        ssl.startHandshake()
+                        // Nhỏ giọt từng byte header mỗi 80ms để cố tình lách soTimeout đơn lẻ.
+                        val helloFrame = Messages.encodeWire(testHello("e".repeat(HEX32_LEN), "Slow"))
+                        var closedByPeer = false
+                        for (b in helloFrame) {
+                            try {
+                                ssl.outputStream.write(b.toInt())
+                                ssl.outputStream.flush()
+                                delay(DRIP_INTERVAL_MS)
+                            } catch (_: Exception) {
+                                closedByPeer = true
+                                break
+                            }
+                        }
+                        if (!closedByPeer) {
+                            val drainBuf = ByteArray(DRAIN_PROBE_LEN)
+                            while (true) {
+                                val r = runCatching { ssl.inputStream.read(drainBuf) }.getOrElse { -1 }
+                                if (r < 0) break
+                            }
+                        }
+                        runCatching { ssl.close() }
+                    }
+                assertTrue(
+                    "Slowloris phải bị ngắt theo tổng openingTimeoutMs ($elapsedMs ms)",
+                    elapsedMs < SLOWLORIS_MAX_ELAPSED_MS,
+                )
+            } finally {
+                listener.close()
+            }
+        }
+
+    @Test
+    fun readBlockTimesOutAndOnReceivedFiresIncrementally() =
+        runBlocking {
+            val closedCalled = AtomicBoolean(false)
+            val silentInput =
+                object : InputStream() {
+                    override fun read(): Int {
+                        throw SocketTimeoutException("read timed out")
+                    }
+
+                    override fun read(
+                        b: ByteArray,
+                        off: Int,
+                        len: Int,
+                    ): Int {
+                        throw SocketTimeoutException("read timed out")
+                    }
+                }
+            val peerInfo =
+                PeerInfo(
+                    address = LOOPBACK_IP,
+                    port = TeleportClient.DEFAULT_PORT,
+                    hello = testHello("f".repeat(HEX32_LEN), "Peer"),
+                    cert = null,
+                )
+            val timeoutSocket =
+                FakeUnsupportedHalfCloseSslSocket(silentInput, ByteArrayOutputStream()) {
+                    closedCalled.set(true)
+                }
+            val timeoutConn =
+                TeleportConnection(
+                    socket = timeoutSocket,
+                    kind = ConnectionKind.DATA,
+                    peer = peerInfo,
+                    isServer = false,
+                    ioTimeoutMs = SHORT_IO_TIMEOUT_MS,
+                )
+            var threw = false
+            try {
+                timeoutConn.readBlock()
+            } catch (_: ConnectionLostError) {
+                threw = true
+            }
+            assertTrue("readBlock phải ném ConnectionLostError khi socket timeout", threw)
+
+            val largeText = "A".repeat(LARGE_CHAT_LEN)
+            val frame = Messages.encodeWire(ChatText(msgId = "b".repeat(HEX32_LEN), text = largeText))
+            var offset = 0
+            val chunkedInput =
+                object : InputStream() {
+                    override fun read(): Int =
+                        if (offset < frame.size) {
+                            frame[offset++].toInt() and BYTE_MASK
+                        } else {
+                            -1
+                        }
+
+                    override fun read(
+                        b: ByteArray,
+                        off: Int,
+                        len: Int,
+                    ): Int {
+                        if (offset >= frame.size) return -1
+                        val n = minOf(READ_CHUNK_STEP, len, frame.size - offset)
+                        frame.copyInto(b, destinationOffset = off, startIndex = offset, endIndex = offset + n)
+                        offset += n
+                        return n
+                    }
+                }
+            val recvTicks = AtomicInteger(0)
+            val chunkedConn =
+                TeleportConnection(
+                    socket = FakeUnsupportedHalfCloseSslSocket(chunkedInput, ByteArrayOutputStream()) {},
+                    kind = ConnectionKind.CONTROL,
+                    peer = peerInfo,
+                    isServer = false,
+                )
+            chunkedConn.onReceived = { recvTicks.incrementAndGet() }
+            val parsed = chunkedConn.readMessage(Framing.MAX_MESSAGE_SIZE) as ChatText
+            assertEquals(largeText, parsed.text)
+            assertTrue("onReceived phải được gọi nhiều lần theo chunk (${recvTicks.get()})", recvTicks.get() > 2)
+        }
+
     private fun createControlListener(
         idB: Identity,
         wrapper: PassthroughKeyWrapper,
@@ -606,5 +753,16 @@ class TlsAndConnectionTest {
         private const val GLOBAL_TIMEOUT_SEC = 45L
         private const val CONSCRYPT_READ_BLOCK_MS = 5_000L
         private const val FAST_CLOSE_LIMIT_MS = 1_500L
+        private const val EXPECTED_OPENING_TIMEOUT_MS = 10_000
+        private const val EXPECTED_IO_TIMEOUT_MS = 30_000
+        private const val SHORT_OPENING_TIMEOUT_MS = 350
+        private const val SHORT_IO_TIMEOUT_MS = 250
+        private const val SHORT_SOCKET_WAIT_MS = 2_000
+        private const val DRIP_INTERVAL_MS = 70L
+        private const val SLOWLORIS_MAX_ELAPSED_MS = 3_000L
+        private const val DRAIN_PROBE_LEN = 256
+        private const val LARGE_CHAT_LEN = 1024
+        private const val READ_CHUNK_STEP = 128
+        private const val BYTE_MASK = 0xFF
     }
 }

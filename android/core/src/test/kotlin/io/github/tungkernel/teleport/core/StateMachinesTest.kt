@@ -50,6 +50,7 @@ class StateMachinesTest {
     fun pairingInitiatorAndResponderReachMutualConfirmation() {
         val nonceA = ByteArray(PairingCode.NONCE_SIZE) { it.toByte() }
         val nonceB = ByteArray(PairingCode.NONCE_SIZE) { (it + 32).toByte() }
+
         val certA = DeviceCert(idA, fpA, "${MessageRules.CERT_PEM_HEADER}\nCERTA")
         val certB = DeviceCert(idB, fpB, "${MessageRules.CERT_PEM_HEADER}\nCERTB")
         val dummySig = ByteArray(PairingCode.PROOF_SIGNATURE_SIZE) { 1 }
@@ -155,6 +156,7 @@ class StateMachinesTest {
     fun pairingRejectsExpiredEventsAndPreservesConfirmWindow() {
         val nonceA = ByteArray(PairingCode.NONCE_SIZE) { it.toByte() }
         val nonceB = ByteArray(PairingCode.NONCE_SIZE) { (it + 32).toByte() }
+
         val certA = DeviceCert(idA, fpA, "${MessageRules.CERT_PEM_HEADER}\nCERTA")
         val certB = DeviceCert(idB, fpB, "${MessageRules.CERT_PEM_HEADER}\nCERTB")
         val dummySig = ByteArray(PairingCode.PROOF_SIGNATURE_SIZE) { 1 }
@@ -261,6 +263,23 @@ class StateMachinesTest {
     }
 
     @Test
+    fun pairingGateForgetsBackoffAfter600Seconds() {
+        assertEquals(EXPECTED_BACKOFF_FORGET_SEC, PairingGate.BACKOFF_FORGET_AFTER, 0.0)
+        val gate = PairingGate(ownDeviceId = idA, accepting = true)
+        val ip = "192.168.1.51"
+        val adm = gate.admit(ip, idB, 0.0)
+        assertEquals(PairingDecision.ACCEPT, adm.decision)
+        gate.finish(adm.slot!!, PairingOutcome.USER_REJECTED, 0.0)
+        assertEquals(1, gate.failures(ip))
+        val blockedUntil = gate.blockedUntil(ip)!!
+        val afterForget = blockedUntil + PairingGate.BACKOFF_FORGET_AFTER
+        val admAfter = gate.admit(ip, idB, afterForget)
+        assertEquals(PairingDecision.ACCEPT, admAfter.decision)
+        gate.finish(admAfter.slot!!, PairingOutcome.CANCELLED, afterForget)
+        assertEquals(0, gate.failures(ip))
+    }
+
+    @Test
     fun admissionGateEvictsLruAt4096AndEnforcesRelayStrikesAnd24hTtl() {
         val gate = AdmissionGate()
         for (i in 0 until AdmissionGate.MAX_TRACKED_IPS) {
@@ -335,5 +354,9 @@ class StateMachinesTest {
         assertArrayEquals(streamed.leaves, replayedCompact.leaves)
         assertEquals(streamed.target, replayedCompact.target)
         assertEquals(streamed.reserved, replayedCompact.reserved)
+    }
+
+    companion object {
+        private const val EXPECTED_BACKOFF_FORGET_SEC = 600.0
     }
 }

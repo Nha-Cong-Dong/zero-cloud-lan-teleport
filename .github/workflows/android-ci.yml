@@ -41,14 +41,15 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.11.1"
 
       - name: Run ktlint and detekt
-        run: gradle ktlintCheck detekt --stacktrace
+        run: ./gradlew ktlintCheck detekt --stacktrace
+
+      - name: Run Android Lint
+        run: ./gradlew :ui:lintDebug --stacktrace
 
       - name: Run :core protocol vector tests
-        run: gradle :core:test --stacktrace
+        run: ./gradlew :core:test --stacktrace
 
       - name: Set up Python for interop tests
         uses: actions/setup-python@v5
@@ -62,13 +63,13 @@ jobs:
       - name: Run Android module unit tests
         run: |
           PYTHON_EXE="$(command -v python3 || command -v python)"
-          gradle :trust:testDebugUnitTest :net:testDebugUnitTest :app:testDebugUnitTest :ui:testDebugUnitTest -Dteleport.pythonExe="$PYTHON_EXE" --stacktrace
+          ./gradlew :trust:testDebugUnitTest :net:testDebugUnitTest :app:testDebugUnitTest :ui:testDebugUnitTest -Dteleport.pythonExe="$PYTHON_EXE" --stacktrace
 
       - name: Build debug APK
-        run: gradle :ui:assembleDebug --stacktrace
+        run: ./gradlew :ui:assembleDebug --stacktrace
 
       - name: Build release APK (R8 check)
-        run: gradle :ui:assembleRelease --stacktrace
+        run: ./gradlew :ui:assembleRelease --stacktrace
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -94,8 +95,6 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.11.1"
 
       - name: Enable KVM for Android emulator
         run: |
@@ -114,9 +113,9 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           working-directory: android
           script: |
-            gradle :trust:connectedDebugAndroidTest :ui:connectedDebugAndroidTest --stacktrace
+            ./gradlew :trust:connectedDebugAndroidTest :ui:connectedDebugAndroidTest --stacktrace
             keytool -genkeypair -v -keystore "$RUNNER_TEMP/ci-smoke.jks" -storepass android -keypass android -alias cismoke -keyalg RSA -keysize 2048 -validity 1 -dname "CN=CI Smoke"
-            ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/ci-smoke.jks" ANDROID_KEYSTORE_PASSWORD="android" ANDROID_KEY_ALIAS="cismoke" ANDROID_KEY_PASSWORD="android" gradle :ui:assembleRelease --stacktrace
+            ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/ci-smoke.jks" ANDROID_KEYSTORE_PASSWORD="android" ANDROID_KEY_ALIAS="cismoke" ANDROID_KEY_PASSWORD="android" ./gradlew :ui:assembleRelease --stacktrace
             adb install -r ui/build/outputs/apk/release/ui-release.apk
             adb shell am start -W -n io.github.tungkernel.teleport/io.github.tungkernel.teleport.ui.MainActivity
             sleep 3

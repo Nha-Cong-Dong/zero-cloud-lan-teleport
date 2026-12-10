@@ -59,11 +59,15 @@ data class TeleportNodeConfig(
     val socketBinder: SocketBinder = NoOpSocketBinder,
     val wakeGuard: TransferWakeGuard = NoOpWakeGuard,
     val discoveryFactory: (() -> DiscoveryService)? = null,
-    val appVersion: String = "2.0.0",
+    val appVersion: String = DEFAULT_APP_VERSION,
     val osName: String = "android",
     val sendSourceResolver: (SendSourceDescriptor, io.github.tungkernel.teleport.core.FileEntry) -> SendFileSource? =
         ::defaultSendSourceResolver,
-)
+) {
+    companion object {
+        const val DEFAULT_APP_VERSION: String = "0.0.0-dev"
+    }
+}
 
 /** Trạng thái thiết bị tin cậy kèm kết nối hiện tại để hiển thị trên danh sách máy. */
 data class PeerStatus(

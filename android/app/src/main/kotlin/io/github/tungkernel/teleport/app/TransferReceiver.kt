@@ -82,10 +82,18 @@ internal class TransferReceiver(
         syncBitfieldSnapshot(fState, session.bitfield)
         callbacks.publish(transfer, TransferNoteKey.RECEIVING)
         val seq = st.resumeSeq
-        config.controlLink.sendControl(
-            st.peerDeviceId,
-            Resume(st.transferId, fileIndex, seq, session.bitfield.toBase64()),
-        )
+        try {
+            config.controlLink.sendControl(
+                st.peerDeviceId,
+                Resume(st.transferId, fileIndex, seq, session.bitfield.toBase64()),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            st.transitionTo(TransferStatus.RECONNECTING)
+            callbacks.publish(transfer, TransferNoteKey.RECONNECTING)
+            return
+        }
         if (!fState.entry.isDir && !session.bitfield.allSet()) {
             maybeClientOpenDataForReceive(transfer, fileIndex, seq)
         }
@@ -385,7 +393,8 @@ internal class TransferReceiver(
         try {
             config.diskExecutor.submit {
                 session.closeHandles()
-                val res = exporter.exportFile(session.partFile, session.relPath, session.isDir, null)
+                val mime = guessMimeType(session.relPath)
+                val res = exporter.exportFile(session.partFile, session.relPath, session.isDir, mime)
                 session.deleteTempFiles()
                 res
             }
@@ -414,17 +423,65 @@ internal class TransferReceiver(
         fState.verified = true
         transfer.pendingCompleteRoot = null
         transfer.verifyFailures = 0
-        config.controlLink.sendControl(st.peerDeviceId, Verified(st.transferId, fileIndex))
 
         val nextIndex = fileIndex + 1
-        return if (nextIndex < st.files.size) {
-            st.transitionTo(TransferStatus.TRANSFERRING)
-            prepareAndRequestFileLocked(transfer, nextIndex)
-            null
-        } else {
+        if (nextIndex >= st.files.size) {
+            sendVerifiedSafely(st.peerDeviceId, st.transferId, fileIndex)
             st.transitionTo(TransferStatus.COMPLETED)
             callbacks.publish(transfer, TransferNoteKey.COMPLETED)
-            callbacks.detachResourcesLocked(transfer)
+            return callbacks.detachResourcesLocked(transfer)
+        }
+
+        val sentVerified = sendVerifiedSafely(st.peerDeviceId, st.transferId, fileIndex)
+        if (!sentVerified) {
+            transfer.pendingVerifiedFileIndices.addLast(fileIndex)
+            st.currentFileIndex = nextIndex
+            transfer.stagingSession = null
+            persistReceiveManifestLocked(transfer, nextIndex)
+            st.transitionTo(TransferStatus.RECONNECTING)
+            callbacks.publish(transfer, TransferNoteKey.RECONNECTING)
+            return null
+        }
+
+        st.transitionTo(TransferStatus.TRANSFERRING)
+        prepareAndRequestFileLocked(transfer, nextIndex)
+        return null
+    }
+
+    private suspend fun sendVerifiedSafely(
+        peerDeviceId: String,
+        transferId: String,
+        fileIndex: Int,
+    ): Boolean =
+        try {
+            config.controlLink.sendControl(peerDeviceId, Verified(transferId, fileIndex))
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+
+    private suspend fun persistReceiveManifestLocked(
+        transfer: ActiveTransfer,
+        nextIndex: Int,
+    ) {
+        val st = transfer.state
+        val manifest =
+            PendingTransferManifest(
+                transferId = st.transferId,
+                peerDeviceId = st.peerDeviceId,
+                peerName = transfer.peerName,
+                currentFileIndex = nextIndex,
+                resumeSeq = st.resumeSeq,
+                updatedAtMs = System.currentTimeMillis(),
+                files = st.files.map { it.entry },
+            )
+        val transferDir = File(config.stagingRoot, st.transferId)
+        runCatching {
+            config.diskExecutor.submit {
+                TransferManifestStore.save(transferDir, manifest)
+            }
         }
     }
 

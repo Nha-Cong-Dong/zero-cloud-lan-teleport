@@ -140,6 +140,7 @@ internal object HistoryStore {
             put("total_files", tx.totalFiles)
             put("current_file_name", tx.currentFileName)
             put("status_note_key", tx.statusNoteKey.name)
+            put("timestamp_ms", tx.timestampMs)
             if (tx.failureDetail != null) {
                 put("failure_detail", tx.failureDetail.name)
             }
@@ -183,6 +184,7 @@ internal object HistoryStore {
             exportedFiles = parseExportedFiles(obj),
             failureDetail = parseEnum<TransferFailureDetail>(obj, "failure_detail"),
             statusNoteKey = parseEnum<TransferNoteKey>(obj, "status_note_key") ?: TransferNoteKey.NONE,
+            timestampMs = longOrNull(obj, "timestamp_ms") ?: 0L,
         )
     }
 

@@ -76,6 +76,34 @@ fun formatByteSize(bytes: Long): String {
     }
 }
 
+/** Mục hiển thị đã trộn theo thời gian trên dòng chat (tin nhắn hoặc lượt truyền tệp). */
+sealed interface ChatTimelineItem {
+    val key: String
+    val timestampMs: Long
+
+    data class Message(
+        val entry: ChatEntry,
+    ) : ChatTimelineItem {
+        override val key: String = "msg_${entry.msgId}"
+        override val timestampMs: Long = entry.timestampMs
+    }
+
+    data class Transfer(
+        val snapshot: TransferSnapshot,
+    ) : ChatTimelineItem {
+        override val key: String = "tx_${snapshot.transferId}"
+        override val timestampMs: Long = snapshot.timestampMs
+    }
+}
+
+/** Trộn danh sách tin nhắn và lượt truyền tệp theo đúng thứ tự thời gian tăng dần. */
+fun mergeChatTimeline(
+    messages: List<ChatEntry>,
+    transfers: List<TransferSnapshot>,
+): List<ChatTimelineItem> =
+    (messages.map { ChatTimelineItem.Message(it) } + transfers.map { ChatTimelineItem.Transfer(it) })
+        .sortedBy { it.timestampMs }
+
 fun filterMessagesForPeer(
     all: List<ChatEntry>,
     peerDeviceId: String,

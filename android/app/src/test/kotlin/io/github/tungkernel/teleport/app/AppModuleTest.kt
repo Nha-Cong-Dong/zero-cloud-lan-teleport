@@ -4,6 +4,7 @@ import io.github.tungkernel.teleport.core.Direction
 import io.github.tungkernel.teleport.core.TransferStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -54,6 +55,7 @@ class AppModuleTest {
                 totalFiles = 1,
                 currentFileName = "a.txt",
                 statusNoteKey = TransferNoteKey.COMPLETED,
+                timestampMs = 5678L,
             )
         val runningTx = completedTx.copy(transferId = "t2", status = TransferStatus.TRANSFERRING)
         HistoryStore.save(dir, HistoryData(chats = listOf(chat), transfers = listOf(completedTx, runningTx)))
@@ -61,6 +63,16 @@ class AppModuleTest {
         assertEquals(listOf(chat), loaded.chats)
         assertEquals(1, loaded.transfers.size)
         assertEquals("t1", loaded.transfers.first().transferId)
+        assertEquals(5678L, loaded.transfers.first().timestampMs)
+    }
+
+    @Test
+    fun guessMimeTypeResolvesCommonExtensionsAndRejectsMissingExt() {
+        assertEquals("image/jpeg", guessMimeType("album/photo.JPG"))
+        assertEquals("application/pdf", guessMimeType("report.pdf"))
+        assertEquals("application/zip", guessMimeType("archive.zip"))
+        assertNull(guessMimeType("README"))
+        assertNull(guessMimeType(".hidden"))
     }
 
     @Test
