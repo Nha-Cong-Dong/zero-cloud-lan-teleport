@@ -103,6 +103,7 @@ data class TransferSessionState(
                 TransferStatus.SAVING ->
                     setOf(
                         TransferStatus.TRANSFERRING,
+                        TransferStatus.RECONNECTING,
                         TransferStatus.COMPLETED,
                         TransferStatus.CANCELLED,
                         TransferStatus.FAILED,

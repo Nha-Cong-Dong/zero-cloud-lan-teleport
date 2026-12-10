@@ -267,6 +267,7 @@ internal suspend fun restorePendingReceiveTransfer(
         exporter = exporterProvider(),
         statusNoteKey = TransferNoteKey.RECONNECTING,
         statusNote = formatTransferNote(TransferNoteKey.RECONNECTING, language),
+        createdAtMs = manifest.updatedAtMs,
     ).apply {
         stagingSession = session
         releasedGuard.set(true)
@@ -319,6 +320,7 @@ internal fun restorePendingSendTransfer(
         exporter = null,
         statusNoteKey = TransferNoteKey.WAITING_RESUME,
         statusNote = formatTransferNote(TransferNoteKey.WAITING_RESUME, language),
+        createdAtMs = manifest.updatedAtMs,
     ).apply {
         releasedGuard.set(true)
     }

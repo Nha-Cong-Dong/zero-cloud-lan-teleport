@@ -73,6 +73,9 @@ class UiHelpersTest {
             assertTrue(copy.backgroundListenTimeoutNotice.isNotBlank())
             assertTrue(copy.acceptTimeoutLabel.isNotBlank())
             assertTrue(copy.connectingToPeerMsg.isNotBlank())
+            assertTrue(copy.reconnectLabel.isNotBlank())
+            assertTrue(copy.openFileLabel.isNotBlank())
+            assertTrue(copy.cannotOpenFileError.isNotBlank())
             assertFalse(copy.stealthHint.contains("sinh thái", ignoreCase = true))
             assertFalse(copy.backgroundListenHint.contains("sinh thái", ignoreCase = true))
         }
@@ -105,6 +108,29 @@ class UiHelpersTest {
         assertEquals(1, filterTransfersForPeer(listOf(savingTx, completedTx), "peerA").size)
         assertTrue(hasActiveTransfer(listOf(savingTx, completedTx)))
         assertFalse(hasActiveTransfer(listOf(completedTx)))
+    }
+
+    @Test
+    fun mergeChatTimelineInterleavesMessagesAndTransfersByTimestamp() {
+        val m1 = ChatEntry("m1", "peerA", outgoing = true, text = "first", timestampMs = 100L)
+        val m2 = ChatEntry("m2", "peerA", outgoing = false, text = "third", timestampMs = 300L)
+        val tx =
+            TransferSnapshot(
+                transferId = "tx1",
+                peerDeviceId = "peerA",
+                peerName = "Desktop",
+                direction = Direction.RECEIVE,
+                status = TransferStatus.COMPLETED,
+                statusMessage = "Đã hoàn tất",
+                completedBytes = 10L,
+                totalBytes = 10L,
+                currentFileIndex = 0,
+                totalFiles = 1,
+                currentFileName = "note.txt",
+                timestampMs = 200L,
+            )
+        val timeline = mergeChatTimeline(listOf(m2, m1), listOf(tx))
+        assertEquals(listOf("msg_m1", "tx_tx1", "msg_m2"), timeline.map { it.key })
     }
 
     @Test

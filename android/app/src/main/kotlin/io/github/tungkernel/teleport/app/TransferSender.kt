@@ -3,18 +3,23 @@ package io.github.tungkernel.teleport.app
 import io.github.tungkernel.teleport.core.Bitfield
 import io.github.tungkernel.teleport.core.BlockHeader
 import io.github.tungkernel.teleport.core.Blocks
+import io.github.tungkernel.teleport.core.Cancel
 import io.github.tungkernel.teleport.core.Complete
 import io.github.tungkernel.teleport.core.DataOpen
 import io.github.tungkernel.teleport.core.Merkle
 import io.github.tungkernel.teleport.core.MerkleStream
 import io.github.tungkernel.teleport.core.Resume
 import io.github.tungkernel.teleport.core.TokenBucket
+import io.github.tungkernel.teleport.core.TransferFailureDetail
 import io.github.tungkernel.teleport.core.toHexLower
+import io.github.tungkernel.teleport.net.ConnectionLostError
 import io.github.tungkernel.teleport.net.TeleportConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.security.MessageDigest
 
@@ -23,7 +28,7 @@ internal class TransferSender(
     private val config: TransferEngineConfig,
     private val scope: CoroutineScope,
     private val onProgress: (ActiveTransfer, TransferNoteKey) -> Unit,
-    private val onSendCompleteFailed: suspend (ActiveTransfer) -> Unit,
+    private val onSendFailed: suspend (ActiveTransfer, TransferFailureDetail?, TransferNoteKey) -> Unit,
 ) {
     fun launchClientSendDataJob(
         transfer: ActiveTransfer,
@@ -93,6 +98,19 @@ internal class TransferSender(
             if (rethrowCancellation) {
                 throw e
             }
+        } catch (_: SourceReadException) {
+            withContext(NonCancellable) {
+                onSendFailed(transfer, TransferFailureDetail.SOURCE_READ, TransferNoteKey.SOURCE_READ_FAILED)
+                runCatching {
+                    config.controlLink.sendControl(
+                        transfer.state.peerDeviceId,
+                        Cancel(transfer.state.transferId, TransferEngine.REASON_ERROR),
+                    )
+                }
+            }
+            return
+        } catch (_: ConnectionLostError) {
+            conn.abort()
         } catch (_: Exception) {
             conn.abort()
         } finally {
@@ -108,8 +126,18 @@ internal class TransferSender(
                 if (rethrowCancellation) {
                     throw e
                 }
+            } catch (_: SourceReadException) {
+                withContext(NonCancellable) {
+                    onSendFailed(transfer, TransferFailureDetail.SOURCE_READ, TransferNoteKey.SOURCE_READ_FAILED)
+                    runCatching {
+                        config.controlLink.sendControl(
+                            transfer.state.peerDeviceId,
+                            Cancel(transfer.state.transferId, TransferEngine.REASON_ERROR),
+                        )
+                    }
+                }
             } catch (_: Exception) {
-                onSendCompleteFailed(transfer)
+                onSendFailed(transfer, null, TransferNoteKey.TRANSFER_FAILED)
             }
         }
     }
@@ -148,7 +176,14 @@ internal class TransferSender(
         val limit = config.settingsProvider().speedLimitBytesPerSec
         val bucket = if (limit > 0L) TokenBucket(rate = limit.toDouble()) else null
         for (idx in missing) {
-            val payload = config.diskExecutor.submit { src.readBlock(idx, Blocks.BLOCK_SIZE) }
+            val payload =
+                try {
+                    config.diskExecutor.submit { src.readBlock(idx, Blocks.BLOCK_SIZE) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    throw SourceReadException(e)
+                }
             val digest = md.digest(payload)
             if (idx in digests.indices) {
                 digests[idx] = digest
@@ -185,23 +220,31 @@ internal class TransferSender(
     ): String {
         val count = Blocks.blockCount(src.size)
         val cached = transfer.sentBlockDigests[fileIndex]
-        return config.diskExecutor.submit {
-            val md = MessageDigest.getInstance("SHA-256")
-            val stream = MerkleStream()
-            for (i in 0 until count) {
-                val cachedDigest = cached?.getOrNull(i)
-                val leaf =
-                    if (cachedDigest != null) {
-                        cachedDigest
-                    } else {
-                        val block = src.readBlock(i, Blocks.BLOCK_SIZE)
-                        md.digest(block)
-                    }
-                stream.feed(leaf)
+        return try {
+            config.diskExecutor.submit {
+                val md = MessageDigest.getInstance("SHA-256")
+                val stream = MerkleStream()
+                for (i in 0 until count) {
+                    val cachedDigest = cached?.getOrNull(i)
+                    val leaf =
+                        if (cachedDigest != null) {
+                            cachedDigest
+                        } else {
+                            val block = src.readBlock(i, Blocks.BLOCK_SIZE)
+                            md.digest(block)
+                        }
+                    stream.feed(leaf)
+                }
+                stream.root().toHexLower()
             }
-            stream.root().toHexLower()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw SourceReadException(e)
         }
     }
+
+    private class SourceReadException(cause: Throwable) : Exception(cause)
 
     companion object {
         private const val DATA_OPEN_WAIT_MS = 10_000L

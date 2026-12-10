@@ -36,9 +36,11 @@ internal class ActiveTransfer(
     val exporter: ReceiveExporter?,
     @Volatile var statusNoteKey: TransferNoteKey = TransferNoteKey.NONE,
     @Volatile var statusNote: String = "",
+    val createdAtMs: Long = System.currentTimeMillis(),
 ) {
     val stateMutex = Mutex()
     val exportedFiles = ArrayList<ExportedFile>()
+    val pendingVerifiedFileIndices = ArrayDeque<Int>()
     val sentBlockDigests = ConcurrentHashMap<Int, Array<ByteArray?>>()
     val releasedGuard = AtomicBoolean(false)
     val terminalNotified = AtomicBoolean(false)

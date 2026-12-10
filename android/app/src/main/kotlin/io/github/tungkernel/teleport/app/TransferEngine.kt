@@ -10,6 +10,7 @@ import io.github.tungkernel.teleport.core.Direction
 import io.github.tungkernel.teleport.core.Offer
 import io.github.tungkernel.teleport.core.Reject
 import io.github.tungkernel.teleport.core.Resume
+import io.github.tungkernel.teleport.core.TransferFailureDetail
 import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.core.Verified
 import io.github.tungkernel.teleport.core.WireMessage
@@ -62,8 +63,8 @@ class TransferEngine(
                 setStatusNote(transfer, noteKey)
                 publishSnapshots()
             },
-            onSendCompleteFailed = { transfer ->
-                failTransferAndCleanup(transfer, TransferNoteKey.TRANSFER_FAILED)
+            onSendFailed = { transfer, detail, noteKey ->
+                failTransferAndCleanup(transfer, noteKey, detail)
             },
         )
 
@@ -376,17 +377,16 @@ class TransferEngine(
     private suspend fun failTransferAndCleanup(
         transfer: ActiveTransfer,
         noteKey: TransferNoteKey,
+        failureDetail: TransferFailureDetail? = null,
     ) {
-        val cleanup =
-            transfer.stateMutex.withLock {
-                if (!isTerminalTransferStatus(transfer.state.status)) {
-                    transfer.state.transitionTo(TransferStatus.FAILED)
-                    setStatusNote(transfer, noteKey)
-                    publishSnapshots()
-                }
-                detachResourcesLocked(transfer)
-            }
-        completeCleanup(cleanup)
+        failTransferAndCleanupImpl(
+            transfer = transfer,
+            noteKey = noteKey,
+            failureDetail = failureDetail,
+            config = config,
+            setNote = ::setStatusNote,
+            publish = ::publishSnapshots,
+        )
     }
 
     private suspend fun dispatchControlEvent(ev: QueuedControlEvent) {
@@ -413,17 +413,17 @@ class TransferEngine(
         if (transfer.releasedGuard.compareAndSet(true, false)) {
             wakeGuard.acquire()
         }
-        st.transitionTo(TransferStatus.TRANSFERRING)
         if (st.direction == Direction.RECEIVE) {
-            st.resumeSeq += 1L
-            val fIdx = st.currentFileIndex
-            val session = transfer.stagingSession
-            val bfBase64 = session?.bitfield?.toBase64() ?: st.files[fIdx].bitfield.toBase64()
-            setStatusNote(transfer, TransferNoteKey.RECEIVING)
-            publishSnapshots()
-            controlLink.sendControl(peerDeviceId, Resume(st.transferId, fIdx, st.resumeSeq, bfBase64))
-            receiver.maybeClientOpenDataForReceive(transfer, fIdx, st.resumeSeq)
+            reconnectReceiveLocked(
+                transfer = transfer,
+                peerDeviceId = peerDeviceId,
+                controlLink = config.controlLink,
+                receiver = receiver,
+                setNote = ::setStatusNote,
+                publish = ::publishSnapshots,
+            )
         } else {
+            st.transitionTo(TransferStatus.TRANSFERRING)
             setStatusNote(transfer, TransferNoteKey.WAITING_RESUME)
             publishSnapshots()
         }
@@ -631,27 +631,14 @@ class TransferEngine(
         verified: Verified,
     ) {
         val transfer = activeTransfers[verified.transferId] ?: return
-        val cleanup =
-            transfer.stateMutex.withLock {
-                if (transfer.state.direction != Direction.SEND || transfer.state.peerDeviceId != peerDeviceId) {
-                    return
-                }
-                val fState = transfer.state.files.getOrNull(verified.fileIndex) ?: return
-                fState.verified = true
-                if (transfer.state.files.all { it.verified }) {
-                    transfer.state.transitionTo(TransferStatus.COMPLETED)
-                    setStatusNote(transfer, TransferNoteKey.COMPLETED)
-                    publishSnapshots()
-                    detachResourcesLocked(transfer)
-                } else {
-                    transfer.sendSources.getOrNull(verified.fileIndex)?.let { doneSrc ->
-                        diskExecutor.submit { runCatching { doneSrc.close() } }
-                    }
-                    publishSnapshots()
-                    null
-                }
-            }
-        cleanup?.let { completeCleanup(it) }
+        applyIncomingVerified(
+            transfer = transfer,
+            peerDeviceId = peerDeviceId,
+            fileIndex = verified.fileIndex,
+            config = config,
+            setNote = ::setStatusNote,
+            publish = ::publishSnapshots,
+        )
     }
 
     private fun scheduleAcceptTimeout(
@@ -780,4 +767,111 @@ private fun persistSendManifestAsync(
     val manifest = buildManifestFromTransfer(transfer, System.currentTimeMillis()) ?: return
     val dir = File(stagingRoot, transfer.state.transferId)
     diskExecutor.enqueue { TransferManifestStore.save(dir, manifest) }
+}
+
+private suspend fun reconnectReceiveLocked(
+    transfer: ActiveTransfer,
+    peerDeviceId: String,
+    controlLink: ControlLinkProvider,
+    receiver: TransferReceiver,
+    setNote: (ActiveTransfer, TransferNoteKey) -> Unit,
+    publish: () -> Unit,
+) {
+    val st = transfer.state
+    while (transfer.pendingVerifiedFileIndices.isNotEmpty()) {
+        val verifiedIdx = transfer.pendingVerifiedFileIndices.first()
+        try {
+            controlLink.sendControl(peerDeviceId, Verified(st.transferId, verifiedIdx))
+            transfer.pendingVerifiedFileIndices.removeFirst()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
+        }
+    }
+    st.transitionTo(TransferStatus.TRANSFERRING)
+    val fIdx = st.currentFileIndex
+    val session = transfer.stagingSession
+    if (session == null || session.fileIndex != fIdx) {
+        receiver.prepareAndRequestFileLocked(transfer, fIdx)
+        return
+    }
+    st.resumeSeq += 1L
+    val bfBase64 = session.bitfield.toBase64()
+    setNote(transfer, TransferNoteKey.RECEIVING)
+    publish()
+    try {
+        controlLink.sendControl(peerDeviceId, Resume(st.transferId, fIdx, st.resumeSeq, bfBase64))
+        receiver.maybeClientOpenDataForReceive(transfer, fIdx, st.resumeSeq)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        st.transitionTo(TransferStatus.RECONNECTING)
+        setNote(transfer, TransferNoteKey.RECONNECTING)
+        publish()
+    }
+}
+
+private suspend fun failTransferAndCleanupImpl(
+    transfer: ActiveTransfer,
+    noteKey: TransferNoteKey,
+    failureDetail: TransferFailureDetail?,
+    config: TransferEngineConfig,
+    setNote: (ActiveTransfer, TransferNoteKey) -> Unit,
+    publish: () -> Unit,
+) {
+    withContext(NonCancellable) {
+        val cleanup =
+            transfer.stateMutex.withLock {
+                if (!isTerminalTransferStatus(transfer.state.status)) {
+                    if (failureDetail != null) {
+                        transfer.state.failureDetail = failureDetail
+                    }
+                    transfer.state.transitionTo(TransferStatus.FAILED)
+                    setNote(transfer, noteKey)
+                    publish()
+                }
+                detachTransferResourcesLocked(
+                    transfer = transfer,
+                    deleteStaging = true,
+                    transferDir = File(config.stagingRoot, transfer.state.transferId),
+                )
+            }
+        completeTransferCleanup(cleanup, config.diskExecutor, config.wakeGuard)
+    }
+}
+
+private suspend fun applyIncomingVerified(
+    transfer: ActiveTransfer,
+    peerDeviceId: String,
+    fileIndex: Int,
+    config: TransferEngineConfig,
+    setNote: (ActiveTransfer, TransferNoteKey) -> Unit,
+    publish: () -> Unit,
+) {
+    val cleanup =
+        transfer.stateMutex.withLock {
+            if (transfer.state.direction != Direction.SEND || transfer.state.peerDeviceId != peerDeviceId) {
+                return
+            }
+            val fState = transfer.state.files.getOrNull(fileIndex) ?: return
+            fState.verified = true
+            if (transfer.state.files.all { it.verified }) {
+                transfer.state.transitionTo(TransferStatus.COMPLETED)
+                setNote(transfer, TransferNoteKey.COMPLETED)
+                publish()
+                detachTransferResourcesLocked(
+                    transfer = transfer,
+                    deleteStaging = true,
+                    transferDir = File(config.stagingRoot, transfer.state.transferId),
+                )
+            } else {
+                transfer.sendSources.getOrNull(fileIndex)?.let { doneSrc ->
+                    config.diskExecutor.submit { runCatching { doneSrc.close() } }
+                }
+                publish()
+                null
+            }
+        }
+    cleanup?.let { completeTransferCleanup(it, config.diskExecutor, config.wakeGuard) }
 }

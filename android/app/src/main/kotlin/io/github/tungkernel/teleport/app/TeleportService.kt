@@ -47,6 +47,7 @@ class TeleportService : Service() {
                 if (!transferId.isNullOrBlank()) {
                     cancelHandler?.invoke(transferId)
                 }
+                return START_NOT_STICKY
             }
         }
         dismissTimeoutNotification()

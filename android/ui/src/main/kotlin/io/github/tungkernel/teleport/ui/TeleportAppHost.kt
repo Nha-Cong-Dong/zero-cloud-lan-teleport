@@ -12,6 +12,7 @@ import io.github.tungkernel.teleport.app.AndroidUriFileSource
 import io.github.tungkernel.teleport.app.AppSettings
 import io.github.tungkernel.teleport.app.AppSettingsStore
 import io.github.tungkernel.teleport.app.ChatEntry
+import io.github.tungkernel.teleport.app.ExportedFile
 import io.github.tungkernel.teleport.app.PairingPrompt
 import io.github.tungkernel.teleport.app.PeerStatus
 import io.github.tungkernel.teleport.app.ReceiveExporter
@@ -24,6 +25,7 @@ import io.github.tungkernel.teleport.app.TransferNoteKey
 import io.github.tungkernel.teleport.app.TransferSnapshot
 import io.github.tungkernel.teleport.app.defaultSendSourceResolver
 import io.github.tungkernel.teleport.app.formatTransferNote
+import io.github.tungkernel.teleport.app.guessMimeType
 import io.github.tungkernel.teleport.core.DiscoveredDevice
 import io.github.tungkernel.teleport.core.FileEntry
 import io.github.tungkernel.teleport.core.MessageRules
@@ -301,6 +303,35 @@ class TeleportAppHost private constructor(
         }
     }
 
+    fun reconnectPeer(
+        peer: PeerStatus,
+        copy: UiCopy,
+    ) {
+        val currentNode = activeNode ?: return
+        val addr = peer.address
+        val port = peer.port
+        if (addr == null || port == null) {
+            _noticeMessage.value = copy.peerOfflineError
+            return
+        }
+        _noticeMessage.value = copy.connectingToPeerMsg
+        scope.launch {
+            val ok = runCatching { currentNode.connectPeer(peer.deviceId, listOf(addr), port) }.isSuccess
+            if (!ok) {
+                _noticeMessage.value = copy.peerOfflineError
+            }
+        }
+    }
+
+    fun openExportedFile(
+        exported: ExportedFile,
+        copy: UiCopy,
+    ) {
+        if (!launchOpenExportedFile(appContext, exported)) {
+            _noticeMessage.value = copy.cannotOpenFileError
+        }
+    }
+
     fun pairWith(
         addresses: List<String>,
         port: Int,
@@ -409,7 +440,7 @@ class TeleportAppHost private constructor(
                         socketBinder = AndroidWifiSocketBinder(appContext),
                         wakeGuard = AndroidTransferWakeGuard(appContext),
                         discoveryFactory = { AndroidNsdDiscovery(appContext) },
-                        appVersion = APP_VERSION,
+                        appVersion = BuildConfig.VERSION_NAME,
                         osName = OS_NAME,
                         sendSourceResolver = ::resolveSendSource,
                     ),
@@ -649,7 +680,6 @@ class TeleportAppHost private constructor(
     companion object {
         private const val CONFIG_SUBDIR = "zcl_teleport_cfg"
         private const val STAGING_SUBDIR = "zcl_teleport_stg"
-        private const val APP_VERSION = "2.0.0"
         private const val OS_NAME = "android"
         private const val PERCENT_SCALE = 100
         private const val TRUST_STORE_FILE = "trusted.json"
@@ -679,3 +709,25 @@ internal fun computeBackgroundTimeoutSync(current: AppSettings): TimeoutSyncResu
         noticeMessage = copyForLanguage(current.language).backgroundListenTimeoutNotice,
     )
 }
+
+internal fun launchOpenExportedFile(
+    context: Context,
+    exported: ExportedFile,
+): Boolean {
+    if (!exported.location.startsWith(CONTENT_URI_PREFIX)) {
+        return false
+    }
+    val uri = runCatching { Uri.parse(exported.location) }.getOrNull() ?: return false
+    val mime = guessMimeType(exported.displayName) ?: WILDCARD_MIME
+    val viewIntent =
+        Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    return runCatching {
+        context.startActivity(viewIntent)
+    }.isSuccess
+}
+
+private const val CONTENT_URI_PREFIX = "content://"
+private const val WILDCARD_MIME = "*/*"

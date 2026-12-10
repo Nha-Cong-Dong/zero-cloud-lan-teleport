@@ -50,12 +50,6 @@ class StateMachinesTest {
     fun pairingInitiatorAndResponderReachMutualConfirmation() {
         val nonceA = ByteArray(PairingCode.NONCE_SIZE) { it.toByte() }
         val nonceB = ByteArray(PairingCode.NONCE_SIZE) { (it + 32).toByte() }
-        assertEquals(600.0, PairingGate.BACKOFF_FORGET_AFTER, 0.0)
-        val blockedUntil = gate.blockedUntil(ip)!!
-        val admForget = gate.admit(ip, idB, blockedUntil + PairingGate.BACKOFF_FORGET_AFTER)
-        assertEquals(PairingDecision.ACCEPT, admForget.decision)
-        gate.finish(admForget.slot!!, PairingOutcome.CANCELLED, blockedUntil + PairingGate.BACKOFF_FORGET_AFTER)
-        assertEquals(0, gate.failures(ip))
 
         val certA = DeviceCert(idA, fpA, "${MessageRules.CERT_PEM_HEADER}\nCERTA")
         val certB = DeviceCert(idB, fpB, "${MessageRules.CERT_PEM_HEADER}\nCERTB")
@@ -162,12 +156,6 @@ class StateMachinesTest {
     fun pairingRejectsExpiredEventsAndPreservesConfirmWindow() {
         val nonceA = ByteArray(PairingCode.NONCE_SIZE) { it.toByte() }
         val nonceB = ByteArray(PairingCode.NONCE_SIZE) { (it + 32).toByte() }
-        assertEquals(600.0, PairingGate.BACKOFF_FORGET_AFTER, 0.0)
-        val blockedUntil = gate.blockedUntil(ip)!!
-        val admForget = gate.admit(ip, idB, blockedUntil + PairingGate.BACKOFF_FORGET_AFTER)
-        assertEquals(PairingDecision.ACCEPT, admForget.decision)
-        gate.finish(admForget.slot!!, PairingOutcome.CANCELLED, blockedUntil + PairingGate.BACKOFF_FORGET_AFTER)
-        assertEquals(0, gate.failures(ip))
 
         val certA = DeviceCert(idA, fpA, "${MessageRules.CERT_PEM_HEADER}\nCERTA")
         val certB = DeviceCert(idB, fpB, "${MessageRules.CERT_PEM_HEADER}\nCERTB")
@@ -255,13 +243,6 @@ class StateMachinesTest {
             gate.admit(ip, idB, afterWindow + PairingGate.BACKOFF_BASE + 0.1).decision,
         )
 
-        assertEquals(600.0, PairingGate.BACKOFF_FORGET_AFTER, 0.0)
-        val blockedUntil = gate.blockedUntil(ip)!!
-        val admForget = gate.admit(ip, idB, blockedUntil + PairingGate.BACKOFF_FORGET_AFTER)
-        assertEquals(PairingDecision.ACCEPT, admForget.decision)
-        gate.finish(admForget.slot!!, PairingOutcome.CANCELLED, blockedUntil + PairingGate.BACKOFF_FORGET_AFTER)
-        assertEquals(0, gate.failures(ip))
-
         val certA = DeviceCert(idA, fpA, "${MessageRules.CERT_PEM_HEADER}\nCERTA")
         val certB = DeviceCert(idB, fpB, "${MessageRules.CERT_PEM_HEADER}\nCERTB")
         val init =
@@ -279,6 +260,23 @@ class StateMachinesTest {
                 .filterIsInstance<PairingAction.Close>()
                 .single()
         assertEquals(PairingOutcome.TIMEOUT, expiredReject.outcome)
+    }
+
+    @Test
+    fun pairingGateForgetsBackoffAfter600Seconds() {
+        assertEquals(EXPECTED_BACKOFF_FORGET_SEC, PairingGate.BACKOFF_FORGET_AFTER, 0.0)
+        val gate = PairingGate(ownDeviceId = idA, accepting = true)
+        val ip = "192.168.1.51"
+        val adm = gate.admit(ip, idB, 0.0)
+        assertEquals(PairingDecision.ACCEPT, adm.decision)
+        gate.finish(adm.slot!!, PairingOutcome.USER_REJECTED, 0.0)
+        assertEquals(1, gate.failures(ip))
+        val blockedUntil = gate.blockedUntil(ip)!!
+        val afterForget = blockedUntil + PairingGate.BACKOFF_FORGET_AFTER
+        val admAfter = gate.admit(ip, idB, afterForget)
+        assertEquals(PairingDecision.ACCEPT, admAfter.decision)
+        gate.finish(admAfter.slot!!, PairingOutcome.CANCELLED, afterForget)
+        assertEquals(0, gate.failures(ip))
     }
 
     @Test
@@ -356,5 +354,9 @@ class StateMachinesTest {
         assertArrayEquals(streamed.leaves, replayedCompact.leaves)
         assertEquals(streamed.target, replayedCompact.target)
         assertEquals(streamed.reserved, replayedCompact.reserved)
+    }
+
+    companion object {
+        private const val EXPECTED_BACKOFF_FORGET_SEC = 600.0
     }
 }

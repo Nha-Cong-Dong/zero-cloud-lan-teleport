@@ -212,6 +212,8 @@ private fun PeerChatRoute(
         onAcceptTransfer = { host.acceptTransfer(it) },
         onRejectTransfer = { host.rejectTransfer(it) },
         onCancelTransfer = { host.cancelTransfer(it) },
+        onOpenExportedFile = { host.openExportedFile(it, copy) },
+        onReconnect = { host.reconnectPeer(peer, copy) },
         onUnpair = { host.unpair(peer.deviceId) },
     )
 }

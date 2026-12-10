@@ -36,6 +36,7 @@ enum class TransferNoteKey {
     CANCELLED,
     PEER_CANCELLED,
     SEND_FAILED,
+    SOURCE_READ_FAILED,
     VERIFY_FAILED,
     TRANSFER_FAILED,
 }
@@ -63,6 +64,7 @@ private val NOTE_TRANSLATIONS: Map<TransferNoteKey, Pair<String, String>> =
         TransferNoteKey.CANCELLED to ("Đã hủy" to "Cancelled"),
         TransferNoteKey.PEER_CANCELLED to ("Máy kia đã hủy" to "Cancelled by peer"),
         TransferNoteKey.SEND_FAILED to ("Không gửi được lời mời truyền tệp" to "Failed to send transfer offer"),
+        TransferNoteKey.SOURCE_READ_FAILED to ("Không đọc được tệp nguồn để gửi" to "Failed to read source file"),
         TransferNoteKey.VERIFY_FAILED to ("Kiểm tra toàn vẹn thất bại" to "Integrity verification failed"),
         TransferNoteKey.TRANSFER_FAILED to ("Truyền tệp thất bại" to "Transfer failed"),
     )
@@ -92,6 +94,7 @@ data class TransferSnapshot(
     val exportedFiles: List<ExportedFile> = emptyList(),
     val failureDetail: TransferFailureDetail? = null,
     val statusNoteKey: TransferNoteKey = TransferNoteKey.NONE,
+    val timestampMs: Long = 0L,
 )
 
 /** Cầu nối gửi message điều khiển và truy vấn thông tin peer đang kết nối cho [TransferEngine]. */
@@ -240,5 +243,6 @@ internal fun buildTransferSnapshot(
         exportedFiles = exportedCopy,
         failureDetail = st.failureDetail,
         statusNoteKey = noteKey,
+        timestampMs = t.createdAtMs,
     )
 }
