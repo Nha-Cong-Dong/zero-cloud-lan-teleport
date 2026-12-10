@@ -16,11 +16,13 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.io.IOException
 import java.net.BindException
 import java.net.InetAddress
@@ -150,13 +152,6 @@ class TeleportListener(
         abortConnections(revokedConns)
     }
 
-    /** Đánh dấu IP vừa mở kết nối điều khiển thành công vào pool ưu tiên của `AdmissionGate`. */
-    fun notePriorityIp(ip: String) {
-        synchronized(gateLock) {
-            admissionGate.markPriorityIp(ip)
-        }
-    }
-
     /** Ghi nhận kết nối điều khiển ra đã xác thực mTLS để cấp ưu tiên 24 giờ và hoàn ngân sách lỗi. */
     fun noteControlOpened(
         ip: String,
@@ -254,8 +249,15 @@ class TeleportListener(
         var deliveredConn: TeleportConnection? = null
         try {
             val conn =
-                withContext(ioDispatcher) {
-                    performServerHandshake(rawSocket, ticket)
+                try {
+                    withTimeout(openingTimeoutMs.toLong()) {
+                        withContext(ioDispatcher) {
+                            performServerHandshake(rawSocket, ticket)
+                        }
+                    }
+                } catch (_: TimeoutCancellationException) {
+                    closeSocketQuietly(rawSocket)
+                    throw RefusedConnection("hết giờ mở đầu")
                 }
             deliveredConn = conn
             synchronized(gateLock) {
@@ -310,18 +312,20 @@ class TeleportListener(
     ): TeleportConnection {
         val ctx = synchronized(stateLock) { currentContext }
         val remotePort = rawSocket.port
+        val deadlineNanos = System.nanoTime() + openingTimeoutMs.toLong() * NANOS_PER_MILLI
         val sslSocket = ctx.socketFactory.createSocket(rawSocket, ticket.ip, remotePort, true) as SSLSocket
         TlsConfig.configureSocket(sslSocket, isClient = false, wantClientAuth = true)
-        sslSocket.soTimeout = openingTimeoutMs
+        applyRemainingSocketTimeout(sslSocket, deadlineNanos)
         sslSocket.startHandshake()
         sslSocket.session.invalidate()
 
         val peerCert = validateTlsClientState(sslSocket, ticket)
+        applyRemainingSocketTimeout(sslSocket, deadlineNanos)
         sslSocket.outputStream.write(helloFrame)
         sslSocket.outputStream.flush()
 
-        val clientHello = readClientHello(sslSocket, peerCert)
-        val opening = readOpeningMessage(sslSocket)
+        val clientHello = readClientHello(sslSocket, peerCert, deadlineNanos)
+        val opening = readOpeningMessage(sslSocket, deadlineNanos)
         val kind = Messages.openingKind(opening, hasClientCert = peerCert != null)
         return registerVerifiedConnection(
             sslSocket = sslSocket,
@@ -341,7 +345,6 @@ class TeleportListener(
                 val trusted = isStillTrusted(peerCert.fingerprint)
                 if (trusted) {
                     admissionGate.trusted(ticket, monotonicSec())
-                    admissionGate.markPriorityIp(ticket.ip)
                 } else if (!isAnonymousAllowed(ticket.ip)) {
                     throw RefusedConnection("máy đang ẩn")
                 }
@@ -360,9 +363,15 @@ class TeleportListener(
     private fun readClientHello(
         sslSocket: SSLSocket,
         peerCert: PeerCert?,
+        deadlineNanos: Long,
     ): Hello {
         val obj =
-            readFramedJsonObject(sslSocket.inputStream, Framing.MAX_PAIRING_MESSAGE_SIZE)
+            readFramedJsonObject(
+                input = sslSocket.inputStream,
+                maxSize = Framing.MAX_PAIRING_MESSAGE_SIZE,
+                deadlineNanos = deadlineNanos,
+                socket = sslSocket,
+            )
                 ?: throw RefusedConnection("EOF trước hello")
         if (detectOtherProtocol(obj) != null) {
             throw RefusedConnection("khác phiên bản giao thức")
@@ -377,9 +386,17 @@ class TeleportListener(
         return msg
     }
 
-    private fun readOpeningMessage(sslSocket: SSLSocket): WireMessage {
+    private fun readOpeningMessage(
+        sslSocket: SSLSocket,
+        deadlineNanos: Long,
+    ): WireMessage {
         val obj =
-            readFramedJsonObject(sslSocket.inputStream, Framing.MAX_PAIRING_MESSAGE_SIZE)
+            readFramedJsonObject(
+                input = sslSocket.inputStream,
+                maxSize = Framing.MAX_PAIRING_MESSAGE_SIZE,
+                deadlineNanos = deadlineNanos,
+                socket = sslSocket,
+            )
                 ?: throw RefusedConnection("EOF trước message mở đầu")
         return Messages.parseMessage(obj)
     }
@@ -390,7 +407,7 @@ class TeleportListener(
         peerInfo: PeerInfo,
         opening: WireMessage,
     ): TeleportConnection {
-        sslSocket.soTimeout = 0
+        sslSocket.soTimeout = TeleportConnection.DEFAULT_IO_TIMEOUT_MS
         val conn =
             TeleportConnection(
                 socket = sslSocket,
@@ -431,10 +448,6 @@ class TeleportListener(
     private fun abortConnections(conns: List<TeleportConnection>) {
         for (conn in conns) {
             conn.abort()
-            val addr = conn.peer.address
-            synchronized(gateLock) {
-                admissionGate.clearPriorityIp(addr)
-            }
         }
     }
 
@@ -469,9 +482,10 @@ class TeleportListener(
     companion object {
         const val DEFAULT_HOST: String = "0.0.0.0"
         const val DEFAULT_PORT: Int = 47474
-        const val DEFAULT_OPENING_TIMEOUT_MS: Int = 5_000
+        const val DEFAULT_OPENING_TIMEOUT_MS: Int = 10_000
         private const val LISTEN_BACKLOG = 64
         private const val MAX_PORT = 65535
         private const val NANOS_PER_SECOND = 1_000_000_000.0
+        private const val NANOS_PER_MILLI = 1_000_000L
     }
 }

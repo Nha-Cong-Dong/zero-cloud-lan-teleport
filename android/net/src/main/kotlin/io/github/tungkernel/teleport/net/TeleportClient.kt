@@ -16,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -37,7 +38,7 @@ import javax.net.ssl.SSLSocket
 /** Bộ mở kết nối chủ động (ghép đôi ẩn danh, điều khiển mTLS và dữ liệu mTLS). */
 object TeleportClient {
     const val DEFAULT_PORT: Int = 47474
-    const val DEFAULT_OPENING_TIMEOUT_MS: Int = 5_000
+    const val DEFAULT_OPENING_TIMEOUT_MS: Int = 10_000
     private const val MAX_PORT = 65535
     private const val IPV4_OCTETS = 4
     private const val OCTET_MAX = 255
@@ -235,7 +236,11 @@ object TeleportClient {
                     async {
                         val res =
                             try {
-                                Result.success(attemptAddress(address = addr, port = port, spec = spec))
+                                withTimeout(spec.openingTimeoutMs.toLong()) {
+                                    Result.success(attemptAddress(address = addr, port = port, spec = spec))
+                                }
+                            } catch (e: TimeoutCancellationException) {
+                                Result.failure(Unreachable("hết giờ mở đầu kết nối", addr, e))
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: ConnectError) {
@@ -311,7 +316,7 @@ object TeleportClient {
                     )
                 val peerCert = verifyServerIdentity(sslSocket, address, spec.expectedFingerprint)
                 val serverHello = exchangeOpeningHello(sslSocket, spec.helloFrame, address, peerCert)
-                sslSocket.soTimeout = 0
+                sslSocket.soTimeout = TeleportConnection.DEFAULT_IO_TIMEOUT_MS
                 TeleportConnection(
                     socket = sslSocket,
                     kind = spec.kind,

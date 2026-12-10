@@ -699,7 +699,7 @@ class PairingGate(
     companion object {
         const val BACKOFF_BASE: Double = 10.0
         const val BACKOFF_MAX: Double = 600.0
-        const val BACKOFF_FORGET_AFTER: Double = 3600.0
+        const val BACKOFF_FORGET_AFTER: Double = 600.0
         const val MAX_CODES_PER_WINDOW: Int = 5
         const val CODE_WINDOW: Double = 60.0
         const val MAX_TRACKED_IPS: Int = 1024
