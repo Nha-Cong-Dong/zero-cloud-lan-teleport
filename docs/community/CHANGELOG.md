@@ -5,8 +5,16 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-10
+
+### Added
+- **Tải lên song song & gộp thẻ nhóm tệp trên Web Guest (`net/web_guest.py`, `net/web_guest_assets.py`, `net/web_guest_files.py`, `ui/web_guest_page.py`):** hỗ trợ gửi nhiều tệp/ảnh đồng thời từ trình duyệt, gộp thẻ nhóm tệp và chống nhấp nháy giao diện trong lúc nhận nhiều tệp.
+- **Thư mục nhận riêng cho từng máy (`app/node.py`, `app/node_settings.py`, `app/settings.py`, `app/transfers.py`, `app/web_guest.py`, `ui/device_panel.py`, `ui/web_guest_page.py`):** thêm tùy chọn chọn thư mục lưu tệp riêng cho từng thiết bị ở cột bên phải trên cả ứng dụng máy tính và Web Guest bằng hộp thoại chọn thư mục của hệ điều hành.
+- **Trình xem ảnh nâng cao (`ui/thumbnails.py`):** bổ sung chế độ xem ảnh toàn màn hình, thu phóng, kéo di chuyển vùng ảnh và sao chép nhanh ảnh trong hộp thoại xem nhanh.
+
 ### Changed
 - **Thu gọn mục Nâng cao trong Cài đặt (`ui/settings.py`, `ui/settings_controller.py`, `ui/i18n/`):** bỏ khung **Ủng hộ dự án** và khung **Giấy phép** riêng lẻ, gộp dòng thông tin giấy phép GNU GPL phiên bản 3 cùng nút **Thông báo bên thứ ba** (khi chạy bản đóng gói) vào chung khung **Phiên bản**.
+- **Chuẩn hóa khung chat, hộp thoại & giao diện Web di động (`ui/chat.py`, `ui/chat_actions.py`, `ui/theme.py`, `ui/widgets_controls.py`, `ui/widgets_feedback.py`, `net/web_hub_assets.py`, `net/web_guest_assets.py`):** giữ ô nhập tin nhắn 1 dòng khi rỗng, tối ưu khung chat Web Hub trên điện thoại khi bật bàn phím ảo, thêm hiệu ứng thông báo khi có tin nhắn mới, sửa bố cục khi thu nhỏ cửa sổ, tắt âm thanh bấm nút thừa và đồng bộ giao diện thẻ thiết bị/avatar cùng hộp thoại xác nhận.
 
 ## [1.9.0] - 2026-12-06
 
