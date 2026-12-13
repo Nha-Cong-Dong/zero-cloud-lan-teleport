@@ -1135,8 +1135,8 @@ class TransferManager:
             return
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(timeout):
-                for outbox in outboxes:
-                    await outbox.idle.wait()
+                for ob in outboxes:
+                    await ob.idle.wait()
 
     async def close(self) -> None:
         """Hủy task mạng, chờ các hàng đĩa xong tối đa `CLOSE_DISK_WAIT`, xả bia mộ, đóng thư mục nhận.
