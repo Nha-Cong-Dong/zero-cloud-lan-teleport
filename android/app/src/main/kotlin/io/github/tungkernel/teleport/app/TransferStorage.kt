@@ -281,6 +281,7 @@ internal fun scanResumableTransfers(
     stagingRoot: File,
     trustedDeviceIds: Set<String>,
     nowMs: Long = System.currentTimeMillis(),
+    retentionMs: Long = TransferManifestStore.RESUME_TTL_MS,
 ): List<PendingTransferManifest> {
     if (!stagingRoot.exists()) {
         return emptyList()
@@ -289,7 +290,7 @@ internal fun scanResumableTransfers(
     val keptByPeer = LinkedHashMap<Pair<String, Direction>, Pair<File, PendingTransferManifest>>()
     for (child in children) {
         if (child.isDirectory) {
-            processStagingChild(child, trustedDeviceIds, nowMs, keptByPeer)
+            processStagingChild(child, trustedDeviceIds, nowMs, retentionMs, keptByPeer)
         }
     }
     return keptByPeer.values.map { it.second }
@@ -299,9 +300,10 @@ private fun processStagingChild(
     child: File,
     trustedDeviceIds: Set<String>,
     nowMs: Long,
+    retentionMs: Long,
     keptByPeer: MutableMap<Pair<String, Direction>, Pair<File, PendingTransferManifest>>,
 ) {
-    val manifest = loadValidManifest(child, trustedDeviceIds, nowMs)
+    val manifest = loadValidManifest(child, trustedDeviceIds, nowMs, retentionMs)
     if (manifest == null) {
         child.deleteRecursively()
         return
@@ -320,13 +322,24 @@ private fun loadValidManifest(
     dir: File,
     trustedDeviceIds: Set<String>,
     nowMs: Long,
+    retentionMs: Long,
 ): PendingTransferManifest? {
     val manifest = TransferManifestStore.load(dir) ?: return null
     val withinTtl =
-        nowMs - manifest.updatedAtMs <= TransferManifestStore.RESUME_TTL_MS &&
+        nowMs - manifest.updatedAtMs <= retentionMs &&
             manifest.updatedAtMs <= nowMs + TransferManifestStore.FUTURE_SKEW_MS
     val matchesPeer = manifest.transferId == dir.name && manifest.peerDeviceId in trustedDeviceIds
     return manifest.takeIf { withinTtl && matchesPeer }
+}
+
+/** Tính tổng dung lượng (byte) các tệp tạm đang nằm trong thư mục staging. */
+internal fun stagingDirectoryBytes(stagingRoot: File): Long {
+    if (!stagingRoot.exists()) {
+        return 0L
+    }
+    return runCatching {
+        stagingRoot.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }.getOrDefault(0L)
 }
 
 /** Dọn dẹp thư mục tạm `.part`/`.state` còn sót từ phiên chạy trước bị tắt đột ngột. */

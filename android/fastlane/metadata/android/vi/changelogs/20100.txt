@@ -1,0 +1,4 @@
+ZCL Teleport 2.1.0 cho Android:
+- Đồng bộ giao diện với bản máy tính: 24 token màu, 6 màu nhấn, font Bricolage Grotesque, biểu tượng Fluent và bố cục 2–3 cột trên màn rộng.
+- Làm mới màn chat: xem trước ảnh (lightbox), mở/chia sẻ từng tệp, gửi lại, dán clipboard, tìm kiếm, tự nối lại và xếp hàng truyền.
+- Thêm màn hình chào, hộp lời mời nhận nổi, thông báo Nhận/Từ chối, tự động nhận theo máy, tìm máy vòng tròn và 6 mục Cài đặt.

@@ -1,0 +1,408 @@
+package io.github.tungkernel.teleport.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import io.github.tungkernel.teleport.app.PeerStatus
+import io.github.tungkernel.teleport.ui.R
+import io.github.tungkernel.teleport.ui.UiCopy
+import io.github.tungkernel.teleport.ui.components.ActionRow
+import io.github.tungkernel.teleport.ui.components.ConnectByIpDialog
+import io.github.tungkernel.teleport.ui.components.DeviceAvatar
+import io.github.tungkernel.teleport.ui.components.IconAction
+import io.github.tungkernel.teleport.ui.components.LabeledSwitch
+import io.github.tungkernel.teleport.ui.components.PageTopBar
+import io.github.tungkernel.teleport.ui.components.QuietButton
+import io.github.tungkernel.teleport.ui.components.SectionHeader
+import io.github.tungkernel.teleport.ui.components.SettingRow
+import io.github.tungkernel.teleport.ui.components.StatusChip
+import io.github.tungkernel.teleport.ui.components.Tone
+import io.github.tungkernel.teleport.ui.components.ToneText
+import io.github.tungkernel.teleport.ui.osLabel
+import io.github.tungkernel.teleport.ui.presenceLine
+import io.github.tungkernel.teleport.ui.theme.Teleport
+import io.github.tungkernel.teleport.ui.theme.TeleportDimens
+import java.util.Locale
+
+/**
+ * Thông tin một máy đã ghép đôi, đồng bộ khung bên phải của bản máy tính: avatar theo OS, tên, trạng thái,
+ * chip “Kết nối mã hóa an toàn”, 3 nút tròn thao tác nhanh, mục “Tùy chỉnh cho máy này” (tự động nhận riêng),
+ * và mục “Kết nối và bảo mật” (mã máy, kết nối bằng IP, xóa lịch sử, hủy ghép đôi).
+ */
+@Composable
+fun DeviceInfoScreen(
+    peer: PeerStatus,
+    os: String?,
+    autoAcceptEnabled: Boolean,
+    copy: UiCopy,
+    modifier: Modifier = Modifier,
+    onBack: (() -> Unit)?,
+    onSearchInChat: () -> Unit,
+    onToggleAutoAccept: (Boolean) -> Unit,
+    onReconnect: () -> Unit,
+    onConnectByIp: (ip: String, port: Int) -> Unit,
+    onInvalidAddress: () -> Unit,
+    onClearHistory: () -> Unit,
+    onCopiedValue: (String) -> Unit,
+    onUnpair: () -> Unit,
+) {
+    val t = Teleport.tokens
+    val clipboard = LocalClipboardManager.current
+    val effectiveOs = peer.os ?: os
+    var confirmUnpair by remember { mutableStateOf(false) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
+    var showConnectIp by remember { mutableStateOf(false) }
+
+    val copyFingerprint = {
+        clipboard.setText(AnnotatedString(peer.shortFingerprint))
+        onCopiedValue(peer.shortFingerprint)
+    }
+    DeviceInfoContent(
+        peer = peer,
+        os = effectiveOs,
+        autoAcceptEnabled = autoAcceptEnabled,
+        copy = copy,
+        modifier = modifier,
+        onBack = onBack,
+        onSearchInChat = onSearchInChat,
+        onToggleAutoAccept = onToggleAutoAccept,
+        onReconnect = onReconnect,
+        onCopyFingerprint = copyFingerprint,
+        onOpenConnectIp = { showConnectIp = true },
+        onRequestClearHistory = { confirmClearHistory = true },
+        onRequestUnpair = { confirmUnpair = true },
+    )
+    DeviceInfoDialogs(
+        peer = peer,
+        showConnectIp = showConnectIp,
+        confirmClearHistory = confirmClearHistory,
+        confirmUnpair = confirmUnpair,
+        copy = copy,
+        onDismissConnectIp = { showConnectIp = false },
+        onConnectByIp = onConnectByIp,
+        onInvalidAddress = onInvalidAddress,
+        onDismissClearHistory = { confirmClearHistory = false },
+        onConfirmClearHistory = {
+            confirmClearHistory = false
+            onClearHistory()
+        },
+        onDismissUnpair = { confirmUnpair = false },
+        onConfirmUnpair = {
+            confirmUnpair = false
+            onUnpair()
+        },
+    )
+}
+
+@Composable
+private fun DeviceInfoContent(
+    peer: PeerStatus,
+    os: String?,
+    autoAcceptEnabled: Boolean,
+    copy: UiCopy,
+    modifier: Modifier,
+    onBack: (() -> Unit)?,
+    onSearchInChat: () -> Unit,
+    onToggleAutoAccept: (Boolean) -> Unit,
+    onReconnect: () -> Unit,
+    onCopyFingerprint: () -> Unit,
+    onOpenConnectIp: () -> Unit,
+    onRequestClearHistory: () -> Unit,
+    onRequestUnpair: () -> Unit,
+) {
+    val t = Teleport.tokens
+    Column(modifier = modifier.background(t.surface)) {
+        if (onBack != null) {
+            PageTopBar(title = copy.deviceInfoLabel, onBack = onBack, backLabel = copy.backLabel)
+        }
+        Column(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            DeviceInfoHeader(peer, os, copy, onSearchInChat, onReconnect, onCopyFingerprint)
+            Spacer(Modifier.height(20.dp))
+            PeerCustomSection(autoAcceptEnabled, copy, onToggleAutoAccept)
+            Spacer(Modifier.height(20.dp))
+            ConnectionSecuritySection(
+                peer,
+                os,
+                copy,
+                onCopyFingerprint,
+                onOpenConnectIp,
+                onReconnect,
+                onRequestClearHistory,
+                onRequestUnpair,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeviceInfoHeader(
+    peer: PeerStatus,
+    os: String?,
+    copy: UiCopy,
+    onSearchInChat: () -> Unit,
+    onReconnect: () -> Unit,
+    onCopyFingerprint: () -> Unit,
+) {
+    val t = Teleport.tokens
+    DeviceAvatar(os = os, online = peer.online, size = 72.dp)
+    Spacer(Modifier.height(12.dp))
+    Text(
+        text = peer.name,
+        style = MaterialTheme.typography.titleLarge,
+        color = t.text,
+        textAlign = TextAlign.Center,
+    )
+    Spacer(Modifier.height(4.dp))
+    ToneText(
+        text = presenceLine(peer.online, os, peer.address, copy),
+        tone = Tone.MUTED,
+        textAlign = TextAlign.Center,
+    )
+    if (peer.online) {
+        Spacer(Modifier.height(12.dp))
+        StatusChip(text = copy.secureConnectionLabel, icon = R.drawable.ic_lock_closed)
+    }
+    Spacer(Modifier.height(16.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconAction(
+            icon = R.drawable.ic_search,
+            contentDescription = copy.searchChatHint,
+            outlined = true,
+            onClick = onSearchInChat,
+        )
+        IconAction(
+            icon = R.drawable.ic_arrow_clockwise,
+            contentDescription = copy.reconnectLabel,
+            outlined = true,
+            enabled = !peer.online && peer.address != null && peer.port != null,
+            onClick = onReconnect,
+        )
+        IconAction(
+            icon = R.drawable.ic_copy,
+            contentDescription = copy.copyDeviceIdLabel,
+            outlined = true,
+            onClick = onCopyFingerprint,
+        )
+    }
+}
+
+@Composable
+private fun PeerCustomSection(
+    autoAcceptEnabled: Boolean,
+    copy: UiCopy,
+    onToggleAutoAccept: (Boolean) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SectionHeader(text = copy.peerCustomSectionLabel)
+        Spacer(Modifier.height(6.dp))
+        SettingRow(
+            title = copy.autoAcceptPeerLabel,
+            description = copy.autoAcceptPeerHint,
+            trailing = {
+                LabeledSwitch(
+                    checked = autoAcceptEnabled,
+                    onCheckedChange = onToggleAutoAccept,
+                    onLabel = copy.switchOn,
+                    offLabel = copy.switchOff,
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun DeviceInfoDialogs(
+    peer: PeerStatus,
+    showConnectIp: Boolean,
+    confirmClearHistory: Boolean,
+    confirmUnpair: Boolean,
+    copy: UiCopy,
+    onDismissConnectIp: () -> Unit,
+    onConnectByIp: (String, Int) -> Unit,
+    onInvalidAddress: () -> Unit,
+    onDismissClearHistory: () -> Unit,
+    onConfirmClearHistory: () -> Unit,
+    onDismissUnpair: () -> Unit,
+    onConfirmUnpair: () -> Unit,
+) {
+    if (showConnectIp) {
+        val initial =
+            if (!peer.address.isNullOrBlank() && peer.port != null) {
+                "${peer.address}:${peer.port}"
+            } else {
+                peer.address.orEmpty()
+            }
+        ConnectByIpDialog(
+            peerName = peer.name,
+            initialAddress = initial,
+            copy = copy,
+            onDismiss = onDismissConnectIp,
+            onConnect = onConnectByIp,
+            onInvalidAddress = onInvalidAddress,
+        )
+    }
+    if (confirmClearHistory) {
+        ClearHistoryConfirmDialog(
+            title = String.format(Locale.US, copy.clearPeerHistoryConfirmTitle, peer.name),
+            body = copy.clearPeerHistoryConfirmBody,
+            confirmLabel = copy.confirmLabel,
+            cancelLabel = copy.cancelLabel,
+            onDismiss = onDismissClearHistory,
+            onConfirm = onConfirmClearHistory,
+        )
+    }
+    if (confirmUnpair) {
+        UnpairConfirmDialog(
+            copy = copy,
+            peerName = peer.name,
+            onDismiss = onDismissUnpair,
+            onConfirm = onConfirmUnpair,
+        )
+    }
+}
+
+@Composable
+private fun ConnectionSecuritySection(
+    peer: PeerStatus,
+    os: String?,
+    copy: UiCopy,
+    onCopyFingerprint: () -> Unit,
+    onConnectByIp: () -> Unit,
+    onReconnect: () -> Unit,
+    onRequestClearHistory: () -> Unit,
+    onRequestUnpair: () -> Unit,
+) {
+    val t = Teleport.tokens
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SectionHeader(text = copy.connectionSectionLabel)
+        ToneText(
+            text = String.format(Locale.US, copy.deviceIdTemplate, peer.deviceId.take(DEVICE_ID_CHARS)),
+            tone = Tone.MUTED,
+        )
+        osLabel(os)?.let { ToneText(text = it, tone = Tone.MUTED) }
+        Text(
+            text = peer.shortFingerprint,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = FontFamily.Monospace,
+            color = t.accentText,
+            modifier =
+                Modifier
+                    .clip(RoundedCornerShape(TeleportDimens.RadiusControl))
+                    .clickable(role = Role.Button, onClick = onCopyFingerprint)
+                    .padding(vertical = 4.dp),
+        )
+        Spacer(Modifier.height(TeleportDimens.SpaceM))
+        if (peer.address != null && peer.port != null) {
+            ActionRow(
+                text = copy.reconnectLabel,
+                icon = R.drawable.ic_arrow_clockwise,
+                onClick = onReconnect,
+                enabled = !peer.online,
+            )
+        }
+        ActionRow(
+            text = copy.connectByIpLabel,
+            icon = R.drawable.ic_globe,
+            onClick = onConnectByIp,
+        )
+        ActionRow(
+            text = copy.clearPeerHistoryLabel,
+            icon = R.drawable.ic_delete,
+            onClick = onRequestClearHistory,
+        )
+        ActionRow(
+            text = copy.unpairLabel,
+            icon = R.drawable.ic_link_dismiss,
+            danger = true,
+            onClick = onRequestUnpair,
+        )
+    }
+}
+
+private const val DEVICE_ID_CHARS = 8
+
+/** Hộp xác nhận xóa lịch sử trò chuyện và lượt truyền. */
+@Composable
+fun ClearHistoryConfirmDialog(
+    title: String,
+    body: String,
+    confirmLabel: String,
+    cancelLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val t = Teleport.tokens
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = t.surfaceRaised,
+        titleContentColor = t.text,
+        textContentColor = t.textMuted,
+        title = { Text(text = title, style = MaterialTheme.typography.titleMedium, color = t.text) },
+        text = { Text(text = body, color = t.textMuted) },
+        confirmButton = { QuietButton(text = confirmLabel, danger = true, onClick = onConfirm) },
+        dismissButton = { QuietButton(text = cancelLabel, onClick = onDismiss) },
+    )
+}
+
+/** Hộp xác nhận hủy ghép đôi; nút xác nhận là nút nguy hiểm (chữ `danger`). */
+@Composable
+fun UnpairConfirmDialog(
+    copy: UiCopy,
+    peerName: String? = null,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val t = Teleport.tokens
+    val title =
+        if (!peerName.isNullOrBlank()) {
+            String.format(Locale.US, copy.unpairConfirmNamedTitle, peerName)
+        } else {
+            copy.unpairConfirmTitle
+        }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = t.surfaceRaised,
+        titleContentColor = t.text,
+        textContentColor = t.textMuted,
+        title = { Text(text = title, style = MaterialTheme.typography.titleMedium, color = t.text) },
+        text = { Text(text = copy.unpairConfirmBody, color = t.textMuted) },
+        confirmButton = { QuietButton(text = copy.unpairLabel.trimEnd('…'), danger = true, onClick = onConfirm) },
+        dismissButton = { QuietButton(text = copy.cancelLabel, onClick = onDismiss) },
+    )
+}

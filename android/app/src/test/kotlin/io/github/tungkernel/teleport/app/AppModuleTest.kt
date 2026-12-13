@@ -33,6 +33,28 @@ class AppModuleTest {
     }
 
     @Test
+    fun accentMatchesDesktopSetAndMigratesLegacyValues() {
+        assertEquals(listOf("mint", "ocean", "violet", "rose", "amber", "graphite"), AppSettings.ACCENTS)
+        assertEquals(AppSettings.ACCENT_MINT, AppSettings().accentColor)
+        val expected =
+            mapOf(
+                "forest" to "mint",
+                "coral" to "rose",
+                "indigo" to "violet",
+                "slate" to "graphite",
+                "ocean" to "ocean",
+                "amber" to "amber",
+                "khong-ro" to "mint",
+            )
+        for ((stored, migrated) in expected) {
+            val dir = tempFolder.newFolder("accent_$stored")
+            File(dir, AppSettingsStore.SETTINGS_FILE).writeText("{\"accent_color\": \"$stored\"}", Charsets.UTF_8)
+            assertEquals(migrated, AppSettingsStore.load(dir).accentColor)
+        }
+        assertEquals(AppSettings.DEFAULT_ACCENT, AppSettings.accentFromSetting(null))
+    }
+
+    @Test
     fun historyStoreHandlesCorruptJsonAndTrimsLimits() {
         val dir = tempFolder.newFolder("history")
         File(dir, HistoryStore.HISTORY_FILE).writeText("{not-valid-json")
@@ -160,5 +182,68 @@ class AppModuleTest {
                 sameVolume = false,
             ),
         )
+    }
+
+    @Test
+    fun settingsStorePersistsNewUxFieldsAndKeepsLegacyDefaults() {
+        val dir = tempFolder.newFolder("settings_ux")
+        val saved =
+            AppSettings(
+                autoAcceptPeerIds = setOf("peerB", "peerA"),
+                knownPeerOs = mapOf("peerA" to "windows"),
+                subfolderPerTransfer = true,
+                tempRetentionDays = 14,
+                onboardingCompleted = true,
+            )
+        AppSettingsStore.save(dir, saved)
+        val loaded = AppSettingsStore.load(dir)
+        assertEquals(setOf("peerA", "peerB"), loaded.autoAcceptPeerIds)
+        assertEquals(mapOf("peerA" to "windows"), loaded.knownPeerOs)
+        assertTrue(loaded.subfolderPerTransfer)
+        assertEquals(14, loaded.tempRetentionDays)
+        assertTrue(loaded.onboardingCompleted)
+
+        // File cũ thiếu onboarding_completed không ép người dùng cũ xem lại màn hình chào.
+        val legacyDir = tempFolder.newFolder("settings_legacy")
+        File(legacyDir, AppSettingsStore.SETTINGS_FILE).writeText("""{"device_name":"OldPhone"}""", Charsets.UTF_8)
+        val legacy = AppSettingsStore.load(legacyDir)
+        assertEquals("OldPhone", legacy.deviceName)
+        assertTrue(legacy.onboardingCompleted)
+        assertEquals(AppSettings.DEFAULT_TEMP_RETENTION_DAYS, legacy.tempRetentionDays)
+    }
+
+    @Test
+    fun historyStorePersistsFileSummariesAndClearAllWorks() {
+        val dir = tempFolder.newFolder("history_files")
+        val tx =
+            TransferSnapshot(
+                transferId = "tx_multi",
+                peerDeviceId = "peer1",
+                peerName = "MayA",
+                direction = Direction.RECEIVE,
+                status = TransferStatus.COMPLETED,
+                statusMessage = "Đã hoàn tất",
+                completedBytes = 300L,
+                totalBytes = 300L,
+                currentFileIndex = 1,
+                totalFiles = 2,
+                currentFileName = "b.jpg",
+                timestampMs = 9999L,
+                files =
+                    listOf(
+                        TransferFileSummary("a.jpg", "a.jpg", 100L),
+                        TransferFileSummary("b.jpg", "sub/b.jpg", 200L),
+                    ),
+            )
+        HistoryStore.save(dir, HistoryData(chats = emptyList(), transfers = listOf(tx)))
+        val loaded = HistoryStore.load(dir)
+        assertEquals(2, loaded.transfers.first().files.size)
+        assertEquals("sub/b.jpg", loaded.transfers.first().files[1].relPath)
+
+        val buf = TransferHistoryBuffer()
+        buf.load(loaded.transfers)
+        assertEquals(1, buf.combine(emptyList()).size)
+        buf.clearAll()
+        assertTrue(buf.combine(emptyList()).isEmpty())
     }
 }

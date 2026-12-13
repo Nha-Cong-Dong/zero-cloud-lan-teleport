@@ -1,6 +1,7 @@
 package io.github.tungkernel.teleport.ui
 
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
@@ -76,6 +77,20 @@ class AndroidSmokeInstrumentedTest {
         service.onTimeout(1, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         assertTrue(timedOut)
         TeleportService.timeoutHandler = null
+    }
+
+    @Test
+    fun mainActivityThemeHasNoSystemActionBar() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val info = context.packageManager.getActivityInfo(ComponentName(context, MainActivity::class.java), 0)
+        val themeRes = info.themeResource.takeIf { it != 0 } ?: context.applicationInfo.theme
+        assertTrue("Activity phải khai báo theme riêng", themeRes != 0)
+        val attrs = context.obtainStyledAttributes(themeRes, intArrayOf(android.R.attr.windowActionBar))
+        try {
+            assertFalse("Theme không được có ActionBar hệ thống", attrs.getBoolean(0, true))
+        } finally {
+            attrs.recycle()
+        }
     }
 
     companion object {

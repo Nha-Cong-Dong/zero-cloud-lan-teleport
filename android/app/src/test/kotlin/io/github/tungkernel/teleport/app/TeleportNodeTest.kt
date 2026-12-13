@@ -384,6 +384,114 @@ class TeleportNodeTest {
         }
     }
 
+    @Test
+    fun waitingForPairingTemporarilyAllowsPairingWhileStealthEnabled() =
+        runBlocking {
+            val fakeDiscovery = RecordingDiscoveryService()
+            val nodeA = createNode("waitA", discoveryFactory = { fakeDiscovery })
+            val nodeB = createNode("waitB")
+            nodeA.updateSettings { it.copy(deviceName = "HiddenPhone", stealth = true) }
+            try {
+                val portA = nodeA.start(host = LOOPBACK_IP, port = 0)
+                nodeB.start(host = LOOPBACK_IP, port = 0)
+                assertFalse(fakeDiscovery.advertising)
+
+                nodeA.setWaitingForPairing(true)
+                assertTrue(nodeA.waitingForPairing.value)
+                assertTrue(fakeDiscovery.advertising)
+
+                val pairJob = async { nodeB.pairWith(listOf(LOOPBACK_IP), portA) }
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    nodeA.pairingPrompt.first { it != null }
+                    nodeB.pairingPrompt.first { it != null }
+                }
+                nodeA.confirmPairing()
+                nodeB.confirmPairing()
+                assertEquals(PairingOutcome.PAIRED, withTimeout(EVENT_TIMEOUT_MS) { pairJob.await() })
+
+                nodeA.setWaitingForPairing(false)
+                assertFalse(nodeA.waitingForPairing.value)
+                assertFalse(fakeDiscovery.advertising)
+            } finally {
+                nodeA.stop()
+                nodeB.stop()
+            }
+        }
+
+    private fun createUxTestNode(
+        cfgDir: File,
+        outDir: File,
+        stagingTag: String,
+        wrapper: PassthroughKeyWrapper,
+        osName: String,
+    ): TeleportNode =
+        TeleportNode(
+            TeleportNodeConfig(
+                configDir = cfgDir,
+                stagingDir = tempFolder.newFolder(stagingTag),
+                keyWrapper = wrapper,
+                exporterProvider = { DirectoryReceiveExporter(outDir) },
+                osName = osName,
+            ),
+        )
+
+    @Test
+    fun perPeerAutoAcceptQueuedSendRenameSyncAndClearHistoryWorkEndToEnd() =
+        runBlocking {
+            val wrapper = PassthroughKeyWrapper()
+            val cfgA = tempFolder.newFolder("uxA")
+            val cfgB = tempFolder.newFolder("uxB")
+            val outA = tempFolder.newFolder("uxOutA")
+            val outB = tempFolder.newFolder("uxOutB")
+            val idA = DeviceIdentity.loadOrCreateIdentity(cfgA, wrapper)
+            val idB = DeviceIdentity.loadOrCreateIdentity(cfgB, wrapper)
+            TrustStore.load(cfgA).add(DeviceIdentity.peerCertFromPem(idB.certPem), "OldNameB")
+            TrustStore.load(cfgB).add(DeviceIdentity.peerCertFromPem(idA.certPem), "OldNameA")
+
+            val nodeA = createUxTestNode(cfgA, outA, "uxStgA", wrapper, "android")
+            val nodeB = createUxTestNode(cfgB, outB, "uxStgB", wrapper, "windows")
+            nodeA.updateSettings { it.copy(deviceName = "NewPhoneA") }
+            nodeB.updateSettings {
+                it.copy(deviceName = "NewDesktopB", autoAccept = false, autoAcceptPeerIds = setOf(idA.deviceId))
+            }
+            try {
+                val portB = nodeB.start(host = LOOPBACK_IP, port = 0)
+                nodeA.start(host = LOOPBACK_IP, port = 0)
+                nodeA.connectPeer(idB.deviceId, listOf(LOOPBACK_IP), portB)
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    nodeA.peers.first { list -> list.any { it.deviceId == idB.deviceId && it.online } }
+                    nodeB.peers.first { list -> list.any { it.deviceId == idA.deviceId && it.online } }
+                }
+                assertEquals("NewDesktopB", nodeA.peers.value.first { it.deviceId == idB.deviceId }.name)
+                assertEquals("windows", nodeA.peers.value.first { it.deviceId == idB.deviceId }.os)
+                assertEquals("NewPhoneA", nodeB.peers.value.first { it.deviceId == idA.deviceId }.name)
+                assertEquals("android", nodeB.peers.value.first { it.deviceId == idA.deviceId }.os)
+
+                val f1 = tempFolder.newFile("first.txt").apply { writeText("mot") }
+                val f2 = tempFolder.newFile("second.txt").apply { writeText("hai") }
+                val tx1 = nodeA.sendFiles(idB.deviceId, listOf(LocalFileSource(f1)))
+                val tx2 = nodeA.sendFiles(idB.deviceId, listOf(LocalFileSource(f2)))
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    nodeB.transfers.first { list ->
+                        list.any { it.transferId == tx1 && it.status == TransferStatus.COMPLETED } &&
+                            list.any { it.transferId == tx2 && it.status == TransferStatus.COMPLETED }
+                    }
+                }
+                assertEquals("mot", File(outB, "first.txt").readText())
+                assertEquals("hai", File(outB, "second.txt").readText())
+
+                nodeA.sendChatText(idB.deviceId, "hello")
+                withTimeout(EVENT_TIMEOUT_MS) { nodeB.chatMessages.first { it.isNotEmpty() } }
+                nodeB.clearHistoryForPeer(idA.deviceId)
+                assertTrue(nodeB.chatMessages.value.isEmpty())
+                assertTrue(nodeB.transfers.value.isEmpty())
+                assertTrue(nodeB.peers.value.any { it.deviceId == idA.deviceId })
+            } finally {
+                nodeA.stop()
+                nodeB.stop()
+            }
+        }
+
     companion object {
         private const val LOOPBACK_IP = "127.0.0.1"
         private const val GLOBAL_TIMEOUT_SEC = 60L

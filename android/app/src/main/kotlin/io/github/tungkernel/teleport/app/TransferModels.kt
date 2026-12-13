@@ -20,6 +20,7 @@ import java.util.UUID
 /** Khóa trạng thái song ngữ cho lượt truyền, dùng bởi tầng UI và thông báo Foreground Service. */
 enum class TransferNoteKey {
     NONE,
+    QUEUED,
     PREPARING,
     WAITING_ACCEPT,
     SENDING,
@@ -44,6 +45,7 @@ enum class TransferNoteKey {
 private val NOTE_TRANSLATIONS: Map<TransferNoteKey, Pair<String, String>> =
     mapOf(
         TransferNoteKey.NONE to ("" to ""),
+        TransferNoteKey.QUEUED to ("Đang xếp hàng..." to "Queued..."),
         TransferNoteKey.PREPARING to ("Đang chuẩn bị nhận..." to "Preparing to receive..."),
         TransferNoteKey.WAITING_ACCEPT to ("Đang chờ chấp nhận..." to "Waiting for acceptance..."),
         TransferNoteKey.SENDING to ("Đang gửi tệp..." to "Sending files..."),
@@ -78,6 +80,14 @@ fun formatTransferNote(
     return if (language == AppSettings.LANG_EN) pair.second else pair.first
 }
 
+/** Tóm tắt một tệp trong lượt truyền để hiển thị danh sách nhiều tệp trên giao diện. */
+data class TransferFileSummary(
+    val name: String,
+    val relPath: String,
+    val size: Long,
+    val isDir: Boolean = false,
+)
+
 /** Ảnh chụp trạng thái một lượt truyền phục vụ tầng UI và dịch vụ nền. */
 data class TransferSnapshot(
     val transferId: String,
@@ -95,6 +105,7 @@ data class TransferSnapshot(
     val failureDetail: TransferFailureDetail? = null,
     val statusNoteKey: TransferNoteKey = TransferNoteKey.NONE,
     val timestampMs: Long = 0L,
+    val files: List<TransferFileSummary> = emptyList(),
 )
 
 /** Cầu nối gửi message điều khiển và truy vấn thông tin peer đang kết nối cho [TransferEngine]. */
@@ -244,5 +255,14 @@ internal fun buildTransferSnapshot(
         failureDetail = st.failureDetail,
         statusNoteKey = noteKey,
         timestampMs = t.createdAtMs,
+        files =
+            st.files.map { f ->
+                TransferFileSummary(
+                    name = f.entry.name,
+                    relPath = f.sanitizedRelPath,
+                    size = f.entry.size,
+                    isDir = f.entry.isDir,
+                )
+            },
     )
 }

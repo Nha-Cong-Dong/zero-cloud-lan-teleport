@@ -27,7 +27,8 @@ internal object HistoryStore {
     const val HISTORY_FILE: String = "history.json"
     const val HISTORY_VERSION: Int = 1
     const val MAX_CHAT_ENTRIES: Int = 500
-    const val MAX_TRANSFER_ENTRIES: Int = 200
+    const val MAX_TRANSFER_ENTRIES: Int = 1000
+    const val MAX_TRANSFERS_PER_PEER: Int = 100
     private val jsonFormatter = Json { prettyPrint = true }
 
     fun load(configDir: File): HistoryData {
@@ -158,6 +159,25 @@ internal object HistoryStore {
                     }
                 },
             )
+            if (tx.files.isNotEmpty()) {
+                put(
+                    "files",
+                    buildJsonArray {
+                        for (f in tx.files) {
+                            add(
+                                buildJsonObject {
+                                    put("name", f.name)
+                                    put("rel_path", f.relPath)
+                                    put("size", f.size)
+                                    if (f.isDir) {
+                                        put("is_dir", true)
+                                    }
+                                },
+                            )
+                        }
+                    },
+                )
+            }
         }
 
     private fun parseTransfer(obj: JsonObject): TransferSnapshot? {
@@ -185,7 +205,21 @@ internal object HistoryStore {
             failureDetail = parseEnum<TransferFailureDetail>(obj, "failure_detail"),
             statusNoteKey = parseEnum<TransferNoteKey>(obj, "status_note_key") ?: TransferNoteKey.NONE,
             timestampMs = longOrNull(obj, "timestamp_ms") ?: 0L,
+            files = parseFileSummaries(obj),
         )
+    }
+
+    private fun parseFileSummaries(obj: JsonObject): List<TransferFileSummary> =
+        (obj["files"] as? JsonArray)
+            ?.mapNotNull { elem -> (elem as? JsonObject)?.let(::parseFileSummary) }
+            .orEmpty()
+
+    private fun parseFileSummary(obj: JsonObject): TransferFileSummary? {
+        val name = stringOrNull(obj, "name") ?: return null
+        val relPath = stringOrNull(obj, "rel_path") ?: name
+        val size = longOrNull(obj, "size") ?: 0L
+        val isDir = boolOrNull(obj, "is_dir") ?: false
+        return TransferFileSummary(name = name, relPath = relPath, size = size, isDir = isDir)
     }
 
     private fun parseExportedFiles(obj: JsonObject): List<ExportedFile> =
@@ -251,9 +285,23 @@ internal class TransferHistoryBuffer {
         items.removeAll { it.peerDeviceId == peerDeviceId }
     }
 
+    fun clearAll() {
+        items.clear()
+    }
+
     fun recordTerminal(snap: TransferSnapshot) {
         items.removeAll { it.transferId == snap.transferId }
         items.add(snap)
+        var peerCount = items.count { it.peerDeviceId == snap.peerDeviceId }
+        if (peerCount > HistoryStore.MAX_TRANSFERS_PER_PEER) {
+            val iter = items.iterator()
+            while (iter.hasNext() && peerCount > HistoryStore.MAX_TRANSFERS_PER_PEER) {
+                if (iter.next().peerDeviceId == snap.peerDeviceId) {
+                    iter.remove()
+                    peerCount--
+                }
+            }
+        }
         if (items.size > HistoryStore.MAX_TRANSFER_ENTRIES) {
             val drop = items.size - HistoryStore.MAX_TRANSFER_ENTRIES
             repeat(drop) { items.removeAt(0) }
