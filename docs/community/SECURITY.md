@@ -34,9 +34,9 @@ Mô hình mối đe dọa và biện pháp: [mvp.md](../product/mvp.md) mục 11
 
 ### Quy trình đóng gói và xác minh toàn vẹn (Build & Integrity Process)
 
-- Toàn bộ tệp thực thi phát hành chính thức (`teleport.exe`, `Teleport.exe`, bộ cài `teleport-setup-*-x64.exe`, `.AppImage`, `.dmg` và các gói nén phát hành) được biên dịch hoàn toàn tự động từ mã nguồn công khai trên GitHub Actions (`.github/workflows/build-cli.yml`, `.github/workflows/build-gui.yml`, `.github/workflows/build-linux.yml`, `.github/workflows/build-macos.yml`, `.github/workflows/release.yml`).
-- Việc ký mã cho bộ cài Windows hiện **được tạm hoãn** (đơn đăng ký chương trình ký mã nguồn mở miễn phí SignPath Foundation đã bị từ chối). Mọi bản phát hành đều đính kèm tệp `SHA256SUMS.txt` sinh tự động trên CI để người dùng kiểm tra tính nguyên vẹn trước khi chạy.
-- Chỉ các mã nguồn trên nhánh chính (`main`) đã qua kiểm tra tự động hoặc thẻ phiên bản (`v*`) mới được xuất bản thành bản phát hành chính thức.
+- Toàn bộ tệp thực thi phát hành chính thức (`teleport.exe`, `Teleport.exe`, bộ cài `teleport-setup-*-x64.exe`, `.AppImage`, `.dmg`, tệp cài đặt Android `zcl-teleport-android-*.apk` và các gói nén phát hành) được biên dịch hoàn toàn tự động từ mã nguồn công khai trên GitHub Actions (`.github/workflows/build-cli.yml`, `.github/workflows/build-gui.yml`, `.github/workflows/build-linux.yml`, `.github/workflows/build-macos.yml`, `.github/workflows/release.yml`, `.github/workflows/release-android.yml`).
+- Việc ký mã cho bộ cài Windows hiện **được tạm hoãn** (đơn đăng ký chương trình ký mã nguồn mở miễn phí SignPath Foundation đã bị từ chối); riêng bản Windows trên Microsoft Store được Microsoft ký sẵn và tệp `.apk` Android được ký trực tiếp trong quy trình `release-android.yml`. Mọi bản phát hành đều đính kèm tệp `SHA256SUMS.txt` sinh tự động trên CI để người dùng kiểm tra tính nguyên vẹn trước khi chạy.
+- Chỉ các mã nguồn trên nhánh chính (`main`) đã qua kiểm tra tự động hoặc thẻ phiên bản (`v*`, `android-v*`) mới được xuất bản thành bản phát hành chính thức.
 
 ### Vai trò chịu trách nhiệm (Team Roles)
 
