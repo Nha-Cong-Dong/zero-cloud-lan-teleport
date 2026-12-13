@@ -5,6 +5,8 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [android-v2.1.0] - 2026-12-13
+
 ### Added
 - **Trải nghiệm di động & tính năng nhận/gửi mới trên Android `v2.1.0` (`android/app/`, `android/ui/`):** bổ sung màn hình chào đầu (First-run), hộp lời mời nhận nổi (`IncomingOfferDialog`), thông báo tương tác **Nhận / Từ chối** và chạm mở thẳng cuộc trò chuyện, Photo Picker, xem trước ảnh (thumbnail + phóng to toàn màn hình), danh sách mở rộng nhiều tệp kèm **Mở / Chia sẻ** từng tệp, nút **Gửi lại**, dán nhanh từ khay nhớ tạm, tìm kiếm trong luồng trò chuyện, nút cuộn xuống tin mới, tự động nhận riêng từng máy, xóa lịch sử, **Chờ ghép đôi** khi ẩn máy, tự động nối lại (`PeerReconnectManager`), xếp hàng lượt truyền (`QUEUED`), tùy chọn thư mục con theo lượt nhận, dọn phần nhận dở theo số ngày và lối tắt tối ưu pin trong Cài đặt.
 
