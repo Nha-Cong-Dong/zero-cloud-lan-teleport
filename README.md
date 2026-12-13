@@ -7,12 +7,12 @@
 # ZCL Teleport
 
 **Send large files, chat directly, and share via browser across computers and phones on the same local network.**<br>
-**Windows · macOS · Linux · Browser Guest Mode (PWA) · No middleman · No accounts · Resumes automatically.**
+**Windows · macOS · Linux · Android · Browser Guest Mode (PWA) · No middleman · No accounts · Resumes automatically.**
 
 [![CI](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/actions/workflows/ci.yml/badge.svg)](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Nha-Cong-Dong/zero-cloud-lan-teleport?include_prereleases)](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases)
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-9P97Z0HJFV1W-0078D4?logo=microsoft&logoColor=white)](https://apps.microsoft.com/detail/9P97Z0HJFV1W)
-![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-555)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)
 [![Sponsor](https://img.shields.io/badge/sponsor-tungkernel-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/tungkernel)
@@ -24,7 +24,7 @@
 > **About:** ZCL Teleport moves very large files and shared clipboard content between computers on the same local network. Data goes straight from one machine to the other, encrypted, without passing through any outside server and without collecting any user information. If the connection drops halfway, the app picks up where it stopped as soon as the link is back.
 
 > [!NOTE]
-> **Version `v1.9.0` is ready** with packages for Windows, macOS and Linux. See what changed in [CHANGELOG.md](docs/community/CHANGELOG.md). Roadmap and progress: [ke_hoach.md](docs/product/ke_hoach.md). Measured speeds: [benchmark.md](docs/technical/benchmark.md). Most internal project documents are written in Vietnamese.
+> **Desktop `v1.10.0` is ready** with packages for Windows, macOS and Linux; the **Android app (`v2.1.0`)** is synced with the desktop design and ready for final device check before its tagged release. See what changed in [CHANGELOG.md](docs/community/CHANGELOG.md). Roadmap and progress: [ke_hoach.md](docs/product/ke_hoach.md) and [ke_hoach_android.md](docs/product/ke_hoach_android.md). Measured speeds: [benchmark.md](docs/technical/benchmark.md). Most internal project documents are written in Vietnamese.
 
 ---
 
@@ -285,7 +285,8 @@ Detailed progress per phase lives in [ke_hoach.md](docs/product/ke_hoach.md).
 - **Upgrade `v1.8.0 – v1.8.1`:** interface refresh with motion, a first-minute welcome for new users, a live radar for discovery, a device info side panel, optional sound effects, auto-dismissing notices, `F11` fullscreen, faster network rediscovery and automated package manifest generation (done).
 - **Upgrade `v1.8.5`:** Web LAN Hub & installable PWA with 6-digit PIN access, browser-to-browser pairing and direct memory relay, per-browser isolated chats with an **Auto-accept files** approval toggle, direct peer text messaging, auto-expanding multi-line chat composer with clipboard media paste on Web and desktop, always-on-top device floating drop bubble, and cleaner mouse focus & rounded context menus (done).
 - **Upgrade `v1.9.0`:** Deterministic `protocol = 1` golden test vectors (`tests/vectors/protocol_v1/`), native autostart for Linux (XDG `.desktop` / AppImage) and macOS (`LaunchAgents` `.plist`), macOS/Wayland background clipboard handling, duplicate peer cleanup hint after re-pairing, and standardized `N2` / `N11` measurement scripts (done).
-- **Android (`v2.0.0`):** Kotlin + Jetpack Compose app in [`android/`](android/) built directly on the verified `protocol = 1` contract (feature-complete, completing field verification before tagged release; see [ke_hoach_android.md](docs/product/ke_hoach_android.md)).
+- **Upgrade `v1.10.0`:** Parallel uploads and grouped file cards in Web Guest, per-device receive folders on desktop and Web Guest, full-screen zoom/pan image viewer, streamlined Settings, and mobile-friendly chat refinements (done).
+- **Android (`v2.0.0` – `v2.1.0`):** Kotlin + Jetpack Compose app in [`android/`](android/) built directly on `protocol = 1`, updated in `v2.1.0` with full desktop design parity (24 color tokens, 6 accents, Fluent icons, Bricolage Grotesque headings), onboarding, interactive notifications, Photo Picker, image lightbox, chat search, auto-reconnect, and transfer queue (code & CI complete, pending final real-device check before `android-v2.1.0`; see [ke_hoach_android.md](docs/product/ke_hoach_android.md)).
 
 ---
 

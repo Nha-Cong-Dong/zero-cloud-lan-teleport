@@ -173,7 +173,14 @@ Bản thử nghiệm (alpha, beta) ghi số ở hai dạng, và đây là nơi d
 - Bản thường thì hai dạng bằng nhau (`v1.0.0` ↔ `1.0.0`). Dạng khác (rc, `a1`, `.dev`, `.post`) không phát hành được: workflow dừng.
 - `__version__` có thể đã mang số của bản sắp gắn tag; bản build thử từ `main` khi chưa có tag cũng hiện số đó, phân biệt bằng `<sha7>`.
 
-Bản thử nghiệm (alpha, beta) được phát hành thành GitHub Release đánh dấu pre-release; từ `v1.0.0` là Release thường. Hiện chỉ có bản Windows; bộ cài macOS, Linux và ký mã là việc của Giai đoạn 6 ([ke_hoach.md](../product/ke_hoach.md) mục 5.2).
+Bản thử nghiệm (alpha, beta) được phát hành thành GitHub Release đánh dấu pre-release; từ `v1.0.0` là Release thường với đủ gói Windows, macOS và Linux.
+
+### Phát hành bản Android (`android-v*`)
+Bản Android dùng quy trình và tag riêng (`android-vX.Y.Z`) trong [.github/workflows/release-android.yml](../../.github/workflows/release-android.yml) để không kích hoạt workflow của Desktop:
+1. Cập nhật `versionCode` và `versionName` trong `android/ui/build.gradle.kts`, đồng bộ ghi chú phát hành tại `android/fastlane/metadata/android/{vi,en-US}/changelogs/<versionCode>.txt` và `CHANGELOG.md`.
+2. Đảm bảo đã cấu hình đủ 4 GitHub Secrets ký APK (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) trong cài đặt repo (workflow sẽ từ chối phát hành APK chưa ký).
+3. Merge lên `main`, chạy khô (`dry_run: true`) workflow `Android Release` để kiểm tra APK và `SHA256SUMS.txt`.
+4. Gắn tag `android-vX.Y.Z` (khớp đúng `versionName`) lên commit trên `main` rồi push tag để tự động đóng gói và xuất bản GitHub Release.
 
 Workflow phát hành `release` ([.github/workflows/release.yml](../../.github/workflows/release.yml), “Phát hành” trong tab Actions) chạy khi push tag `v*`. Các bước kiểm và chuẩn bị nằm trong `packaging/release/release.py` (cách gọi: docstring của file):
 - `prepare`: dừng nếu tag không khớp `__version__` theo luật trên, nếu commit của tag không nằm trên `main`, hay nếu `CHANGELOG.md` không có mục của bản đó. Nội dung Release là mục đó cộng vài dòng cố định (bản chưa ký mã: SmartScreen “More info” → “Run anyway”; đọc `DOC-TRUOC.txt`; kiểm SHA-256). Tải sdist của thư viện LGPL (zeroconf) đúng bản ghim từ PyPI và kiểm SHA-256 (`LGPL_SDISTS` trong `packaging/pyinstaller/third_party.py`, phải bằng bản ghim trong `constraints.txt`).

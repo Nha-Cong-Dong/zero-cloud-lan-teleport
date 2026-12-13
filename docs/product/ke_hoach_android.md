@@ -1,6 +1,6 @@
-# Kế hoạch bản Android (v2.0.0) — ZCL Teleport
+# Kế hoạch bản Android (`v2.0.0` – `v2.1.0`) — ZCL Teleport
 
-> **Vai trò:** nguồn duy nhất cho các quyết định kỹ thuật đã chốt, kiến trúc module Gradle, các bẫy kỹ thuật đặc thù của Android và lộ trình phát triển bản Android `v2.0.0`.
+> **Vai trò:** nguồn duy nhất cho các quyết định kỹ thuật đã chốt, kiến trúc module Gradle, các bẫy kỹ thuật đặc thù của Android và lộ trình phát triển bản Android (`v2.0.0` – `v2.1.0`).
 > **Bản chính thức về kỹ thuật dùng chung:** đặc tả giao thức [protocol.md](../technical/protocol.md), phân tầng kiến trúc desktop [architecture.md](../technical/architecture.md), kế hoạch tổng thể [ke_hoach.md](ke_hoach.md) và bộ vector kiểm thử [`tests/vectors/protocol_v1/`](../../tests/vectors/protocol_v1/README.md).
 > **Cập nhật:** 2026-12-13
 
@@ -18,9 +18,9 @@
 
 ---
 
-## 2. Phạm vi `v2.0.0` và phần để sang `v2.1.0`
+## 2. Phạm vi `v2.0.0`, `v2.1.0` và các bản sau
 
-### Phạm vi `v2.0.0`
+### Phạm vi `v2.0.0` (nền tảng lõi)
 - Khám phá thiết bị trong mạng nội bộ qua mDNS (`_teleport._tcp.`) và dự phòng nhập IP thủ công (`ip` hoặc `ip:cổng`).
 - Ghép đôi xác nhận mã 6 chữ số có nonce cam kết hai chiều (Android ↔ Desktop và Android ↔ Android), hỗ trợ chế độ chờ ghép đôi, chế độ ẩn máy và hủy ghép đôi có hiệu lực ngay.
 - Truyền 1 hoặc nhiều tệp, giữ nguyên cấu trúc thư mục con (`rel_path`), kiểm toàn vẹn từng khối 1 MiB kèm Merkle root, tự động nối lại khi mất kết nối (`resume` + nhật ký `.state`) với RAM giữ phẳng.
@@ -29,8 +29,13 @@
 - Chạy `TeleportService` (Foreground Service) khi đang truyền hoặc đang mở phiên nhận tệp, hiển thị thông báo tiến độ kèm nút Hủy.
 - Giao diện song ngữ (Tiếng Việt / English), hỗ trợ chế độ sáng/tối.
 
-### Để sang `v2.1.0` (sau khi `v2.0.0` ổn định)
-- Gửi nhanh clipboard / Quick Settings Tile (do từ Android 10 trở lên hệ điều hành chặn ứng dụng đọc clipboard khi chạy nền).
+### Phạm vi `v2.1.0` (đồng bộ giao diện bản máy tính & hoàn thiện trải nghiệm di động)
+- Đồng bộ hệ thiết kế từ bản máy tính: 24 token màu theo vai trò, 6 bộ màu nhấn (`mint` mặc định), bo góc, font tiêu đề Bricolage Grotesque, bộ biểu tượng Fluent sinh tự động bằng `tools/android_icons.py` có kiểm tra tự động ở `tests/packaging/test_android_design_parity.py`.
+- Chuyển bố cục sang danh sách máy + thẻ **Máy này** (chia 2–3 cột trên màn rộng), trang **Tìm máy mới** vòng tròn đồng tâm, màn **Thông tin máy**, hộp ghép đôi chống giả mã kèm đếm ngược và 6 mục **Cài đặt**.
+- Bổ sung màn hình chào đầu, hộp lời mời nhận nổi (`IncomingOfferDialog`), thông báo tương tác **Nhận / Từ chối**, Photo Picker, xem trước ảnh (thumbnail + lightbox), danh sách mở rộng nhiều tệp kèm **Mở / Chia sẻ** từng tệp, nút **Gửi lại**, dán clipboard, tìm kiếm chat, tự động nhận riêng từng máy, tự động nối lại (`PeerReconnectManager`), xếp hàng lượt truyền (`QUEUED`), thư mục con theo lượt nhận, dọn phần nhận dở và lối tắt tối ưu pin.
+
+### Để sang các bản sau (`v2.2.0+`)
+- Quick Settings Tile gửi nhanh clipboard (do từ Android 10 trở lên hệ điều hành chặn ứng dụng đọc clipboard khi chạy nền).
 - Truyền thông minh phần thay đổi Smart Delta (`delta_probe`, `delta_match`).
 - Chuyền tay nội bộ nhiều máy (`swarm-v1`).
 - Xuất và kiểm chứng biên lai truyền nhận ký số ngoại tuyến (`teleport-receipt-v1`).
@@ -86,10 +91,11 @@ Giữ nguyên ranh giới phụ thuộc một chiều của bản desktop ([arch
 
 ---
 
-## 6. Checklist kiểm thử thực địa trên thiết bị Android thật (`G5`)
+## 6. Checklist kiểm thử thực địa trên thiết bị Android thật (`G5` / `G7`)
 
 - **Mạng Wi-Fi router gia đình/văn phòng:** Xác minh tìm thấy nhau qua `NsdManager`, ghép đôi 6 số hai chiều với máy tính, gửi/nhận tệp > 2 GiB giữ RAM ổn định.
 - **Wi-Fi Hotspot không Internet:** Bật điểm phát di động trên Android cho máy tính kết nối vào, kiểm tra ghép đôi và truyền qua nhập tay `IP:cổng` khi không có Internet.
-- **Ngắt mạng & khóa màn hình giữa chừng:** Tắt màn hình khi truyền tệp lớn để kiểm tra `TeleportService` + `WifiLock(WIFI_MODE_FULL_LOW_LATENCY)` + `PARTIAL_WAKE_LOCK`; bật tắt Wi-Fi giữa lượt truyền để xác minh nối lại đúng khối thiếu.
+- **Ngắt mạng & khóa màn hình giữa chừng:** Tắt màn hình khi truyền tệp lớn để kiểm tra `TeleportService` + `WifiLock(WIFI_MODE_FULL_LOW_LATENCY)` + `PARTIAL_WAKE_LOCK`; bật tắt Wi-Fi giữa lượt truyền để xác minh nối lại đúng khối thiếu và tự động nối lại (`PeerReconnectManager`).
 - **Xuất `MediaStore` & chọn thư mục SAF:** Kiểm tra trạng thái `"Đang lưu tệp..."` với nhiều tệp nhỏ, và kiểm tra quyền ghi bền vững qua `OpenDocumentTree`.
-- **Sẵn sàng F-Droid & Release:** Kiểm tra `dependenciesInfo` đã tắt trong `android/ui/build.gradle.kts`, tệp metadata nằm đúng chuẩn `android/fastlane/metadata/android/{vi,en-US}/`, và workflow `.github/workflows/release-android.yml` đóng gói `.apk` kèm `SHA256SUMS.txt` theo tag `android-v2.0.0`.
+- **Giao diện & trải nghiệm `v2.1.0` trên máy thật:** Kiểm tra bố cục màn hẹp `360 dp` chế độ Sáng/Tối, màn hình chào đầu, Photo Picker, xem trước ảnh (lightbox), thông báo tương tác **Nhận / Từ chối** và chạm mở thẳng cuộc trò chuyện.
+- **Sẵn sàng F-Droid & Release:** Kiểm tra `dependenciesInfo` đã tắt trong `android/ui/build.gradle.kts`, tệp metadata nằm đúng chuẩn `android/fastlane/metadata/android/{vi,en-US}/` (kèm `changelogs/20100.txt`), đã cấu hình đủ 4 GitHub Secrets ký APK (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`), và chạy khô workflow `.github/workflows/release-android.yml` trước khi đẩy tag `android-v2.1.0`.

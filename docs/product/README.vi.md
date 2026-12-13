@@ -7,12 +7,12 @@
 # ZCL Teleport
 
 **Chuyển file dung lượng lớn, nhắn tin trực tiếp và chia sẻ qua trình duyệt giữa máy tính và điện thoại trong cùng mạng nội bộ.**<br>
-**Windows · macOS · Linux · Chế độ Web (PWA) · Không trung gian · Không tài khoản · Tự động tiếp tục.**
+**Windows · macOS · Linux · Android · Chế độ Web (PWA) · Không trung gian · Không tài khoản · Tự động tiếp tục.**
 
 [![CI](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/actions/workflows/ci.yml/badge.svg)](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/actions/workflows/ci.yml)
 [![Bản phát hành](https://img.shields.io/github/v/release/Nha-Cong-Dong/zero-cloud-lan-teleport?include_prereleases&label=b%E1%BA%A3n%20ph%C3%A1t%20h%C3%A0nh)](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases)
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-9P97Z0HJFV1W-0078D4?logo=microsoft&logoColor=white)](https://apps.microsoft.com/detail/9P97Z0HJFV1W)
-![Nền tảng](https://img.shields.io/badge/n%E1%BB%81n%20t%E1%BA%A3ng-Windows%20%7C%20macOS%20%7C%20Linux-555)
+![Nền tảng](https://img.shields.io/badge/n%E1%BB%81n%20t%E1%BA%A3ng-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-555)
 [![Giấy phép](https://img.shields.io/badge/gi%E1%BA%A5y%20ph%C3%A9p-GPL--3.0-blue)](../../LICENSE)
 ![Python](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)
 [![Tài trợ](https://img.shields.io/badge/t%C3%A0i%20tr%E1%BB%A3-tungkernel-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/tungkernel)
@@ -24,7 +24,7 @@
 > **Giới thiệu:** ZCL Teleport giúp bạn chuyển các file dung lượng rất lớn và đồng bộ nội dung sao chép giữa các máy tính trong cùng một mạng nội bộ nhanh chóng, bảo mật trực tiếp giữa hai máy mà không đi qua máy chủ bên ngoài hay thu thập thông tin người dùng. Khi đường truyền bị ngắt giữa chừng, ứng dụng tự động gửi tiếp phần còn lại ngay khi kết nối trở lại.
 
 > [!NOTE]
-> **Phiên bản `v1.9.0` đã sẵn sàng.** Nội dung chi tiết các thay đổi: [docs/community/CHANGELOG.md](../community/CHANGELOG.md). Lộ trình và tiến độ: [docs/product/ke_hoach.md](ke_hoach.md). Kết quả kiểm tra tốc độ thực tế: [docs/technical/benchmark.md](../technical/benchmark.md).
+> **Bản máy tính `v1.10.0` đã sẵn sàng** cho Windows, macOS và Linux; **bản Android (`v2.1.0`)** đã đồng bộ giao diện bản máy tính và hoàn tất kiểm thử tự động, chờ kiểm thử nhanh trên máy thật trước khi gắn tag phát hành. Chi tiết thay đổi: [docs/community/CHANGELOG.md](../community/CHANGELOG.md). Lộ trình và tiến độ: [docs/product/ke_hoach.md](ke_hoach.md) và [docs/product/ke_hoach_android.md](ke_hoach_android.md). Kết quả đo tốc độ thực tế: [docs/technical/benchmark.md](../technical/benchmark.md).
 
 ---
 
@@ -275,7 +275,8 @@ Tiến độ chi tiết từng giai đoạn được cập nhật tại [docs/pr
 - **Bản nâng cấp `v1.8.0 – v1.8.1`:** Làm mới giao diện có chuyển động mượt, đón người dùng mới trong phút đầu tiên, radar tìm máy sống động, cột thông tin thiết bị bên phải, hiệu ứng âm thanh tùy chọn, thông báo tự tắt, toàn màn hình `F11`, vá tìm lại máy sau rớt mạng dài và tự động xuất manifest gói phát hành (Đã hoàn thành).
 - **Bản nâng cấp `v1.8.5`:** Mở rộng Chế độ khách thành Web LAN Hub & PWA kèm mã PIN 6 số, ghép đôi và truyền tệp qua RAM giữa các trình duyệt, tách riêng cuộc trò chuyện theo từng trình duyệt kèm công tắc **Tự động nhận file**, nhắn tin trực tiếp nhiều dòng tự giãn kèm dán ảnh/video từ clipboard trên Web và App, bong bóng thả file nổi gắn thiết bị, tinh chỉnh ẩn viền bấm chuột và menu ngữ cảnh bo tròn đồng bộ (Đã hoàn thành).
 - **Bản nâng cấp `v1.9.0`:** Bộ vector kiểm thử giao thức `protocol = 1` chuẩn hóa, tự khởi động cùng hệ điều hành trên Linux và macOS, xử lý đồng bộ clipboard nền cho macOS và Wayland, gợi ý dọn mục ghép đôi cũ trùng tên và bộ công cụ đo `N2` / `N11` (Đã hoàn thành).
-- **Bản Android (`v2.0.0`):** Ứng dụng Kotlin + Jetpack Compose trong [`android/`](../../android/) chạy trực tiếp trên nền `protocol = 1` (đã hoàn thiện mã nguồn 5 module và đang hoàn tất kiểm thử thực địa trước khi gắn tag phát hành; chi tiết xem [ke_hoach_android.md](ke_hoach_android.md)).
+- **Bản nâng cấp `v1.10.0`:** Gửi nhiều tệp song song và gộp thẻ nhóm tệp trên Web Guest, chọn thư mục nhận riêng theo từng máy trên cả ứng dụng máy tính và Web Guest, trình xem ảnh toàn màn hình hỗ trợ thu phóng/kéo vùng ảnh, thu gọn mục Cài đặt nâng cao và chuẩn hóa khung chat (Đã hoàn thành).
+- **Bản Android (`v2.0.0` – `v2.1.0`):** Ứng dụng Kotlin + Jetpack Compose trong [`android/`](../../android/) chạy trực tiếp trên nền `protocol = 1`; bản `v2.1.0` đồng bộ trọn bộ giao diện bản máy tính (24 màu theo vai trò, 6 màu nhấn, biểu tượng Fluent, font Bricolage Grotesque) và bổ sung màn hình chào, thông báo tương tác Nhận/Từ chối, Photo Picker, xem trước ảnh, tìm kiếm chat, tự nối lại và xếp hàng lượt truyền (đã hoàn thiện mã nguồn và kiểm thử tự động, chờ kiểm thử nhanh trên máy thật trước khi gắn tag `android-v2.1.0`; chi tiết xem [ke_hoach_android.md](ke_hoach_android.md)).
 
 ---
 

@@ -146,7 +146,7 @@ Khi muốn gửi ảnh, video hoặc tài liệu giữa máy tính và điện t
 
 ## 9. Ủng Hộ Dự Án (Tự Nguyện)
 
-ZCL Teleport hoàn toàn miễn phí, không quảng cáo, không cần tài khoản và không thu thập bất kỳ dữ liệu sử dụng nào. Toàn bộ tính năng đều mở đầy đủ cho mọi người dùng trên Windows, macOS và Linux.
+ZCL Teleport hoàn toàn miễn phí, không quảng cáo, không cần tài khoản và không thu thập bất kỳ dữ liệu sử dụng nào. Toàn bộ tính năng đều mở đầy đủ cho mọi người dùng trên Windows, macOS, Linux và Android.
 
 Nếu ứng dụng giúp bạn tiết kiệm thời gian mỗi ngày, bạn có thể ủng hộ tự nguyện để duy trì việc phát triển, đóng gói đa nền tảng và ký mã số cho các bản phát hành:
 
@@ -155,4 +155,4 @@ Nếu ứng dụng giúp bạn tiết kiệm thời gian mỗi ngày, bạn có 
 
 ---
 
-*Tài liệu được cập nhật ngày: 2026-11-27 · Tác giả: Nguyễn Hoàng Tùng (@tungkernel)*
+*Tài liệu được cập nhật ngày: 2026-12-13 · Tác giả: Nguyễn Hoàng Tùng (@tungkernel)*
