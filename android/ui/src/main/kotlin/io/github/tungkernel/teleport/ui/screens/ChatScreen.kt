@@ -32,7 +32,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -57,11 +56,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -132,7 +132,8 @@ fun ChatScreen(
     sentImageUris: Map<String, String>,
     settings: AppSettings,
     copy: UiCopy,
-    initialSearchOpen: Boolean = false,
+    openSearchRequested: Boolean = false,
+    onConsumeSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)?,
     onOpenInfo: () -> Unit,
@@ -154,7 +155,7 @@ fun ChatScreen(
     onClipboardEmpty: () -> Unit,
 ) {
     var inputText by rememberSaveable(peer.deviceId) { mutableStateOf("") }
-    var searchOpen by rememberSaveable(peer.deviceId) { mutableStateOf(initialSearchOpen) }
+    var searchOpen by rememberSaveable(peer.deviceId) { mutableStateOf(false) }
     var searchQuery by rememberSaveable(peer.deviceId) { mutableStateOf("") }
     var showConnectIp by remember { mutableStateOf(false) }
     var filesSheetSnapshot by remember { mutableStateOf<TransferSnapshot?>(null) }
@@ -163,7 +164,12 @@ fun ChatScreen(
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             if (uri != null) onChangeReceiveFolder(uri)
         }
-    LaunchedEffect(initialSearchOpen) { if (initialSearchOpen) searchOpen = true }
+    LaunchedEffect(openSearchRequested) {
+        if (openSearchRequested) {
+            searchOpen = true
+            onConsumeSearch()
+        }
+    }
     ChatScreenScaffold(
         peer, peer.os ?: os, !peer.online && peer.address != null && peer.port != null,
         messages, transfers, sentImageUris, inputText, searchOpen, searchQuery, settings, copy, modifier,
@@ -241,7 +247,7 @@ private fun ChatScreenScaffold(
     onClipboardEmpty: () -> Unit,
 ) {
     Column(modifier = modifier.background(Teleport.tokens.surface).imePadding()) {
-        ChatScreenTopBar(peer, os, canReconnect, copy, onBack, onToggleSearch, onReconnect, onOpenInfo)
+        ChatScreenTopBar(peer, os, copy, onBack, onToggleSearch, onOpenInfo)
         if (searchOpen) {
             ChatSearchBar(searchQuery, copy.searchChatHint, copy.closeLabel, onSearchQueryChange, onCloseSearch)
         }
@@ -266,7 +272,7 @@ private fun ChatScreenScaffold(
             onCopiedText = onCopiedText,
         )
         if (!peer.online) {
-            OfflineNoticeBanner(canReconnect, peer.lastConnectError, copy, onReconnect, onOpenConnectIp)
+            OfflineNoticeBanner(canReconnect, copy, onReconnect, onOpenConnectIp)
         }
         ChatComposer(
             inputText,
@@ -285,28 +291,19 @@ private fun ChatScreenScaffold(
 private fun ChatScreenTopBar(
     peer: PeerStatus,
     os: String?,
-    canReconnect: Boolean,
     copy: UiCopy,
     onBack: (() -> Unit)?,
     onToggleSearch: () -> Unit,
-    onReconnect: () -> Unit,
     onOpenInfo: () -> Unit,
 ) {
     PageTopBar(
         title = peer.name,
-        subtitle = presenceLine(peer.online, os, peer.address, copy),
+        subtitle = presenceLine(peer.online, os, null, copy),
         onBack = onBack,
         backLabel = copy.backLabel,
         leading = { DeviceAvatar(os = os, online = peer.online) },
         actions = {
             IconAction(icon = R.drawable.ic_search, contentDescription = copy.searchChatHint, onClick = onToggleSearch)
-            if (canReconnect) {
-                IconAction(
-                    icon = R.drawable.ic_arrow_clockwise,
-                    contentDescription = copy.reconnectLabel,
-                    onClick = onReconnect,
-                )
-            }
             IconAction(icon = R.drawable.ic_info, contentDescription = copy.deviceInfoLabel, onClick = onOpenInfo)
         },
     )
@@ -415,19 +412,12 @@ private fun ChatSearchBar(
 @Composable
 private fun OfflineNoticeBanner(
     canReconnect: Boolean,
-    lastError: String?,
     copy: UiCopy,
     onReconnect: () -> Unit,
     onConnectByIp: () -> Unit,
 ) {
-    val message =
-        if (!lastError.isNullOrBlank()) {
-            "${copy.offlineComposerNotice} ($lastError)"
-        } else {
-            copy.offlineComposerNotice
-        }
     NoticeBanner(
-        text = message,
+        text = copy.offlineComposerNotice,
         tone = Tone.WARNING,
         icon = R.drawable.ic_plug_disconnected,
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -769,25 +759,11 @@ private fun TextBubble(
     }
 }
 
-@Suppress("DEPRECATION")
 @Composable
 private fun LinkableMessageText(text: String) {
     val t = Teleport.tokens
-    val uriHandler = LocalUriHandler.current
     val annotated = remember(text, t.accentText) { buildLinkAnnotatedString(text, t.accentText) }
-    val hasLinks = remember(annotated) { annotated.getStringAnnotations("URL", 0, annotated.length).isNotEmpty() }
-    if (hasLinks) {
-        ClickableText(
-            text = annotated,
-            style = MaterialTheme.typography.bodyLarge.copy(color = t.text),
-            onClick = { offset ->
-                val url = annotated.getStringAnnotations("URL", offset, offset).firstOrNull()?.item
-                if (url != null) runCatching { uriHandler.openUri(url) }
-            },
-        )
-    } else {
-        Text(text = text, style = MaterialTheme.typography.bodyLarge, color = t.text)
-    }
+    Text(text = annotated, style = MaterialTheme.typography.bodyLarge, color = t.text)
 }
 
 private fun buildLinkAnnotatedString(
@@ -796,15 +772,13 @@ private fun buildLinkAnnotatedString(
 ): AnnotatedString =
     buildAnnotatedString {
         append(text)
-        for (match in URL_REGEX.findAll(text)) {
-            addStyle(
+        val linkStyle =
+            TextLinkStyles(
                 style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
-                start = match.range.first,
-                end = match.range.last + 1,
             )
-            addStringAnnotation(
-                tag = "URL",
-                annotation = match.value,
+        for (match in URL_REGEX.findAll(text)) {
+            addLink(
+                url = LinkAnnotation.Url(url = match.value, styles = linkStyle),
                 start = match.range.first,
                 end = match.range.last + 1,
             )
@@ -818,20 +792,25 @@ private fun TextBubbleFooter(
     onCopy: () -> Unit,
 ) {
     val t = Teleport.tokens
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (timestampMs > 0L) {
             Text(text = clockText(timestampMs), style = MaterialTheme.typography.labelSmall, color = t.textMuted)
         }
-        Icon(
-            painter = painterResource(R.drawable.ic_copy),
-            contentDescription = copyLabel,
-            tint = t.textMuted,
+        Box(
             modifier =
                 Modifier
-                    .size(16.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .size(36.dp)
+                    .clip(CircleShape)
                     .clickable(role = Role.Button, onClick = onCopy),
-        )
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_copy),
+                contentDescription = copyLabel,
+                tint = t.textMuted,
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }
 
@@ -895,8 +874,10 @@ private fun TransferBubble(
                 Spacer(Modifier.height(10.dp))
             }
             TransferBubbleHeader(snapshot, settings.language, offer, copy, onCancel)
-            Spacer(Modifier.height(10.dp))
-            TransferBubbleProgress(snapshot, tone)
+            if (showsProgressBar(snapshot.status)) {
+                Spacer(Modifier.height(10.dp))
+                TransferBubbleProgress(snapshot, tone)
+            }
             Spacer(Modifier.height(8.dp))
             TransferBubbleStatus(snapshot, tone, rate, eta, settings, copy)
             TransferBubbleActions(
@@ -1088,6 +1069,13 @@ private fun TransferBubbleActions(
     }
 }
 
+private fun showsProgressBar(status: TransferStatus): Boolean =
+    status == TransferStatus.QUEUED ||
+        status == TransferStatus.TRANSFERRING ||
+        status == TransferStatus.VERIFYING ||
+        status == TransferStatus.SAVING ||
+        status == TransferStatus.RECONNECTING
+
 private fun isResendableStatus(status: TransferStatus): Boolean =
     status == TransferStatus.FAILED || status == TransferStatus.CANCELLED || status == TransferStatus.REJECTED
 
@@ -1102,17 +1090,19 @@ private fun OfferBubbleControls(
 ) {
     val t = Teleport.tokens
     var alwaysAccept by remember(transferId) { mutableStateOf(false) }
+    val customFolder = formatSafTreeLabel(settings.receiveTreeUri)
     Spacer(Modifier.height(6.dp))
-    val folder = formatSafTreeLabel(settings.receiveTreeUri) ?: copy.defaultFolderValue
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        ToneText(
-            text = String.format(Locale.US, copy.saveToTemplate, folder),
-            tone = Tone.MUTED,
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 2,
-            modifier = Modifier.weight(1f),
-        )
-        QuietButton(text = copy.chooseFolderLabel, onClick = onChangeFolder)
+    if (customFolder != null) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            ToneText(
+                text = String.format(Locale.US, copy.saveToTemplate, customFolder),
+                tone = Tone.MUTED,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            QuietButton(text = copy.chooseFolderLabel, onClick = onChangeFolder)
+        }
     }
     Row(
         modifier =
@@ -1133,7 +1123,15 @@ private fun OfferBubbleControls(
                 ),
         )
         Spacer(Modifier.width(6.dp))
-        Text(text = copy.alwaysAcceptFromPeerLabel, style = MaterialTheme.typography.bodySmall, color = t.text)
+        Text(
+            text = copy.alwaysAcceptFromPeerLabel,
+            style = MaterialTheme.typography.bodySmall,
+            color = t.text,
+            modifier = Modifier.weight(1f),
+        )
+        if (customFolder == null) {
+            QuietButton(text = copy.chooseFolderLabel, onClick = onChangeFolder)
+        }
     }
     Spacer(Modifier.height(10.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1225,18 +1223,17 @@ private fun ChatComposer(
     val launchPhotos = {
         photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
     }
+    val pasteClipboard = {
+        val clip = clipboard.getText()?.text?.trim().orEmpty()
+        if (clip.isEmpty()) onClipboardEmpty() else onTextChange(if (text.isBlank()) clip else "$text\n$clip")
+    }
     Column(modifier = Modifier.fillMaxWidth().background(t.surface).navigationBarsPadding()) {
         HorizontalDivider(color = t.border)
         ComposerBarRow(
             text = text,
             copy = copy,
             enabled = enabled,
-            onPickPhotos = launchPhotos,
             onOpenAttach = { showAttachSheet = true },
-            onPaste = {
-                val clip = clipboard.getText()?.text?.trim().orEmpty()
-                if (clip.isEmpty()) onClipboardEmpty() else onTextChange(if (text.isBlank()) clip else "$text\n$clip")
-            },
             onTextChange = onTextChange,
             onSend = onSend,
         )
@@ -1248,6 +1245,7 @@ private fun ChatComposer(
             onPickPhotos = launchPhotos,
             onPickFiles = { filePicker.launch(arrayOf("*/*")) },
             onPickFolder = { folderPicker.launch(null) },
+            onPasteClipboard = pasteClipboard,
         )
     }
 }
@@ -1257,32 +1255,18 @@ private fun ComposerBarRow(
     text: String,
     copy: UiCopy,
     enabled: Boolean,
-    onPickPhotos: () -> Unit,
     onOpenAttach: () -> Unit,
-    onPaste: () -> Unit,
     onTextChange: (String) -> Unit,
     onSend: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
         IconAction(
-            icon = R.drawable.ic_image,
-            contentDescription = copy.attachPhotosLabel,
-            onClick = onPickPhotos,
-            enabled = enabled,
-        )
-        IconAction(
-            icon = R.drawable.ic_attach,
+            icon = R.drawable.ic_add,
             contentDescription = copy.attachLabel,
             onClick = onOpenAttach,
-            enabled = enabled,
-        )
-        IconAction(
-            icon = R.drawable.ic_clipboard_paste,
-            contentDescription = copy.pasteClipboardLabel,
-            onClick = onPaste,
             enabled = enabled,
         )
         ComposerTextField(

@@ -573,12 +573,12 @@ async def test_web_guest_inline_image_preview_and_one_shot(temp_dirs: tuple[Path
 
 
 def test_web_guest_v2_html_enhancements() -> None:
-    """HTML Đợt 2: vẫn < 50 KiB, bỏ `user-scalable=no`, có auto-lang, badge, cancel/retry & preview."""
+    """HTML chính: < 50 KiB, bỏ `user-scalable=no`, auto-lang, cancel/retry, thumbnail, lightbox & sound."""
     assert len(WEB_GUEST_HTML.encode("utf-8")) < 50 * 1024
     assert "user-scalable=no" not in WEB_GUEST_HTML
     assert "navigator.language" in WEB_GUEST_HTML
-    assert "badgeDownload" in WEB_GUEST_HTML and "badgeText" in WEB_GUEST_HTML
-    assert "batchBox" in WEB_GUEST_HTML
+    assert "workBody" not in WEB_GUEST_HTML
+    assert "imgLightbox" in WEB_GUEST_HTML
     assert "cancelUploadEntry" in WEB_GUEST_HTML and "retryUploadEntry" in WEB_GUEST_HTML
     assert "file-thumb" in WEB_GUEST_HTML
     assert "soundBtn" in WEB_GUEST_HTML and "playSfx" in WEB_GUEST_HTML
@@ -617,11 +617,12 @@ async def test_web_guest_active_clients_sse_tracking(temp_dirs: tuple[Path, Path
 
 
 def test_web_guest_universal_desktop_and_pin_assets() -> None:
-    """HTML chính vẫn < 50 KiB kèm paste Ctrl+V & desktop responsive; trang PIN < 10 KiB."""
+    """HTML chính < 50 KiB kèm paste Ctrl+V & đồng bộ theme.css; trang PIN < 10 KiB."""
     assert len(WEB_GUEST_HTML.encode("utf-8")) < 50 * 1024
-    assert "max-width: 860px" in WEB_GUEST_HTML
+    assert 'href="/theme.css"' in WEB_GUEST_HTML
     assert "document.addEventListener('paste'" in WEB_GUEST_HTML
     assert len(WEB_GUEST_PIN_HTML.encode("utf-8")) < 10 * 1024
+    assert 'href="/theme.css"' in WEB_GUEST_PIN_HTML
     assert "/api/auth" in WEB_GUEST_PIN_HTML
 
 
@@ -667,7 +668,7 @@ async def test_web_guest_pin_auth_and_shared_lockout(temp_dirs: tuple[Path, Path
             ) as authed:
                 home = await authed.get("/")
                 assert home.status_code == 200
-                assert "tabUploadBtn" in home.text
+                assert "peerSection" in home.text
                 info = await authed.get("/api/info")
                 assert info.status_code == 200
 
@@ -860,7 +861,7 @@ async def test_web_guest_reject_upload_split_header_body_receives_403_without_rs
 
         raw_resp = await asyncio.wait_for(client_task, timeout=2.0)
         assert b"HTTP/1.1 403 Forbidden" in raw_resp
-        assert "Người nhận đã từ chối tệp".encode() in raw_resp
+        assert "Người nhận đã từ chối file".encode() in raw_resp
         assert not (upload_dir / "split.txt").exists()
     finally:
         send_body_event.set()
@@ -998,4 +999,56 @@ async def test_web_guest_per_peer_upload_dirs(temp_dirs: tuple[Path, Path], tmp_
             assert r_a2.status_code == 200
         assert (upload_dir / "back_def.txt").read_bytes() == b"BACK"
     finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_web_guest_theme_font_live_appearance_and_stop_sse(temp_dirs: tuple[Path, Path]) -> None:
+    """Phục vụ công khai `/theme.css` và `/bricolage.ttf`; PIN nhận màu và SSE báo đổi màu / dừng phiên."""
+    upload_dir, _ = temp_dirs
+    fake_font = b"\x00\x01\x00\x00FAKEFONT"
+    server = WebGuestHttpServer(
+        token="live_tok",
+        pin="123456",
+        upload_dir=upload_dir,
+        theme="light",
+        accent="ocean",
+        font_bytes=fake_font,
+    )
+    port = await server.start(host="127.0.0.1", port=0)
+    writer = None
+    try:
+        async with SimpleHttpClient(base_url=f"http://127.0.0.1:{port}") as client:
+            css = await client.get("/theme.css")
+            assert css.status_code == 200
+            assert "--accent-strong:#1F6FB2" in css.text
+
+            font = await client.get("/bricolage.ttf")
+            assert font.status_code == 200
+            assert font.content == fake_font
+
+            pin_page = await client.get("/")
+            assert pin_page.status_code == 200
+            assert 'data-accent="ocean"' in pin_page.text
+            assert 'data-theme="light"' in pin_page.text
+
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        req = f"GET /api/events?token=live_tok HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode("ascii")
+        writer.write(req)
+        await writer.drain()
+        await asyncio.wait_for(reader.readuntil(b"event: init"), timeout=2.0)
+
+        server.set_appearance("dark", "violet")
+        raw_app = await asyncio.wait_for(reader.readuntil(b'"violet"}'), timeout=2.0)
+        assert b"event: appearance" in raw_app
+        assert b'"dark"' in raw_app
+
+        await server.stop()
+        raw_exp = await asyncio.wait_for(reader.readuntil(b'"closed"}'), timeout=2.0)
+        assert b"event: session_expired" in raw_exp
+    finally:
+        if writer is not None:
+            writer.close()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
         await server.stop()

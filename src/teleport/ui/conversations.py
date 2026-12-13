@@ -1701,6 +1701,8 @@ class ConversationList(QWidget):
         self._update_filter_visibility()
         rows = self.model.rowCount()
         self.list_view.setVisible(rows > 0)
+        # Khi chưa có máy đã ghép đôi nào, màn rỗng trung tâm đã có nút “Tìm máy mới” nổi bật.
+        self.add_button.setVisible(self.model.unfiltered_count() > 0)
         self._update_height()
         selection = self.list_view.selectionModel()
         if rows and selection is not None and self._selected_id() is None:

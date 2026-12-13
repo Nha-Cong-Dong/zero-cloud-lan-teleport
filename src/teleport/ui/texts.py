@@ -153,10 +153,9 @@ def start_error(code: str, detail: str = "") -> tuple[str, list[str]]:
         return (
             t(
                 "Texts",
-                "Teleport đang chạy ở nơi khác với thư mục cấu hình này "
-                "(ví dụ lệnh “teleport receive” trong cửa sổ dòng lệnh).",
+                "Teleport đang chạy ở một phiên khác với cùng thư mục cấu hình.",
             ),
-            [t("Texts", "Hãy dừng nó rồi bấm Thử lại.")],
+            [t("Texts", "Hãy đóng phiên đang chạy rồi bấm Thử lại.")],
         )
     if code == "config_dir":  # E1
         path, _, error = detail.partition("\n")
@@ -174,7 +173,7 @@ def start_error(code: str, detail: str = "") -> tuple[str, list[str]]:
                 "Không đọc được danh tính của máy này. "
                 "Teleport sẽ không tự tạo danh tính mới để khỏi mất các ghép đôi.",
             ),
-            [t("Texts", "Hãy chạy “teleport identity” trong cửa sổ dòng lệnh để xem chi tiết.")],
+            [t("Texts", "Hãy kiểm tra lại thư mục cấu hình hoặc khởi động lại ứng dụng rồi bấm Thử lại.")],
         )
     if code == "trust_store":  # E3
         return (
@@ -183,7 +182,7 @@ def start_error(code: str, detail: str = "") -> tuple[str, list[str]]:
                 "Không đọc được danh sách thiết bị đã ghép đôi. "
                 "Teleport sẽ không tự xóa nó để khỏi mất các ghép đôi.",
             ),
-            [t("Texts", "Hãy chạy “teleport receive” trong cửa sổ dòng lệnh để xem chi tiết.")],
+            [t("Texts", "Hãy kiểm tra lại quyền truy cập thư mục cấu hình rồi bấm Thử lại.")],
         )
     if code == "receive_dir":  # E4
         return (
@@ -200,8 +199,7 @@ def start_error(code: str, detail: str = "") -> tuple[str, list[str]]:
         [
             t(
                 "Texts",
-                "Hãy bấm Thử lại; nếu vẫn lỗi, hãy chạy “teleport receive” "
-                "trong cửa sổ dòng lệnh để xem chi tiết.",
+                "Hãy bấm Thử lại; nếu vẫn gặp lỗi, hãy khởi động lại ứng dụng.",
             )
         ],
     )

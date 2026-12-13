@@ -497,6 +497,9 @@ def test_gapp_device_panel_pins_bubble_routes_drop_and_unpair_hides(
     QApplication.processEvents()
 
     panel = ctrl.transfers.view.info_panel
+    assert panel.isHidden(), "cột thông tin máy đóng mặc định"
+    ctrl.transfers.view.header.info_button.click()
+    QApplication.processEvents()
     assert not panel.isHidden()
     assert not panel.floating_bubble_switch.isChecked()
     panel.floating_bubble_switch.click()

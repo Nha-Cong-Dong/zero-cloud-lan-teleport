@@ -251,7 +251,7 @@ def peer_lines(prompt: PairingPrompt) -> list[str]:
     name = texts.peer_label(prompt.peer_name, prompt.peer_device_id)
     lines = [
         texts.fill(
-            QCoreApplication.translate("Pairing", "Máy kia tự xưng là “{name}” (mã máy {id}, {address})."),
+            QCoreApplication.translate("Pairing", "Máy kết nối: “{name}” ({address} · {id})."),
             name=name,
             id=short_id,
             address=prompt.address,

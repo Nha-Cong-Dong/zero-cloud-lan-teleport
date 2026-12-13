@@ -27,7 +27,7 @@ def test_machine_card_badge_menu_toggles_pause_and_hidden(qtbot) -> None:
     QTest.mouseRelease(card.badge, Qt.MouseButton.LeftButton)
     menu = card._status_menu
     assert menu is not None
-    acts = menu.actions()
+    acts = [a for a in menu.actions() if a.isVisible()]
     assert len(acts) == 2
     assert acts[0].isCheckable() and not acts[0].isChecked()
     assert acts[1].isCheckable() and not acts[1].isChecked()

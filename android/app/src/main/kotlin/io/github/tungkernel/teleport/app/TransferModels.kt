@@ -48,27 +48,27 @@ private val NOTE_TRANSLATIONS: Map<TransferNoteKey, Pair<String, String>> =
         TransferNoteKey.QUEUED to ("Đang xếp hàng..." to "Queued..."),
         TransferNoteKey.PREPARING to ("Đang chuẩn bị nhận..." to "Preparing to receive..."),
         TransferNoteKey.WAITING_ACCEPT to ("Đang chờ chấp nhận..." to "Waiting for acceptance..."),
-        TransferNoteKey.SENDING to ("Đang gửi tệp..." to "Sending files..."),
-        TransferNoteKey.RECEIVING to ("Đang nhận tệp..." to "Receiving files..."),
+        TransferNoteKey.SENDING to ("Đang gửi file..." to "Sending files..."),
+        TransferNoteKey.RECEIVING to ("Đang nhận file..." to "Receiving files..."),
         TransferNoteKey.VERIFYING to ("Đang kiểm tra toàn vẹn..." to "Verifying integrity..."),
-        TransferNoteKey.SAVING_FILES to ("Đang lưu tệp..." to "Saving files..."),
+        TransferNoteKey.SAVING_FILES to ("Đang lưu file..." to "Saving files..."),
         TransferNoteKey.RETRYING_BAD_BLOCKS to ("Đang tải lại khối lỗi..." to "Retrying damaged blocks..."),
         TransferNoteKey.WAITING_RESUME to ("Đang chờ bên nhận nối lại..." to "Waiting for receiver to resume..."),
         TransferNoteKey.RECONNECTING to ("Đang nối lại..." to "Reconnecting..."),
-        TransferNoteKey.COMPLETED to ("Đã hoàn tất" to "Completed"),
+        TransferNoteKey.COMPLETED to ("Hoàn tất" to "Completed"),
         TransferNoteKey.REJECTED to ("Đã từ chối" to "Declined"),
         TransferNoteKey.DISK_FULL to (
-            "Không đủ chỗ trống để lưu tệp an toàn" to "Not enough free space to save files safely"
+            "Không đủ chỗ trống để lưu file an toàn" to "Not enough free space to save files safely"
         ),
         TransferNoteKey.PEER_DISK_FULL to (
             "Máy nhận không đủ chỗ trống" to "Receiver does not have enough free space"
         ),
         TransferNoteKey.CANCELLED to ("Đã hủy" to "Cancelled"),
         TransferNoteKey.PEER_CANCELLED to ("Máy kia đã hủy" to "Cancelled by peer"),
-        TransferNoteKey.SEND_FAILED to ("Không gửi được lời mời truyền tệp" to "Failed to send transfer offer"),
-        TransferNoteKey.SOURCE_READ_FAILED to ("Không đọc được tệp nguồn để gửi" to "Failed to read source file"),
+        TransferNoteKey.SEND_FAILED to ("Không gửi được lời mời truyền file" to "Failed to send transfer offer"),
+        TransferNoteKey.SOURCE_READ_FAILED to ("Không đọc được file nguồn để gửi" to "Failed to read source file"),
         TransferNoteKey.VERIFY_FAILED to ("Kiểm tra toàn vẹn thất bại" to "Integrity verification failed"),
-        TransferNoteKey.TRANSFER_FAILED to ("Truyền tệp thất bại" to "Transfer failed"),
+        TransferNoteKey.TRANSFER_FAILED to ("Truyền file thất bại" to "Transfer failed"),
     )
 
 /** Chuyển [TransferNoteKey] sang chuỗi hiển thị theo ngôn ngữ [language]. */
@@ -77,7 +77,7 @@ fun formatTransferNote(
     language: String,
 ): String {
     val pair = NOTE_TRANSLATIONS[key] ?: return ""
-    return if (language == AppSettings.LANG_EN) pair.second else pair.first
+    return if (AppSettings.resolvedLanguage(language) == AppSettings.LANG_EN) pair.second else pair.first
 }
 
 /** Tóm tắt một tệp trong lượt truyền để hiển thị danh sách nhiều tệp trên giao diện. */

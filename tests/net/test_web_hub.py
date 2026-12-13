@@ -674,8 +674,8 @@ async def test_web_guest_per_peer_text_and_file_isolation(tmp_path: Path) -> Non
 def test_web_hub_assets_multiline_composer() -> None:
     from teleport.net.web_hub_assets import WEB_HUB_CSS, WEB_HUB_JS
 
-    assert ".hub-composer{min-height:52px;" in WEB_HUB_CSS
-    assert "min-height:36px;height:36px;" in WEB_HUB_CSS
+    assert ".hub-composer{min-height:56px;" in WEB_HUB_CSS
+    assert "min-height:38px;height:38px;" in WEB_HUB_CSS
     assert "align-items:flex-end;" in WEB_HUB_CSS
     assert ".hub-composer textarea{" in WEB_HUB_CSS
     assert "white-space:pre-wrap;" in WEB_HUB_CSS
@@ -703,6 +703,6 @@ def test_web_hub_new_message_pulse_assets() -> None:
 
     assert "@keyframes hubNotifyPulse" in WEB_HUB_CSS
     assert ".hub-peer-card.has-new" in WEB_HUB_CSS
-    assert ".hub-peer-card.active{background:var(--selected);" in WEB_HUB_CSS
+    assert ".hub-peer-card:hover,.hub-peer-card.active{background:var(--selected);}" in WEB_HUB_CSS
     assert "flashPeer" in WEB_HUB_JS
-    assert "ICO_DEVICE" in WEB_HUB_JS
+    assert "deviceIcon" in WEB_HUB_JS

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -45,7 +46,6 @@ import io.github.tungkernel.teleport.ui.components.SettingRow
 import io.github.tungkernel.teleport.ui.components.StatusChip
 import io.github.tungkernel.teleport.ui.components.Tone
 import io.github.tungkernel.teleport.ui.components.ToneText
-import io.github.tungkernel.teleport.ui.osLabel
 import io.github.tungkernel.teleport.ui.presenceLine
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
@@ -152,19 +152,17 @@ private fun DeviceInfoContent(
                     .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            DeviceInfoHeader(peer, os, copy, onSearchInChat, onReconnect, onCopyFingerprint)
+            DeviceInfoHeader(peer, os, copy, onSearchInChat, onReconnect, onOpenConnectIp)
             Spacer(Modifier.height(20.dp))
             PeerCustomSection(autoAcceptEnabled, copy, onToggleAutoAccept)
             Spacer(Modifier.height(20.dp))
             ConnectionSecuritySection(
-                peer,
-                os,
-                copy,
-                onCopyFingerprint,
-                onOpenConnectIp,
-                onReconnect,
-                onRequestClearHistory,
-                onRequestUnpair,
+                peer = peer,
+                copy = copy,
+                onCopyFingerprint = onCopyFingerprint,
+                onOpenConnectIp = onOpenConnectIp,
+                onRequestClearHistory = onRequestClearHistory,
+                onRequestUnpair = onRequestUnpair,
             )
         }
     }
@@ -177,7 +175,7 @@ private fun DeviceInfoHeader(
     copy: UiCopy,
     onSearchInChat: () -> Unit,
     onReconnect: () -> Unit,
-    onCopyFingerprint: () -> Unit,
+    onOpenConnectIp: () -> Unit,
 ) {
     val t = Teleport.tokens
     DeviceAvatar(os = os, online = peer.online, size = 72.dp)
@@ -190,7 +188,7 @@ private fun DeviceInfoHeader(
     )
     Spacer(Modifier.height(4.dp))
     ToneText(
-        text = presenceLine(peer.online, os, peer.address, copy),
+        text = presenceLine(peer.online, os, null, copy),
         tone = Tone.MUTED,
         textAlign = TextAlign.Center,
     )
@@ -199,25 +197,55 @@ private fun DeviceInfoHeader(
         StatusChip(text = copy.secureConnectionLabel, icon = R.drawable.ic_lock_closed)
     }
     Spacer(Modifier.height(16.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconAction(
+    Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.Top) {
+        QuickActionCircle(
             icon = R.drawable.ic_search,
+            label = copy.searchChatHint.substringBefore(' '),
             contentDescription = copy.searchChatHint,
-            outlined = true,
             onClick = onSearchInChat,
         )
-        IconAction(
+        QuickActionCircle(
             icon = R.drawable.ic_arrow_clockwise,
+            label = copy.reconnectLabel,
             contentDescription = copy.reconnectLabel,
-            outlined = true,
             enabled = !peer.online && peer.address != null && peer.port != null,
             onClick = onReconnect,
         )
+        QuickActionCircle(
+            icon = R.drawable.ic_globe,
+            label = copy.manualAddressButtonLabel,
+            contentDescription = copy.connectByIpLabel,
+            onClick = onOpenConnectIp,
+        )
+    }
+}
+
+@Composable
+private fun QuickActionCircle(
+    icon: Int,
+    label: String,
+    contentDescription: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.widthIn(min = 68.dp, max = 96.dp),
+    ) {
         IconAction(
-            icon = R.drawable.ic_copy,
-            contentDescription = copy.copyDeviceIdLabel,
+            icon = icon,
+            contentDescription = contentDescription,
             outlined = true,
-            onClick = onCopyFingerprint,
+            enabled = enabled,
+            onClick = onClick,
+        )
+        Spacer(Modifier.height(4.dp))
+        ToneText(
+            text = label,
+            tone = Tone.MUTED,
+            style = MaterialTheme.typography.labelSmall,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
         )
     }
 }
@@ -300,47 +328,46 @@ private fun DeviceInfoDialogs(
 @Composable
 private fun ConnectionSecuritySection(
     peer: PeerStatus,
-    os: String?,
     copy: UiCopy,
     onCopyFingerprint: () -> Unit,
-    onConnectByIp: () -> Unit,
-    onReconnect: () -> Unit,
+    onOpenConnectIp: () -> Unit,
     onRequestClearHistory: () -> Unit,
     onRequestUnpair: () -> Unit,
 ) {
     val t = Teleport.tokens
+    var showSecurityDetails by remember(peer.deviceId) { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth()) {
         SectionHeader(text = copy.connectionSectionLabel)
-        ToneText(
-            text = String.format(Locale.US, copy.deviceIdTemplate, peer.deviceId.take(DEVICE_ID_CHARS)),
-            tone = Tone.MUTED,
-        )
-        osLabel(os)?.let { ToneText(text = it, tone = Tone.MUTED) }
-        Text(
-            text = peer.shortFingerprint,
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
-            color = t.accentText,
-            modifier =
-                Modifier
-                    .clip(RoundedCornerShape(TeleportDimens.RadiusControl))
-                    .clickable(role = Role.Button, onClick = onCopyFingerprint)
-                    .padding(vertical = 4.dp),
-        )
-        Spacer(Modifier.height(TeleportDimens.SpaceM))
-        if (peer.address != null && peer.port != null) {
-            ActionRow(
-                text = copy.reconnectLabel,
-                icon = R.drawable.ic_arrow_clockwise,
-                onClick = onReconnect,
-                enabled = !peer.online,
-            )
-        }
         ActionRow(
             text = copy.connectByIpLabel,
             icon = R.drawable.ic_globe,
-            onClick = onConnectByIp,
+            onClick = onOpenConnectIp,
         )
+        ActionRow(
+            text = copy.securityDetailsLabel,
+            icon = R.drawable.ic_shield_checkmark,
+            onClick = { showSecurityDetails = !showSecurityDetails },
+        )
+        if (showSecurityDetails) {
+            Column(modifier = Modifier.fillMaxWidth().padding(start = 40.dp, end = 8.dp, bottom = 8.dp)) {
+                ToneText(
+                    text = String.format(Locale.US, copy.deviceIdTemplate, peer.deviceId.take(DEVICE_ID_CHARS)),
+                    tone = Tone.MUTED,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    text = peer.shortFingerprint,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = t.accentText,
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(TeleportDimens.RadiusControl))
+                            .clickable(role = Role.Button, onClick = onCopyFingerprint)
+                            .padding(vertical = 4.dp),
+                )
+            }
+        }
         ActionRow(
             text = copy.clearPeerHistoryLabel,
             icon = R.drawable.ic_delete,

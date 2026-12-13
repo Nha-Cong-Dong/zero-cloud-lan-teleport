@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -22,8 +23,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,6 +41,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,6 +60,7 @@ import io.github.tungkernel.teleport.ui.components.EmptyState
 import io.github.tungkernel.teleport.ui.components.IconAction
 import io.github.tungkernel.teleport.ui.components.NoticeBanner
 import io.github.tungkernel.teleport.ui.components.PeerQuickActionsSheet
+import io.github.tungkernel.teleport.ui.components.PrimaryButton
 import io.github.tungkernel.teleport.ui.components.QuietButton
 import io.github.tungkernel.teleport.ui.components.SecondaryButton
 import io.github.tungkernel.teleport.ui.components.Tone
@@ -84,6 +89,7 @@ fun HomeScreen(
     selectedPeerId: String?,
     pendingShare: PendingShare?,
     deviceName: String,
+    stealth: Boolean,
     language: String,
     localEndpoints: List<String>,
     activeTransfers: Int,
@@ -103,37 +109,26 @@ fun HomeScreen(
     val sortedPeers = remember(peers, messages, transfers) { sortPeersForHome(peers, messages, transfers) }
     var quickActionPeer by remember { mutableStateOf<PeerStatus?>(null) }
     var unpairTarget by remember { mutableStateOf<PeerStatus?>(null) }
+    var showThisDeviceSheet by remember { mutableStateOf(false) }
     Column(modifier = modifier.background(if (sidebar) t.sidebar else t.surface)) {
-        HomeHeader(copy = copy, onOpenSettings = onOpenSettings)
+        HomeHeader(copy = copy, onPairNew = onPairNew, onOpenSettings = onOpenSettings)
         HomeTopBanners(localEndpoints.isNotEmpty(), pendingShare, copy, onCancelShare)
         HomePeerList(
-            sortedPeers = sortedPeers,
-            osById = osById,
-            messages = messages,
-            transfers = transfers,
-            unreadByPeer = unreadByPeer,
-            selectedPeerId = selectedPeerId,
-            language = language,
-            copy = copy,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            onSelectPeer = onSelectPeer,
-            onLongPressPeer = { quickActionPeer = it },
-            onConnectPeer = onConnectPeer,
-            onPairNew = onPairNew,
+            sortedPeers, osById, messages, transfers, unreadByPeer, selectedPeerId, language, copy,
+            Modifier.weight(1f).fillMaxWidth(), onSelectPeer, { quickActionPeer = it }, onConnectPeer, onPairNew,
         )
         HorizontalDivider(color = t.border)
-        ThisDeviceCard(deviceName, localEndpoints, activeTransfers, copy, onOpenSettings, onCopiedAddress)
+        ThisDeviceCard(deviceName, stealth, activeTransfers, copy) { showThisDeviceSheet = true }
+    }
+    if (showThisDeviceSheet) {
+        ThisDeviceAddressSheet(deviceName, localEndpoints, copy, { showThisDeviceSheet = false }, onCopiedAddress) {
+            showThisDeviceSheet = false
+            onOpenSettings()
+        }
     }
     HomePeerOverlays(
-        quickActionPeer = quickActionPeer,
-        unpairTarget = unpairTarget,
-        copy = copy,
-        onDismissQuick = { quickActionPeer = null },
-        onSelectPeer = onSelectPeer,
-        onConnectPeer = onConnectPeer,
-        onOpenPeerInfo = onOpenPeerInfo,
-        onRequestUnpair = { unpairTarget = it },
-        onDismissUnpair = { unpairTarget = null },
+        quickActionPeer, unpairTarget, copy, { quickActionPeer = null }, onSelectPeer, onConnectPeer, onOpenPeerInfo,
+        { unpairTarget = it }, { unpairTarget = null },
         onConfirmUnpair = { target ->
             unpairTarget = null
             onUnpairPeer(target)
@@ -163,7 +158,14 @@ private fun HomePeerList(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (sortedPeers.isEmpty()) {
-            item { EmptyState(title = copy.noDevicesTitle, body = copy.noDevicesHint, icon = R.drawable.ic_phone) }
+            item {
+                EmptyState(
+                    title = copy.noDevicesTitle,
+                    body = copy.noDevicesHint,
+                    icon = R.drawable.ic_phone,
+                    action = { PrimaryButton(copy.pairNewDeviceLabel, onPairNew, icon = R.drawable.ic_add) },
+                )
+            }
         }
         items(sortedPeers, key = { it.deviceId }) { peer ->
             PeerRow(
@@ -178,14 +180,6 @@ private fun HomePeerList(
                 onOpen = { onSelectPeer(peer) },
                 onLongPress = { onLongPressPeer(peer) },
                 onConnect = { onConnectPeer(peer) },
-            )
-        }
-        item {
-            SecondaryButton(
-                text = copy.pairNewDeviceLabel,
-                icon = R.drawable.ic_add,
-                onClick = onPairNew,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
         }
     }
@@ -262,6 +256,7 @@ private val LOGO_BACKGROUND = Color(0xFF141416)
 @Composable
 private fun HomeHeader(
     copy: UiCopy,
+    onPairNew: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val t = Teleport.tokens
@@ -295,6 +290,7 @@ private fun HomeHeader(
             color = t.text,
             modifier = Modifier.weight(1f),
         )
+        IconAction(icon = R.drawable.ic_add, contentDescription = copy.pairNewDeviceLabel, onClick = onPairNew)
         IconAction(icon = R.drawable.ic_settings, contentDescription = copy.settingsTitle, onClick = onOpenSettings)
     }
 }
@@ -452,23 +448,29 @@ private fun PeerRowTrailing(
 @Composable
 private fun ThisDeviceCard(
     deviceName: String,
-    localEndpoints: List<String>,
+    stealth: Boolean,
     activeTransfers: Int,
     copy: UiCopy,
-    onOpenSettings: () -> Unit,
-    onCopiedAddress: (String) -> Unit,
+    onClick: () -> Unit,
 ) {
     val t = Teleport.tokens
-    val clipboard = LocalClipboardManager.current
-    val firstEndpoint = localEndpoints.firstOrNull()
-    val defaultPortSuffix = ":${TeleportClient.DEFAULT_PORT}"
-    val displayAddress = firstEndpoint?.removeSuffix(defaultPortSuffix)
+    val (statusText, statusTone, dotColor) =
+        when {
+            activeTransfers > 0 ->
+                Triple(
+                    String.format(Locale.US, copy.transfersActiveTemplate, activeTransfers),
+                    Tone.ACCENT,
+                    t.accentStrong,
+                )
+            stealth -> Triple(copy.statusHiddenLabel, Tone.WARNING, t.warning)
+            else -> Triple(copy.statusReadyLabel, Tone.SUCCESS, t.success)
+        }
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .background(t.sidebar)
-                .clickable(role = Role.Button, onClick = onOpenSettings)
+                .clickable(role = Role.Button, onClick = onClick)
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -476,7 +478,6 @@ private fun ThisDeviceCard(
         DeviceAvatar(os = "android", size = TeleportDimens.AvatarLarge, highlighted = true)
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            ToneText(text = copy.thisDeviceLabel, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall)
             Text(
                 text = deviceName,
                 style = MaterialTheme.typography.titleMedium,
@@ -484,34 +485,84 @@ private fun ThisDeviceCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            ToneText(
-                text = "${copy.addressLabel} ${displayAddress ?: copy.localEndpointEmpty}",
-                tone = Tone.MUTED,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-            )
-            if (activeTransfers > 0) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(t.success))
-                    Spacer(Modifier.width(6.dp))
-                    ToneText(
-                        text = String.format(Locale.US, copy.transfersActiveTemplate, activeTransfers),
-                        tone = Tone.SUCCESS,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+                Spacer(Modifier.width(6.dp))
+                ToneText(
+                    text = statusText,
+                    tone = statusTone,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
             }
         }
-        if (displayAddress != null) {
-            IconAction(
-                icon = R.drawable.ic_copy,
-                contentDescription = copy.copyAddressLabel,
-                onClick = {
-                    clipboard.setText(AnnotatedString(displayAddress))
-                    onCopiedAddress(displayAddress)
-                },
+        IconAction(
+            icon = R.drawable.ic_info,
+            contentDescription = copy.thisDeviceInfoTitle,
+            onClick = onClick,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ThisDeviceAddressSheet(
+    deviceName: String,
+    localEndpoints: List<String>,
+    copy: UiCopy,
+    onDismiss: () -> Unit,
+    onCopiedAddress: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val t = Teleport.tokens
+    val clipboard = LocalClipboardManager.current
+    val defaultPortSuffix = ":${TeleportClient.DEFAULT_PORT}"
+    val displayList = localEndpoints.map { it.removeSuffix(defaultPortSuffix) }
+    val primary = displayList.firstOrNull()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = t.surfaceRaised,
+        contentColor = t.text,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(text = deviceName, style = MaterialTheme.typography.titleMedium, color = t.text)
+            ToneText(text = copy.localEndpointLabel, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall)
+            Text(
+                text = displayList.joinToString("\n").ifEmpty { copy.localEndpointEmpty },
+                style = MaterialTheme.typography.bodyLarge,
+                fontFamily = FontFamily.Monospace,
+                color = if (primary != null) t.accentText else t.textMuted,
             )
+            Spacer(Modifier.height(4.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (primary != null) {
+                    PrimaryButton(
+                        text = copy.copyAddressLabel,
+                        icon = R.drawable.ic_copy,
+                        onClick = {
+                            clipboard.setText(AnnotatedString(primary))
+                            onCopiedAddress(primary)
+                            onDismiss()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                SecondaryButton(
+                    text = copy.settingsTitle,
+                    icon = R.drawable.ic_settings,
+                    onClick = onOpenSettings,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

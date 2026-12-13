@@ -46,6 +46,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -121,7 +122,7 @@ fun SettingRow(
     }
 }
 
-/** Công tắc kèm chữ “Bật/Tắt” bên phải như bản máy tính; cả cụm là một vùng bấm. */
+/** Công tắc M3 đồng bộ màu nhấn; giữ `stateDescription` cho trình đọc màn hình mà không lặp chữ Bật/Tắt. */
 @Composable
 fun LabeledSwitch(
     checked: Boolean,
@@ -132,12 +133,14 @@ fun LabeledSwitch(
     enabled: Boolean = true,
 ) {
     val t = Teleport.tokens
-    Row(
+    val stateText = if (checked) onLabel else offLabel
+    Box(
         modifier =
             modifier
                 .heightIn(min = TeleportDimens.TouchTarget)
+                .semantics { stateDescription = stateText }
                 .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
-        verticalAlignment = Alignment.CenterVertically,
+        contentAlignment = Alignment.Center,
     ) {
         Switch(
             checked = checked,
@@ -153,8 +156,6 @@ fun LabeledSwitch(
                     uncheckedBorderColor = t.borderStrong,
                 ),
         )
-        Spacer(Modifier.width(8.dp))
-        Text(text = if (checked) onLabel else offLabel, style = MaterialTheme.typography.bodyMedium, color = t.text)
     }
 }
 
@@ -212,7 +213,7 @@ private fun SegmentChip(
                     inner,
                 )
                 .selectable(selected = isSelected, role = Role.RadioButton, onClick = onClick)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

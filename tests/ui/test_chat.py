@@ -1079,9 +1079,7 @@ def test_composer_tab_order_goes_send_folder_then_multi(tabbed):
     v.composer.send_button.setFocus(Qt.FocusReason.TabFocusReason)
     assert QApplication.focusWidget() is v.composer.send_button
     _tab()
-    assert QApplication.focusWidget() is v.composer.send_folder_button
-    _tab()
-    assert QApplication.focusWidget() is v.composer.send_multi_button
+    assert QApplication.focusWidget() is v.composer.more_send_button
 
 
 def test_f1_ctrl_o_does_nothing_when_view_hidden(qtbot, clock):
@@ -1458,11 +1456,11 @@ def test_header_quick_actions_and_menu_signals(qtbot):
 
     v.set_quick_actions_available(True)
     v.set_device_quick_state(PEER_ID, clipboard=True, auto_accept=False)
-    # 4 nút thừa ở header luôn ẩn; chỉ giữ nút mở thông tin thiết bị (cột phải).
+    # Header giữ Tìm kiếm & Thông tin máy; ẩn các nút công tắc thừa.
     assert not v.header.info_button.isHidden()
     assert v.header.clipboard_button.isHidden()
     assert v.header.auto_accept_button.isHidden()
-    assert v.header.search_button.isHidden()
+    assert not v.header.search_button.isHidden()
     assert v.header.more_button.isHidden()
     assert v.info_panel.clipboard_switch.isChecked()
     assert not v.info_panel.auto_accept_switch.isChecked()

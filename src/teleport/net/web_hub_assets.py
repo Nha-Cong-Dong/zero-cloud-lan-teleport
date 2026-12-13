@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import base64
 
+from teleport.net.web_design_tokens import WEB_SVG_ICONS_JSON
+
 WEB_MANIFEST_JSON = (
     b'{"name":"ZCL Teleport","short_name":"Teleport","start_url":"/","display":"standalone",'
-    b'"background_color":"#141416","theme_color":"#141416","icons":['
+    b'"background_color":"#FAF7F2","theme_color":"#FAF7F2","icons":['
     b'{"src":"/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any maskable"},'
     b'{"src":"/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}'
     b"]}"
@@ -567,224 +569,251 @@ WEB_ICON_512_PNG = base64.b64decode(_ICON_512_B64)
 
 WEB_HUB_CSS = """
 *{-webkit-tap-highlight-color:transparent;}
-button,a,header,.tabs,.tab-btn,.dropzone,.btn-select,.btn-select-secondary,.btn-action,.btn-mini,.lang-btn,.badge,.empty-state,.hub-sidebar,.hub-peer-card,.hub-host-bar,.hub-composer,.hub-attach-btn,.hub-copy-ico,.hub-icon-mini,.hub-pill,.hub-group-thumbs,.hub-group-actions,.file-meta{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
-input,textarea,.text-body,.text-item-body,.hub-text-bubble .text-body,.hub-code,.file-name{-webkit-user-select:text;user-select:text;}
-html{font-size:17px;}
+button,a,header,.btn-action,.btn-select-secondary,.btn-mini,.hdr-icon-btn,.hdr-text-btn,.badge,.empty-state,.hub-sidebar,.hub-peer-card,.hub-host-bar,.hub-composer,.hub-attach-btn,.hub-copy-ico,.hub-icon-mini,.hub-pill,.hub-group-thumbs,.hub-group-actions,.file-meta{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
+input,textarea,.text-body,.hub-text-bubble .text-body,.hub-code,.file-name{-webkit-user-select:text;user-select:text;}
+html{font-size:15px;}
 html,body{overflow-x:clip;}
-.app-shell{width:100%;max-width:540px;display:flex;flex-direction:column;gap:14px;}
-header{min-width:0;max-width:100%;}
-header .brand{flex:1;min-width:0;overflow:hidden;}
+.app-shell{width:100%;display:flex;flex-direction:column;}
+.container{width:100%;display:flex;flex-direction:column;min-height:100vh;background:var(--surface);}
+header{display:flex;justify-content:space-between;align-items:center;padding:10px 18px;min-height:60px;background:var(--surface);border-bottom:1px solid var(--border);gap:10px;min-width:0;max-width:100%;flex-shrink:0;}
+header .brand{display:flex;align-items:center;gap:10px;flex:1;min-width:0;overflow:hidden;}
 header .hdr-meta{flex:1;min-width:0;}
-header .brand h1{flex-wrap:nowrap;min-width:0;}
+.brand-logo{width:32px;height:32px;border-radius:var(--radius-card);flex-shrink:0;display:block;}
+header .brand h1{font-size:1.06rem;font-weight:700;letter-spacing:-0.015em;display:flex;align-items:center;gap:6px;flex-wrap:nowrap;min-width:0;}
 #hdrTitle{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;}
 #scopeBadge{flex-shrink:0;}
+.peer-row{display:flex;align-items:center;gap:6px;font-size:0.82rem;color:var(--muted);}
 #peerInfo{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
-#hdrUnpairBtn{width:32px;height:32px;padding:0;justify-content:center;}
-#hdrUnpairBtn:hover{color:var(--danger);border-color:var(--danger);}
-.hub-sidebar{background:var(--sidebar);border:1px solid var(--border);border-radius:12px;padding:0;display:flex;flex-direction:column;gap:0;overflow:hidden;}
-.hub-brand-bar{display:flex;align-items:center;gap:10px;padding:16px 16px 12px;font-weight:700;font-size:1.05rem;letter-spacing:-0.015em;}
-.hub-brand-bar img{width:32px;height:32px;border-radius:8px;display:block;flex-shrink:0;}
-.hub-sec-label{font-size:0.8rem;font-weight:600;color:var(--muted);padding:4px 4px 2px;}
-.hub-peer-list{display:flex;flex-direction:column;gap:6px;overflow-y:auto;flex:1;min-height:0;padding:0 12px 12px;}
-.hub-peer-card{width:100%;text-align:left;background:transparent;border:1px solid transparent;border-radius:10px;padding:10px 12px;cursor:pointer;display:flex;align-items:center;gap:12px;color:var(--text);transition:background-color 0.12s,border-color 0.12s;}
-.hub-peer-card:hover{background:var(--selected);}
-.hub-peer-card.active{background:var(--selected);color:var(--text);border-color:transparent;}
-.hub-av-wrap{position:relative;width:36px;height:36px;flex-shrink:0;}
-.hub-av{width:36px;height:36px;border-radius:50%;background:var(--raised);color:var(--muted);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.88rem;border:1px solid var(--border);}
-.hub-peer-card.active .hub-av{background:var(--raised);color:var(--muted);border-color:var(--border);}
-.hub-av-lg{width:56px;height:56px;border-radius:50%;background:var(--raised);color:var(--muted);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:1.35rem;border:1px solid var(--border);}
-.hdr-avatar{position:relative;width:36px;height:36px;border-radius:50%;background:var(--raised);color:var(--muted);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.88rem;border:1px solid var(--border);flex-shrink:0;}
+.hdr-actions{display:flex;align-items:center;gap:4px;flex-shrink:0;}
+.hdr-icon-btn,.hdr-text-btn{position:relative;background:transparent;border:1px solid transparent;color:var(--text);height:36px;border-radius:var(--radius-control);cursor:pointer;font-size:0.86rem;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:background-color 0.12s,color 0.12s;}
+.hdr-icon-btn{width:36px;padding:0;}
+.hdr-text-btn{padding:0 10px;}
+.hdr-icon-btn:hover,.hdr-text-btn:hover{background:var(--selected);}
+#hdrUnpairBtn:hover{color:var(--danger);background:var(--danger-bg);}
+.drawer-dot{position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:var(--danger);border:2px solid var(--surface);}
+.hdr-menu-wrap{position:relative;display:flex;align-items:center;}
+.hdr-more-btn{display:none;}
+.hdr-menu-items{display:flex;align-items:center;gap:4px;}
+.hdr-menu-label{display:none;}
+.hub-sidebar{background:var(--sidebar);border-right:1px solid var(--border);padding:0;display:flex;flex-direction:column;gap:0;overflow:hidden;}
+.hub-brand-bar{display:flex;align-items:center;gap:10px;padding:16px 16px 12px;font-weight:700;font-size:1.08rem;letter-spacing:-0.015em;}
+.hub-brand-bar img{width:32px;height:32px;border-radius:var(--radius-card);display:block;flex-shrink:0;}
+.hub-sec-label{font-size:0.8rem;font-weight:600;color:var(--muted);padding:6px 6px 4px;}
+.hub-peer-list{display:flex;flex-direction:column;gap:4px;overflow-y:auto;flex:1;min-height:0;padding:0 12px 12px;}
+.hub-peer-card{width:100%;text-align:left;background:transparent;border:1px solid transparent;border-radius:var(--radius-card);padding:10px 12px;cursor:pointer;display:flex;align-items:center;gap:12px;color:var(--text);transition:background-color 0.12s,border-color 0.12s;}
+.hub-peer-card:hover,.hub-peer-card.active{background:var(--selected);}
+.hub-av-wrap{position:relative;width:38px;height:38px;flex-shrink:0;}
+.hub-av{width:38px;height:38px;border-radius:50%;background:var(--raised);color:var(--muted);display:flex;align-items:center;justify-content:center;font-weight:700;border:1px solid var(--border);}
+.hub-av-lg{width:56px;height:56px;border-radius:50%;background:var(--raised);color:var(--muted);display:flex;align-items:center;justify-content:center;border:1px solid var(--border);}
+.hub-av-lg .zcl-ico{width:26px;height:26px;}
+.hdr-avatar{position:relative;width:36px;height:36px;border-radius:50%;background:var(--raised);color:var(--muted);display:flex;align-items:center;justify-content:center;border:1px solid var(--border);flex-shrink:0;}
 .hub-dot{position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:50%;background:var(--success);border:2px solid var(--sidebar);}
+.hub-dot.offline{background:var(--offline);}
 .hub-peer-card.active .hub-dot{border-color:var(--selected);}
 .hdr-avatar .hub-dot{border-color:var(--surface);}
-header .status-dot{display:none;}
 .hub-dot-inline{width:8px;height:8px;border-radius:50%;background:var(--success);flex-shrink:0;}
 .hub-peer-info{min-width:0;flex:1;}
-.hub-peer-name{font-weight:600;font-size:0.94rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.hub-peer-sub{font-size:0.8rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.hub-peer-card.active .hub-peer-sub{color:var(--muted);opacity:1;}
-.hub-pill{font-size:0.7rem;font-weight:700;padding:2px 7px;border-radius:9px;background:var(--raised);border:1px solid var(--border);color:var(--text);flex-shrink:0;}
-.hub-pill.paired{background:var(--success-bg);color:var(--success);border-color:transparent;}
-.hub-pill.unread{background:var(--danger);color:#fff;border-color:transparent;animation:hubNotifyPulse 0.9s ease-in-out 2;}
-@keyframes hubNotifyPulse{0%{box-shadow:0 0 0 0 rgba(220,38,38,0.45);}60%{box-shadow:0 0 0 6px rgba(220,38,38,0);}100%{box-shadow:0 0 0 0 rgba(220,38,38,0);}}
+.hub-peer-name{font-weight:600;font-size:0.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.hub-peer-sub{font-size:0.82rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.hub-pill{font-size:0.74rem;font-weight:700;padding:2px 8px;border-radius:10px;background:var(--raised);border:1px solid var(--border);color:var(--text);flex-shrink:0;}
+.hub-pill.unread{background:var(--danger);color:var(--danger-bg);border-color:transparent;animation:hubNotifyPulse 0.9s ease-in-out 2;}
+@keyframes hubNotifyPulse{0%{box-shadow:0 0 0 0 color-mix(in srgb, var(--accent-strong) 45%, transparent);}60%{box-shadow:0 0 0 6px transparent;}100%{box-shadow:0 0 0 0 transparent;}}
 .hub-peer-card.has-new{border-color:var(--accent-strong);animation:hubNotifyPulse 0.9s ease-in-out 2;}
-.hub-empty{font-size:0.8rem;color:var(--muted);padding:10px 8px;line-height:1.45;}
+.hub-empty{font-size:0.84rem;color:var(--muted);padding:10px 8px;line-height:1.45;}
 .hub-my-box{margin-top:auto;min-height:60px;padding:10px 16px;border-top:1px solid var(--border);display:flex;flex-direction:column;justify-content:center;gap:6px;}
-.hub-my-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.88rem;}
+.hub-my-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.9rem;}
 .hub-my-left{display:flex;align-items:center;gap:8px;min-width:0;flex:1;}
 .hub-my-name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.hub-icon-mini{width:26px;height:26px;padding:0;border-radius:6px;background:transparent;border:1px solid transparent;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}
-.hub-icon-mini:hover{background:var(--selected);color:var(--text);border-color:var(--border);}
-.hub-edit-row{display:flex;gap:5px;align-items:center;}
-.hub-edit-row input{flex:1;min-width:0;padding:5px 8px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text);font-size:0.82rem;}
+.hub-icon-mini{width:32px;height:32px;padding:0;border-radius:var(--radius-control);background:transparent;border:1px solid transparent;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}
+.hub-icon-mini:hover{background:var(--selected);color:var(--text);}
+.hub-edit-row{display:flex;gap:6px;align-items:center;}
+.hub-edit-row input{flex:1;min-width:0;padding:6px 9px;border:1px solid var(--border-strong);border-radius:var(--radius-control);background:var(--surface);color:var(--text);font-size:0.88rem;}
 .hub-backdrop{position:fixed;inset:0;background:rgba(0,0,0,0.48);z-index:110;}
-.mobile-only{display:inline-flex;}
 .hub-peer-pane{flex:1;min-height:0;display:flex;flex-direction:column;}
 .hub-pair-wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:20px;}
-.hub-pair-box{width:100%;max-width:420px;background:var(--raised);border:1px solid var(--border);border-radius:14px;padding:28px 22px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px;}
-.hub-pair-title{font-size:1.05rem;font-weight:700;}
-.hub-pair-desc{font-size:0.85rem;color:var(--muted);line-height:1.45;}
-.hub-code{font-family:ui-monospace,Consolas,monospace;font-size:1.7rem;font-weight:700;letter-spacing:0.18em;padding:10px 20px;border-radius:10px;background:var(--surface);border:1px solid var(--border-strong);color:var(--accent-strong);}
+.hub-pair-box{width:100%;max-width:420px;background:var(--raised);border:1px solid var(--border);border-radius:var(--radius-block);padding:28px 22px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px;}
+.hub-pair-title{font-size:1.12rem;font-weight:700;}
+.hub-pair-desc{font-size:0.9rem;color:var(--muted);line-height:1.45;}
+.hub-code{font-family:ui-monospace,Consolas,monospace;font-size:1.85rem;font-weight:700;letter-spacing:0.18em;padding:10px 20px;border-radius:var(--radius-card);background:var(--surface);border:1px solid var(--border-strong);color:var(--accent-strong);}
 .hub-feed{flex:1;min-height:0;overflow-y:auto;padding:18px 24px;display:flex;flex-direction:column;gap:10px;}
 .hub-feed>:first-child{margin-top:auto;}
 .hub-feed .empty-state{margin:auto;}
-.hub-text-bubble{max-width:480px;display:flex;align-items:flex-start;gap:8px;padding:8px 12px;border-radius:12px;border:1px solid var(--border);word-break:break-word;}
-.hub-text-bubble.mine{align-self:flex-end;background:var(--accent-subtle);}
-.hub-text-bubble.theirs{align-self:flex-start;background:var(--raised);}
-.hub-text-bubble .text-body{flex:1;min-width:0;line-height:1.4;padding:2px 0;font-size:0.98rem;white-space:pre-wrap;}
-.hub-copy-ico{width:24px;height:24px;padding:0;border-radius:6px;background:transparent;border:1px solid transparent;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:background-color 0.12s,color 0.12s;}
+.hub-text-bubble{max-width:62%;display:flex;align-items:flex-start;gap:8px;padding:10px 13px;border-radius:var(--radius-bubble);border:1px solid var(--border);word-break:break-word;}
+.hub-text-bubble.mine{align-self:flex-end;background:var(--bubble-out);border-bottom-right-radius:var(--radius-tail);}
+.hub-text-bubble.theirs{align-self:flex-start;background:var(--bubble-in);border-bottom-left-radius:var(--radius-tail);}
+.hub-text-bubble .text-body{flex:1;min-width:0;line-height:1.42;padding:2px 0;font-size:0.96rem;white-space:pre-wrap;}
+.hub-text-bubble .text-body a{color:var(--accent-text);text-decoration:underline;}
+.hub-copy-ico{width:32px;height:32px;padding:0;border-radius:var(--radius-control);background:transparent;border:1px solid transparent;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:background-color 0.12s,color 0.12s;}
 .hub-copy-ico:hover{background:var(--selected);color:var(--text);}
 .hub-copy-ico.copied{color:var(--accent-strong);}
-.hub-bubble-file{max-width:420px;width:100%;background:var(--raised);border:1px solid var(--border);border-radius:12px;padding:11px 13px;display:flex;align-items:center;gap:11px;}
-.hub-bubble-file.mine{align-self:flex-end;background:var(--accent-subtle);}
-.hub-bubble-file.theirs{align-self:flex-start;}
+.hub-bubble-file{max-width:440px;width:100%;background:var(--bubble-in);border:1px solid var(--border);border-radius:var(--radius-bubble);padding:11px 13px;display:flex;align-items:center;gap:11px;}
+.hub-bubble-file.mine{align-self:flex-end;background:var(--bubble-out);border-bottom-right-radius:var(--radius-tail);}
+.hub-bubble-file.theirs{align-self:flex-start;border-bottom-left-radius:var(--radius-tail);}
 .hub-bubble-file.error{border-color:var(--danger);background:var(--danger-bg);}
 .hub-bubble-file.error .file-meta{color:var(--danger);}
-.hub-file-ico{width:34px;height:34px;border-radius:8px;background:var(--surface);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--accent-text);}
-.file-thumb-ico{width:40px;height:40px;border-radius:6px;background:var(--sidebar);border:1px solid var(--border);margin-right:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--accent-text);}
-.text-item.from-guest .text-item-head{color:var(--text);opacity:0.78;}
-.hub-composer{min-height:52px;border-top:1px solid var(--border);background:var(--surface);padding:8px 16px;display:flex;align-items:flex-end;gap:10px;flex-shrink:0;}
-.hub-composer textarea{flex:1;min-width:0;padding:6px 12px;border:1px solid var(--border-strong);border-radius:10px;background:var(--raised);color:var(--text);font-family:inherit;font-size:0.96rem;line-height:1.35;resize:none;overflow-y:hidden;min-height:36px;height:36px;max-height:148px;box-sizing:border-box;}
+.hub-file-ico{width:38px;height:38px;border-radius:var(--radius-card);background:var(--surface);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--accent-text);}
+.hub-composer{min-height:56px;border-top:1px solid var(--border);background:var(--surface);padding:9px 16px;display:flex;align-items:flex-end;gap:8px;flex-shrink:0;}
+.hub-composer textarea{flex:1;min-width:0;padding:8px 12px;border:1px solid var(--border-strong);border-radius:var(--radius-card);background:var(--raised);color:var(--text);font-family:inherit;font-size:0.96rem;line-height:1.35;resize:none;overflow-y:hidden;min-height:38px;height:38px;max-height:148px;box-sizing:border-box;}
 .hub-composer textarea:focus{outline:2px solid var(--accent-strong);outline-offset:-1px;}
-.hub-attach-btn{width:32px;height:32px;border-radius:8px;background:transparent;border:1px solid transparent;color:var(--text);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:background-color 0.12s;}
+.hub-attach-btn{width:38px;height:38px;border-radius:var(--radius-control);background:transparent;border:1px solid transparent;color:var(--text);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:background-color 0.12s;}
 .hub-attach-btn:hover{background:var(--selected);}
-.hub-host-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 22px;border-bottom:1px solid var(--border);background:var(--surface);font-size:0.84rem;color:var(--muted);flex-shrink:0;}
-.hub-host-bar.expired{background:var(--danger-bg);color:var(--danger);font-weight:600;justify-content:center;}
-.hub-bubble-file .file-thumb{margin-right:0;}
-.hub-bubble-group{max-width:420px;width:100%;background:var(--raised);border:1px solid var(--border);border-radius:12px;padding:12px 13px;display:flex;flex-direction:column;gap:8px;}
-.hub-bubble-group.mine{align-self:flex-end;background:var(--accent-subtle);}
-.hub-bubble-group.theirs{align-self:flex-start;}
+.hub-host-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 18px;border-bottom:1px solid var(--border);background:var(--surface);font-size:0.86rem;color:var(--muted);flex-shrink:0;}
+.hub-host-bar.expired{background:var(--danger-bg);color:var(--danger);font-weight:600;justify-content:center;border-bottom-color:var(--danger);}
+.hub-host-bar.warn{background:var(--warning-bg);color:var(--warning);font-weight:600;justify-content:center;}
+.hub-host-bar.confirm{background:var(--danger-bg);color:var(--text);}
+.hub-composer-err{padding:7px 16px;background:var(--danger-bg);color:var(--danger);border-top:1px solid var(--danger);font-size:0.86rem;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-shrink:0;}
+.hub-bubble-group{max-width:440px;width:100%;background:var(--bubble-in);border:1px solid var(--border);border-radius:var(--radius-bubble);padding:12px 13px;display:flex;flex-direction:column;gap:8px;}
+.hub-bubble-group.mine{align-self:flex-end;background:var(--bubble-out);border-bottom-right-radius:var(--radius-tail);}
+.hub-bubble-group.theirs{align-self:flex-start;border-bottom-left-radius:var(--radius-tail);}
 .hub-bubble-group.error{border-color:var(--danger);background:var(--danger-bg);}
 .hub-bubble-group.error .file-meta{color:var(--danger);}
 .hub-group-head{display:flex;align-items:center;gap:10px;}
 .hub-group-thumbs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;}
-.hub-group-thumb{position:relative;aspect-ratio:1/1;border-radius:8px;overflow:hidden;border:1px solid var(--border);background:var(--surface);}
+.hub-group-thumb{position:relative;aspect-ratio:1/1;border-radius:var(--radius-card);overflow:hidden;border:1px solid var(--border);background:var(--surface);cursor:pointer;}
 .hub-group-thumb img{width:100%;height:100%;object-fit:cover;display:block;}
 .hub-thumb-more{position:absolute;inset:0;background:rgba(15,15,17,0.62);color:#fff;font-weight:700;font-size:1rem;display:flex;align-items:center;justify-content:center;}
-.hub-group-items{display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;padding-top:6px;border-top:1px solid var(--border);}
-.hub-group-item{display:flex;align-items:center;gap:8px;font-size:0.84rem;}
+.hub-group-items{display:flex;flex-direction:column;gap:8px;max-height:220px;overflow-y:auto;padding-top:8px;border-top:1px solid var(--border);}
+.hub-group-item{display:flex;align-items:center;gap:8px;font-size:0.86rem;}
 .hub-group-item .file-details{min-width:0;flex:1;}
 .hub-group-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
-.work-body{display:flex;flex-direction:column;gap:14px;}
+.zcl-lightbox{position:fixed;inset:0;z-index:200;background:rgba(15,15,17,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:calc(52px + env(safe-area-inset-top,0px)) 16px calc(24px + env(safe-area-inset-bottom,0px));gap:12px;}
+.zcl-lightbox img{max-width:94vw;max-height:80dvh;object-fit:contain;border-radius:var(--radius-card);}
+.zcl-lightbox-cap{color:#F0F0F2;font-size:0.88rem;max-width:90vw;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.zcl-lightbox-close{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));right:14px;width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,0.22);background:rgba(20,20,22,0.72);color:#F0F0F2;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;}
+.zcl-lightbox-close:hover{background:rgba(45,45,50,0.92);}
 @media (hover:hover) and (pointer:fine){#btnHostCamera{display:none!important;}}
-@media (max-width: 560px){
-  header{padding:10px 12px;gap:8px;}
-  .hdr-actions{gap:5px;}
+@media (max-width: 559px){
+  .hdr-more-btn{display:inline-flex;}
+  .hdr-menu-items{display:none;position:absolute;top:calc(100% + 6px);right:0;min-width:190px;padding:6px;flex-direction:column;align-items:stretch;gap:2px;background:var(--raised);border:1px solid var(--border);border-radius:var(--radius-block);box-shadow:0 8px 24px rgba(0,0,0,0.22);z-index:130;}
+  .hdr-menu-wrap.open .hdr-menu-items{display:flex;}
+  .hdr-menu-items .hdr-icon-btn,.hdr-menu-items .hdr-text-btn{width:100%;height:42px;justify-content:flex-start;padding:0 12px;}
+  .hdr-menu-label{display:inline;}
 }
 @media (max-width: 767px){
-  html{font-size:15px;}
-  body{height:var(--app-h,100dvh);min-height:0;overflow:hidden;display:flex;flex-direction:column;}
-  .app-shell{height:100%;min-height:0;flex:1;overflow:hidden;padding:0;max-width:none;width:100%;}
-  .container{height:100%;min-height:0;flex:1;padding:0;gap:0;max-width:none;width:100%;display:flex;flex-direction:column;overflow:hidden;}
-  header{padding:8px 10px;gap:8px;flex-shrink:0;border-radius:0;border-left:0;border-right:0;border-top:0;}
-  .brand-logo,.hdr-avatar{width:28px;height:28px;}
-  header h1{font-size:0.95rem;}
-  .work-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow-y:auto;}
-  footer.hub-hide-desktop{display:none!important;}
-  .hub-sidebar{position:fixed;top:0;bottom:0;left:0;width:276px;z-index:120;border-radius:0 14px 14px 0;transform:translateX(-108%);transition:transform 0.2s ease;}
+  body{padding:0!important;height:var(--app-h,100dvh);min-height:0;overflow:hidden;display:flex;flex-direction:column;}
+  .app-shell{height:100%;min-height:0;flex:1;overflow:hidden;padding:0;width:100%;}
+  .container{height:100%;min-height:0;flex:1;padding:0;gap:0;width:100%;overflow:hidden;}
+  header{padding:calc(8px + env(safe-area-inset-top,0px)) 10px 8px;min-height:54px;gap:8px;}
+  .hdr-icon-btn{width:40px;height:40px;}
+  .brand-logo,.hdr-avatar{width:32px;height:32px;}
+  header .brand h1{font-size:1rem;}
+  .hub-sidebar{position:fixed;top:0;bottom:0;left:0;width:280px;z-index:120;padding-top:env(safe-area-inset-top,0px);border:none;border-right:1px solid var(--border);border-radius:0 var(--radius-bubble) var(--radius-bubble) 0;box-shadow:8px 0 28px rgba(0,0,0,0.24);transform:translateX(-108%);transition:transform 0.2s ease;}
   .hub-sidebar.open{transform:translateX(0);}
-  .hub-peer-pane{flex:1;min-height:0;height:auto;background:var(--surface);border:0;border-radius:0;overflow:hidden;display:flex;flex-direction:column;}
-  .hub-feed{flex:1;min-height:0;overflow-y:auto;padding:10px 12px;gap:8px;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;}
-  .hub-row{gap:6px;}
-  .hub-text-bubble{max-width:78%;padding:8px 12px;font-size:0.9rem;line-height:1.38;border-radius:16px;}
-  .hub-bubble-file,.hub-bubble-group{max-width:84%;padding:9px 11px;border-radius:14px;}
+  .hub-feed{padding:12px;gap:8px;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;}
+  .hub-text-bubble{max-width:78%;padding:9px 12px;font-size:0.94rem;line-height:1.4;}
+  .hub-bubble-file,.hub-bubble-group{max-width:84%;padding:10px 12px;}
+  .hub-copy-ico,.hub-icon-mini{width:36px;height:36px;}
+  .btn-mini{min-height:36px;padding:6px 12px;}
   #btnHostFolder{display:none!important;}
-  .hub-composer{padding:6px 10px calc(6px + env(safe-area-inset-bottom,0px));gap:6px;min-height:48px;flex-shrink:0;background:var(--raised);}
-  .hub-composer textarea{min-height:36px;height:36px;max-height:108px;border-radius:18px;padding:7px 14px;font-size:0.93rem;line-height:1.3;}
-  .hub-composer .btn-action{padding:7px 14px;border-radius:18px;min-height:36px;}
-  .hub-composer .btn-icon{width:34px;height:34px;border-radius:50%;}
+  .hub-composer{padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));gap:6px;min-height:54px;background:var(--raised);}
+  .hub-attach-btn{width:40px;height:40px;border-radius:var(--radius-card);}
+  .hub-composer textarea{min-height:40px;height:40px;max-height:112px;border-radius:var(--radius-card);padding:9px 12px;font-size:0.95rem;line-height:1.35;}
+  .hub-composer .btn-action{padding:8px 14px;min-height:40px;}
 }
 @media (min-width: 768px){
-  body{padding:0!important;overflow:hidden;align-items:stretch!important;}
-  .app-shell{max-width:none;width:100%;height:100vh;display:grid;grid-template-columns:260px 1fr;gap:0;align-items:stretch;}
-  .hub-sidebar{height:100vh;border:none;border-right:1px solid var(--border);border-radius:0;padding:0;}
-  .container{max-width:none!important;width:100%;height:100vh;display:flex;flex-direction:column;padding:0;gap:0;overflow:hidden;background:var(--surface);}
-  header{background:var(--surface);border:none;border-bottom:1px solid var(--border);border-radius:0;padding:12px 20px;min-height:64px;flex-shrink:0;}
-  .work-body{flex:1;overflow-y:auto;padding:20px 24px;max-width:920px;width:100%;margin:0 auto;}
-  .mobile-only{display:none!important;}
-  .hub-hide-desktop{display:none!important;}
+  body{padding:0!important;overflow:hidden;}
+  .app-shell{width:100%;height:100vh;display:grid;grid-template-columns:280px 1fr;gap:0;align-items:stretch;}
+  .app-shell.single-host{grid-template-columns:1fr;}
+  .app-shell.single-host .hub-sidebar{display:none;}
+  .app-shell.single-host.show-sidebar{grid-template-columns:280px 1fr;}
+  .app-shell.single-host.show-sidebar .hub-sidebar{display:flex;}
+  .app-shell:not(.single-host) #drawerBtn{display:none;}
+  .hub-sidebar{height:100vh;}
+  .container{height:100vh;overflow:hidden;}
+  header{padding:12px 20px;min-height:64px;}
   .hub-backdrop{display:none!important;}
 }
 @media (min-width: 960px){
-  .app-shell{grid-template-columns:340px 1fr;}
+  .app-shell:not(.single-host){grid-template-columns:340px 1fr;}
+  .app-shell.single-host.show-sidebar{grid-template-columns:340px 1fr;}
 }
 """
 
 WEB_HUB_JS = r"""(function(){
+  const ICO = __WEB_SVG_ICONS_JSON__;
+  const ICO_CAMERA = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
+  const ICO_EDIT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path></svg>';
+
   const L = {
     vi: {
       devicesSec: 'Thiết bị ({n})',
-      noPeers: 'Chưa có thiết bị khác',
+      noPeers: 'Chưa có thiết bị trình duyệt khác',
       save: 'Lưu',
       cancel: 'Hủy',
-      renameTip: 'Đổi tên thiết bị',
-      pairedBadge: 'Đã ghép',
+      renameTip: 'Đổi tên máy',
       pendingBadge: 'Chờ',
       statusOnline: 'Trực tuyến',
-      statusPaired: 'Đã ghép đôi',
-      pairTitle: '{name}',
-      pairDesc: 'Ghép đôi để nhắn tin và gửi tệp.',
+      statusOffline: 'Đã ngắt kết nối',
+      reconnecting: 'Đang nối lại...',
+      pairDesc: 'Ghép đôi để nhắn tin và gửi file trực tiếp.',
       pairBtn: 'Ghép đôi',
       waitingCode: 'Chờ {name} xác nhận mã ghép đôi:',
       incomingPair: '{name} muốn ghép đôi. Đối chiếu mã:',
       accept: 'Chấp nhận',
       reject: 'Từ chối',
       unpair: 'Hủy ghép đôi',
-      attachTip: 'Chọn tệp để gửi',
-      groupTip: 'Gửi tệp cho tất cả máy đã ghép đôi',
+      confirmUnpair: 'Hủy ghép đôi với {name}?',
+      attachTip: 'Chọn file để gửi',
+      groupTip: 'Gửi file cho tất cả máy đã ghép đôi',
       folderTip: 'Chọn thư mục để gửi',
       cameraTip: 'Chụp ảnh gửi ngay',
       msgPh: 'Nhập tin nhắn...',
       sendMsg: 'Gửi',
-      waitRecv: 'Chờ người nhận',
+      waitRecv: 'Đang chờ người nhận tải về',
       waitSender: 'Đang tải lên...',
       readyDl: 'Sẵn sàng tải về',
       dlBtn: 'Tải về',
       dlAll: 'Tải tất cả (.zip)',
-      sharedCount: '{n} tệp đang chia sẻ',
+      sharedCount: '{n} file đang chia sẻ',
       sending: 'Đang gửi {p}%',
-      sendingBatch: 'Đang gửi {done}/{total} tệp · {pct}%',
-      sentBatch: 'Đã gửi {total} tệp · {size}',
-      batchHasErrors: '{done}/{total} tệp hoàn tất · {err} chưa gửi được',
+      sendingBatch: 'Đang gửi {done}/{total} file · {pct}%',
+      sentBatch: 'Đã gửi {total} file · {size}',
+      batchHasErrors: '{done}/{total} file hoàn tất · {err} chưa gửi được',
       showList: 'Xem danh sách ({n})',
       hideList: 'Thu gọn',
       cancelAll: 'Hủy tất cả',
       retryFailed: 'Thử lại ({n})',
-      done: 'Hoàn tất',
+      done: 'Đã gửi',
+      doneRecv: 'Đã tải',
       err: 'Chưa gửi được',
       errDenied: 'Thiết bị chưa ghép đôi',
-      errBusy: 'Máy bận, vui lòng thử lại',
-      errLimit: 'Vượt giới hạn bộ nhớ tạm',
-      emptyFeed: 'Thả tệp hoặc nhập tin nhắn bên dưới',
-      emptyHostFeed: 'Thả tệp hoặc nhập tin nhắn bên dưới',
+      errBusy: 'Máy chủ đang bận, hãy thử lại sau vài giây',
+      errLimit: 'Máy chủ đang bận, hãy thử gửi lại sau vài giây',
+      errMsg: 'Không gửi được tin nhắn. Hãy thử lại.',
+      emptyFeed: 'Thả file hoặc nhập tin nhắn bên dưới',
+      emptyHostFeed: 'Thả file hoặc nhập tin nhắn bên dưới',
+      emptyMobile: 'Chọn ảnh, file hoặc nhập tin nhắn bên dưới',
+      pickFilesCta: 'Chọn ảnh hoặc file',
+      takePhotoCta: 'Chụp ảnh',
       copy: 'Sao chép',
       copied: 'Đã chép',
+      previewAlt: 'Xem trước ảnh',
     },
     en: {
       devicesSec: 'Devices ({n})',
-      noPeers: 'No other devices',
+      noPeers: 'No other browser devices yet',
       save: 'Save',
       cancel: 'Cancel',
       renameTip: 'Rename device',
-      pairedBadge: 'Paired',
       pendingBadge: 'Pending',
       statusOnline: 'Online',
-      statusPaired: 'Paired',
-      pairTitle: '{name}',
-      pairDesc: 'Pair to exchange messages and files.',
+      statusOffline: 'Disconnected',
+      reconnecting: 'Reconnecting...',
+      pairDesc: 'Pair to exchange messages and files directly.',
       pairBtn: 'Pair',
       waitingCode: 'Waiting for {name} to confirm code:',
       incomingPair: '{name} wants to pair. Confirm matching code:',
       accept: 'Accept',
       reject: 'Decline',
       unpair: 'Unpair',
+      confirmUnpair: 'Unpair {name}?',
       attachTip: 'Choose files to send',
       groupTip: 'Send files to all paired devices',
       folderTip: 'Choose folder to send',
       cameraTip: 'Take photo & send',
       msgPh: 'Type a message...',
       sendMsg: 'Send',
-      waitRecv: 'Waiting for receiver',
+      waitRecv: 'Waiting for receiver to download',
       waitSender: 'Uploading...',
       readyDl: 'Ready to download',
       dlBtn: 'Download',
@@ -793,20 +822,26 @@ WEB_HUB_JS = r"""(function(){
       sending: 'Sending {p}%',
       sendingBatch: 'Sending {done}/{total} files · {pct}%',
       sentBatch: 'Sent {total} files · {size}',
-      batchHasErrors: '{done}/{total} files completed · {err} failed',
+      batchHasErrors: '{done}/{total} files done · {err} failed',
       showList: 'Show list ({n})',
       hideList: 'Collapse',
       cancelAll: 'Cancel all',
       retryFailed: 'Retry ({n})',
-      done: 'Done',
+      done: 'Sent',
+      doneRecv: 'Downloaded',
       err: 'Failed',
       errDenied: 'Devices are not paired',
-      errBusy: 'Busy, try again',
-      errLimit: 'Temporary buffer limit reached',
+      errBusy: 'Host is busy, try again in a few seconds',
+      errLimit: 'Host is busy, try again in a few seconds',
+      errMsg: 'Could not send message. Please try again.',
       emptyFeed: 'Drop files or type a message below',
       emptyHostFeed: 'Drop files or type a message below',
+      emptyMobile: 'Choose photos, files, or type a message below',
+      pickFilesCta: 'Choose photos or files',
+      takePhotoCta: 'Take photo',
       copy: 'Copy',
       copied: 'Copied',
+      previewAlt: 'Image preview',
     }
   };
 
@@ -814,8 +849,26 @@ WEB_HUB_JS = r"""(function(){
   function tok(){ const g = window.ZclGuest; return (g && g.getToken && g.getToken()) || ''; }
   function fmtB(n){ const g = window.ZclGuest; return (g && g.formatBytes) ? g.formatBytes(n) : (n + ' B'); }
   function sfx(k){ const g = window.ZclGuest; if (g && g.playSfx) g.playSfx(k); }
-  function initials(name){ const s = (name || '?').trim(); return s ? s[0].toUpperCase() : '?'; }
   function fmtCode(c){ return (c && c.length === 6) ? (c.slice(0, 3) + ' ' + c.slice(3)) : (c || ''); }
+  function isTouchLike(){ return !(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches); }
+
+  function deviceIcon(name){
+    const s = String(name || '');
+    if (/iPhone|iPad|Android|Phone|Mobile|Pixel|Galaxy/i.test(s)) return ICO.phone;
+    if (/Laptop|MacBook|Surface|ThinkPad|ZenBook|IdeaPad|XPS/i.test(s)) return ICO.laptop;
+    return ICO.desktop;
+  }
+
+  function fileIcon(isDir, name){
+    if (isDir) return ICO.folder;
+    const n = String(name || '').toLowerCase();
+    if (/\.(png|jpe?g|webp|gif|bmp|svg|heic|ico)$/.test(n)) return ICO.image;
+    if (/\.(mp4|mov|mkv|webm|avi|m4v)$/.test(n)) return ICO.video;
+    if (/\.(mp3|wav|flac|aac|ogg|m4a)$/.test(n)) return ICO.music_note_2;
+    if (/\.pdf$/.test(n)) return ICO.document_pdf;
+    if (/\.(zip|rar|7z|tar|gz|tgz|xz)$/.test(n)) return ICO.folder_zip;
+    return ICO.document;
+  }
 
   const st = {
     myId: '',
@@ -833,6 +886,8 @@ WEB_HUB_JS = r"""(function(){
     expandedBatches: {},
     thumbUrls: {},
     editingName: false,
+    confirmUnpairId: '',
+    composerError: '',
     feeds: {},
     relays: {},
     unread: {},
@@ -871,36 +926,50 @@ WEB_HUB_JS = r"""(function(){
     });
   }
 
-  const ICO_COPY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
-  const ICO_CHECK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
-  const ICO_DEVICE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>';
+  function showComposerError(msg){
+    st.composerError = msg || '';
+    const el = document.getElementById('hubComposerErr');
+    const txt = document.getElementById('hubComposerErrText');
+    if (el && txt) {
+      txt.innerText = st.composerError;
+      el.classList.toggle('hidden', !st.composerError);
+    }
+  }
 
   function copyIconValue(val, btn, t){
     const done = () => {
-      btn.innerHTML = ICO_CHECK;
+      btn.innerHTML = ICO.checkmark;
       btn.classList.add('copied');
       btn.title = t.copied;
       btn.setAttribute('aria-label', t.copied);
       clearTimeout(btn._cpTimer);
       btn._cpTimer = setTimeout(() => {
-        btn.innerHTML = ICO_COPY;
+        btn.innerHTML = ICO.copy;
         btn.classList.remove('copied');
         btn.title = t.copy;
         btn.setAttribute('aria-label', t.copy);
       }, 1500);
     };
+    const fallback = () => {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.readOnly = true;
+      ta.style.position = 'fixed';
+      ta.style.top = '0';
+      ta.style.left = '-9999px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      try { ta.setSelectionRange(0, 99999); } catch (_) {}
+      try { if (document.execCommand('copy')) done(); } catch (_) {}
+      document.body.removeChild(ta);
+    };
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(val).then(done).catch(() => {});
+      navigator.clipboard.writeText(val).then(done).catch(fallback);
       return;
     }
-    const ta = document.createElement('textarea');
-    ta.value = val;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand('copy'); done(); } catch (_) {}
-    document.body.removeChild(ta);
+    fallback();
   }
 
   function buildTextBubble(text, isMine, t){
@@ -916,26 +985,57 @@ WEB_HUB_JS = r"""(function(){
     cp.className = 'hub-copy-ico';
     cp.title = t.copy;
     cp.setAttribute('aria-label', t.copy);
-    cp.innerHTML = ICO_COPY;
+    cp.innerHTML = ICO.copy;
     cp.onclick = () => copyIconValue(text || '', cp, t);
     card.appendChild(bd);
     card.appendChild(cp);
     return card;
   }
 
+  function syncShellAndDrawerDot(){
+    const shell = document.getElementById('appShell');
+    if (shell) {
+      const single = st.peers.length === 0;
+      shell.classList.toggle('single-host', single);
+      if (!single) shell.classList.remove('show-sidebar');
+    }
+    const dot = document.getElementById('drawerUnreadDot');
+    if (dot) {
+      const g = window.ZclGuest;
+      const hs = (g && g.getHostState) ? g.getHostState() : null;
+      const hostUnc = (st.selected !== 'host' && hs) ? (hs.hostUnread || 0) : 0;
+      let peerUnc = 0;
+      st.peers.forEach((p) => {
+        if (st.selected !== p.id) peerUnc += (st.unread[p.id] || 0) + (p.pending_in ? 1 : 0);
+      });
+      dot.classList.toggle('hidden', (hostUnc + peerUnc) <= 0);
+    }
+  }
+
   function syncHeader(){
     const t = tr();
+    const g = window.ZclGuest;
+    const hs = (g && g.getHostState) ? g.getHostState() : null;
     const logo = document.getElementById('hdrLogo');
     const av = document.getElementById('hdrAvatar');
     const title = document.getElementById('hdrTitle');
     const info = document.getElementById('peerInfo');
     const unp = document.getElementById('hdrUnpairBtn');
     const scope = document.getElementById('scopeBadge');
+    syncShellAndDrawerDot();
     if (st.selected === 'host') {
+      const offline = !!(hs && (hs.expired || hs.connLost));
       if (logo) logo.classList.add('hidden');
-      if (av) { av.innerHTML = ICO_DEVICE + '<span class="hub-dot"></span>'; av.classList.remove('hidden'); }
+      if (av) {
+        av.innerHTML = deviceIcon(st.hostName) + '<span class="hub-dot' + (offline ? ' offline' : '') + '"></span>';
+        av.classList.remove('hidden');
+      }
       if (title) title.innerText = st.hostName;
-      if (info) info.innerText = t.statusOnline;
+      if (info) {
+        if (hs && hs.expired) info.innerText = t.statusOffline;
+        else if (hs && hs.connLost) info.innerText = t.reconnecting;
+        else info.innerText = t.statusOnline;
+      }
       if (unp) unp.classList.add('hidden');
       if (typeof window.updateScopeBadge === 'function') window.updateScopeBadge();
       return;
@@ -943,29 +1043,32 @@ WEB_HUB_JS = r"""(function(){
     const peer = st.peers.find((p) => p.id === st.selected);
     if (!peer) return;
     if (logo) logo.classList.add('hidden');
-    if (av) { av.innerHTML = ICO_DEVICE + '<span class="hub-dot"></span>'; av.classList.remove('hidden'); }
+    if (av) { av.innerHTML = deviceIcon(peer.name) + '<span class="hub-dot"></span>'; av.classList.remove('hidden'); }
     if (title) title.innerText = peer.name;
-    if (info) info.innerText = peer.ip ? (peer.ip + ' · ' + t.statusOnline) : t.statusOnline;
+    if (info) info.innerText = t.statusOnline;
     if (scope) scope.classList.add('hidden');
     if (unp) {
       unp.title = t.unpair;
       unp.setAttribute('aria-label', t.unpair);
-      unp.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><line x1="8" y1="2" x2="8" y2="5"/><line x1="2" y1="8" x2="5" y2="8"/><line x1="16" y1="19" x2="16" y2="22"/><line x1="19" y1="16" x2="22" y2="16"/></svg>';
+      unp.innerHTML = ICO.link_dismiss;
       unp.classList.toggle('hidden', !peer.paired);
     }
   }
 
   function selectTarget(id){
     st.selected = id;
-    if (id !== 'host') st.unread[id] = 0;
+    st.confirmUnpairId = '';
+    st.composerError = '';
+    if (id === 'host') {
+      if (window.ZclGuest && window.ZclGuest.clearHostUnread) window.ZclGuest.clearHostUnread();
+    } else {
+      st.unread[id] = 0;
+    }
     delete st.flashUntil[id];
     closeDrawer();
-    const isHost = (id === 'host');
-    const wb = document.getElementById('workBody');
     const ps = document.getElementById('peerSection');
-    if (wb) wb.classList.add('hidden');
     if (ps) ps.classList.remove('hidden');
-    if (isHost) {
+    if (id === 'host') {
       st.renderedPeer = '';
       st.renderedPaired = null;
       renderHostSection(true);
@@ -978,6 +1081,11 @@ WEB_HUB_JS = r"""(function(){
   }
 
   function toggleDrawer(){
+    if (window.innerWidth >= 768) {
+      const shell = document.getElementById('appShell');
+      if (shell && shell.classList.contains('single-host')) shell.classList.toggle('show-sidebar');
+      return;
+    }
     const sb = document.getElementById('hubSidebar');
     const bd = document.getElementById('hubBackdrop');
     const open = sb ? sb.classList.toggle('open') : false;
@@ -991,23 +1099,15 @@ WEB_HUB_JS = r"""(function(){
     if (bd) bd.classList.add('hidden');
   }
 
-  function makeAvatar(letter, isHost){
+  function makeAvatar(name, offline){
     const wrap = document.createElement('div');
     wrap.className = 'hub-av-wrap';
-    if (isHost) {
-      const img = document.createElement('img');
-      img.src = '/logo.svg';
-      img.alt = '';
-      img.className = 'hub-av';
-      wrap.appendChild(img);
-    } else {
-      const av = document.createElement('div');
-      av.className = 'hub-av';
-      av.innerHTML = ICO_DEVICE;
-      wrap.appendChild(av);
-    }
+    const av = document.createElement('div');
+    av.className = 'hub-av';
+    av.innerHTML = deviceIcon(name);
+    wrap.appendChild(av);
     const dot = document.createElement('span');
-    dot.className = 'hub-dot';
+    dot.className = 'hub-dot' + (offline ? ' offline' : '');
     wrap.appendChild(dot);
     return wrap;
   }
@@ -1027,6 +1127,10 @@ WEB_HUB_JS = r"""(function(){
 
   function renderPeerListEl(list, t){
     list.innerHTML = '';
+    const g = window.ZclGuest;
+    const hs = (g && g.getHostState) ? g.getHostState() : null;
+    const hostOffline = !!(hs && (hs.expired || hs.connLost));
+    const hostUnc = (st.selected !== 'host' && hs) ? (hs.hostUnread || 0) : 0;
 
     const sec = document.createElement('div');
     sec.className = 'hub-sec-label';
@@ -1037,7 +1141,7 @@ WEB_HUB_JS = r"""(function(){
     hostBtn.type = 'button';
     hostBtn.className = 'hub-peer-card' + (st.selected === 'host' ? ' active' : '') + ((st.flashUntil['host'] || 0) > Date.now() ? ' has-new' : '');
     hostBtn.onclick = () => selectTarget('host');
-    hostBtn.appendChild(makeAvatar(initials(st.hostName), false));
+    hostBtn.appendChild(makeAvatar(st.hostName, hostOffline));
     const hInfo = document.createElement('div');
     hInfo.className = 'hub-peer-info';
     const hNm = document.createElement('div');
@@ -1045,10 +1149,16 @@ WEB_HUB_JS = r"""(function(){
     hNm.innerText = st.hostName;
     const hSub = document.createElement('div');
     hSub.className = 'hub-peer-sub';
-    hSub.innerText = t.statusOnline;
+    hSub.innerText = hostOffline ? t.statusOffline : t.statusOnline;
     hInfo.appendChild(hNm);
     hInfo.appendChild(hSub);
     hostBtn.appendChild(hInfo);
+    if (hostUnc > 0) {
+      const b = document.createElement('span');
+      b.className = 'hub-pill unread';
+      b.innerText = hostUnc > 9 ? '9+' : String(hostUnc);
+      hostBtn.appendChild(b);
+    }
     list.appendChild(hostBtn);
 
     if (st.peers.length === 0) {
@@ -1063,7 +1173,7 @@ WEB_HUB_JS = r"""(function(){
         const hasNew = (st.flashUntil[p.id] || 0) > Date.now();
         card.className = 'hub-peer-card' + (st.selected === p.id ? ' active' : '') + (hasNew ? ' has-new' : '');
         card.onclick = () => selectTarget(p.id);
-        card.appendChild(makeAvatar(initials(p.name), false));
+        card.appendChild(makeAvatar(p.name, false));
         const info = document.createElement('div');
         info.className = 'hub-peer-info';
         const nm = document.createElement('div');
@@ -1071,7 +1181,7 @@ WEB_HUB_JS = r"""(function(){
         nm.innerText = p.name;
         const sub = document.createElement('div');
         sub.className = 'hub-peer-sub';
-        sub.innerText = p.ip ? (p.ip + ' · ' + t.statusOnline) : t.statusOnline;
+        sub.innerText = t.statusOnline;
         info.appendChild(nm);
         info.appendChild(sub);
         card.appendChild(info);
@@ -1129,9 +1239,7 @@ WEB_HUB_JS = r"""(function(){
       cn.className = 'btn-mini';
       cn.innerText = t.cancel;
       cn.onclick = doCancel;
-      row.appendChild(inp);
-      row.appendChild(sv);
-      row.appendChild(cn);
+      row.append(inp, sv, cn);
       myBox.appendChild(row);
       requestAnimationFrame(() => { inp.focus(); inp.select(); });
     } else {
@@ -1144,17 +1252,15 @@ WEB_HUB_JS = r"""(function(){
       const nm = document.createElement('span');
       nm.className = 'hub-my-name';
       nm.innerText = st.myName || '...';
-      left.appendChild(dot);
-      left.appendChild(nm);
+      left.append(dot, nm);
       const ed = document.createElement('button');
       ed.type = 'button';
       ed.className = 'hub-icon-mini';
       ed.title = t.renameTip;
       ed.setAttribute('aria-label', t.renameTip);
-      ed.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path></svg>';
+      ed.innerHTML = ICO_EDIT;
       ed.onclick = () => { st.editingName = true; renderSidebar(true); };
-      row.appendChild(left);
-      row.appendChild(ed);
+      row.append(left, ed);
       myBox.appendChild(row);
     }
   }
@@ -1171,12 +1277,10 @@ WEB_HUB_JS = r"""(function(){
       brand.className = 'hub-brand-bar';
       brand.innerHTML = '<img src="/logo.svg" alt="" width="32" height="32"><span>ZCL Teleport</span>';
       sb.appendChild(brand);
-
       list = document.createElement('div');
       list.className = 'hub-peer-list';
       list.id = 'hubPeerList';
       sb.appendChild(list);
-
       myBox = document.createElement('div');
       myBox.className = 'hub-my-box';
       myBox.id = 'hubMyBox';
@@ -1187,14 +1291,15 @@ WEB_HUB_JS = r"""(function(){
     if (forceBox || (!st.editingName && !document.getElementById('hubNameInput'))) {
       renderMyBoxEl(myBox, t);
     }
+    syncShellAndDrawerDot();
   }
 
   function relayStatusText(r){
     const t = tr();
-    if (r.status === 'done') return fmtB(r.size) + ' · ' + t.done;
+    if (r.status === 'done') return fmtB(r.size) + ' · ' + (r.from_id === st.myId ? t.done : t.doneRecv);
     if (r.status === 'error') return fmtB(r.size) + ' · ' + (r.reason || t.err);
     if (r.status === 'uploading') return fmtB(r.size) + ' · ' + t.sending.replace('{p}', String(r.pct || 0));
-    if (r.status === 'ready') return fmtB(r.size) + ' · ' + t.readyDl;
+    if (r.status === 'ready') return fmtB(r.size) + ' · ' + (r.from_id === st.myId ? t.waitRecv : t.readyDl);
     if (r.from_id === st.myId && r.mode === 'stream') return fmtB(r.size) + ' · ' + t.waitRecv;
     if (r.to_id === st.myId && r.mode === 'buffer' && r.status === 'waiting') return fmtB(r.size) + ' · ' + t.waitSender;
     return fmtB(r.size);
@@ -1208,7 +1313,7 @@ WEB_HUB_JS = r"""(function(){
 
     const ico = document.createElement('div');
     ico.className = 'hub-file-ico';
-    ico.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>';
+    ico.innerHTML = fileIcon(false, r.filename);
 
     const det = document.createElement('div');
     det.className = 'file-details';
@@ -1226,17 +1331,13 @@ WEB_HUB_JS = r"""(function(){
     pf.className = 'progress-bar-fill';
     pf.dataset.role = 'bar';
     pbg.appendChild(pf);
-    det.appendChild(fn);
-    det.appendChild(meta);
-    det.appendChild(pbg);
+    det.append(fn, meta, pbg);
 
     const act = document.createElement('div');
     act.className = 'file-actions';
     act.dataset.role = 'act';
 
-    row.appendChild(ico);
-    row.appendChild(det);
-    row.appendChild(act);
+    row.append(ico, det, act);
     syncRelayCard(row, r, t);
     return row;
   }
@@ -1249,10 +1350,10 @@ WEB_HUB_JS = r"""(function(){
     const act = row.querySelector('[data-role="act"]');
     if (meta) meta.innerText = relayStatusText(r);
     if (barWrap && bar) {
-      const showBar = r.status === 'uploading' || r.status === 'done';
+      const showBar = r.status === 'uploading';
       barWrap.classList.toggle('hidden', !showBar);
-      bar.style.width = (r.status === 'done' ? 100 : (r.pct || 0)) + '%';
-      bar.style.background = r.status === 'done' ? 'var(--success)' : 'var(--accent-strong)';
+      bar.style.width = (r.pct || 0) + '%';
+      bar.style.background = 'var(--accent-strong)';
     }
     if (act) {
       act.innerHTML = '';
@@ -1267,7 +1368,7 @@ WEB_HUB_JS = r"""(function(){
       if (r.status !== 'done' && r.status !== 'error') {
         const cb = document.createElement('button');
         cb.type = 'button';
-        cb.className = 'btn-mini';
+        cb.className = 'btn-mini btn-danger';
         cb.innerText = t.cancel;
         cb.onclick = () => apiPost('/api/relay/cancel/' + encodeURIComponent(r.relay_id), {});
         act.appendChild(cb);
@@ -1290,32 +1391,38 @@ WEB_HUB_JS = r"""(function(){
     if (items.length === 0) {
       const em = document.createElement('div');
       em.className = 'empty-state';
-      em.innerText = t.emptyFeed;
+      const txt = document.createElement('div');
+      txt.innerText = isTouchLike() ? t.emptyMobile : t.emptyFeed;
+      em.appendChild(txt);
+      if (isTouchLike()) {
+        const cta = document.createElement('button');
+        cta.type = 'button';
+        cta.className = 'btn-action';
+        cta.innerText = t.pickFilesCta;
+        cta.onclick = () => { const p = document.getElementById('hubPeerFilePicker'); if (p) p.click(); };
+        em.appendChild(cta);
+      }
       feed.appendChild(em);
       return;
     }
     items.forEach((it) => {
-      if (it.kind === 'text') {
-        feed.appendChild(buildTextBubble(it.text || '', it.from_id === st.myId, t));
-      } else if (it.kind === 'relay') {
-        const r = st.relays[it.relay_id] || it;
-        feed.appendChild(buildRelayCard(r));
-      }
+      if (it.kind === 'text') feed.appendChild(buildTextBubble(it.text || '', it.from_id === st.myId, t));
+      else if (it.kind === 'relay') feed.appendChild(buildRelayCard(st.relays[it.relay_id] || it));
     });
     feed.scrollTop = feed.scrollHeight;
   }
 
-  function syncHostUploadRow(row, u, gt){
+  function syncHostUploadRow(row, u){
     const pct = u.status === 'done' ? 100 : (u.total > 0 ? Math.min(100, Math.round((u.loaded / u.total) * 100)) : 0);
     const meta = row.querySelector('[data-role="meta"]');
     const barWrap = row.querySelector('[data-role="barwrap"]');
     const bar = row.querySelector('[data-role="bar"]');
-    if (meta && u.metaEl) meta.innerText = u.metaEl.innerText;
+    if (meta) meta.innerText = u.metaText || '';
     if (barWrap && bar) {
-      const showBar = u.status === 'uploading' || u.status === 'queued' || u.status === 'done';
+      const showBar = u.status === 'uploading' || u.status === 'queued' || u.status === 'waiting_approval';
       barWrap.classList.toggle('hidden', !showBar);
-      bar.style.width = pct + '%';
-      bar.style.background = u.status === 'done' ? 'var(--success)' : (u.status === 'error' ? 'var(--danger)' : 'var(--accent-strong)');
+      bar.style.width = (u.status === 'waiting_approval' ? 35 : pct) + '%';
+      bar.style.background = u.status === 'waiting_approval' ? 'var(--warning)' : 'var(--accent-strong)';
     }
     row.classList.toggle('error', u.status === 'error');
   }
@@ -1331,11 +1438,11 @@ WEB_HUB_JS = r"""(function(){
     return st.thumbUrls[u.uid] || '';
   }
 
-  function syncHostUploadBatchRow(row, items, gt, t){
+  function syncHostUploadBatchRow(row, items, t){
     const totalCount = items.length;
     const doneCount = items.filter((u) => u.status === 'done').length;
     const errCount = items.filter((u) => u.status === 'error' || u.status === 'canceled').length;
-    const activeCount = items.filter((u) => u.status === 'queued' || u.status === 'uploading').length;
+    const activeCount = items.filter((u) => u.status === 'queued' || u.status === 'uploading' || u.status === 'waiting_approval').length;
     const activeItems = items.filter((u) => u.status !== 'canceled');
     const totalBytes = activeItems.reduce((a, u) => a + (u.total || 0), 0);
     const doneBytes = activeItems.reduce((a, u) => a + (u.status === 'done' ? (u.total || 0) : (u.loaded || 0)), 0);
@@ -1346,23 +1453,19 @@ WEB_HUB_JS = r"""(function(){
     const barWrap = row.querySelector('[data-role="batch-barwrap"]');
     const bar = row.querySelector('[data-role="batch-bar"]');
     if (meta) {
-      if (activeCount > 0) {
-        meta.innerText = t.sendingBatch.replace('{done}', String(doneCount)).replace('{total}', String(totalCount)).replace('{pct}', String(pct));
-      } else if (errCount > 0) {
-        meta.innerText = t.batchHasErrors.replace('{done}', String(doneCount)).replace('{total}', String(totalCount)).replace('{err}', String(errCount));
-      } else {
-        meta.innerText = t.sentBatch.replace('{total}', String(totalCount)).replace('{size}', fmtB(allBytes));
-      }
+      if (activeCount > 0) meta.innerText = t.sendingBatch.replace('{done}', String(doneCount)).replace('{total}', String(totalCount)).replace('{pct}', String(pct));
+      else if (errCount > 0) meta.innerText = t.batchHasErrors.replace('{done}', String(doneCount)).replace('{total}', String(totalCount)).replace('{err}', String(errCount));
+      else meta.innerText = t.sentBatch.replace('{total}', String(totalCount)).replace('{size}', fmtB(allBytes));
     }
     if (barWrap && bar) {
-      barWrap.classList.remove('hidden');
+      barWrap.classList.toggle('hidden', activeCount === 0);
       bar.style.width = pct + '%';
-      bar.style.background = activeCount > 0 ? 'var(--accent-strong)' : (errCount > 0 ? 'var(--danger)' : 'var(--success)');
+      bar.style.background = 'var(--accent-strong)';
     }
     row.classList.toggle('error', activeCount === 0 && errCount > 0);
     items.forEach((u) => {
       const subRow = row.querySelector('[data-upload-uid="' + u.uid + '"]');
-      if (subRow) syncHostUploadRow(subRow, u, gt);
+      if (subRow) syncHostUploadRow(subRow, u);
     });
   }
 
@@ -1393,8 +1496,15 @@ WEB_HUB_JS = r"""(function(){
 
     const expBar = document.getElementById('hubHostBanner');
     if (expBar) {
-      expBar.classList.toggle('hidden', !hs.expired);
-      if (hs.expired && gt.expiredOneShot) expBar.innerText = gt.expiredOneShot;
+      if (hs.expired) {
+        expBar.className = 'hub-host-bar expired';
+        expBar.innerText = hs.expiredReason === 'closed' ? (gt.expiredClosed || '') : (gt.expiredOneShot || '');
+      } else if (hs.connLost) {
+        expBar.className = 'hub-host-bar warn';
+        expBar.innerText = gt.connLost || '';
+      } else {
+        expBar.className = 'hub-host-bar hidden';
+      }
     }
 
     const batchGroups = {};
@@ -1410,6 +1520,7 @@ WEB_HUB_JS = r"""(function(){
     const sig = [
       lng,
       hs.expired ? '1' : '0',
+      hs.connLost ? '1' : '0',
       files.map((f) => f.id).join(','),
       texts.map((m) => m.id).join(','),
       uploads.map((u) => u.uid + ':' + u.status).join(','),
@@ -1420,13 +1531,13 @@ WEB_HUB_JS = r"""(function(){
       uploads.forEach((u) => {
         if (u.batchId && batchGroups[u.batchId] && batchGroups[u.batchId].length >= 3) return;
         const row = feed.querySelector('[data-upload-uid="' + u.uid + '"]');
-        if (row) syncHostUploadRow(row, u, gt);
+        if (row) syncHostUploadRow(row, u);
       });
       Object.keys(batchGroups).forEach((bid) => {
         const items = batchGroups[bid];
         if (items.length < 3) return;
         const bRow = feed.querySelector('[data-upload-batch="' + bid + '"]');
-        if (bRow) syncHostUploadBatchRow(bRow, items, gt, t);
+        if (bRow) syncHostUploadBatchRow(bRow, items, t);
       });
       return;
     }
@@ -1439,7 +1550,25 @@ WEB_HUB_JS = r"""(function(){
     if (files.length === 0 && texts.length === 0 && uploads.length === 0) {
       const em = document.createElement('div');
       em.className = 'empty-state';
-      em.innerText = t.emptyHostFeed;
+      const txt = document.createElement('div');
+      txt.innerText = isTouchLike() ? t.emptyMobile : t.emptyHostFeed;
+      em.appendChild(txt);
+      if (hs.scope !== 'send_only' && !hs.expired && isTouchLike()) {
+        const brow = document.createElement('div');
+        brow.className = 'btn-row';
+        const pick = document.createElement('button');
+        pick.type = 'button';
+        pick.className = 'btn-action';
+        pick.innerText = t.pickFilesCta;
+        pick.onclick = () => g.openFilePicker && g.openFilePicker();
+        const cam = document.createElement('button');
+        cam.type = 'button';
+        cam.className = 'btn-select-secondary';
+        cam.innerText = t.takePhotoCta;
+        cam.onclick = () => g.openCameraPicker && g.openCameraPicker();
+        brow.append(pick, cam);
+        em.appendChild(brow);
+      }
       feed.appendChild(em);
       return;
     }
@@ -1484,15 +1613,13 @@ WEB_HUB_JS = r"""(function(){
       pf.className = 'progress-bar-fill';
       pf.dataset.role = 'bar';
       pbg.appendChild(pf);
-      det.appendChild(fn);
-      det.appendChild(meta);
-      det.appendChild(pbg);
+      det.append(fn, meta, pbg);
       const act = document.createElement('div');
       act.className = 'file-actions';
-      if (u.status === 'queued' || u.status === 'uploading') {
+      if (u.status === 'queued' || u.status === 'uploading' || u.status === 'waiting_approval') {
         const cb = document.createElement('button');
         cb.type = 'button';
-        cb.className = 'btn-mini';
+        cb.className = 'btn-mini btn-danger';
         cb.innerText = t.cancel;
         cb.onclick = () => g.cancelUpload && g.cancelUpload(u);
         act.appendChild(cb);
@@ -1504,9 +1631,8 @@ WEB_HUB_JS = r"""(function(){
         rb.onclick = () => g.retryUpload && g.retryUpload(u);
         act.appendChild(rb);
       }
-      row.appendChild(det);
-      row.appendChild(act);
-      syncHostUploadRow(row, u, gt);
+      row.append(det, act);
+      syncHostUploadRow(row, u);
       return row;
     }
 
@@ -1515,18 +1641,20 @@ WEB_HUB_JS = r"""(function(){
         const f = entry.item;
         const row = document.createElement('div');
         row.className = 'hub-bubble-file theirs';
+        const inlineUrl = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()) + '&inline=1';
         if (f.is_image && !f.is_dir) {
           const thumb = document.createElement('img');
           thumb.className = 'file-thumb';
           thumb.loading = 'lazy';
-          thumb.alt = '';
-          thumb.src = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()) + '&inline=1';
+          thumb.alt = t.previewAlt;
+          thumb.src = inlineUrl;
+          thumb.onclick = () => g.openLightbox && g.openLightbox(inlineUrl, f.name);
           thumb.onerror = () => thumb.classList.add('hidden');
           row.appendChild(thumb);
         } else {
           const ico = document.createElement('div');
           ico.className = 'hub-file-ico';
-          ico.innerHTML = fileIcon(f.is_dir);
+          ico.innerHTML = fileIcon(f.is_dir, f.name);
           row.appendChild(ico);
         }
         const det = document.createElement('div');
@@ -1538,8 +1666,7 @@ WEB_HUB_JS = r"""(function(){
         const meta = document.createElement('div');
         meta.className = 'file-meta';
         meta.innerText = f.is_dir ? ((gt.folderTag || 'Folder') + ' · ' + fmtB(f.size)) : fmtB(f.size);
-        det.appendChild(fn);
-        det.appendChild(meta);
+        det.append(fn, meta);
         const act = document.createElement('div');
         act.className = 'file-actions';
         const dl = document.createElement('a');
@@ -1548,8 +1675,7 @@ WEB_HUB_JS = r"""(function(){
         dl.setAttribute('download', f.is_dir ? (f.name + '.zip') : f.name);
         dl.innerText = f.is_dir ? (t.dlBtn + ' (.zip)') : t.dlBtn;
         act.appendChild(dl);
-        row.appendChild(det);
-        row.appendChild(act);
+        row.append(det, act);
         feed.appendChild(row);
       } else if (entry.kind === 'text') {
         const m = entry.item;
@@ -1566,23 +1692,21 @@ WEB_HUB_JS = r"""(function(){
         head.className = 'hub-group-head';
         const ico = document.createElement('div');
         ico.className = 'hub-file-ico';
-        ico.innerHTML = fileIcon(false);
+        ico.innerHTML = ICO.document;
         const det = document.createElement('div');
         det.className = 'file-details';
         const meta = document.createElement('div');
         meta.className = 'file-meta';
         meta.dataset.role = 'batch-meta';
         const pbg = document.createElement('div');
-        pbg.className = 'progress-bar-bg';
+        pbg.className = 'progress-bar-bg hidden';
         pbg.dataset.role = 'batch-barwrap';
         const pf = document.createElement('div');
         pf.className = 'progress-bar-fill';
         pf.dataset.role = 'batch-bar';
         pbg.appendChild(pf);
-        det.appendChild(meta);
-        det.appendChild(pbg);
-        head.appendChild(ico);
-        head.appendChild(det);
+        det.append(meta, pbg);
+        head.append(ico, det);
         row.appendChild(head);
 
         const imgItems = [];
@@ -1599,9 +1723,11 @@ WEB_HUB_JS = r"""(function(){
             cell.className = 'hub-group-thumb';
             const im = document.createElement('img');
             im.src = imgItems[i].url;
-            im.alt = '';
+            im.alt = t.previewAlt;
             im.loading = 'lazy';
             cell.appendChild(im);
+            const cap = (imgItems[i].u.file && imgItems[i].u.file.name) || '';
+            cell.onclick = () => g.openLightbox && g.openLightbox(imgItems[i].url, cap);
             if (i === 5 && imgItems.length > 6) {
               const ov = document.createElement('div');
               ov.className = 'hub-thumb-more';
@@ -1625,17 +1751,17 @@ WEB_HUB_JS = r"""(function(){
         };
         actions.appendChild(toggleBtn);
 
-        const activeCount = items.filter((u) => u.status === 'queued' || u.status === 'uploading').length;
+        const activeCount = items.filter((u) => u.status === 'queued' || u.status === 'uploading' || u.status === 'waiting_approval').length;
         const errCount = items.filter((u) => u.status === 'error' || u.status === 'canceled').length;
         if (activeCount > 0) {
           const cancelAllBtn = document.createElement('button');
           cancelAllBtn.type = 'button';
-          cancelAllBtn.className = 'btn-mini';
+          cancelAllBtn.className = 'btn-mini btn-danger';
           cancelAllBtn.innerText = t.cancelAll;
           cancelAllBtn.onclick = () => {
             if (!g.cancelUpload) return;
             items.forEach((u) => {
-              if (u.status === 'queued' || u.status === 'uploading') g.cancelUpload(u);
+              if (u.status === 'queued' || u.status === 'uploading' || u.status === 'waiting_approval') g.cancelUpload(u);
             });
           };
           actions.appendChild(cancelAllBtn);
@@ -1661,21 +1787,33 @@ WEB_HUB_JS = r"""(function(){
           row.appendChild(listWrap);
         }
 
-        syncHostUploadBatchRow(row, items, gt, t);
+        syncHostUploadBatchRow(row, items, t);
         feed.appendChild(row);
       } else {
         const u = entry.item;
+        const fname = u.relPath || (u.file && u.file.name) || '';
         const row = document.createElement('div');
         row.className = 'hub-bubble-file mine';
         row.dataset.uploadUid = String(u.uid);
-        const ico = document.createElement('div');
-        ico.className = 'hub-file-ico';
-        ico.innerHTML = fileIcon(false);
+        const thumbUrl = getUploadThumbUrl(u);
+        if (thumbUrl) {
+          const thumb = document.createElement('img');
+          thumb.className = 'file-thumb';
+          thumb.src = thumbUrl;
+          thumb.alt = t.previewAlt;
+          thumb.onclick = () => g.openLightbox && g.openLightbox(thumbUrl, fname);
+          row.appendChild(thumb);
+        } else {
+          const ico = document.createElement('div');
+          ico.className = 'hub-file-ico';
+          ico.innerHTML = fileIcon(false, fname);
+          row.appendChild(ico);
+        }
         const det = document.createElement('div');
         det.className = 'file-details';
         const fn = document.createElement('div');
         fn.className = 'file-name';
-        fn.innerText = u.relPath || (u.file && u.file.name) || '';
+        fn.innerText = fname;
         const meta = document.createElement('div');
         meta.className = 'file-meta';
         meta.dataset.role = 'meta';
@@ -1686,15 +1824,13 @@ WEB_HUB_JS = r"""(function(){
         pf.className = 'progress-bar-fill';
         pf.dataset.role = 'bar';
         pbg.appendChild(pf);
-        det.appendChild(fn);
-        det.appendChild(meta);
-        det.appendChild(pbg);
+        det.append(fn, meta, pbg);
         const act = document.createElement('div');
         act.className = 'file-actions';
-        if (u.status === 'queued' || u.status === 'uploading') {
+        if (u.status === 'queued' || u.status === 'uploading' || u.status === 'waiting_approval') {
           const cb = document.createElement('button');
           cb.type = 'button';
-          cb.className = 'btn-mini';
+          cb.className = 'btn-mini btn-danger';
           cb.innerText = t.cancel;
           cb.onclick = () => g.cancelUpload && g.cancelUpload(u);
           act.appendChild(cb);
@@ -1706,10 +1842,8 @@ WEB_HUB_JS = r"""(function(){
           rb.onclick = () => g.retryUpload && g.retryUpload(u);
           act.appendChild(rb);
         }
-        row.appendChild(ico);
-        row.appendChild(det);
-        row.appendChild(act);
-        syncHostUploadRow(row, u, gt);
+        row.append(det, act);
+        syncHostUploadRow(row, u);
         feed.appendChild(row);
       }
     });
@@ -1756,8 +1890,7 @@ WEB_HUB_JS = r"""(function(){
     });
     ta.addEventListener('keydown', (e) => {
       if (e.isComposing) return;
-      const isDesktop = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-      if (e.key === 'Enter' && !e.shiftKey && isDesktop) {
+      if (e.key === 'Enter' && !e.shiftKey && !isTouchLike()) {
         e.preventDefault();
         onSend();
       }
@@ -1766,11 +1899,26 @@ WEB_HUB_JS = r"""(function(){
     return () => { ta.value = ''; resize(); };
   }
 
+  function buildComposerErrBar(){
+    const bar = document.createElement('div');
+    bar.id = 'hubComposerErr';
+    bar.className = 'hub-composer-err hidden';
+    const txt = document.createElement('span');
+    txt.id = 'hubComposerErrText';
+    const cls = document.createElement('button');
+    cls.type = 'button';
+    cls.className = 'hub-icon-mini';
+    cls.innerHTML = ICO.dismiss;
+    cls.onclick = () => showComposerError('');
+    bar.append(txt, cls);
+    return bar;
+  }
+
   function renderHostSection(forceShell){
     const sec = document.getElementById('peerSection');
     if (!sec || st.selected !== 'host') return;
     const g = window.ZclGuest;
-    const hs = (g && g.getHostState) ? g.getHostState() : { files: [], texts: [], uploads: [], scope: 'both', expired: false };
+    const hs = (g && g.getHostState) ? g.getHostState() : { files: [], texts: [], uploads: [], scope: 'both', expired: false, connLost: false };
     const scope = hs.scope || 'both';
     const t = tr();
     const needsShell = forceShell || st.renderedHostScope !== scope || !document.getElementById('hubHostFeed');
@@ -1781,7 +1929,7 @@ WEB_HUB_JS = r"""(function(){
 
       const exp = document.createElement('div');
       exp.id = 'hubHostBanner';
-      exp.className = 'hub-host-bar expired hidden';
+      exp.className = 'hub-host-bar hidden';
       sec.appendChild(exp);
 
       const zipBar = document.createElement('div');
@@ -1792,8 +1940,7 @@ WEB_HUB_JS = r"""(function(){
       const zipBtn = document.createElement('a');
       zipBtn.id = 'hubHostZipBtn';
       zipBtn.className = 'btn-mini';
-      zipBar.appendChild(zipCnt);
-      zipBar.appendChild(zipBtn);
+      zipBar.append(zipCnt, zipBtn);
       sec.appendChild(zipBar);
 
       const feed = document.createElement('div');
@@ -1802,6 +1949,7 @@ WEB_HUB_JS = r"""(function(){
       sec.appendChild(feed);
 
       if (scope !== 'send_only') {
+        sec.appendChild(buildComposerErrBar());
         const comp = document.createElement('div');
         comp.className = 'hub-composer';
 
@@ -1810,8 +1958,8 @@ WEB_HUB_JS = r"""(function(){
         attFile.className = 'hub-attach-btn';
         attFile.title = t.attachTip;
         attFile.setAttribute('aria-label', t.attachTip);
-        attFile.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>';
-        attFile.onclick = () => { const p = document.getElementById('filePicker'); if (p) p.click(); };
+        attFile.innerHTML = ICO.attach;
+        attFile.onclick = () => g && g.openFilePicker && g.openFilePicker();
 
         const attDir = document.createElement('button');
         attDir.type = 'button';
@@ -1819,8 +1967,8 @@ WEB_HUB_JS = r"""(function(){
         attDir.className = 'hub-attach-btn';
         attDir.title = t.folderTip;
         attDir.setAttribute('aria-label', t.folderTip);
-        attDir.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
-        attDir.onclick = () => { const p = document.getElementById('folderPicker'); if (p) p.click(); };
+        attDir.innerHTML = ICO.folder;
+        attDir.onclick = () => g && g.openFolderPicker && g.openFolderPicker();
 
         const attCam = document.createElement('button');
         attCam.type = 'button';
@@ -1828,8 +1976,8 @@ WEB_HUB_JS = r"""(function(){
         attCam.className = 'hub-attach-btn';
         attCam.title = t.cameraTip;
         attCam.setAttribute('aria-label', t.cameraTip);
-        attCam.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
-        attCam.onclick = () => { const p = document.getElementById('cameraInput'); if (p) p.click(); };
+        attCam.innerHTML = ICO_CAMERA;
+        attCam.onclick = () => g && g.openCameraPicker && g.openCameraPicker();
 
         const msgInp = document.createElement('textarea');
         msgInp.id = 'hubHostMsgInput';
@@ -1846,23 +1994,52 @@ WEB_HUB_JS = r"""(function(){
         const doSendHost = async () => {
           const val = msgInp.value.trim();
           if (!val || !g || !g.sendHostText) return;
-          await g.sendHostText(val);
-          resetInput();
+          showComposerError('');
+          const res = await g.sendHostText(val);
+          if (res && res.ok) resetInput();
+          else showComposerError((res && res.error) || t.errMsg);
         };
         resetInput = setupAutoGrowTextarea(msgInp, 'hubHostFeed', doSendHost);
         sendBtn.onclick = doSendHost;
 
-        comp.appendChild(attFile);
-        comp.appendChild(attDir);
-        comp.appendChild(attCam);
-        comp.appendChild(msgInp);
-        comp.appendChild(sendBtn);
+        comp.append(attFile, attDir, attCam, msgInp, sendBtn);
         sec.appendChild(comp);
       }
     }
     const sb = document.getElementById('hubHostSendBtn');
     if (sb) sb.disabled = !!hs.expired;
     renderHostFeed(hs);
+  }
+
+  function renderUnpairConfirmBar(peer, t){
+    const existing = document.getElementById('hubUnpairConfirmBar');
+    if (existing) existing.remove();
+    if (!peer || st.confirmUnpairId !== peer.id) return;
+    const sec = document.getElementById('peerSection');
+    if (!sec) return;
+    const bar = document.createElement('div');
+    bar.id = 'hubUnpairConfirmBar';
+    bar.className = 'hub-host-bar confirm';
+    const msg = document.createElement('span');
+    msg.innerText = t.confirmUnpair.replace('{name}', peer.name);
+    const acts = document.createElement('div');
+    acts.className = 'file-actions';
+    const ok = document.createElement('button');
+    ok.type = 'button';
+    ok.className = 'btn-mini btn-danger';
+    ok.innerText = t.unpair;
+    ok.onclick = () => {
+      st.confirmUnpairId = '';
+      apiPost('/api/peers/unpair', { target_id: peer.id });
+    };
+    const no = document.createElement('button');
+    no.type = 'button';
+    no.className = 'btn-mini';
+    no.innerText = t.cancel;
+    no.onclick = () => { st.confirmUnpairId = ''; renderUnpairConfirmBar(peer, tr()); };
+    acts.append(no, ok);
+    bar.append(msg, acts);
+    sec.prepend(bar);
   }
 
   function renderPeerSection(forceShell){
@@ -1876,6 +2053,7 @@ WEB_HUB_JS = r"""(function(){
     if (!peer.paired) {
       st.renderedPeer = peer.id;
       st.renderedPaired = false;
+      st.confirmUnpairId = '';
       sec.innerHTML = '';
       const wrap = document.createElement('div');
       wrap.className = 'hub-pair-wrap';
@@ -1883,7 +2061,7 @@ WEB_HUB_JS = r"""(function(){
       box.className = 'hub-pair-box';
       const av = document.createElement('div');
       av.className = 'hub-av-lg';
-      av.innerText = initials(peer.name);
+      av.innerHTML = deviceIcon(peer.name);
       box.appendChild(av);
 
       if (peer.pending_in) {
@@ -1905,11 +2083,8 @@ WEB_HUB_JS = r"""(function(){
         rej.className = 'btn-select-secondary';
         rej.innerText = t.reject;
         rej.onclick = () => apiPost('/api/peers/pair-respond', { request_id: peer.pending_in.request_id, accept: false });
-        row.appendChild(acc);
-        row.appendChild(rej);
-        box.appendChild(msg);
-        box.appendChild(code);
-        box.appendChild(row);
+        row.append(acc, rej);
+        box.append(msg, code, row);
       } else if (peer.pending_out) {
         const msg = document.createElement('div');
         msg.className = 'hub-pair-desc';
@@ -1917,8 +2092,7 @@ WEB_HUB_JS = r"""(function(){
         const code = document.createElement('div');
         code.className = 'hub-code';
         code.innerText = fmtCode(peer.pending_out.code);
-        box.appendChild(msg);
-        box.appendChild(code);
+        box.append(msg, code);
       } else {
         const h = document.createElement('div');
         h.className = 'hub-pair-title';
@@ -1931,9 +2105,7 @@ WEB_HUB_JS = r"""(function(){
         btn.className = 'btn-action';
         btn.innerText = t.pairBtn;
         btn.onclick = () => apiPost('/api/peers/pair-request', { target_id: peer.id });
-        box.appendChild(h);
-        box.appendChild(d);
-        box.appendChild(btn);
+        box.append(h, d, btn);
       }
       wrap.appendChild(box);
       sec.appendChild(wrap);
@@ -1947,6 +2119,7 @@ WEB_HUB_JS = r"""(function(){
       sec.innerHTML = '';
 
       const inpFile = document.createElement('input');
+      inpFile.id = 'hubPeerFilePicker';
       inpFile.type = 'file';
       inpFile.multiple = true;
       inpFile.className = 'hidden';
@@ -1962,7 +2135,8 @@ WEB_HUB_JS = r"""(function(){
       att.type = 'button';
       att.className = 'hub-attach-btn';
       att.title = t.attachTip;
-      att.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>';
+      att.setAttribute('aria-label', t.attachTip);
+      att.innerHTML = ICO.attach;
       att.onclick = () => inpFile.click();
 
       const inpGroup = document.createElement('input');
@@ -1976,10 +2150,10 @@ WEB_HUB_JS = r"""(function(){
       grpBtn.className = 'hub-attach-btn';
       grpBtn.id = 'hubGroupSendBtn';
       grpBtn.title = t.groupTip;
-      grpBtn.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>';
+      grpBtn.setAttribute('aria-label', t.groupTip);
+      grpBtn.innerHTML = ICO.share_android;
       grpBtn.onclick = () => inpGroup.click();
-      const pairedOnlineCount = st.peers.filter((p) => p.paired && p.online !== false).length;
-      if (pairedOnlineCount < 2) grpBtn.classList.add('hidden');
+      if (st.peers.filter((p) => p.paired && p.online !== false).length < 2) grpBtn.classList.add('hidden');
 
       const msgInp = document.createElement('textarea');
       msgInp.id = 'hubMsgInput';
@@ -1994,21 +2168,24 @@ WEB_HUB_JS = r"""(function(){
       const doSendMsg = async () => {
         const val = msgInp.value.trim();
         if (!val) return;
-        const r = await apiPost('/api/peers/message', { target_id: peer.id, text: val });
-        if (r.ok) resetInput();
+        showComposerError('');
+        try {
+          const r = await apiPost('/api/peers/message', { target_id: peer.id, text: val });
+          if (r.ok) { resetInput(); return; }
+          let msg = t.errMsg;
+          try { const d = await r.json(); if (d && d.error) msg = d.error; } catch (_) {}
+          showComposerError(msg);
+        } catch (_) {
+          showComposerError(t.errMsg);
+        }
       };
       resetInput = setupAutoGrowTextarea(msgInp, 'hubPeerFeed', doSendMsg);
       sendBtn.onclick = doSendMsg;
 
-      comp.appendChild(inpFile);
-      comp.appendChild(inpGroup);
-      comp.appendChild(att);
-      comp.appendChild(grpBtn);
-      comp.appendChild(msgInp);
-      comp.appendChild(sendBtn);
-      sec.appendChild(feed);
-      sec.appendChild(comp);
+      comp.append(inpFile, inpGroup, att, grpBtn, msgInp, sendBtn);
+      sec.append(feed, buildComposerErrBar(), comp);
     }
+    renderUnpairConfirmBar(peer, t);
     renderPeerFeed(peer);
   }
 
@@ -2022,9 +2199,7 @@ WEB_HUB_JS = r"""(function(){
       const blob = new Blob([buf], { type: f.type || 'application/octet-stream' });
       r._blob = blob;
       return blob;
-    } catch (_) {
-      return f;
-    }
+    } catch (_) { return f; }
   }
 
   async function startRelayUpload(relayId){
@@ -2051,8 +2226,13 @@ WEB_HUB_JS = r"""(function(){
           r.pct = 100;
           r._blob = null;
           r._blobPromise = null;
+          if (r.mode === 'buffer' && r.status === 'uploading') r.status = 'ready';
           sfx('done');
-        } else if (r.status !== 'error') { r.status = 'error'; sfx('err'); }
+        } else if (r.status !== 'error') {
+          r.status = 'error';
+          try { const d = JSON.parse(xhr.responseText || ''); if (d && d.error) r.reason = d.error; } catch (_) {}
+          sfx('err');
+        }
         updateRelayInDom(relayId);
       };
       xhr.onerror = () => {
@@ -2100,32 +2280,19 @@ WEB_HUB_JS = r"""(function(){
     for (let i = 0; i < list.length; i++) {
       const f = list[i];
       let resp;
-      try {
-        resp = await apiPost('/api/relay/offer', { target_id: targetId, filename: f.name, size: f.size || 0 });
-      } catch (_) {
-        resp = null;
-      }
+      try { resp = await apiPost('/api/relay/offer', { target_id: targetId, filename: f.name, size: f.size || 0 }); }
+      catch (_) { resp = null; }
       if (!resp || !resp.ok) {
         let reason = t.err;
         if (resp) {
           if (resp.status === 403) reason = t.errDenied;
           else if (resp.status === 507) reason = t.errLimit;
           else if (resp.status === 429 || resp.status === 503) reason = t.errBusy;
-          else reason = t.err + ' (' + resp.status + ')';
         }
         const errId = 'err-' + Date.now() + '-' + i;
         const errRec = {
-          uid: 'relay:' + errId,
-          kind: 'relay',
-          relay_id: errId,
-          from_id: st.myId,
-          to_id: targetId,
-          filename: f.name,
-          size: f.size || 0,
-          mode: 'buffer',
-          status: 'error',
-          reason,
-          pct: 0,
+          uid: 'relay:' + errId, kind: 'relay', relay_id: errId, from_id: st.myId, to_id: targetId,
+          filename: f.name, size: f.size || 0, mode: 'buffer', status: 'error', reason, pct: 0,
         };
         st.relays[errId] = errRec;
         pushFeed(targetId, errRec);
@@ -2135,18 +2302,9 @@ WEB_HUB_JS = r"""(function(){
       }
       const d = await resp.json();
       const rec = {
-        uid: 'relay:' + d.relay_id,
-        kind: 'relay',
-        relay_id: d.relay_id,
-        from_id: st.myId,
-        to_id: targetId,
-        filename: f.name,
-        size: f.size || 0,
-        mode: d.mode,
-        status: d.mode === 'buffer' ? 'uploading' : 'waiting',
-        pct: 0,
-        file: f,
-        _blobPromise: preBlobs[i],
+        uid: 'relay:' + d.relay_id, kind: 'relay', relay_id: d.relay_id, from_id: st.myId, to_id: targetId,
+        filename: f.name, size: f.size || 0, mode: d.mode, status: d.mode === 'buffer' ? 'uploading' : 'waiting',
+        pct: 0, file: f, _blobPromise: preBlobs[i],
       };
       st.relays[d.relay_id] = rec;
       pushFeed(targetId, rec);
@@ -2161,31 +2319,18 @@ WEB_HUB_JS = r"""(function(){
     const targets = st.peers.filter((p) => p.paired && p.online !== false).map((p) => p.id);
     if (targets.length < 2) { await sendFiles(list); return; }
     const preBlobs = prepareRelayBlobs(list);
+    const t = tr();
     for (let i = 0; i < list.length; i++) {
       const f = list[i];
       let resp;
-      try {
-        resp = await apiPost('/api/relay/offer-group', { target_ids: targets, filename: f.name, size: f.size || 0 });
-      } catch (_) {
-        resp = null;
-      }
-      if (!resp || !resp.ok) continue;
+      try { resp = await apiPost('/api/relay/offer-group', { target_ids: targets, filename: f.name, size: f.size || 0 }); }
+      catch (_) { resp = null; }
+      if (!resp || !resp.ok) { showComposerError(t.errBusy); continue; }
       const d = await resp.json();
       const rec = {
-        uid: 'relay:' + d.relay_id,
-        kind: 'relay',
-        relay_id: d.relay_id,
-        group_id: d.group_id,
-        from_id: st.myId,
-        to_id: targets[0],
-        to_ids: targets,
-        filename: f.name,
-        size: f.size || 0,
-        mode: d.mode,
-        status: d.mode === 'buffer' ? 'uploading' : 'waiting',
-        pct: 0,
-        file: f,
-        _blobPromise: preBlobs[i],
+        uid: 'relay:' + d.relay_id, kind: 'relay', relay_id: d.relay_id, group_id: d.group_id,
+        from_id: st.myId, to_id: targets[0], to_ids: targets, filename: f.name, size: f.size || 0,
+        mode: d.mode, status: d.mode === 'buffer' ? 'uploading' : 'waiting', pct: 0, file: f, _blobPromise: preBlobs[i],
       };
       st.relays[d.relay_id] = rec;
       targets.forEach((tid) => pushFeed(tid, rec));
@@ -2248,24 +2393,13 @@ WEB_HUB_JS = r"""(function(){
       const other = p.from_id === st.myId ? p.to_id : p.from_id;
       if (!st.relays[p.relay_id]) {
         const rec = {
-          uid: 'relay:' + p.relay_id,
-          kind: 'relay',
-          relay_id: p.relay_id,
-          group_id: p.group_id || null,
-          from_id: p.from_id,
-          to_id: p.to_id,
-          to_ids: p.to_ids || null,
-          filename: p.filename,
-          size: p.size,
-          mode: p.mode,
-          status: 'waiting',
-          pct: 0,
+          uid: 'relay:' + p.relay_id, kind: 'relay', relay_id: p.relay_id, group_id: p.group_id || null,
+          from_id: p.from_id, to_id: p.to_id, to_ids: p.to_ids || null, filename: p.filename, size: p.size,
+          mode: p.mode, status: 'waiting', pct: 0,
         };
         st.relays[p.relay_id] = rec;
         pushFeed(other, rec);
-        if (p.from_id === st.myId && Array.isArray(p.to_ids)) {
-          p.to_ids.forEach((tid) => pushFeed(tid, rec));
-        }
+        if (p.from_id === st.myId && Array.isArray(p.to_ids)) p.to_ids.forEach((tid) => pushFeed(tid, rec));
         if (p.from_id !== st.myId) {
           sfx('msg');
           if (st.selected !== other) st.unread[other] = (st.unread[other] || 0) + 1;
@@ -2293,25 +2427,13 @@ WEB_HUB_JS = r"""(function(){
   function syncDocTitle(){
     const g = window.ZclGuest;
     const lng = (g && g.getLang && g.getLang()) || 'vi';
-    document.title = lng === 'vi' ? 'ZCL Teleport - Chuyển tệp nội bộ' : 'ZCL Teleport - Local File Transfer';
+    document.title = lng === 'vi' ? 'ZCL Teleport - Chuyển file nội bộ' : 'ZCL Teleport - Local File Transfer';
   }
 
-  function fileIcon(isDir){
-    return isDir
-      ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>'
-      : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
-  }
-
-  const hostTextInp = document.getElementById('textInput');
-  if (hostTextInp) {
-    hostTextInp.addEventListener('keydown', (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-        e.preventDefault();
-        const btn = document.getElementById('sendTextBtn');
-        if (btn && !btn.disabled) btn.click();
-      }
-    });
-  }
+  window.addEventListener('pagehide', () => {
+    Object.values(st.thumbUrls).forEach((url) => { try { URL.revokeObjectURL(url); } catch (_) {} });
+    st.thumbUrls = {};
+  });
 
   window.ZclHub = {
     isPeerSelected: () => st.selected !== 'host',
@@ -2321,14 +2443,25 @@ WEB_HUB_JS = r"""(function(){
     closeDrawer,
     sendFiles,
     initFromInfo,
-    onHostUpdate: () => { if (st.selected === 'host') renderHostSection(false); },
+    onHostUpdate: () => {
+      syncHeader();
+      renderSidebar();
+      if (st.selected === 'host') renderHostSection(false);
+    },
     onEvent,
+    requestUnpair: () => {
+      if (st.selected === 'host') return;
+      const peer = st.peers.find((p) => p.id === st.selected);
+      if (!peer || !peer.paired) return;
+      st.confirmUnpairId = st.confirmUnpairId === peer.id ? '' : peer.id;
+      renderUnpairConfirmBar(peer, tr());
+    },
     unpairSelected: () => { if (st.selected !== 'host') apiPost('/api/peers/unpair', { target_id: st.selected }); },
     onLangChange: () => { syncDocTitle(); syncHeader(); renderSidebar(true); if (st.selected === 'host') renderHostSection(true); else renderPeerSection(true); }
   };
   syncDocTitle();
   selectTarget(st.selected || 'host');
-  if (window._zclLastInfo) { initFromInfo(window._zclLastInfo); }
+  if (window._zclLastInfo) initFromInfo(window._zclLastInfo);
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', syncMobileViewport);
     window.visualViewport.addEventListener('scroll', syncMobileViewport);
@@ -2336,4 +2469,4 @@ WEB_HUB_JS = r"""(function(){
   window.addEventListener('resize', syncMobileViewport);
   syncMobileViewport();
 })();
-"""
+""".replace("__WEB_SVG_ICONS_JSON__", WEB_SVG_ICONS_JSON)

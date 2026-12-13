@@ -90,8 +90,9 @@ def make_main(qtbot):
 
 
 def running(window) -> None:
-    # Thư mục ngắn: điểm giữa `save_bar` là nền (như L4).
+    # Thư mục ngắn + trạng thái pending: `save_bar` hiện để lấy mẫu pixel (như L4).
     window.show_running("May-A", Path("C:/T"))
+    window.set_receive_dir_pending(Path("C:/T2"))
     settle()
 
 
@@ -140,11 +141,14 @@ def assert_color(c: QColor, rgb: QColor, alpha: int, what: str) -> None:
 
 
 def sidebar_gap(window) -> tuple:
-    """Điểm trống của cột trái (bên dưới nút “＋ Ghép đôi máy mới”): (widget, QPoint)."""
+    """Điểm trống của cột trái: (widget, QPoint)."""
     conv = window.conversations
     btn = conv.add_button
-    gap = QPoint(conv.width() // 2, btn.mapTo(conv, QPoint(0, btn.height())).y() + 12)
-    assert gap.y() < conv.height(), "tiền đề: điểm nằm dưới nút"
+    if btn.isVisibleTo(conv):
+        gap = QPoint(conv.width() // 2, btn.mapTo(conv, QPoint(0, btn.height())).y() + 12)
+    else:
+        gap = QPoint(conv.width() // 2, conv.height() // 2)
+    assert gap.y() < conv.height(), "tiền đề: điểm nằm trong cột trái"
     return conv, gap
 
 

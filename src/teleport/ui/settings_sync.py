@@ -10,11 +10,11 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 import teleport
 from teleport.app import autostart
-from teleport.core.messages import PROTOCOL_VERSION
 from teleport.ui import i18n, icons, shortcuts, texts, theme
 from teleport.ui.send import printable
 from teleport.ui.settings_widgets import (
     _NAV_ICON,
+    NAV_SECTIONS,
     SECTION_ICONS,
     Section,
     TrustedDeviceRow,
@@ -48,15 +48,15 @@ def retranslate(self: SettingsPage) -> None:
     self.header.set_title(title)
     self.setAccessibleName(title)
     self.nav.setAccessibleName(t("Settings", "Các mục cài đặt"))
-    for index, section in enumerate(Section):
+    for index, section in enumerate(NAV_SECTIONS):
         item = self.nav.item(index)
         if item is not None:
             item.setText(section_title(section))
         self._section_titles[section].setText(section_title(section))
         self._section_widgets[section].setAccessibleName(section_title(section))
 
-    self.name_row.set_text(t("Settings", "Tên thiết bị"), self.hint_for_name())
-    self.name_edit.setPlaceholderText(t("Settings", "Tên thiết bị"))
+    self.name_row.set_text(t("Settings", "Tên máy"), self.hint_for_name())
+    self.name_edit.setPlaceholderText(t("Settings", "Tên máy"))
     if self._name_error is not None:
         self.set_name_error(self._name_error)
     self.receive_row.set_text(t("Settings", "Thư mục nhận"))
@@ -66,7 +66,7 @@ def retranslate(self: SettingsPage) -> None:
     self.change_dir_button.setAccessibleName(t("Settings", "Đổi thư mục nhận"))
     self.create_subfolder_row.set_text(
         t("Settings", "Tạo thư mục con cho mỗi lần nhận"),
-        t("Settings", "Tự động gom tệp vào thư mục riêng theo tên máy gửi và thời gian nhận."),
+        t("Settings", "Tự động gom file vào thư mục riêng theo tên máy gửi và thời gian nhận."),
     )
     os_name = autostart.os_display_name()
     self.autostart_row.set_text(
@@ -102,9 +102,8 @@ def retranslate(self: SettingsPage) -> None:
     self.clear_history_button.setText(t("Settings", "Xóa toàn bộ lịch sử…"))
     intro = t(
         "Settings",
-        "Các máy đã ghép đôi với máy này. Bỏ chọn “Hỏi trước khi nhận” để tự nhận file từ máy đó. "
-        "Clipboard chỉ đồng bộ khi cả hai máy cùng bật “Đồng bộ clipboard”; mật khẩu chép từ trình "
-        "quản lý mật khẩu không được gửi.",
+        "Bật “Tự động nhận file” để không cần xác nhận mỗi lần gửi từ máy đó. "
+        "Clipboard chỉ đồng bộ khi cả hai máy cùng bật.",
     )
     self.devices_intro.setText(intro)
     self.clipboard_limit_hint.setText(
@@ -126,13 +125,13 @@ def retranslate(self: SettingsPage) -> None:
     self.rate_row.set_text(
         t("Settings", "Giới hạn tốc độ gửi"), t("Settings", "Áp dụng cho mọi lượt gửi từ máy này.")
     )
-    self.rate_checkbox.setText(t("Settings", "Giới hạn"))
+    self.rate_checkbox.retranslate()
     self.rate_checkbox.setAccessibleName(t("Settings", "Giới hạn tốc độ gửi"))
     self.rate_spin.setSuffix(t("Settings", " MB/s"))
     self.rate_spin.setAccessibleName(t("Settings", "Tốc độ gửi tối đa (MB/s)"))
     retention_hint = t(
         "Settings",
-        "Phần nhận dở không còn lượt nào chờ nối lại, để quá số ngày này, được tự xóa khỏi thư mục nhận.",
+        "Phần nhận dở không còn lượt nào chờ nối lại sẽ tự xóa sau số ngày này.",
     )
     self.retention_row.set_text(t("Settings", "Dọn phần nhận dở sau"), retention_hint)
     self._update_retention_suffix()
@@ -140,7 +139,7 @@ def retranslate(self: SettingsPage) -> None:
         t("Settings", "Truyền thông minh phần thay đổi (Delta)"),
         t(
             "Settings",
-            "Chỉ gửi các khối dữ liệu mới hoặc đã sửa khi máy nhận đã có tệp giống hoặc tương tự.",
+            "Chỉ gửi phần dữ liệu thay đổi khi máy nhận đã có file tương tự.",
         ),
     )
     self.delta_switch.setAccessibleName(t("Settings", "Truyền thông minh phần thay đổi (Delta)"))
@@ -151,21 +150,19 @@ def retranslate(self: SettingsPage) -> None:
     # Dấu thập phân của ô tốc độ theo ngôn ngữ giao diện (“2,5” / “2.5”), không theo hệ điều hành.
     self.rate_spin.setLocale(QLocale(i18n.current_language()))
     self.export_row.set_text(
-        t("Settings", "Xuất log"),
+        t("Settings", "Xuất nhật ký lỗi"),
         t(
             "Settings",
-            "Gói các file log của Teleport thành một file zip để gửi kèm khi báo lỗi. Log không chứa "
-            "nội dung file hay clipboard, nhưng có thể có đường dẫn thư mục (kèm tên người dùng của "
-            "máy), địa chỉ IP và 8 ký tự đầu của mã thiết bị.",
+            "Gói nhật ký lỗi thành file zip để gửi kèm khi cần hỗ trợ "
+            "(không chứa nội dung file hay clipboard).",
         ),
     )
     self._update_export_text()
     self.version_row.set_text(
         t("Settings", "Phiên bản"),
         texts.fill(
-            t("Settings", "Teleport {version} · giao thức {protocol}"),
+            t("Settings", "ZCL Teleport {version}"),
             version=teleport.__version__,
-            protocol=str(PROTOCOL_VERSION),
         ),
     )
     self.license_label.setText(t("Settings", "Phần mềm tự do theo GNU GPL phiên bản 3."))
@@ -173,11 +170,13 @@ def retranslate(self: SettingsPage) -> None:
     self.notices_button.setAccessibleName(t("Settings", "Thông báo bên thứ ba"))
     self._update_update_ui()
     self.verify_receipt_row.set_text(
-        t("Settings", "Biên lai truyền tệp"),
-        t("Settings", "Xác minh chữ ký số và tính toàn vẹn của tệp biên lai đã lưu."),
+        t("Settings", "Biên lai truyền file"),
+        t("Settings", "Xác minh chữ ký số và tính toàn vẹn của file biên lai đã lưu."),
     )
     self.verify_receipt_button.setText(t("Settings", "Kiểm tra biên lai…"))
     self.verify_receipt_button.setAccessibleName(t("Settings", "Kiểm tra biên lai"))
+    self.shortcuts_toggle_button.setText(t("Settings", "Xem phím tắt"))
+    self.shortcuts_toggle_button.setAccessibleName(t("Settings", "Xem bảng phím tắt"))
     self._update_shortcuts_table()
     self._update_visibility_texts()
     self._update_autostart()
@@ -264,7 +263,7 @@ def _update_update_ui(self: SettingsPage) -> None:
 
 
 def _update_visibility_texts(self: SettingsPage) -> None:
-    self.name_row.set_text(QCoreApplication.translate("Settings", "Tên thiết bị"), self.hint_for_name())
+    self.name_row.set_text(QCoreApplication.translate("Settings", "Tên máy"), self.hint_for_name())
     if self._name_error is not None:
         self.set_name_error(self._name_error)
     hidden = hidden_text()
@@ -436,12 +435,13 @@ def _update_tab_order(self: SettingsPage) -> None:
         self.watch_pause_button,
         self.add_watch_button,
         *self._watch_controls,
+        self.verify_receipt_button,
         self.export_button,
+        self.shortcuts_toggle_button,
         self.shortcuts_table,
         self.notices_button,
         self.check_update_button,
         self.download_update_button,
-        self.verify_receipt_button,
     ]
     for first, second in itertools.pairwise(chain):
         QWidget.setTabOrder(first, second)
@@ -466,7 +466,7 @@ def _restyle(self: SettingsPage) -> None:
         # Tiêu điểm bàn phím: vòng đều 2 px quanh mục đang chọn (vạch nhấn vẽ đè lên).
         f" QListWidget#settingsNav::item:selected:focus {{ border-color: {ring}; }}"
     )
-    for index, section in enumerate(Section):
+    for index, section in enumerate(NAV_SECTIONS):
         item = self.nav.item(index)
         if item is not None:
             item.setIcon(icons.icon(SECTION_ICONS[section], _NAV_ICON, t.text, t.text_muted))

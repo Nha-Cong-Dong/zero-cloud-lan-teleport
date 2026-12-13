@@ -237,7 +237,7 @@ def unreachable_text(peer: str) -> str:
 
 def done_text() -> str:
     """Dòng phụ của thẻ đã xong."""
-    return QCoreApplication.translate("Transfers", "Đã kiểm tra toàn vẹn")
+    return QCoreApplication.translate("Transfers", "Hoàn tất")
 
 
 def delta_saved_text(saved_bytes: int) -> str:
@@ -272,10 +272,10 @@ def saved_as_text(saved_names: list[str]) -> str:
         return done_text()
     if len(saved_names) == 1:
         return _fill(
-            t("Transfers", "Đã lưu thành {file} · Đã kiểm tra toàn vẹn"),
+            t("Transfers", "Đã lưu thành {file}"),
             file=texts.file_label(saved_names[0]),
         )
-    return t("Transfers", "Đã lưu %n file với tên mới · Đã kiểm tra toàn vẹn", None, len(saved_names))
+    return t("Transfers", "Đã lưu %n file với tên mới", None, len(saved_names))
 
 
 def result_message(finished: TransferFinished, peer: str, receive_dir: Path | None = None) -> str:

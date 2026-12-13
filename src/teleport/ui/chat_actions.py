@@ -341,7 +341,8 @@ def _sync_info_panel(self: ChatView) -> None:
     elif self._info_user_pref is not None:
         shown = self._info_user_pref and self.width() >= self._MANUAL_PANEL_MIN_WIDTH
     else:
-        shown = self.width() >= self._AUTO_PANEL_MIN_WIDTH
+        # Mặc định đóng ngăn thông tin để dành trọn không gian cho luồng gửi/nhận chính.
+        shown = False
     if self.info_panel.isHidden() == shown:
         self.info_panel.setVisible(shown)
     self.header.set_info_active(shown)
@@ -517,6 +518,7 @@ def _update_page(self: ChatView) -> None:
     self.threads.setFocusPolicy(Qt.FocusPolicy.TabFocus if has_bubbles else Qt.FocusPolicy.NoFocus)
     enabled = device_id is not None
     self.composer.send_button.setEnabled(enabled)
+    self.composer.more_send_button.setEnabled(enabled)
     self.composer.send_folder_button.setEnabled(enabled)
     self.composer.send_multi_button.setEnabled(enabled)
     self.composer.push_clipboard_button.setEnabled(enabled)

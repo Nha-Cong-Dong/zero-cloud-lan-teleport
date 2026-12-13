@@ -192,7 +192,7 @@ def wrong_address_body(name: str) -> str:
     return texts.fill(
         QCoreApplication.translate(
             "Diagnose",
-            "Hãy xem lại địa chỉ ở dòng “Địa chỉ” trong cửa sổ Teleport trên {name}, rồi kết nối lại.",
+            "Hãy xem lại địa chỉ IP trong menu trạng thái của Teleport trên {name}, rồi kết nối lại.",
         ),
         name=name,
     )
@@ -237,7 +237,7 @@ def dialog_label(name: str) -> str:
 def dialog_help() -> str:
     return QCoreApplication.translate(
         "Diagnose",
-        "Xem ở dòng “Địa chỉ” trong cửa sổ Teleport trên máy đó, ví dụ 192.168.1.5 hoặc 192.168.1.5:47474.",
+        "Xem địa chỉ IP trong menu trạng thái trên máy kia (ví dụ 192.168.1.5).",
     )
 
 

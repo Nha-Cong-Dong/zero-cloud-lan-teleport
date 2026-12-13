@@ -82,16 +82,14 @@ import io.github.tungkernel.teleport.ui.theme.TeleportDimens
 import io.github.tungkernel.teleport.ui.theme.accentSwatch
 import java.util.Locale
 
-/** Sáu mục cài đặt, cùng tên và thứ tự với thanh bên Cài đặt của bản máy tính. */
+/** Bốn mục cài đặt gọn gàng, cùng tên và thứ tự với bản máy tính. */
 private enum class SettingsSection(
     val id: String,
     @DrawableRes val icon: Int,
 ) {
     GENERAL("general", R.drawable.ic_settings),
     APPEARANCE("appearance", R.drawable.ic_color),
-    PRIVACY("privacy", R.drawable.ic_eye_off),
-    TRUSTED("trusted", R.drawable.ic_shield_checkmark),
-    TRANSFER("transfer", R.drawable.ic_arrow_swap),
+    DEVICES_PRIVACY("devices", R.drawable.ic_shield_checkmark),
     ADVANCED("advanced", R.drawable.ic_wrench),
     ;
 
@@ -99,9 +97,7 @@ private enum class SettingsSection(
         when (this) {
             GENERAL -> copy.sectionGeneral
             APPEARANCE -> copy.sectionAppearance
-            PRIVACY -> copy.sectionPrivacy
-            TRUSTED -> copy.sectionTrusted
-            TRANSFER -> copy.sectionTransfer
+            DEVICES_PRIVACY -> copy.sectionDevicesPrivacy
             ADVANCED -> copy.sectionAdvanced
         }
 
@@ -117,26 +113,29 @@ private enum class SettingsSection(
                         AppSettings.THEME_DARK -> c.themeDark
                         else -> c.themeSystem
                     }
-                val langLabel = if (s.language == AppSettings.LANG_EN) c.languageEn else c.languageVi
+                val langLabel =
+                    when (s.language) {
+                        AppSettings.LANG_VI -> c.languageVi
+                        AppSettings.LANG_EN -> c.languageEn
+                        else -> c.languageSystem
+                    }
                 "$modeLabel · ${accentLabelFor(c, s.accentColor)} · $langLabel"
             }
-            PRIVACY -> if (s.stealth) c.switchOn else c.switchOff
-            TRUSTED -> String.format(Locale.US, c.trustedCountTemplate, data.peers.size)
-            TRANSFER -> {
-                val speedText =
-                    if (s.speedLimitBytesPerSec == 0L) {
-                        c.speedUnlimited
-                    } else {
-                        "${s.speedLimitBytesPerSec / MIB} MB/s"
-                    }
-                "${if (s.autoAccept) c.switchOn else c.switchOff} · $speedText"
+            DEVICES_PRIVACY -> {
+                val count = String.format(Locale.US, c.trustedCountTemplate, data.peers.size)
+                if (s.stealth) "$count · ${c.statusHiddenLabel}" else count
             }
-            ADVANCED -> BuildConfig.VERSION_NAME
+            ADVANCED -> "${c.appTitle} ${BuildConfig.VERSION_NAME}"
         }
     }
 
     companion object {
-        fun fromId(id: String?): SettingsSection? = entries.firstOrNull { it.id == id }
+        fun fromId(id: String?): SettingsSection? =
+            when (id) {
+                "privacy", "trusted" -> DEVICES_PRIVACY
+                "transfer" -> ADVANCED
+                else -> entries.firstOrNull { it.id == id }
+            }
     }
 }
 
@@ -439,9 +438,7 @@ private fun LazyListScope.sectionContent(
     when (section) {
         SettingsSection.GENERAL -> generalSection(data, actions)
         SettingsSection.APPEARANCE -> appearanceSection(data, actions)
-        SettingsSection.PRIVACY -> privacySection(data, actions)
-        SettingsSection.TRUSTED -> trustedSection(data, actions)
-        SettingsSection.TRANSFER -> transferSection(data, actions)
+        SettingsSection.DEVICES_PRIVACY -> devicesPrivacySection(data, actions)
         SettingsSection.ADVANCED -> advancedSection(data, actions)
     }
 }
@@ -524,19 +521,18 @@ private fun LazyListScope.appearanceSection(
                     swatchColor = { accentSwatch(it, dark) },
                     onSelect = actions.onSelectAccent,
                 )
-                Spacer(Modifier.height(6.dp))
-                ToneText(
-                    text = accentLabelFor(copy, settings.accentColor),
-                    tone = Tone.MUTED,
-                    style = MaterialTheme.typography.bodySmall,
-                )
             },
         )
     }
     item {
         SettingRow(title = copy.languageLabel, below = {
             SegmentedControl(
-                options = listOf(AppSettings.LANG_VI to copy.languageVi, AppSettings.LANG_EN to copy.languageEn),
+                options =
+                    listOf(
+                        AppSettings.LANG_SYSTEM to copy.languageSystem,
+                        AppSettings.LANG_VI to copy.languageVi,
+                        AppSettings.LANG_EN to copy.languageEn,
+                    ),
                 selected = settings.language,
                 onSelect = actions.onSelectLanguage,
                 modifier = Modifier.fillMaxWidth(),
@@ -545,23 +541,31 @@ private fun LazyListScope.appearanceSection(
     }
 }
 
-private fun LazyListScope.privacySection(
+private fun LazyListScope.devicesPrivacySection(
     data: SettingsData,
     actions: SettingsActions,
 ) {
     val copy = data.copy
-    item {
-        SwitchRow(
-            copy.stealthLabel,
-            copy.stealthHint,
-            data.settings.stealth,
-            copy,
-            actions.onToggleStealth,
-        )
+    if (data.peers.isEmpty()) {
+        item {
+            EmptyState(title = copy.noDevicesTitle, body = copy.noDevicesHint, icon = R.drawable.ic_shield_checkmark)
+        }
+    } else {
+        for (peer in data.peers) {
+            item(key = peer.deviceId) {
+                TrustedPeerSettingsRow(
+                    peer = peer,
+                    copy = copy,
+                    onOpenInfo = { actions.onOpenPeerInfo(peer) },
+                    onUnpair = { actions.onRequestUnpair(peer) },
+                )
+            }
+        }
     }
+    item { SwitchRow(copy.stealthLabel, copy.stealthHint, data.settings.stealth, copy, actions.onToggleStealth) }
     item {
         SettingRow(
-            title = copy.clearAllHistoryLabel.trimEnd('…'),
+            title = copy.clearAllHistoryTitle,
             description = copy.clearAllHistoryHint,
             below = {
                 SecondaryButton(
@@ -574,80 +578,45 @@ private fun LazyListScope.privacySection(
     }
 }
 
-private fun LazyListScope.trustedSection(
-    data: SettingsData,
-    actions: SettingsActions,
+@Composable
+private fun TrustedPeerSettingsRow(
+    peer: PeerStatus,
+    copy: UiCopy,
+    onOpenInfo: () -> Unit,
+    onUnpair: () -> Unit,
 ) {
-    val copy = data.copy
-    if (data.peers.isEmpty()) {
-        item {
-            EmptyState(
-                title = copy.noDevicesTitle,
-                body = copy.noDevicesHint,
-                icon = R.drawable.ic_shield_checkmark,
+    val t = Teleport.tokens
+    val shape = RoundedCornerShape(TeleportDimens.RadiusCard)
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(t.surfaceRaised)
+                .border(TeleportDimens.Hairline, t.border, shape)
+                .clickable(role = Role.Button, onClick = onOpenInfo)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DeviceAvatar(os = peer.os, online = peer.online)
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = peer.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = t.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            ToneText(
+                text = presenceLine(peer.online, peer.os, null, copy),
+                tone = Tone.MUTED,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
             )
         }
-        return
+        QuietButton(text = copy.unpairLabel, danger = true, onClick = onUnpair)
     }
-    for (peer in data.peers) {
-        item(key = peer.deviceId) {
-            val t = Teleport.tokens
-            val shape = RoundedCornerShape(TeleportDimens.RadiusCard)
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(shape)
-                        .background(t.surfaceRaised)
-                        .border(TeleportDimens.Hairline, t.border, shape)
-                        .clickable(role = Role.Button, onClick = { actions.onOpenPeerInfo(peer) })
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DeviceAvatar(os = peer.os, online = peer.online)
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = peer.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = t.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    ToneText(
-                        text = presenceLine(peer.online, peer.os, null, copy),
-                        tone = Tone.MUTED,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                    )
-                    ToneText(
-                        text = peer.shortFingerprint,
-                        tone = Tone.MUTED,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                    )
-                }
-                QuietButton(
-                    text = copy.unpairLabel,
-                    danger = true,
-                    onClick = { actions.onRequestUnpair(peer) },
-                )
-            }
-        }
-    }
-}
-
-private fun LazyListScope.transferSection(
-    data: SettingsData,
-    actions: SettingsActions,
-) {
-    val copy = data.copy
-    val settings = data.settings
-    item { SwitchRow(copy.autoAcceptLabel, copy.autoAcceptHint, settings.autoAccept, copy, actions.onToggleAutoAccept) }
-    item { AcceptTimeoutSettingRow(settings.acceptTimeoutSec, copy, actions.onSelectAcceptTimeout) }
-    item { SpeedLimitSettingRow(settings.speedLimitBytesPerSec, copy, actions.onSelectSpeedLimit) }
-    item { TempRetentionSettingRow(settings.tempRetentionDays, copy, actions.onSelectRetentionDays) }
-    item { PendingReceivesSettingRow(data, actions.onDiscardPendingReceives) }
 }
 
 @Composable
@@ -723,7 +692,7 @@ private fun PendingReceivesSettingRow(
         title = copy.pendingReceivesLabel,
         description = desc,
         trailing =
-            if (data.pendingReceives.isNotEmpty()) {
+            if (hasPending) {
                 { QuietButton(text = copy.discardPendingLabel, danger = true, onClick = onDiscardAll) }
             } else {
                 null
@@ -736,8 +705,12 @@ private fun LazyListScope.advancedSection(
     actions: SettingsActions,
 ) {
     val copy = data.copy
-    item { IdentitySettingRow(data.shortFingerprint, copy, actions.onCopiedValue) }
-    item { LocalEndpointsSettingRow(data.localEndpoints, copy, actions.onCopiedValue) }
+    val settings = data.settings
+    item { SwitchRow(copy.autoAcceptLabel, copy.autoAcceptHint, settings.autoAccept, copy, actions.onToggleAutoAccept) }
+    item { AcceptTimeoutSettingRow(settings.acceptTimeoutSec, copy, actions.onSelectAcceptTimeout) }
+    item { SpeedLimitSettingRow(settings.speedLimitBytesPerSec, copy, actions.onSelectSpeedLimit) }
+    item { TempRetentionSettingRow(settings.tempRetentionDays, copy, actions.onSelectRetentionDays) }
+    item { PendingReceivesSettingRow(data, actions.onDiscardPendingReceives) }
     item {
         SettingRow(
             title = copy.batteryOptimizationLabel,
@@ -751,6 +724,8 @@ private fun LazyListScope.advancedSection(
             },
         )
     }
+    item { LocalEndpointsSettingRow(data.localEndpoints, copy, actions.onCopiedValue) }
+    item { IdentitySettingRow(data.shortFingerprint, copy, actions.onCopiedValue) }
     item {
         SettingRow(
             title = copy.appVersionLabel,

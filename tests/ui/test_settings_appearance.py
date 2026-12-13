@@ -32,7 +32,8 @@ from PySide6.QtCore import QCoreApplication, QObject, QPoint, Qt, Signal
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton, QApplication, QRadioButton, QScrollArea, QWidget
 
-NAV = ("Chung", "Giao diện", "Quyền riêng tư", "Thiết bị tin cậy", "Truyền file", "Nâng cao")
+NAV = ("Chung", "Giao diện", "Thiết bị & Riêng tư", "Nâng cao")
+NAV_SECTION_NAMES = ["GENERAL", "APPEARANCE", "DEVICES", "ADVANCED"]
 SECTION_NAMES = ["GENERAL", "APPEARANCE", "PRIVACY", "DEVICES", "TRANSFER", "ADVANCED"]
 ACCENT_IDS = ("mint", "ocean", "violet", "rose", "amber", "graphite")
 MODE_VALUES = (None, "light", "dark")
@@ -199,7 +200,7 @@ def ui(qtbot):
 def test_nav_six_sections_appearance_second_with_color_icon(qtbot, monkeypatch):
     from teleport.ui import icons
     from teleport.ui.radar import DeviceListModel
-    from teleport.ui.settings import Section, SettingsPage
+    from teleport.ui.settings import NAV_SECTIONS, Section, SettingsPage
 
     requested: list[tuple[str, int]] = []
     real_pixmap, real_icon = icons.pixmap, icons.icon
@@ -222,9 +223,10 @@ def test_nav_six_sections_appearance_second_with_color_icon(qtbot, monkeypatch):
     settle(qtbot)
 
     assert [s.name for s in Section] == SECTION_NAMES
+    assert [s.name for s in NAV_SECTIONS] == NAV_SECTION_NAMES
     assert Section.APPEARANCE.value == "appearance"
-    assert page.nav.count() == 6 and page.sections.count() == 6
-    assert [page.nav.item(i).text() for i in range(6)] == list(NAV)
+    assert page.nav.count() == 4 and page.sections.count() == 4
+    assert [page.nav.item(i).text() for i in range(4)] == list(NAV)
     assert not page.nav.item(1).icon().isNull()
     assert ("color", 20) in requested, "icon `color` cỡ 20 cho mục Giao diện"
     from PySide6.QtGui import QColor

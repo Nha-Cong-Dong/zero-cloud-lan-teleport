@@ -44,9 +44,9 @@ PEER = "PC-Nha"
 NOW = 1000.0
 
 # ---- Câu chữ của spec ----------------------------------------------------------------------------
-DONE_DETAIL = "Đã kiểm tra toàn vẹn"
-SAVED_AS = "Đã lưu thành {name} · Đã kiểm tra toàn vẹn"
-SAVED_MANY = "Đã lưu {n} file với tên mới · Đã kiểm tra toàn vẹn"
+DONE_DETAIL = "Hoàn tất"
+SAVED_AS = "Đã lưu thành {name}"
+SAVED_MANY = "Đã lưu {n} file với tên mới"
 NO_DEVICES = (
     "Chưa thấy thiết bị nào. Hãy mở Teleport trên máy kia, kiểm tra hai máy dùng chung một mạng Wi-Fi "
     "và tường lửa của Windows cho phép Teleport."
@@ -931,10 +931,10 @@ def test_running_focus_goes_to_device_list_when_devices(window, qtbot, tmp_path)
 
 
 def test_running_focus_goes_to_add_device_button_when_no_paired_device(window, qtbot, tmp_path):
-    """Spec B2 2.8: không có máy đã ghép đôi → “＋ Ghép đôi máy mới” (thay nút “Nhập IP thủ công”)."""
+    """Không có máy đã ghép đôi → tiêu điểm vào CTA chính ở màn rỗng."""
     show_and_run(window, qtbot, tmp_path)
-    add = window.conversations.add_button
-    qtbot.waitUntil(lambda: window.focusWidget() is add, timeout=1000)
+    cta = window.empty_state.action_button
+    qtbot.waitUntil(lambda: window.focusWidget() is cta, timeout=1000)
 
 
 # =================================================================================================

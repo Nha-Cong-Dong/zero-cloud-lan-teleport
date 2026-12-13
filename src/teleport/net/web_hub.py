@@ -528,7 +528,7 @@ class WebHubState:
         if dst is None or not dst.is_online:
             raise KeyError("Thiết bị nhận hiện không trực tuyến")
         if size < 0:
-            raise ValueError("Kích thước tệp không hợp lệ")
+            raise ValueError("Kích thước file không hợp lệ")
 
         self._prune_expired_buffers()
         clean_name = sanitize_filename(filename or "file.bin")
@@ -628,7 +628,7 @@ class WebHubState:
             if dst is None or not dst.is_online:
                 raise KeyError("Có thiết bị nhận hiện không trực tuyến")
         if size < 0:
-            raise ValueError("Kích thước tệp không hợp lệ")
+            raise ValueError("Kích thước file không hợp lệ")
 
         self._prune_expired_buffers()
         clean_name = sanitize_filename(filename or "file.bin")
@@ -754,7 +754,7 @@ class WebHubState:
             self.current_buffered_bytes() - (group.size if group.pending_peers else 0) + len(data)
         ) > self._effective_ram_cap():
             self._discard_group(group_id)
-            raise MemoryError("Bộ đệm RAM tạm thời trên máy chủ đang đầy")
+            raise MemoryError("Máy chủ đang bận, hãy thử gửi lại sau vài giây")
 
         group.data = data
         group.size = len(data)
@@ -801,9 +801,9 @@ class WebHubState:
         if dl is None:
             raise PermissionError("Không đúng thiết bị nhận")
         if dl.done or dl.dropped:
-            raise ValueError("Tệp đã tải xong hoặc phiên đã kết thúc")
+            raise ValueError("File đã tải xong hoặc phiên đã kết thúc")
         if group.mode != "buffer" or group.data is None:
-            raise ValueError("Tệp chưa sẵn sàng trong bộ đệm")
+            raise ValueError("File chưa sẵn sàng để tải về")
 
         filename = group.filename
         data = group.data
@@ -971,7 +971,7 @@ class WebHubState:
                             "reason": "Kết nối tải quá chậm, vui lòng thử tải lại",
                         },
                     )
-                    raise ConnectionAbortedError("Quá chậm so với vòng đệm")
+                    raise ConnectionAbortedError("Kết nối nhận quá chậm, hãy thử lại")
 
                 if dl.cursor < group.next_index:
                     chunk = group.chunks[dl.cursor - group.base_index][1]
@@ -1040,7 +1040,7 @@ class WebHubState:
         )
         if (other_bytes + len(data)) > self._effective_ram_cap():
             self._discard_relay(relay_id)
-            raise MemoryError("Bộ đệm RAM tạm thời trên máy chủ đang đầy")
+            raise MemoryError("Máy chủ đang bận, hãy thử gửi lại sau vài giây")
 
         entry.data = data
         entry.size = len(data)
@@ -1085,7 +1085,7 @@ class WebHubState:
         if entry.to_peer != to_peer:
             raise PermissionError("Không đúng thiết bị nhận")
         if entry.mode != "buffer" or entry.data is None:
-            raise ValueError("Tệp chưa sẵn sàng trong bộ đệm")
+            raise ValueError("File chưa sẵn sàng để tải về")
 
         filename = entry.filename
         data = entry.data

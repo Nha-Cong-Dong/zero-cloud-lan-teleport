@@ -295,6 +295,7 @@ class MachineCard(QFrame):
     address_copied = Signal(str)
     pause_toggled = Signal(bool)
     hidden_toggled = Signal(bool)
+    open_folder_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -308,6 +309,7 @@ class MachineCard(QFrame):
         self._receiving_paused = False
         self._hidden = False
         self._copy_value: str | None = None
+        self._receive_dir: Path | None = None
         self._status_menu_enabled = False
         self._status_menu: QMenu | None = None
 
@@ -330,12 +332,22 @@ class MachineCard(QFrame):
         self.address_label = _label("addressLabel")
         self.address_label.setFont(theme.font_for(theme.TextStyle.CAPTION, self.address_label.font()))
         self.address_label.setProperty(theme.TONE_PROPERTY, "muted")
+        self.address_label.setVisible(False)
         self.copy_button = IconButton("copy", QCoreApplication.translate("Home", "Chép địa chỉ"), self)
         self.copy_button.setObjectName("copyAddressButton")
         self.copy_button.clicked.connect(self._copy)
         self.copy_button.setVisible(False)
         self.copy_feedback = CopiedFeedback(self.copy_button)
         self.copy_feedback.active_changed.connect(self._render_copy_button)
+        self.open_folder_button = IconButton(
+            "folder_open",
+            QCoreApplication.translate("Home", "Mở thư mục nhận"),
+            self,
+            shortcut=shortcuts.sequence(shortcuts.Shortcut.OPEN_RECEIVE_DIR),
+        )
+        self.open_folder_button.setObjectName("machineOpenFolderButton")
+        self.open_folder_button.clicked.connect(self.open_folder_requested)
+        self.open_folder_button.setVisible(False)
         self.badge = StatusBadge(self)
         self.badge.setObjectName("machineBadge")
         self.badge.installEventFilter(self)
@@ -352,7 +364,13 @@ class MachineCard(QFrame):
         address_row.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignVCenter)
         address_row.addStretch(1)
         text_column.addLayout(address_row)
-        text_column.addWidget(self.badge)
+        badge_row = QHBoxLayout()
+        badge_row.setContentsMargins(0, 0, 0, 0)
+        badge_row.setSpacing(theme.SPACING[1])
+        badge_row.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        badge_row.addStretch(1)
+        badge_row.addWidget(self.open_folder_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        text_column.addLayout(badge_row)
         self.text_column = text_column
         self.address_row = address_row
 
@@ -426,12 +444,27 @@ class MachineCard(QFrame):
         self._update_badge()
 
     def set_copy_value(self, value: str | None) -> None:
-        """Chuỗi mà “Chép địa chỉ” chép; None thì ẩn nút."""
+        """Chuỗi địa chỉ IP để chép qua menu trạng thái hoặc thanh thu gọn (ẩn khỏi mặt tiền)."""
         value = value or None
         if value != self._copy_value:
             self.copy_feedback.cancel()
         self._copy_value = value
-        self.copy_button.setVisible(self._copy_value is not None)
+        self.copy_button.setVisible(False)
+
+    def set_receive_dir(self, path: Path | None) -> None:
+        """Đặt thư mục nhận hiện tại cho nút mở nhanh trên thẻ Máy này."""
+        self._receive_dir = path
+        self.open_folder_button.setVisible(path is not None)
+        self._update_folder_button()
+
+    def _update_folder_button(self) -> None:
+        t = QCoreApplication.translate
+        self.open_folder_button.set_label(t("Home", "Mở thư mục nhận"))
+        if self._receive_dir is not None:
+            desc = texts.fill(t("Home", "Lưu vào: {path}"), path=_shown(self._receive_dir))
+            self.open_folder_button.setAccessibleDescription(desc)
+        else:
+            self.open_folder_button.setAccessibleDescription("")
 
     def retranslate(self) -> None:
         t = QCoreApplication.translate
@@ -439,6 +472,7 @@ class MachineCard(QFrame):
         self.caption_label.setText(caption)
         self.name_label.setAccessibleName(caption)
         self._render_copy_button()
+        self._update_folder_button()
         self._update_badge()
 
     # ---- Bên trong -----------------------------------------------------------------------------
@@ -535,13 +569,25 @@ class MachineCard(QFrame):
             hidden_act = menu.addAction("")
             hidden_act.setCheckable(True)
             hidden_act.triggered.connect(lambda checked: self.hidden_toggled.emit(bool(checked)))
+            sep = menu.addSeparator()
+            copy_act = menu.addAction("")
+            copy_act.triggered.connect(self._copy)
             self._status_menu = menu
             self._status_pause_act = pause_act
             self._status_hidden_act = hidden_act
+            self._status_sep = sep
+            self._status_copy_act = copy_act
         self._status_pause_act.setText(t("Home", "Tạm dừng nhận"))
         self._status_pause_act.setChecked(self._receiving_paused)
         self._status_hidden_act.setText(t("Home", "Ẩn với máy chưa ghép đôi"))
         self._status_hidden_act.setChecked(self._hidden)
+        has_addr = self._copy_value is not None
+        self._status_sep.setVisible(has_addr)
+        self._status_copy_act.setVisible(has_addr)
+        if self._copy_value is not None:
+            self._status_copy_act.setText(
+                texts.fill(t("Home", "Chép địa chỉ ({address})"), address=self._copy_value)
+            )
         menu.popup(self.badge.mapToGlobal(QPoint(0, self.badge.height())))
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -741,7 +787,8 @@ class SaveBar(QFrame):
                 QAccessible.updateAccessibility(QAccessibleEvent(self, QAccessible.Event.Alert))
 
     def _sync_visible(self) -> None:
-        self.setVisible(self._receive_dir is not None or self._unavailable is not None)
+        """Chỉ hiện thanh ở chân cửa sổ khi đang đổi thư mục hoặc thư mục nhận gặp lỗi."""
+        self.setVisible(self._state in (_SaveState.PENDING, _SaveState.UNAVAILABLE))
 
     def _elide(self) -> None:
         width = self.save_label.contentsRect().width()

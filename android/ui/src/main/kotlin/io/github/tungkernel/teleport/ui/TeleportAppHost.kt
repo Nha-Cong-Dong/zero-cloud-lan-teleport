@@ -509,6 +509,8 @@ class TeleportAppHost private constructor(
         }
     }
 
+    fun suggestedDeviceName(): String = buildDeviceDefaultName()
+
     fun updateSettings(
         copy: UiCopy? = null,
         transform: (AppSettings) -> AppSettings,
@@ -519,8 +521,8 @@ class TeleportAppHost private constructor(
             if (copy != null) {
                 _noticeMessage.value = copy.settingsSavedMsg
             }
-        }.onFailure { err ->
-            _noticeMessage.value = err.message ?: err.javaClass.simpleName
+        }.onFailure {
+            _noticeMessage.value = (copy ?: copyForLanguage(_settings.value.language)).settingsSaveError
         }
     }
 
@@ -668,12 +670,14 @@ class TeleportAppHost private constructor(
         scope.launch {
             val defaultName = buildDeviceDefaultName()
             val cur = currentNode.settings.value
-            if (cur.onboardingCompleted && cur.deviceName == AppSettings.DEFAULT_DEVICE_NAME) {
+            if (cur.deviceName == AppSettings.DEFAULT_DEVICE_NAME && defaultName != AppSettings.DEFAULT_DEVICE_NAME) {
                 runCatching { currentNode.updateSettings { it.copy(deviceName = defaultName) } }
             }
             runCatching { currentNode.start() }
                 .onSuccess { refreshLocalEndpoints() }
-                .onFailure { err -> _noticeMessage.value = err.message ?: err.javaClass.simpleName }
+                .onFailure {
+                    _noticeMessage.value = copyForLanguage(_settings.value.language).startNodeError
+                }
         }
     }
 
@@ -705,8 +709,8 @@ class TeleportAppHost private constructor(
             block()
         } catch (err: ShareParseException) {
             _noticeMessage.value = formatShareParseError(err, _settings.value.language)
-        } catch (err: Exception) {
-            _noticeMessage.value = err.message ?: err.javaClass.simpleName
+        } catch (_: Exception) {
+            _noticeMessage.value = copyForLanguage(_settings.value.language).genericActionError
         }
     }
 

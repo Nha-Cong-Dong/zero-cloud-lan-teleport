@@ -140,7 +140,7 @@ class ChatHeader(QWidget):
         self.search_button.setObjectName("chatHeaderSearchButton")
         self.search_button.setCheckable(True)
         self.search_button.toggled.connect(self.search_toggled)
-        self.info_button = IconButton("info", t("Chat", "Thông tin thiết bị"), self)
+        self.info_button = IconButton("info", t("Chat", "Thông tin máy"), self)
         self.info_button.setObjectName("chatHeaderInfoButton")
         self.info_button.setCheckable(True)
         self.info_button.toggled.connect(self.info_toggled)
@@ -168,7 +168,7 @@ class ChatHeader(QWidget):
         for btn, shown in (
             (self.clipboard_button, False),
             (self.auto_accept_button, False),
-            (self.search_button, False),
+            (self.search_button, self._quick_available),
             (self.info_button, self._quick_available),
             (self.more_button, False),
         ):
@@ -206,7 +206,7 @@ class ChatHeader(QWidget):
         self.clipboard_button.set_label(t("Chat", "Đồng bộ clipboard"))
         self.auto_accept_button.set_label(t("Chat", "Luôn tự động nhận file"))
         self.search_button.set_label(t("Chat", "Tìm trong luồng"))
-        self.info_button.set_label(t("Chat", "Thông tin thiết bị"))
+        self.info_button.set_label(t("Chat", "Thông tin máy"))
         self.more_button.set_label(t("Chat", "Thao tác khác"))
 
     def _open_more_menu(self) -> None:
@@ -369,6 +369,18 @@ class ChatComposer(QWidget):
             show_text=False,
         )
         self.push_clipboard_button.setObjectName("chatPushClipboardButton")
+        # Gom 3 thao tác gửi phụ vào 1 nút menu “Thêm” để thanh nhập gọn thoáng, đồng bộ với Web/Android.
+        for aux_btn in (self.send_folder_button, self.send_multi_button, self.push_clipboard_button):
+            aux_btn.setVisible(False)
+        self.more_send_button = IconButton(
+            "add",
+            t("Chat", "Tùy chọn gửi khác"),
+            self,
+            show_text=False,
+        )
+        self.more_send_button.setObjectName("chatMoreSendButton")
+        self.more_send_button.clicked.connect(self._open_send_menu)
+        self._send_menu: QMenu | None = None
         self.text_input = ChatInputEdit(self)
         self.text_input.setObjectName("chatTextInput")
         self.text_input.setMinimumWidth(100)
@@ -393,13 +405,34 @@ class ChatComposer(QWidget):
         layout.setContentsMargins(20, 12, 20, 12)
         layout.setSpacing(10)
         layout.addWidget(self.send_button, 0, Qt.AlignmentFlag.AlignBottom)
-        layout.addWidget(self.send_folder_button, 0, Qt.AlignmentFlag.AlignBottom)
-        layout.addWidget(self.send_multi_button, 0, Qt.AlignmentFlag.AlignBottom)
-        layout.addWidget(self.push_clipboard_button, 0, Qt.AlignmentFlag.AlignBottom)
+        layout.addWidget(self.more_send_button, 0, Qt.AlignmentFlag.AlignBottom)
         layout.addWidget(self.text_input, 1, Qt.AlignmentFlag.AlignBottom)
         layout.addWidget(self.send_text_button, 0, Qt.AlignmentFlag.AlignBottom)
         layout.addWidget(self.hint_icon, 0, Qt.AlignmentFlag.AlignBottom)
         layout.addWidget(self.hint_label, 0, Qt.AlignmentFlag.AlignBottom)
+
+    def _open_send_menu(self) -> None:
+        old, self._send_menu = self._send_menu, None
+        if old is not None:
+            with contextlib.suppress(RuntimeError):
+                old.close()
+                old.deleteLater()
+        t = QCoreApplication.translate
+        menu = QMenu(self)
+        menu.setObjectName("chatMoreSendMenu")
+        theme.style_menu(menu)
+        for text, btn in (
+            (t("Chat", "Gửi thư mục…"), self.send_folder_button),
+            (t("Chat", "Gửi tới nhiều máy…"), self.send_multi_button),
+            (t("Chat", "Gửi nội dung clipboard"), self.push_clipboard_button),
+        ):
+            act = QAction(text, menu)
+            act.setEnabled(btn.isEnabled())
+            act.triggered.connect(lambda _=False, b=btn: b.click())
+            menu.addAction(act)
+        self._send_menu = menu
+        pos = self.more_send_button.mapToGlobal(self.more_send_button.rect().topLeft())
+        menu.popup(pos)
 
     @property
     def offline(self) -> bool:
@@ -422,6 +455,7 @@ class ChatComposer(QWidget):
             else ""
         )
         self.send_button.setAccessibleDescription(desc)
+        self.more_send_button.setAccessibleDescription(desc)
         self.send_folder_button.setAccessibleDescription(desc)
         self.send_multi_button.setAccessibleDescription(desc)
         self.push_clipboard_button.setAccessibleDescription(desc)

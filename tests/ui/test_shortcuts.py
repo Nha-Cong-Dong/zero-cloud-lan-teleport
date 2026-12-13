@@ -1103,7 +1103,7 @@ def _snapshot():
     )
 
 
-def _settings_page(qtbot, *, size=(980, 660)):
+def _settings_page(qtbot, *, size=(980, 660), expand_shortcuts: bool = True):
     from teleport.app.autostart import AutostartState
     from teleport.ui.radar import DeviceListModel
     from teleport.ui.settings import Section, SettingsPage
@@ -1119,6 +1119,8 @@ def _settings_page(qtbot, *, size=(980, 660)):
     page.set_autostart(AutostartState.OFF)
     activate(qtbot, page)
     page.show_section(Section.ADVANCED)
+    if expand_shortcuts:
+        page.shortcuts_toggle_button.setChecked(True)
     settle(qtbot, 30)
     return page
 
@@ -1217,6 +1219,9 @@ def test_s18_tab_order_export_table_notices(with_notices, qtbot):
     settle()
     QTest.keyClick(page.export_button, Qt.Key.Key_Tab)
     settle()
+    assert QApplication.focusWidget() is page.shortcuts_toggle_button
+    QTest.keyClick(page.shortcuts_toggle_button, Qt.Key.Key_Tab)
+    settle()
     assert QApplication.focusWidget() is table
     QTest.keyClick(table, Qt.Key.Key_Tab)
     settle()
@@ -1231,6 +1236,9 @@ def test_s18_tab_order_export_table_notices(with_notices, qtbot):
     settle()
     assert QApplication.focusWidget() is table
     QTest.keyClick(table, Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
+    settle()
+    assert QApplication.focusWidget() is page.shortcuts_toggle_button
+    QTest.keyClick(page.shortcuts_toggle_button, Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
     settle()
     assert QApplication.focusWidget() is page.export_button, "S17b: Shift+Tab về export_button"
 

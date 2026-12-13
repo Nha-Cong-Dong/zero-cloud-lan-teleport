@@ -382,7 +382,7 @@ def test_l1_surfaces_of_sidebar_and_start_card(window):
 
 
 def test_l1_save_bar_spans_full_width_below_body(window, qtbot, tmp_path):
-    running(window, tmp_path)
+    unavailable_running(window, tmp_path)
     show_window(window, qtbot, 980, 660)
     assert window.save_bar.width() == window.home_page.width()
     assert window.save_bar.geometry().top() >= window.body.geometry().bottom()
@@ -448,8 +448,8 @@ def test_l2_resize_moves_focus_between_address_label_and_compact_machine(window,
     running(window, tmp_path)
     window.set_addresses(["192.0.2.5"], None)
     show_window(window, qtbot, 980, 660, active=True)
-    window.address_label.setFocus(Qt.FocusReason.OtherFocusReason)
-    qtbot.waitUntil(lambda: window.focusWidget() is window.address_label, timeout=1000)
+    window.machine_card.open_folder_button.setFocus(Qt.FocusReason.OtherFocusReason)
+    qtbot.waitUntil(lambda: window.focusWidget() is window.machine_card.open_folder_button, timeout=1000)
     resize_to(window, 720, 660)
     assert window.sidebar_compact
     assert window.focusWidget() is window.compact_machine
@@ -506,14 +506,15 @@ def test_l3_error_with_long_path_scrolls_start_panel_instead(window, qtbot):
 def test_l4_region_colors(make_window, qtbot, ui_theme, tmp_path, dark):
     t = ui_theme(dark)
     window = make_window()
-    running(window, tmp_path, receive_dir=Path("C:/T"))  # thư mục ngắn: điểm giữa `save_bar` là nền
+    running(window, tmp_path, receive_dir=Path("C:/T"))
+    window.devices.reset([dview("May-A")])
     window.set_addresses(["192.0.2.5"], None)
+    window.set_receive_dir_pending(Path("C:/T2"))  # hiện save_bar để kiểm màu thanh
     show_window(window, qtbot, 980, 660)
     image = window.grab().toImage()
 
     sidebar, border, surface = t.sidebar.name(), t.border.name(), t.surface.name()
     assert color_at(image, window.sidebar, window, QPoint(200, 4)) == sidebar, "đầu cột"
-    assert window.stream_pane.currentWidget() is window.empty_state
     assert color_at(image, window.stream_pane, window, QPoint(8, 8)) == surface, "khung phải"
     bar = window.save_bar
     assert color_at(image, bar, window, QPoint(bar.width() // 2, bar.height() // 2)) == sidebar, (
@@ -529,8 +530,6 @@ def test_l4_region_colors(make_window, qtbot, ui_theme, tmp_path, dark):
     assert not wrong, f"mép phải cột trái không phải `border` ở y = {wrong[:5]}…"
     card = window.machine_card
     assert color_at(image, card, window, QPoint(card.width() // 2, 0)) == border, "đường kẻ trên machine_card"
-    # 12.2 (B2 mục 8(d)): nền trong suốt của vùng cuộn và danh sách: điểm trống bên dưới nút “＋ Ghép đôi
-    # máy mới” (nút giãn ngang hết cột) là `sidebar`.
     conv = window.conversations
     btn = conv.add_button
     gap = QPoint(conv.width() // 2, btn.mapTo(conv, QPoint(0, btn.height())).y() + 12)
@@ -613,7 +612,7 @@ def test_l5_state_sequence_switches_stack_and_focus(window, qtbot, tmp_path):
     steps = [
         ("welcome", lambda: window.start_view, lambda: window.first_run.name_edit),  # spec D1 mục 4
         ("starting", lambda: window.start_view, lambda: window.status_label),
-        ("running", lambda: window.shell, lambda: window.conversations.add_button),  # chưa có máy
+        ("running", lambda: window.shell, lambda: window.empty_state.action_button),  # chưa có máy
         ("error", lambda: window.start_view, lambda: window.retry_button),
         ("starting", lambda: window.start_view, lambda: window.status_label),
     ]
@@ -869,7 +868,8 @@ def test_l9_copy_button_copies_shown_address(window, tmp_path, port, expected):
 
     running(window, tmp_path)
     window.set_addresses(["192.0.2.5"], DEFAULT_PORT if port == "default" else port)
-    assert visible(window.copy_button, window)
+    assert not visible(window.copy_button, window), "IP ẩn khỏi mặt tiền sidebar"
+    assert window.machine_card.copy_value == expected
     got: list[str] = []
     window.machine_card.address_copied.connect(got.append)
     QGuiApplication.clipboard().setText("")
@@ -881,15 +881,17 @@ def test_l9_copy_button_copies_shown_address(window, tmp_path, port, expected):
 def test_l9_copy_button_hidden_without_address_or_outside_running(window, tmp_path):
     running(window, tmp_path)
     assert not visible(window.copy_button, window)
+    assert window.machine_card.copy_value is None
     window.set_addresses(["192.0.2.5"], 50000)
-    assert visible(window.copy_button, window)
-    window.set_addresses([], 50000)
     assert not visible(window.copy_button, window)
+    assert window.machine_card.copy_value == "192.0.2.5:50000"
+    window.set_addresses([], 50000)
+    assert window.machine_card.copy_value is None
     window.set_addresses(["192.0.2.5"], 50000)
     window.show_error("locked", "")
-    assert not visible(window.copy_button, window)
+    assert window.machine_card.copy_value is None
     running(window, tmp_path)
-    assert not visible(window.copy_button, window)  # rời RUNNING đã quên địa chỉ
+    assert window.machine_card.copy_value is None  # rời RUNNING đã quên địa chỉ
 
 
 def test_l9_copy_button_name_and_row(window):
@@ -909,18 +911,20 @@ def test_l9_copy_button_name_and_row(window):
 
 def test_l10_long_receive_dir_elided_with_full_text_in_tooltip(window, qtbot):
     path = Path("C:/x/" + "d" * 200)
-    window.show_running("A", path)
+    window.show_running("A", None, path)
     show_window(window, qtbot, MIN_W, MIN_H)
     label = window.save_bar.save_label
-    assert label.text().startswith(SAVE_PREFIX)
     assert "…" in label.text()
     doc = QTextDocument()
     doc.setHtml(label.toolTip())
     assert str(path) in doc.toPlainText()
     assert str(path) in label.accessibleDescription()
     assert label.accessibleName() == RECEIVE_DIR
+    window.show_running("A", path)
     assert window.save_bar.receive_dir == path
     assert window.receive_dir == path
+    assert not visible(window.save_bar, window), "SaveBar ẩn ở trạng thái READY bình thường"
+    assert not window.machine_card.open_folder_button.isHidden()
 
 
 def test_l10_markup_in_path_shown_as_text(window, qtbot):
@@ -951,22 +955,23 @@ def test_l10_no_receive_dir_hides_save_bar(window, tmp_path):
     window.show_running("A", None)
     assert not visible(window.save_bar, window)
     assert window.receive_dir is None
+    assert not visible(window.machine_card.open_folder_button, window)
     window.show_running("A", tmp_path)
-    assert visible(window.save_bar, window)
+    assert not visible(window.save_bar, window), "READY: ẩn SaveBar, dùng nút mở thư mục ở thẻ máy"
+    assert visible(window.machine_card.open_folder_button, window)
+    window.show_running("A", None, tmp_path / "hong")
+    assert visible(window.save_bar, window), "UNAVAILABLE: hiện SaveBar cảnh báo"
 
 
 def test_l10_widening_window_shows_more_of_path(window, qtbot):
     path = Path("C:/x/" + "d" * 200)
-    window.show_running("A", path)
+    window.show_running("A", None, path)
     show_window(window, qtbot, MIN_W, MIN_H)
     label = window.save_bar.save_label
     narrow = label.text()
     resize_to(window, 980, 660)
     wide = label.text()
     assert len(wide) > len(narrow)
-    full = SAVE_PREFIX + str(path)
-    if QFontMetrics(label.font()).horizontalAdvance(full) <= label.contentsRect().width():
-        assert wide == full
 
 
 def test_l10_short_path_not_elided_when_it_fits(window, qtbot):
@@ -1070,13 +1075,11 @@ def check_running_order(window, order: list) -> None:
     i_discover = index_of(order, window.discover_button)
     i_ip = index_of(order, window.conversations.add_button)
     i_name = index_of(order, window.name_label)
-    i_addr = index_of(order, window.address_label)
-    i_copy = index_of(order, window.copy_button)
-    i_open = index_of(order, window.save_bar.open_button)
-    assert i_discover < i_ip < i_name < i_addr < i_copy < i_open
+    i_folder = index_of(order, window.machine_card.open_folder_button)
+    assert i_discover < i_ip < i_name < i_folder
     in_area = [i for i, w in enumerate(order) if window.transfers_area.isAncestorOf(w)]
     assert in_area, "Tab không vào được widget nào của transfers_area"
-    assert all(i_copy < i < i_open for i in in_area), (i_copy, in_area, i_open)
+    assert all(i_folder < i for i in in_area), (i_folder, in_area)
     assert not any(window.start_view.isAncestorOf(w) for w in order), "Tab vào widget của start_view"
 
 
@@ -1111,17 +1114,13 @@ def test_l12_shift_tab_is_reverse_order(window, qtbot, make_ctl, tmp_path):
 
 def _chat_thread_order(window, ctl, forward: list, current) -> None:
     """Spec B3 mục 7 + 9.10: … `info_bar` → luồng (một điểm dừng: bong bóng hiện hành) → nút của nó →
-    `new_button` (khi hiện) → `composer.send_button` → “Mở thư mục” → “Đổi…”."""
+    `new_button` (khi hiện) → `composer.send_button`."""
     view = ctl.view
     i_action = index_of(forward, view.info_bar.action_button)
     i_bubble = index_of(forward, current)
     i_cancel = index_of(forward, current.cancel_button)
     i_send = index_of(forward, view.composer.send_button)
-    i_open = index_of(forward, window.save_bar.open_button)
-    i_change = index_of(forward, window.save_bar.change_button)
-    assert i_action < i_bubble < i_cancel < i_send < i_open < i_change, [
-        w.objectName() or type(w).__name__ for w in forward
-    ]
+    assert i_action < i_bubble < i_cancel < i_send, [w.objectName() or type(w).__name__ for w in forward]
     if view.new_button.isVisibleTo(window):
         assert i_cancel < index_of(forward, view.new_button) < i_send
     else:
@@ -1148,7 +1147,6 @@ def test_l12_chat_thread_is_one_tab_stop_before_send_and_open_button(window, qtb
     newest, older = ctl.view.row(new_key), ctl.view.row(old_key)
     _chat_thread_order(window, ctl, forward, newest)
     assert all(w is not older and w is not older.cancel_button for w in forward), "luồng chỉ một điểm dừng"
-    check_change_last(window, forward)
 
 
 def test_l12_new_button_sits_between_thread_and_send_button(window, qtbot, make_ctl, tmp_path):
@@ -1563,7 +1561,8 @@ def test_save_bar_receive_dir_wins_over_unavailable(window, tmp_path):
     bar = window.save_bar
     assert bar.full_text == SAVE_PREFIX + str(path)
     assert bar.save_label.property("tone") == "muted"
-    assert visible(bar.open_button, window)
+    assert not visible(bar, window), "READY: ẩn SaveBar"
+    assert visible(window.machine_card.open_folder_button, window)
 
 
 def test_save_bar_pending_text(window, tmp_path):
@@ -1595,7 +1594,8 @@ def test_window_set_receive_dir_after_change(window, tmp_path):
     assert window.receive_dir == new
     assert window.receive_dir_unavailable is None
     assert bar.full_text == SAVE_PREFIX + str(new)
-    assert visible(bar.open_button, window)
+    assert not visible(bar, window), "READY: ẩn SaveBar sau khi sửa xong thư mục"
+    assert visible(window.machine_card.open_folder_button, window)
     assert window.badge.text == READY
 
 
@@ -1611,7 +1611,7 @@ def test_hostile_unavailable_path_is_plain_text(window, tmp_path):
 
 
 def test_change_button_stays_enabled_and_focused_while_changing(window, qtbot, tmp_path):
-    running(window, tmp_path)
+    unavailable_running(window, tmp_path)
     show_window(window, qtbot, 980, 660, active=True)
     button = window.save_bar.change_button
     button.setFocus(Qt.FocusReason.TabFocusReason)
@@ -1622,14 +1622,12 @@ def test_change_button_stays_enabled_and_focused_while_changing(window, qtbot, t
     assert button.isEnabled()
     assert window.focusWidget() is button, "đổi chữ thanh không được làm mất tiêu điểm"
     window.set_receive_dir_pending(None)
-    window.set_receive_dir(tmp_path / "moi")
     settle()
     assert window.focusWidget() is button
 
 
 def test_fixing_unavailable_keeps_change_focus_and_bar_never_hidden(window, qtbot, tmp_path):
-    """Soát B1b: UNAVAILABLE → đang đổi → READY theo thứ tự của `GuiApp` (thư mục trước, rồi
-    xóa `pending`) không được ẩn thanh thoáng qua, nên “Đổi…” giữ tiêu điểm bàn phím."""
+    """UNAVAILABLE → PENDING giữ tiêu điểm; sang READY thì ẩn SaveBar gọn gàng."""
     unavailable_running(window, tmp_path)
     show_window(window, qtbot, 980, 660, active=True)
     bar = window.save_bar
@@ -1637,21 +1635,14 @@ def test_fixing_unavailable_keeps_change_focus_and_bar_never_hidden(window, qtbo
     button.setFocus(Qt.FocusReason.TabFocusReason)
     settle()
     assert window.focusWidget() is button
-    hidden: list[bool] = []
-    original = bar.setVisible
-
-    def spy(visible: bool) -> None:
-        if not visible:
-            hidden.append(True)
-        original(visible)
-
-    bar.setVisible = spy  # type: ignore[method-assign]
     window.set_receive_dir_pending(tmp_path / "moi")
+    assert visible(bar, window)
+    assert window.focusWidget() is button
     window.set_receive_dir(tmp_path / "moi", None)
     window.set_receive_dir_pending(None)
     settle()
-    assert hidden == [], "thanh không được ẩn giữa chừng"
-    assert window.focusWidget() is button
+    assert not visible(bar, window)
+    assert visible(window.machine_card.open_folder_button, window)
 
 
 def test_machine_badge_not_receiving_warning(window, tmp_path):
@@ -1728,14 +1719,13 @@ def check_change_last(window, order: list) -> None:
 def test_l12_change_button_is_last_in_tab_order(window, qtbot, make_ctl, tmp_path):
     ctl = make_ctl(window)
     fill_l12(window, ctl, tmp_path)
+    window.set_receive_dir_pending(tmp_path / "moi")
     show_window(window, qtbot, 980, 660, active=True)
     forward, closed = tab_cycle(window, window.discover_button)
     assert closed
     check_running_order(window, forward)
     check_change_last(window, forward)
 
-    # Thêm bong bóng lượt mới vào luồng đang mở (widget tạo sau cửa sổ): “Đổi…” vẫn cuối. Spec B3 9.10:
-    # nút trong bong bóng chỉ tới được qua bong bóng hiện hành, nên so `send_button` thay nút “Hủy”.
     new_key = tkey("send", "f" * 32, dev=device_id("PC-Nha"))
     ctl.view.handle(status_changed(new_key))
     settle()
@@ -1746,6 +1736,7 @@ def test_l12_change_button_is_last_in_tab_order(window, qtbot, make_ctl, tmp_pat
     assert index_of(forward, ctl.view.composer.send_button) < index_of(forward, window.save_bar.change_button)
 
     # `open_button` ẩn (thư mục hỏng): “Đổi…” vẫn cuối, sau khung phải.
+    window.set_receive_dir_pending(None)
     window.show_running("May-A", None, tmp_path / "hong")
     ctl.view.handle(status_changed(tkey("send", "e" * 32)))
     settle()
@@ -1753,7 +1744,7 @@ def test_l12_change_button_is_last_in_tab_order(window, qtbot, make_ctl, tmp_pat
     forward, closed = tab_cycle(window, window.discover_button)
     assert closed
     check_change_last(window, forward)
-    assert index_of(forward, window.copy_button) < index_of(forward, window.save_bar.change_button)
+    assert index_of(forward, window.name_label) < index_of(forward, window.save_bar.change_button)
 
 
 def test_l13_change_button_named_in_every_running_state(window, qtbot, make_ctl, tmp_path):

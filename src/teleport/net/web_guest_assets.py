@@ -1,13 +1,18 @@
 # ruff: noqa: E501
-"""Tài nguyên giao diện Web chế độ khách (Web Guest Mode) cho ZCL Teleport (v1.8.1+).
+"""Tài nguyên giao diện Web chế độ khách (Web Guest Mode) cho ZCL Teleport.
 
-Toàn bộ trang web được đóng gói trong chuỗi HTML nhúng (< 50 KiB),
-đồng bộ hệ thiết kế của ứng dụng desktop (chế độ sáng kem ấm, chế độ tối đen-xám dịu mắt,
-6 bộ màu nhấn, nút chính kiểu nhấn nhạt viền đậm, tab phân đoạn, bong bóng chat và lớp phủ kéo thả),
+Đồng bộ 100% bảng màu, 6 bộ màu nhấn, bo góc và font tiêu đề Bricolage Grotesque
+từ bản máy tính qua `web_design_tokens.py` (sinh tự động bằng `tools/web_design_sync.py`),
 không phụ thuộc bất kỳ thư viện hay CDN bên ngoài nào.
 """
 
 from __future__ import annotations
+
+from teleport.net.web_design_tokens import (
+    WEB_SURFACE_DARK,
+    WEB_SURFACE_LIGHT,
+    WEB_SVG_ICONS,
+)
 
 WEB_GUEST_LOGO_SVG = (
     b'<?xml version="1.0" encoding="UTF-8"?><svg id="Layer_1" xmlns="http://www.w3.org/2000/svg" v'
@@ -39,206 +44,107 @@ WEB_GUEST_LOGO_SVG = (
     b'42.37 841.94 443.63 841.94 435.28"/></svg>'
 )
 
-WEB_GUEST_HTML = """<!DOCTYPE html>
+_ICO_MORE = WEB_SVG_ICONS["more_horizontal"]
+_ICO_DISMISS = WEB_SVG_ICONS["dismiss"]
+_FONT_FACE_CSS = (
+    '@font-face{font-family:"Bricolage Grotesque";src:url("/bricolage.ttf") format("truetype");'
+    "font-weight:400 700;font-display:swap;}"
+)
+
+WEB_GUEST_HTML = (
+    """<!DOCTYPE html>
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
-<meta name="theme-color" content="#141416">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" id="themeColorMeta" content="__DARK_BG__">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ZCL Teleport">
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/theme.css">
 <title>ZCL Teleport</title>
 <style>
-:root{--surface:#FAF7F2;--raised:#FFFFFF;--sidebar:#F4EFEA;--selected:#E8E0D5;--border:#E6DFD5;--border-strong:#786958;--text:#241E1A;--muted:#665B4E;--track:#E8E0D5;--success:#1B6E4E;--success-bg:#E5F8F0;--warning:#8A5A00;--warning-bg:#FBEFD5;--danger:#B5384D;--danger-bg:#FDECEE;--accent:#BFEBD9;--accent-hover:#AEE3CD;--accent-pressed:#9DDBC1;--accent-text:#0B5E47;--accent-strong:#1E7F61;--accent-subtle:#D9F2E6;}
-:root[data-accent="ocean"]{--accent:#C7DFF7;--accent-hover:#B5D3F2;--accent-pressed:#A3C7ED;--accent-text:#0B4F86;--accent-strong:#1F6FB2;--accent-subtle:#DDEBF9;}
-:root[data-accent="violet"]{--accent:#DCD3F5;--accent-hover:#CFC3F0;--accent-pressed:#C2B3EB;--accent-text:#4B2E91;--accent-strong:#6A4BC4;--accent-subtle:#EAE4F9;}
-:root[data-accent="rose"]{--accent:#F6CFD8;--accent-hover:#F1BDCA;--accent-pressed:#ECABBC;--accent-text:#8A1F43;--accent-strong:#B23A62;--accent-subtle:#FAE1E7;}
-:root[data-accent="amber"]{--accent:#F6DFB0;--accent-hover:#F1D398;--accent-pressed:#ECC780;--accent-text:#6B4300;--accent-strong:#9A6200;--accent-subtle:#FAEBCB;}
-:root[data-accent="graphite"]{--accent:#DED8CE;--accent-hover:#D3CCC0;--accent-pressed:#C8C0B2;--accent-text:#3A342C;--accent-strong:#5E564B;--accent-subtle:#ECE7DF;}
-@media (prefers-color-scheme:dark){
-:root:not([data-theme="light"]){--surface:#141416;--raised:#1D1D20;--sidebar:#0F0F11;--selected:#2B2B2F;--border:#2D2D32;--border-strong:#7A7A82;--text:#F0F0F2;--muted:#B0B0B8;--track:#2B2B2F;--success:#85EDCA;--success-bg:#172E25;--warning:#F3C77C;--warning-bg:#332815;--danger:#FDAAB3;--danger-bg:#381E23;--accent:#2B5A4A;--accent-hover:#25503F;--accent-pressed:#204636;--accent-text:#A3E6CB;--accent-strong:#5CC9A0;--accent-subtle:#21443A;}
-:root:not([data-theme="light"])[data-accent="ocean"]{--accent:#24476A;--accent-hover:#1F3E5D;--accent-pressed:#1A3550;--accent-text:#A9CFF5;--accent-strong:#6AAEEB;--accent-subtle:#1F3A55;}
-:root:not([data-theme="light"])[data-accent="violet"]{--accent:#43356E;--accent-hover:#3B2F61;--accent-pressed:#332854;--accent-text:#CFC0F7;--accent-strong:#A68CF0;--accent-subtle:#352A55;}
-:root:not([data-theme="light"])[data-accent="rose"]{--accent:#6A2A3D;--accent-hover:#5E2536;--accent-pressed:#52202F;--accent-text:#F7B9CA;--accent-strong:#EE7D9E;--accent-subtle:#4F2330;}
-:root:not([data-theme="light"])[data-accent="amber"]{--accent:#5C4417;--accent-hover:#503B14;--accent-pressed:#443211;--accent-text:#F5D08A;--accent-strong:#E0A845;--accent-subtle:#45361A;}
-:root:not([data-theme="light"])[data-accent="graphite"]{--accent:#4A433A;--accent-hover:#413B33;--accent-pressed:#38332C;--accent-text:#E6DED1;--accent-strong:#B5AA98;--accent-subtle:#3A342D;}
-}
-:root[data-theme="dark"]{--surface:#141416;--raised:#1D1D20;--sidebar:#0F0F11;--selected:#2B2B2F;--border:#2D2D32;--border-strong:#7A7A82;--text:#F0F0F2;--muted:#B0B0B8;--track:#2B2B2F;--success:#85EDCA;--success-bg:#172E25;--warning:#F3C77C;--warning-bg:#332815;--danger:#FDAAB3;--danger-bg:#381E23;--accent:#2B5A4A;--accent-hover:#25503F;--accent-pressed:#204636;--accent-text:#A3E6CB;--accent-strong:#5CC9A0;--accent-subtle:#21443A;}
-:root[data-theme="dark"][data-accent="ocean"]{--accent:#24476A;--accent-hover:#1F3E5D;--accent-pressed:#1A3550;--accent-text:#A9CFF5;--accent-strong:#6AAEEB;--accent-subtle:#1F3A55;}
-:root[data-theme="dark"][data-accent="violet"]{--accent:#43356E;--accent-hover:#3B2F61;--accent-pressed:#332854;--accent-text:#CFC0F7;--accent-strong:#A68CF0;--accent-subtle:#352A55;}
-:root[data-theme="dark"][data-accent="rose"]{--accent:#6A2A3D;--accent-hover:#5E2536;--accent-pressed:#52202F;--accent-text:#F7B9CA;--accent-strong:#EE7D9E;--accent-subtle:#4F2330;}
-:root[data-theme="dark"][data-accent="amber"]{--accent:#5C4417;--accent-hover:#503B14;--accent-pressed:#443211;--accent-text:#F5D08A;--accent-strong:#E0A845;--accent-subtle:#45361A;}
-:root[data-theme="dark"][data-accent="graphite"]{--accent:#4A433A;--accent-hover:#413B33;--accent-pressed:#38332C;--accent-text:#E6DED1;--accent-strong:#B5AA98;--accent-subtle:#3A342D;}
+__FONT_FACE__
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
-body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--surface);color:var(--text);line-height:1.5;padding:16px;display:flex;flex-direction:column;align-items:center;min-height:100vh;}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--surface);color:var(--text);line-height:1.45;min-height:100vh;}
 :focus-visible{outline:2px solid var(--text);outline-offset:2px;}
-.container{width:100%;max-width:540px;display:flex;flex-direction:column;gap:14px;}
-header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:var(--raised);border:1px solid var(--border);border-radius:12px;gap:12px;}
-.brand{display:flex;align-items:center;gap:10px;min-width:0;}
-.brand-logo{width:32px;height:32px;border-radius:8px;flex-shrink:0;display:block;}
-.brand h1{font-size:1.08rem;font-weight:700;letter-spacing:-0.015em;display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
-.peer-row{display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--muted);}
-.status-dot{width:8px;height:8px;border-radius:50%;background:var(--success);flex-shrink:0;}
-.hdr-actions{display:flex;align-items:center;gap:6px;flex-shrink:0;}
-.lang-btn{background:var(--sidebar);border:1px solid var(--border-strong);color:var(--text);padding:5px 10px;border-radius:6px;cursor:pointer;font-size:0.82rem;font-weight:600;height:32px;display:inline-flex;align-items:center;justify-content:center;}
-.lang-btn:hover{background:var(--selected);}
-.icon-btn{width:32px;padding:0;}
-.tabs{display:flex;background:var(--raised);border:1px solid var(--border-strong);border-radius:6px;padding:3px;gap:4px;}
-.tab-btn{flex:1;padding:8px 10px;text-align:center;border:2px solid transparent;background:transparent;color:var(--text);font-weight:600;font-size:0.9rem;border-radius:5px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;transition:background-color 0.15s,border-color 0.15s,color 0.15s;}
-.tab-btn:hover:not(.active){background:var(--selected);}
-.tab-btn.active{background:var(--accent);color:var(--accent-text);border-color:var(--accent-strong);}
-.tab-btn svg{width:17px;height:17px;flex-shrink:0;}
-.card{background:var(--raised);border:1px solid var(--border);border-radius:12px;padding:18px;}
-.dropzone{border:1px dashed var(--border-strong);background:var(--surface);border-radius:12px;padding:28px 18px;text-align:center;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:12px;transition:border-color 0.15s,background-color 0.15s;}
-.dropzone:hover,.dropzone.dragover{border-color:var(--accent-strong);background:var(--accent-subtle);}
-.drop-badge{width:68px;height:68px;border-radius:20px;background:var(--accent-subtle);display:flex;align-items:center;justify-content:center;}
-.drop-badge svg{width:32px;height:32px;stroke:var(--accent-text);}
-.drop-sub{font-size:0.82rem;color:var(--muted);margin-top:4px;}
-.btn-row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;}
-.btn-select,.btn-action{background:var(--accent);color:var(--accent-text);border:2px solid var(--accent-strong);padding:8px 16px;border-radius:6px;font-weight:600;font-size:0.88rem;cursor:pointer;text-decoration:none;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:background-color 0.12s;}
-.btn-select:hover,.btn-action:hover{background:var(--accent-hover);}
-.btn-select:active,.btn-action:active{background:var(--accent-pressed);}
-.btn-select-secondary{background:var(--sidebar);color:var(--text);border:1px solid var(--border-strong);padding:8px 14px;border-radius:6px;font-weight:600;font-size:0.88rem;cursor:pointer;transition:background-color 0.12s;}
+.zcl-ico{width:18px;height:18px;display:block;flex-shrink:0;}
+.brand-font,header h1,.hub-brand-bar span,.hub-pair-title{font-family:"Bricolage Grotesque",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+.btn-action{background:var(--accent);color:var(--accent-text);border:var(--primary-border) solid var(--accent-strong);padding:8px 14px;border-radius:var(--radius-control);font-weight:600;font-size:0.9rem;cursor:pointer;text-decoration:none;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:background-color 0.12s;}
+.btn-action:hover:not(:disabled){background:var(--accent-hover);}
+.btn-action:active:not(:disabled){background:var(--accent-pressed);}
+.btn-action:disabled{opacity:0.55;cursor:default;}
+.btn-select-secondary{background:var(--sidebar);color:var(--text);border:1px solid var(--border-strong);padding:8px 14px;border-radius:var(--radius-control);font-weight:600;font-size:0.9rem;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:background-color 0.12s;}
 .btn-select-secondary:hover{background:var(--selected);}
-.download-toolbar{display:flex;justify-content:flex-end;margin-bottom:12px;}
-.file-list{margin-top:16px;display:flex;flex-direction:column;gap:8px;}
-#downloadSection .file-list{margin-top:0;}
-.file-item{display:flex;align-items:center;justify-content:space-between;padding:11px 13px;border:1px solid var(--border);border-radius:8px;background:var(--surface);}
-.file-details{display:flex;flex-direction:column;gap:4px;overflow:hidden;flex:1;margin-right:12px;}
-.file-name{font-weight:600;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.file-meta{font-size:0.76rem;color:var(--muted);}
-.progress-bar-bg{width:100%;height:6px;background:var(--track);border-radius:3px;overflow:hidden;margin-top:4px;}
-.progress-bar-fill{height:100%;background:var(--accent-strong);width:0%;transition:width 0.15s linear;}
-.btn-action svg{width:16px;height:16px;}
-.badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:0.74rem;font-weight:600;}
-.badge-success{background:var(--success-bg);color:var(--success);}
-.badge-danger{background:var(--danger-bg);color:var(--danger);}
-.badge-scope{background:var(--accent-subtle);color:var(--accent-text);border:1px solid var(--border);}
-.empty-state{text-align:center;color:var(--muted);padding:32px 16px;font-size:0.9rem;}
-footer{text-align:center;font-size:0.75rem;color:var(--muted);margin-top:auto;padding:14px 0;}
-.text-form{display:flex;flex-direction:column;gap:10px;margin-bottom:14px;}
-.text-input{width:100%;padding:7px 12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--text);font-family:inherit;font-size:0.92rem;min-height:36px;resize:vertical;}
-.text-form-actions{display:flex;justify-content:flex-end;}
-.text-item{border:1px solid var(--border);padding:10px 13px;display:flex;flex-direction:column;gap:5px;max-width:88%;}
-.text-item.from-host{align-self:flex-start;background:var(--raised);border-radius:14px 14px 14px 4px;}
-.text-item.from-guest{align-self:flex-end;background:var(--accent-subtle);border-radius:14px 14px 4px 14px;}
-.text-item-head{display:flex;justify-content:space-between;align-items:center;font-size:0.76rem;color:var(--muted);gap:12px;}
-.text-body{font-size:0.92rem;white-space:pre-wrap;word-break:break-word;}
-.text-body a{color:var(--accent-text);text-decoration:underline;}
-.btn-mini{background:var(--sidebar);border:1px solid var(--border-strong);color:var(--text);padding:3px 9px;border-radius:6px;font-size:0.74rem;font-weight:600;cursor:pointer;}
+.btn-mini{background:var(--raised);border:1px solid var(--border-strong);color:var(--text);padding:6px 11px;min-height:32px;border-radius:var(--radius-control);font-size:0.82rem;font-weight:600;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;transition:background-color 0.12s,border-color 0.12s,color 0.12s;}
 .btn-mini:hover{background:var(--selected);}
-.banner-expired{background:var(--danger-bg);border-color:var(--danger);color:var(--danger);font-weight:600;text-align:center;font-size:0.9rem;}
-.tab-badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--danger);color:#fff;font-size:0.72rem;font-weight:700;}
-.tab-btn.active .tab-badge{background:var(--accent-strong);color:var(--raised);}
-.batch-box{margin-top:14px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface);display:flex;flex-direction:column;gap:6px;}
-.batch-head{display:flex;justify-content:space-between;align-items:center;font-size:0.82rem;color:var(--muted);gap:8px;}
-.file-thumb{width:40px;height:40px;border-radius:6px;object-fit:cover;border:1px solid var(--border);margin-right:10px;flex-shrink:0;}
+.btn-danger{background:var(--danger-bg);border:1px solid var(--danger);color:var(--danger);}
+.btn-danger:hover{background:var(--danger);color:var(--danger-bg);}
+.badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:10px;font-size:0.76rem;font-weight:600;}
+.badge-scope{background:var(--accent-subtle);color:var(--accent-text);border:1px solid var(--border);}
+.file-details{display:flex;flex-direction:column;gap:3px;overflow:hidden;flex:1;min-width:0;}
+.file-name{font-weight:600;font-size:0.92rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.file-meta{font-size:0.8rem;color:var(--muted);}
+.progress-bar-bg{width:100%;height:4px;background:var(--track);border-radius:2px;overflow:hidden;margin-top:4px;}
+.progress-bar-fill{height:100%;background:var(--accent-strong);width:0%;transition:width 0.15s linear;}
+.file-thumb{width:44px;height:44px;border-radius:var(--radius-control);object-fit:cover;border:1px solid var(--border);flex-shrink:0;cursor:pointer;}
 .file-actions{display:flex;align-items:center;gap:6px;flex-shrink:0;}
-.win-drop{position:fixed;inset:12px;z-index:99;background:rgba(20,20,22,0.58);border:2px dashed var(--accent-strong);border-radius:12px;display:flex;align-items:center;justify-content:center;pointer-events:none;backdrop-filter:blur(2px);}
-.win-drop-pill{background:var(--raised);color:var(--accent-text);border:2px solid var(--accent-strong);padding:14px 24px;border-radius:12px;font-weight:700;font-size:1rem;}
+.empty-state{text-align:center;color:var(--muted);padding:32px 18px;font-size:0.94rem;display:flex;flex-direction:column;align-items:center;gap:12px;}
+.btn-row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;}
+.win-drop{position:fixed;inset:12px;z-index:99;background:rgba(20,20,22,0.58);border:2px dashed var(--accent-strong);border-radius:var(--radius-block);display:flex;align-items:center;justify-content:center;pointer-events:none;backdrop-filter:blur(2px);}
+.win-drop-pill{background:var(--raised);color:var(--accent-text);border:2px solid var(--accent-strong);padding:14px 24px;border-radius:var(--radius-block);font-weight:700;font-size:1rem;}
 .hidden{display:none!important;}
-@media (min-width: 860px){.container{max-width: 860px;}.dropzone{padding:36px 24px;}}
-@media (hover:hover) and (pointer:fine){#btnCameraText{display:none;}}
 </style>
 <link rel="stylesheet" href="/hub.css">
 <script src="/hub.js" defer></script>
 </head>
 <body>
 <div class="win-drop hidden" id="windowDropOverlay"><div class="win-drop-pill" id="winDropLabel"></div></div>
-<div class="app-shell">
+<div class="zcl-lightbox hidden" id="imgLightbox" onclick="if(event.target===this)closeLightbox()">
+<button type="button" class="zcl-lightbox-close" id="lightboxCloseBtn" onclick="closeLightbox()" aria-label="Đóng">__ICO_DISMISS__</button>
+<img id="imgLightboxPic" src="" alt="">
+<div class="zcl-lightbox-cap" id="imgLightboxCap"></div>
+</div>
+<input type="file" id="filePicker" multiple class="hidden" onchange="handleFilesSelected(Array.from(this.files||[]));this.value=''">
+<input type="file" id="folderPicker" webkitdirectory directory multiple class="hidden" onchange="handleFilesSelected(Array.from(this.files||[]));this.value=''">
+<input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" onchange="handleFilesSelected(Array.from(this.files||[]));this.value=''">
+<div class="app-shell single-host" id="appShell">
 <aside class="hub-sidebar" id="hubSidebar"></aside>
 <div class="hub-backdrop hidden" id="hubBackdrop" onclick="window.ZclHub&&window.ZclHub.closeDrawer()"></div>
 <main class="container">
 <header>
 <div class="brand">
-<button type="button" class="lang-btn icon-btn mobile-only" id="drawerBtn" onclick="window.ZclHub&&window.ZclHub.toggleDrawer()" aria-label="Thiết bị"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+<button type="button" class="hdr-icon-btn" id="drawerBtn" onclick="window.ZclHub&&window.ZclHub.toggleDrawer()" aria-label="Thiết bị"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span class="drawer-dot hidden" id="drawerUnreadDot"></span></button>
 <img src="/logo.svg" alt="ZCL Teleport" class="brand-logo" id="hdrLogo" width="32" height="32">
 <div class="hdr-avatar hidden" id="hdrAvatar"></div>
 <div class="hdr-meta">
 <h1><span id="hdrTitle">ZCL Teleport</span> <span class="badge badge-scope hidden" id="scopeBadge"></span></h1>
-<div class="peer-row"><span class="status-dot"></span><span id="peerInfo"></span></div>
+<div class="peer-row"><span id="peerInfo"></span></div>
 </div>
 </div>
 <div class="hdr-actions">
-<button type="button" class="lang-btn hidden" id="hdrUnpairBtn" onclick="window.ZclHub&&window.ZclHub.unpairSelected()"></button>
-<button type="button" class="lang-btn icon-btn" id="themeBtn" onclick="toggleTheme()" aria-label="Giao diện"></button>
-<button type="button" class="lang-btn icon-btn" id="soundBtn" onclick="toggleSound()" aria-label="Âm thanh"></button>
-<button type="button" class="lang-btn" id="langBtn" onclick="toggleLang()">EN</button>
+<button type="button" class="hdr-icon-btn hidden" id="hdrUnpairBtn" onclick="window.ZclHub&&window.ZclHub.requestUnpair()"></button>
+<div class="hdr-menu-wrap" id="hdrMenuWrap">
+<button type="button" class="hdr-icon-btn hdr-more-btn" id="hdrMoreBtn" onclick="toggleHdrMenu(event)" aria-label="Tùy chọn">__ICO_MORE__</button>
+<div class="hdr-menu-items" id="hdrMenuItems">
+<button type="button" class="hdr-icon-btn" id="themeBtn" onclick="toggleTheme()" aria-label="Giao diện"></button>
+<button type="button" class="hdr-icon-btn" id="soundBtn" onclick="toggleSound()" aria-label="Âm thanh"></button>
+<button type="button" class="hdr-text-btn" id="langBtn" onclick="toggleLang()">EN</button>
+</div>
+</div>
 </div>
 </header>
-<div class="work-body" id="workBody">
-<div class="card banner-expired hidden" id="expiredBanner"></div>
-<div class="tabs">
-<button class="tab-btn active" id="tabUploadBtn" onclick="switchTab('upload')">
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
-<span id="tabUploadText"></span>
-</button>
-<button class="tab-btn" id="tabDownloadBtn" onclick="switchTab('download')">
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
-<span id="tabDownloadText"></span>
-<span class="tab-badge hidden" id="badgeDownload">0</span>
-</button>
-<button class="tab-btn" id="tabTextBtn" onclick="switchTab('text')">
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-<span id="tabTextLabel"></span>
-<span class="tab-badge hidden" id="badgeText">0</span>
-</button>
-</div>
-<div class="card" id="uploadSection">
-<input type="file" id="filePicker" multiple class="hidden" onchange="handleFilesSelected(Array.from(this.files||[]));this.value=''">
-<input type="file" id="folderPicker" webkitdirectory directory multiple class="hidden" onchange="handleFilesSelected(Array.from(this.files||[]));this.value=''">
-<input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" onchange="handleFilesSelected(Array.from(this.files||[]));this.value=''">
-<div class="dropzone" id="dropZone" onclick="document.getElementById('filePicker').click()">
-<div class="drop-badge">
-<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"></path><path d="m7 9 5-5 5 5"></path><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path></svg>
-</div>
-<div>
-<strong id="dropzoneTitle"></strong>
-<div class="drop-sub" id="dropzoneSub"></div>
-</div>
-<div class="btn-row">
-<button type="button" class="btn-select" id="btnSelectText" onclick="event.stopPropagation(); document.getElementById('filePicker').click()"></button>
-<button type="button" class="btn-select-secondary" id="btnSelectFolderText" onclick="event.stopPropagation(); document.getElementById('folderPicker').click()"></button>
-<button type="button" class="btn-select-secondary" id="btnCameraText" onclick="event.stopPropagation(); document.getElementById('cameraInput').click()"></button>
-</div>
-</div>
-<div class="batch-box hidden" id="batchBox">
-<div class="batch-head"><span id="batchLabel"></span><span id="batchEta"></span></div>
-<div class="progress-bar-bg"><div class="progress-bar-fill" id="batchFill"></div></div>
-</div>
-<div class="file-list" id="uploadList"></div>
-</div>
-<div class="card hidden" id="downloadSection">
-<div class="download-toolbar hidden" id="downloadToolbar">
-<a class="btn-action" id="downloadAllBtn" href="#">
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-<span id="downloadAllText">Tải tất cả (.zip)</span>
-</a>
-</div>
-<div class="file-list" id="downloadList"><div class="empty-state" id="downloadEmpty"></div></div>
-</div>
-<div class="card hidden" id="textSection">
-<div class="text-form" id="textForm">
-<textarea class="text-input" id="textInput" rows="1" placeholder=""></textarea>
-<div class="text-form-actions"><button type="button" class="btn-action" id="sendTextBtn" onclick="sendText()"></button></div>
-</div>
-<div class="file-list" id="textList"><div class="empty-state" id="textEmpty"></div></div>
-</div>
-</div>
-<section class="hub-peer-pane hidden" id="peerSection"></section>
-<footer class="hub-hide-desktop">
-<div>ZCL Teleport</div>
-</footer>
+<section class="hub-peer-pane" id="peerSection"></section>
 </main>
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
-const ce = (tag) => document.createElement(tag);
 const enc = encodeURIComponent;
+const LIGHT_BG = '__LIGHT_BG__';
+const DARK_BG = '__DARK_BG__';
 const urlParams = new URLSearchParams(window.location.search);
 const token = urlParams.get('token') || '';
 let currentLang = (() => { try { const s = localStorage.getItem('zcl_lang'); if (s === 'vi' || s === 'en') return s; } catch (_) {} return (navigator.language || '').toLowerCase().startsWith('vi') ? 'vi' : 'en'; })();
@@ -246,978 +152,808 @@ let lastFiles = [];
 let lastTexts = [];
 let seenFileIds = null;
 let seenTextIds = null;
-let unreadFiles = 0;
-let unreadTexts = 0;
+let hostUnread = 0;
 let currentScope = 'both';
 let currentOneShot = false;
+let hostAutoAccept = true;
 let sessionExpired = false;
-let activeTab = 'upload';
+let expiredReason = '';
+let connLost = false;
 let peerDeviceName = '';
 let soundEnabled = true;
 try { soundEnabled = localStorage.getItem('zcl_sound') !== '0'; } catch (_) {}
 let themeOverride = '';
 try { themeOverride = localStorage.getItem('zcl_theme') || ''; } catch (_) {}
 if (themeOverride === 'light' || themeOverride === 'dark') {
-document.documentElement.dataset.theme = themeOverride;
+  document.documentElement.dataset.theme = themeOverride;
 }
 let audioCtx = null;
 
 function isDarkNow() {
-const th = document.documentElement.dataset.theme;
-if (th === 'dark') return true;
-if (th === 'light') return false;
-return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const th = document.documentElement.dataset.theme;
+  if (th === 'dark') return true;
+  if (th === 'light') return false;
+  return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+}
+
+function updateThemeMeta() {
+  const m = $('themeColorMeta');
+  if (m) m.setAttribute('content', isDarkNow() ? DARK_BG : LIGHT_BG);
 }
 
 function updateThemeBtn() {
-const btn = $('themeBtn');
-if (!btn) return;
-const dk = isDarkNow();
-btn.title = currentLang === 'vi'
-? (dk ? 'Chuyển giao diện sáng' : 'Chuyển giao diện tối')
-: (dk ? 'Switch to light theme' : 'Switch to dark theme');
-btn.setAttribute('aria-label', btn.title);
-btn.innerHTML = dk
-? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path></svg>'
-: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
+  updateThemeMeta();
+  const btn = $('themeBtn');
+  if (!btn) return;
+  const dk = isDarkNow();
+  const lbl = currentLang === 'vi'
+    ? (dk ? 'Giao diện sáng' : 'Giao diện tối')
+    : (dk ? 'Light theme' : 'Dark theme');
+  btn.title = lbl;
+  btn.setAttribute('aria-label', lbl);
+  const ico = dk
+    ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path></svg>'
+    : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
+  btn.innerHTML = ico + '<span class="hdr-menu-label">' + lbl + '</span>';
 }
 
 function toggleTheme() {
-const next = isDarkNow() ? 'light' : 'dark';
-themeOverride = next;
-document.documentElement.dataset.theme = next;
-try { localStorage.setItem('zcl_theme', next); } catch (_) {}
-updateThemeBtn();
+  const next = isDarkNow() ? 'light' : 'dark';
+  themeOverride = next;
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('zcl_theme', next); } catch (_) {}
+  updateThemeBtn();
+  closeHdrMenu();
 }
 
+function toggleHdrMenu(ev) {
+  if (ev) ev.stopPropagation();
+  const w = $('hdrMenuWrap');
+  if (w) w.classList.toggle('open');
+}
+function closeHdrMenu() {
+  const w = $('hdrMenuWrap');
+  if (w) w.classList.remove('open');
+}
+document.addEventListener('click', (e) => {
+  const w = $('hdrMenuWrap');
+  if (w && w.classList.contains('open') && !w.contains(e.target)) w.classList.remove('open');
+});
+
+function openLightbox(url, caption) {
+  const box = $('imgLightbox');
+  const pic = $('imgLightboxPic');
+  const cap = $('imgLightboxCap');
+  if (!box || !pic || !url) return;
+  pic.src = url;
+  if (cap) cap.innerText = caption || '';
+  box.classList.remove('hidden');
+}
+function closeLightbox() {
+  const box = $('imgLightbox');
+  const pic = $('imgLightboxPic');
+  if (box) box.classList.add('hidden');
+  if (pic) pic.src = '';
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { closeLightbox(); closeHdrMenu(); }
+});
+
 if (window.matchMedia) {
-try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', updateThemeBtn); } catch (_) {}
+  try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', updateThemeBtn); } catch (_) {}
 }
 
 function unlockSfx() {
-if (!soundEnabled) return null;
-const AC = window.AudioContext || window.webkitAudioContext;
-if (!AC) return null;
-if (!audioCtx) { try { audioCtx = new AC(); } catch (_) { return null; } }
-if (audioCtx.state === 'suspended') { audioCtx.resume().catch(() => {}); }
-return audioCtx;
+  if (!soundEnabled) return null;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  if (!audioCtx) { try { audioCtx = new AC(); } catch (_) { return null; } }
+  if (audioCtx.state === 'suspended') { audioCtx.resume().catch(() => {}); }
+  return audioCtx;
 }
 
 function playSfx(kind) {
-if (!soundEnabled) return;
-const ctx = unlockSfx();
-if (!ctx || ctx.state !== 'running') return;
-const notes = kind === 'done' ? [[523, 0.08], [659, 0.12]] : kind === 'err' ? [[311, 0.14]] : [[587, 0.07]];
-let at = ctx.currentTime;
-for (const [freq, dur] of notes) {
-const osc = ctx.createOscillator();
-const gain = ctx.createGain();
-osc.type = 'sine';
-osc.frequency.setValueAtTime(freq, at);
-gain.gain.setValueAtTime(0.001, at);
-gain.gain.linearRampToValueAtTime(0.08, at + 0.01);
-gain.gain.exponentialRampToValueAtTime(0.001, at + dur);
-osc.connect(gain);
-gain.connect(ctx.destination);
-osc.start(at);
-osc.stop(at + dur + 0.01);
-at += dur * 0.72;
-}
+  if (!soundEnabled) return;
+  const ctx = unlockSfx();
+  if (!ctx || ctx.state !== 'running') return;
+  const notes = kind === 'done' ? [[523, 0.08], [659, 0.12]] : kind === 'err' ? [[311, 0.14]] : [[587, 0.07]];
+  let at = ctx.currentTime;
+  for (const [freq, dur] of notes) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, at);
+    gain.gain.setValueAtTime(0.001, at);
+    gain.gain.linearRampToValueAtTime(0.08, at + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, at + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(at);
+    osc.stop(at + dur + 0.01);
+    at += dur * 0.72;
+  }
 }
 
 function updateSoundBtn() {
-const btn = $('soundBtn');
-if (!btn) return;
-btn.title = currentLang === 'vi' ? (soundEnabled ? 'Tắt âm thông báo' : 'Bật âm thông báo') : (soundEnabled ? 'Mute sound' : 'Unmute sound');
-btn.setAttribute('aria-label', btn.title);
-btn.style.opacity = soundEnabled ? '1' : '0.55';
-btn.innerHTML = soundEnabled
-? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>'
-: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>';
+  const btn = $('soundBtn');
+  if (!btn) return;
+  const lbl = currentLang === 'vi' ? (soundEnabled ? 'Tắt âm báo' : 'Bật âm báo') : (soundEnabled ? 'Mute sound' : 'Unmute sound');
+  btn.title = lbl;
+  btn.setAttribute('aria-label', lbl);
+  btn.style.opacity = soundEnabled ? '1' : '0.55';
+  const ico = soundEnabled
+    ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>'
+    : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>';
+  btn.innerHTML = ico + '<span class="hdr-menu-label">' + lbl + '</span>';
 }
 
 function toggleSound() {
-soundEnabled = !soundEnabled;
-try { localStorage.setItem('zcl_sound', soundEnabled ? '1' : '0'); } catch (_) {}
-if (soundEnabled) unlockSfx();
-updateSoundBtn();
+  soundEnabled = !soundEnabled;
+  try { localStorage.setItem('zcl_sound', soundEnabled ? '1' : '0'); } catch (_) {}
+  if (soundEnabled) unlockSfx();
+  updateSoundBtn();
+  closeHdrMenu();
 }
 
 document.addEventListener('pointerdown', unlockSfx, { once: true });
 document.addEventListener('keydown', unlockSfx, { once: true });
 
 const I18N = {
-vi: {
-peer: 'Trực tuyến',
-tabUpload: 'Gửi tệp',
-tabDownload: 'Nhận tệp',
-tabText: 'Tin nhắn',
-dropTitle: 'Kéo thả hoặc chọn tệp',
-dropSub: '',
-winDrop: 'Thả tệp hoặc thư mục để gửi ngay',
-btnSelect: 'Chọn tệp',
-btnSelectFolder: 'Chọn thư mục',
-btnCamera: 'Chụp ảnh gửi ngay',
-downloadAll: 'Tải tất cả (.zip)',
-emptyDownload: 'Chưa có tệp nào đang chia sẻ từ máy kia.',
-downloadBtn: 'Tải về',
-folderTag: 'Thư mục',
-uploading: 'Đang gửi... {percent}% ({speed})',
-completed: 'Hoàn tất',
-canceled: 'Đã hủy',
-cancelBtn: 'Hủy',
-retryBtn: 'Thử lại',
-batchProgress: 'Tổng tiến độ: {percent}% ({done} / {total})',
-etaLeft: 'Còn ~{eta}',
-failed: 'Thất bại: {err}',
-waiting: 'Đang chờ...',
-textPlaceholder: 'Nhập văn bản hoặc dán liên kết để gửi...',
-sendText: 'Gửi văn bản',
-emptyText: 'Chưa có tin nhắn văn bản nào trong phiên này.',
-fromHost: 'Từ máy chia sẻ',
-fromGuest: 'Từ trình duyệt này',
-copy: 'Sao chép',
-copied: 'Đã chép',
-scopeReceiveOnly: 'Chỉ gửi lên',
-scopeSendOnly: 'Chỉ tải về',
-oneShotBadge: '1 lần',
-expiredOneShot: 'Phiên chỉ dùng 1 lượt đã hoàn tất và tự động đóng.',
-},
-en: {
-peer: 'Online',
-tabUpload: 'Send Files',
-tabDownload: 'Receive Files',
-tabText: 'Messages',
-dropTitle: 'Drop or choose files',
-dropSub: '',
-winDrop: 'Drop files or folders to send now',
-btnSelect: 'Choose Files',
-btnSelectFolder: 'Choose Folder',
-btnCamera: 'Take Photo & Send',
-downloadAll: 'Download All (.zip)',
-emptyDownload: 'No files shared from host yet.',
-downloadBtn: 'Download',
-folderTag: 'Folder',
-uploading: 'Sending... {percent}% ({speed})',
-completed: 'Finished',
-canceled: 'Canceled',
-cancelBtn: 'Cancel',
-retryBtn: 'Retry',
-batchProgress: 'Batch progress: {percent}% ({done} / {total})',
-etaLeft: '~{eta} left',
-failed: 'Failed: {err}',
-waiting: 'Pending...',
-textPlaceholder: 'Type text or paste link to send...',
-sendText: 'Send Text',
-emptyText: 'No text messages in this session yet.',
-fromHost: 'From Host',
-fromGuest: 'From Browser',
-copy: 'Copy',
-copied: 'Copied',
-scopeReceiveOnly: 'Upload only',
-scopeSendOnly: 'Download only',
-oneShotBadge: 'One-shot',
-expiredOneShot: 'This one-shot session has finished and closed.',
-}
+  vi: {
+    peer: 'Trực tuyến',
+    offline: 'Đã ngắt kết nối',
+    devicesBtn: 'Danh sách máy',
+    moreBtn: 'Tùy chọn',
+    closeBtn: 'Đóng',
+    winDrop: 'Thả file hoặc thư mục để gửi ngay',
+    folderTag: 'Thư mục',
+    uploading: 'Đang gửi {percent}% ({speed})',
+    waitingApproval: 'Đang chờ máy kia chấp nhận...',
+    completed: 'Đã gửi',
+    canceled: 'Đã hủy',
+    cancelBtn: 'Hủy',
+    retryBtn: 'Thử lại',
+    failed: 'Chưa gửi được: {err}',
+    waiting: 'Đang chờ...',
+    netErr: 'Mất kết nối mạng',
+    connLost: 'Mất kết nối tới máy chia sẻ. Đang thử nối lại...',
+    scopeReceiveOnly: 'Chỉ gửi lên',
+    scopeSendOnly: 'Chỉ tải về',
+    oneShotBadge: 'Chỉ dùng 1 lượt',
+    expiredOneShot: 'Phiên chỉ dùng 1 lượt đã hoàn tất và đóng.',
+    expiredClosed: 'Máy chia sẻ đã dừng phiên này.',
+    sendErr: 'Không gửi được tin nhắn. Hãy thử lại.',
+  },
+  en: {
+    peer: 'Online',
+    offline: 'Disconnected',
+    devicesBtn: 'Devices',
+    moreBtn: 'Options',
+    closeBtn: 'Close',
+    winDrop: 'Drop files or folders to send now',
+    folderTag: 'Folder',
+    uploading: 'Sending {percent}% ({speed})',
+    waitingApproval: 'Waiting for host to accept...',
+    completed: 'Sent',
+    canceled: 'Canceled',
+    cancelBtn: 'Cancel',
+    retryBtn: 'Retry',
+    failed: 'Failed: {err}',
+    waiting: 'Waiting...',
+    netErr: 'Network connection lost',
+    connLost: 'Connection to host lost. Reconnecting...',
+    scopeReceiveOnly: 'Upload only',
+    scopeSendOnly: 'Download only',
+    oneShotBadge: 'One-time session',
+    expiredOneShot: 'This one-time session has finished and closed.',
+    expiredClosed: 'The host has ended this session.',
+    sendErr: 'Could not send message. Please try again.',
+  }
 };
 
 function toggleLang() {
-currentLang = currentLang === 'vi' ? 'en' : 'vi';
-try { localStorage.setItem('zcl_lang', currentLang); } catch (_) {}
-updateTexts();
-if (window.ZclHub && window.ZclHub.onLangChange) window.ZclHub.onLangChange(currentLang);
+  currentLang = currentLang === 'vi' ? 'en' : 'vi';
+  try { localStorage.setItem('zcl_lang', currentLang); } catch (_) {}
+  updateTexts();
+  closeHdrMenu();
+  if (window.ZclHub && window.ZclHub.onLangChange) window.ZclHub.onLangChange(currentLang);
 }
 
 function updateTexts() {
-const t = I18N[currentLang];
-document.documentElement.lang = currentLang;
-$('langBtn').innerText = currentLang === 'vi' ? 'EN' : 'VI';
-if (peerDeviceName) {
-$('hdrTitle').innerText = peerDeviceName;
-if (!window.ZclHub || !window.ZclHub.isPeerSelected()) {
-$('peerInfo').innerText = t.peer;
-}
-}
-$('tabUploadText').innerText = t.tabUpload;
-$('tabDownloadText').innerText = t.tabDownload;
-$('tabTextLabel').innerText = t.tabText;
-$('dropzoneTitle').innerText = t.dropTitle;
-$('dropzoneSub').innerText = t.dropSub;
-$('winDropLabel').innerText = t.winDrop;
-$('btnSelectText').innerText = t.btnSelect;
-$('btnSelectFolderText').innerText = t.btnSelectFolder;
-$('btnCameraText').innerText = t.btnCamera;
-$('downloadAllText').innerText = t.downloadAll;
-$('textInput').placeholder = t.textPlaceholder;
-$('sendTextBtn').innerText = t.sendText;
-updateScopeBadge();
-if (sessionExpired) { $('expiredBanner').innerText = t.expiredOneShot; }
-renderDownloadList(lastFiles);
-renderTextList(lastTexts);
-refreshUploadTexts();
-updateSoundBtn();
-updateThemeBtn();
-}
-
-function updateUnreadBadges() {
-const dlBadge = $('badgeDownload');
-const txtBadge = $('badgeText');
-if (unreadFiles > 0) {
-dlBadge.innerText = unreadFiles > 99 ? '99+' : String(unreadFiles);
-dlBadge.classList.remove('hidden');
-} else { dlBadge.classList.add('hidden'); }
-if (unreadTexts > 0) {
-txtBadge.innerText = unreadTexts > 99 ? '99+' : String(unreadTexts);
-txtBadge.classList.remove('hidden');
-} else { txtBadge.classList.add('hidden'); }
+  const t = I18N[currentLang];
+  document.documentElement.lang = currentLang;
+  const lb = $('langBtn');
+  if (lb) lb.innerText = currentLang === 'vi' ? 'English' : 'Tiếng Việt';
+  const db = $('drawerBtn');
+  if (db) { db.title = t.devicesBtn; db.setAttribute('aria-label', t.devicesBtn); }
+  const mb = $('hdrMoreBtn');
+  if (mb) { mb.title = t.moreBtn; mb.setAttribute('aria-label', t.moreBtn); }
+  const cb = $('lightboxCloseBtn');
+  if (cb) cb.setAttribute('aria-label', t.closeBtn);
+  const wd = $('winDropLabel');
+  if (wd) wd.innerText = t.winDrop;
+  updateScopeBadge();
+  refreshUploadTexts();
+  updateSoundBtn();
+  updateThemeBtn();
+  hubNotify();
 }
 
 function syncFilesAndUnread(files) {
-const incoming = files || [];
-if (seenFileIds === null) {
-seenFileIds = new Set(incoming.map((f) => f.id));
-} else {
-let added = 0;
-for (const f of incoming) {
-if (!seenFileIds.has(f.id)) { seenFileIds.add(f.id); added += 1; }
-}
-if (added > 0) {
-playSfx('msg');
-if (activeTab !== 'download') { unreadFiles += added; updateUnreadBadges(); }
-}
-}
-renderDownloadList(incoming);
+  const incoming = files || [];
+  if (seenFileIds === null) {
+    seenFileIds = new Set(incoming.map((f) => f.id));
+  } else {
+    let added = 0;
+    for (const f of incoming) {
+      if (!seenFileIds.has(f.id)) { seenFileIds.add(f.id); added += 1; }
+    }
+    if (added > 0) {
+      playSfx('msg');
+      if (window.ZclHub && window.ZclHub.isPeerSelected && window.ZclHub.isPeerSelected()) {
+        hostUnread += added;
+      }
+    }
+  }
+  lastFiles = incoming;
+  hubNotify();
 }
 
 function syncTextsAndUnread(items, { countUnread = true } = {}) {
-const incoming = items || [];
-if (seenTextIds === null) {
-seenTextIds = new Set(incoming.map((m) => m.id));
-} else {
-let added = 0;
-for (const m of incoming) {
-if (!seenTextIds.has(m.id)) {
-seenTextIds.add(m.id);
-if (countUnread && m.sender === 'host') added += 1;
-}
-}
-if (added > 0) {
-playSfx('msg');
-if (activeTab !== 'text') { unreadTexts += added; updateUnreadBadges(); }
-}
-}
-renderTextList(incoming);
+  const incoming = items || [];
+  if (seenTextIds === null) {
+    seenTextIds = new Set(incoming.map((m) => m.id));
+  } else {
+    let added = 0;
+    for (const m of incoming) {
+      if (!seenTextIds.has(m.id)) {
+        seenTextIds.add(m.id);
+        if (countUnread && m.sender === 'host') added += 1;
+      }
+    }
+    if (added > 0) {
+      playSfx('msg');
+      if (window.ZclHub && window.ZclHub.isPeerSelected && window.ZclHub.isPeerSelected()) {
+        hostUnread += added;
+      }
+    }
+  }
+  lastTexts = incoming;
+  hubNotify();
 }
 
 function updateScopeBadge() {
-const t = I18N[currentLang];
-const badge = $('scopeBadge');
-const labels = [];
-if (currentScope === 'receive_only') labels.push(t.scopeReceiveOnly);
-else if (currentScope === 'send_only') labels.push(t.scopeSendOnly);
-if (currentOneShot) labels.push(t.oneShotBadge);
-if (labels.length > 0) {
-badge.innerText = labels.join(' · ');
-badge.classList.remove('hidden');
-} else { badge.classList.add('hidden'); }
+  const t = I18N[currentLang];
+  const badge = $('scopeBadge');
+  if (!badge) return;
+  const labels = [];
+  if (currentScope === 'receive_only') labels.push(t.scopeReceiveOnly);
+  else if (currentScope === 'send_only') labels.push(t.scopeSendOnly);
+  if (currentOneShot) labels.push(t.oneShotBadge);
+  if (labels.length > 0) {
+    badge.innerText = labels.join(' · ');
+    badge.classList.remove('hidden');
+  } else { badge.classList.add('hidden'); }
 }
 
 function applyScope(scope, oneShot) {
-currentScope = scope || 'both';
-currentOneShot = !!oneShot;
-const upBtn = $('tabUploadBtn');
-const dlBtn = $('tabDownloadBtn');
-const textForm = $('textForm');
-upBtn.classList.toggle('hidden', currentScope === 'send_only');
-dlBtn.classList.toggle('hidden', currentScope === 'receive_only');
-textForm.classList.toggle('hidden', currentScope === 'send_only');
-if (currentScope === 'send_only' && activeTab === 'upload') switchTab('download');
-else if (currentScope === 'receive_only' && activeTab === 'download') switchTab('upload');
-updateScopeBadge();
-hubNotify();
+  currentScope = scope || 'both';
+  currentOneShot = !!oneShot;
+  updateScopeBadge();
+  hubNotify();
 }
 
 function applyHostAppearance(themeVal, accentVal) {
-if (accentVal) document.documentElement.dataset.accent = accentVal;
-if (!themeOverride) {
-if (themeVal === 'light' || themeVal === 'dark') {
-document.documentElement.dataset.theme = themeVal;
-} else {
-delete document.documentElement.dataset.theme;
-}
-}
-updateThemeBtn();
+  if (accentVal) document.documentElement.dataset.accent = accentVal;
+  if (!themeOverride) {
+    if (themeVal === 'light' || themeVal === 'dark') {
+      document.documentElement.dataset.theme = themeVal;
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+  }
+  updateThemeBtn();
 }
 
 function hubNotify() { if (window.ZclHub && window.ZclHub.onHostUpdate) window.ZclHub.onHostUpdate(); }
 
-function markExpired() {
-sessionExpired = true;
-const banner = $('expiredBanner');
-banner.innerText = I18N[currentLang].expiredOneShot;
-banner.classList.remove('hidden');
-$('sendTextBtn').disabled = true;
-hubNotify();
-}
-
-function switchTab(tab) {
-activeTab = tab;
-window._zclActiveTab = tab;
-$('uploadSection').classList.toggle('hidden', tab !== 'upload');
-$('downloadSection').classList.toggle('hidden', tab !== 'download');
-$('textSection').classList.toggle('hidden', tab !== 'text');
-$('tabUploadBtn').classList.toggle('active', tab === 'upload');
-$('tabDownloadBtn').classList.toggle('active', tab === 'download');
-$('tabTextBtn').classList.toggle('active', tab === 'text');
-if (tab === 'download') { unreadFiles = 0; updateUnreadBadges(); }
-else if (tab === 'text') { unreadTexts = 0; updateUnreadBadges(); }
-if (tab !== 'upload') fetchInfo();
+function markExpired(reason) {
+  sessionExpired = true;
+  expiredReason = reason || expiredReason || 'one_shot';
+  connLost = false;
+  hubNotify();
 }
 
 function formatBytes(bytes) {
-if (bytes === 0) return '0 B';
-const k = 1024;
-const sizes = ['B', 'KB', 'MB', 'GB'];
-const i = Math.floor(Math.log(bytes) / Math.log(k));
-return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+  if (!bytes || bytes <= 0) return '0 B';
+  const k = 1024;
+  const sizes = ['B', 'KB', 'MB', 'GB'];
+  const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
 }
 
 async function fetchInfo() {
-try {
-const resp = await fetch('/api/info?token=' + enc(token));
-if (resp.status === 410) { markExpired(); return; }
-if (!resp.ok) return;
-const data = await resp.json();
-if (data.device_name) {
-peerDeviceName = data.device_name;
-const t = I18N[currentLang];
-if (!window.ZclHub || !window.ZclHub.isPeerSelected()) {
-$('hdrTitle').innerText = data.device_name;
-$('peerInfo').innerText = t.peer;
-}
-}
-applyHostAppearance(data.theme, data.accent);
-applyScope(data.scope, data.one_shot);
-syncFilesAndUnread(data.files || []);
-if (Array.isArray(data.texts)) { syncTextsAndUnread(data.texts); }
-window._zclLastInfo = data;
-if (window.ZclHub && window.ZclHub.initFromInfo) { window.ZclHub.initFromInfo(data); }
-} catch (e) { console.error('Lỗi lấy thông tin phiên:', e); }
+  try {
+    const resp = await fetch('/api/info?token=' + enc(token));
+    if (resp.status === 410) { markExpired('one_shot'); return; }
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (data.device_name) peerDeviceName = data.device_name;
+    if (typeof data.auto_accept === 'boolean') hostAutoAccept = data.auto_accept;
+    applyHostAppearance(data.theme, data.accent);
+    applyScope(data.scope, data.one_shot);
+    syncFilesAndUnread(data.files || []);
+    if (Array.isArray(data.texts)) syncTextsAndUnread(data.texts);
+    window._zclLastInfo = data;
+    if (window.ZclHub && window.ZclHub.initFromInfo) window.ZclHub.initFromInfo(data);
+  } catch (_) {}
 }
 
 function appendLinkSafeText(parent, text) {
-const re = /https?:\\/\\/[^\\s<>"']+/g;
-let last = 0;
-let m;
-while ((m = re.exec(text)) !== null) {
-if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
-const a = document.createElement('a');
-a.href = m[0];
-a.target = '_blank';
-a.rel = 'noopener noreferrer';
-a.textContent = m[0];
-parent.appendChild(a);
-last = m.index + m[0].length;
-}
-if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
-}
-
-function copyTextValue(val, btn) {
-const done = () => {
-btn.innerText = I18N[currentLang].copied;
-setTimeout(() => { btn.innerText = I18N[currentLang].copy; }, 1200);
-};
-if (navigator.clipboard && navigator.clipboard.writeText) {
-navigator.clipboard.writeText(val).then(done).catch(() => {});
-return;
-}
-const ta = ce('textarea');
-ta.value = val;
-ta.style.position = 'fixed';
-ta.style.opacity = '0';
-document.body.appendChild(ta);
-ta.select();
-try { document.execCommand('copy'); done(); } catch (_) {}
-document.body.removeChild(ta);
+  const re = /https?:\\/\\/[^\\s<>"']+/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+    const a = document.createElement('a');
+    a.href = m[0];
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = m[0];
+    parent.appendChild(a);
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
 }
 
-function renderTextList(items) {
-lastTexts = items || [];
-const t = I18N[currentLang];
-const box = $('textList');
-box.innerHTML = '';
-if (lastTexts.length === 0) {
-const empty = ce('div');
-empty.className = 'empty-state';
-empty.id = 'textEmpty';
-empty.innerText = t.emptyText;
-box.appendChild(empty);
-return;
-}
-[...lastTexts].reverse().forEach((item) => {
-const card = ce('div');
-card.className = 'text-item ' + (item.sender === 'host' ? 'from-host' : 'from-guest');
-const head = ce('div');
-head.className = 'text-item-head';
-const who = ce('span');
-who.innerText = item.sender === 'host' ? t.fromHost : t.fromGuest;
-const copyBtn = ce('button');
-copyBtn.type = 'button';
-copyBtn.className = 'btn-mini';
-copyBtn.innerText = t.copy;
-copyBtn.onclick = () => copyTextValue(item.text || '', copyBtn);
-head.appendChild(who);
-head.appendChild(copyBtn);
-const body = ce('div');
-body.className = 'text-body';
-appendLinkSafeText(body, item.text || '');
-card.appendChild(head);
-card.appendChild(body);
-box.appendChild(card);
-});
-hubNotify();
-}
-
-async function sendText() {
-const inp = $('textInput');
-const val = (inp.value || '').trim();
-if (!val || sessionExpired) return;
-try {
-const resp = await fetch('/api/text?token=' + enc(token), {
-method: 'POST',
-headers: { 'Content-Type': 'application/json' },
-body: JSON.stringify({ text: val })
-});
-if (resp.status === 410) { markExpired(); return; }
-if (resp.ok) {
-inp.value = '';
-const data = await resp.json();
-if (data.item && !lastTexts.some((x) => x.id === data.item.id)) {
-lastTexts.push(data.item);
-renderTextList(lastTexts);
-}
-}
-} catch (e) { console.error('Lỗi gửi văn bản:', e); }
-}
-
-function renderDownloadList(files) {
-lastFiles = files || [];
-const t = I18N[currentLang];
-const toolbar = $('downloadToolbar');
-const dlAll = $('downloadAllBtn');
-if (lastFiles.length >= 2) {
-toolbar.classList.remove('hidden');
-dlAll.href = '/api/download-zip?token=' + enc(token);
-dlAll.setAttribute('download', 'teleport-files.zip');
-} else { toolbar.classList.add('hidden'); }
-const container = $('downloadList');
-container.innerHTML = '';
-if (lastFiles.length === 0) {
-const emptyEl = ce('div');
-emptyEl.className = 'empty-state';
-emptyEl.id = 'downloadEmpty';
-emptyEl.innerText = t.emptyDownload;
-container.appendChild(emptyEl);
-return;
-}
-lastFiles.forEach(f => {
-const item = ce('div');
-item.className = 'file-item';
-if (f.is_image && !f.is_dir) {
-const thumb = ce('img');
-thumb.className = 'file-thumb';
-thumb.loading = 'lazy';
-thumb.alt = '';
-thumb.src = '/api/download/' + enc(f.id) + '?token=' + enc(token) + '&inline=1';
-thumb.onerror = () => thumb.classList.add('hidden');
-item.appendChild(thumb);
-} else if (window.ZclHub && window.ZclHub.fileIcon) {
-const ico = ce('div');
-ico.className = 'file-thumb-ico';
-ico.innerHTML = window.ZclHub.fileIcon(f.is_dir);
-item.appendChild(ico);
-}
-const details = ce('div');
-details.className = 'file-details';
-const nameEl = ce('div');
-nameEl.className = 'file-name';
-nameEl.title = f.name;
-nameEl.innerText = f.name;
-const metaEl = ce('div');
-metaEl.className = 'file-meta';
-metaEl.innerText = f.is_dir ? (t.folderTag + ' · ' + formatBytes(f.size)) : formatBytes(f.size);
-details.appendChild(nameEl);
-details.appendChild(metaEl);
-const link = ce('a');
-link.className = 'btn-action';
-link.href = '/api/download/' + enc(f.id) + '?token=' + enc(token);
-link.setAttribute('download', f.is_dir ? (f.name + '.zip') : f.name);
-link.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`;
-const btnText = ce('span');
-btnText.innerText = f.is_dir ? (t.downloadBtn + ' (.zip)') : t.downloadBtn;
-link.appendChild(btnText);
-item.appendChild(details);
-item.appendChild(link);
-container.appendChild(item);
-});
-hubNotify();
+async function sendTextValue(val) {
+  const clean = (val || '').trim();
+  if (!clean || sessionExpired) return { ok: false, error: '' };
+  try {
+    const resp = await fetch('/api/text?token=' + enc(token), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: clean })
+    });
+    if (resp.status === 410) { markExpired('one_shot'); return { ok: false, error: I18N[currentLang].expiredOneShot }; }
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data.item && !lastTexts.some((x) => x.id === data.item.id)) {
+        syncTextsAndUnread([...lastTexts, data.item], { countUnread: false });
+      }
+      return { ok: true };
+    }
+    let msg = I18N[currentLang].sendErr;
+    try { const d = await resp.json(); if (d && d.error) msg = d.error; } catch (_) {}
+    return { ok: false, error: msg };
+  } catch (_) {
+    return { ok: false, error: I18N[currentLang].netErr };
+  }
 }
 
 const UPLOAD_CONCURRENCY = 4, MEM_LIM = 32 * 1024 * 1024, MEM_BATCH = 64 * 1024 * 1024;
 const uploadQueue = [];
-let uploadSeq = 0, batchSeq = 0, activeUploads = 0, batchStartTime = 0;
-
-function formatEta(sec) {
-const s = Math.max(1, Math.round(sec));
-if (s < 60) return s + 's';
-const m = Math.floor(s / 60);
-return m + 'm ' + (s % 60) + 's';
-}
-
-function updateBatchProgress() {
-const box = $('batchBox');
-const active = uploadQueue.filter((e) => e.status !== 'canceled');
-if (active.length <= 1 && !active.some((e) => e.status === 'uploading' || e.status === 'queued')) {
-if (active.length === 0) box.classList.add('hidden');
-return;
-}
-box.classList.remove('hidden');
-let total = 0, done = 0;
-for (const e of active) { total += e.total; done += e.status === 'done' ? e.total : e.loaded; }
-const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 100;
-$('batchFill').style.width = pct + '%';
-const t = I18N[currentLang];
-$('batchLabel').innerText = t.batchProgress.replace('{percent}', pct).replace('{done}', formatBytes(done)).replace('{total}', formatBytes(total));
-const elapsed = batchStartTime > 0 ? (Date.now() - batchStartTime) / 1000 : 0;
-const speed = elapsed > 0.2 ? done / elapsed : 0;
-const remain = total - done;
-$('batchEta').innerText = (remain > 0 && speed > 0) ? t.etaLeft.replace('{eta}', formatEta(remain / speed)) : '';
-}
+let uploadSeq = 0, batchSeq = 0, activeUploads = 0;
 
 async function readEntryBlob(entry) {
-if (entry._blob) return entry._blob;
-const f = entry.file;
-if (!f || typeof f.arrayBuffer !== 'function' || (f.size || 0) > MEM_LIM) return f;
-try {
-const blob = new Blob([await f.arrayBuffer()], { type: f.type || 'application/octet-stream' });
-entry._blob = blob; entry.total = blob.size;
-return blob;
-} catch (_) { return f; }
+  if (entry._blob) return entry._blob;
+  const f = entry.file;
+  if (!f || typeof f.arrayBuffer !== 'function' || (f.size || 0) > MEM_LIM) return f;
+  try {
+    const blob = new Blob([await f.arrayBuffer()], { type: f.type || 'application/octet-stream' });
+    entry._blob = blob; entry.total = blob.size;
+    return blob;
+  } catch (_) { return f; }
+}
+
+function buildEntryMeta(entry) {
+  const t = I18N[currentLang];
+  const sz = formatBytes(entry.total);
+  if (entry.status === 'queued') return sz + ' · ' + t.waiting;
+  if (entry.status === 'waiting_approval') return sz + ' · ' + t.waitingApproval;
+  if (entry.status === 'uploading') {
+    const pct = entry.total > 0 ? Math.min(100, Math.round((entry.loaded / entry.total) * 100)) : 0;
+    return sz + ' · ' + t.uploading.replace('{percent}', String(pct)).replace('{speed}', entry.speed || '...');
+  }
+  if (entry.status === 'done') return sz + ' · ' + t.completed;
+  if (entry.status === 'canceled') return sz + ' · ' + t.canceled;
+  return sz + ' · ' + t.failed.replace('{err}', entry.lastErr || t.netErr);
 }
 
 function createUploadEntry(file, batchId) {
-const relPath = file._relPath || file.webkitRelativePath || '';
-const list = $('uploadList'), item = ce('div');
-item.className = 'file-item';
-const details = ce('div'); details.className = 'file-details';
-const nameEl = ce('div'); nameEl.className = 'file-name'; nameEl.innerText = relPath || file.name;
-const metaEl = ce('div'); metaEl.className = 'file-meta';
-const progressBg = ce('div'); progressBg.className = 'progress-bar-bg';
-const progressFill = ce('div'); progressFill.className = 'progress-bar-fill';
-progressBg.appendChild(progressFill);
-details.append(nameEl, metaEl, progressBg);
-const statusEl = ce('div'); statusEl.className = 'file-actions';
-item.append(details, statusEl);
-list.prepend(item);
-const entry = { uid: ++uploadSeq, batchId: batchId || '', file, relPath, status: 'queued', loaded: 0, total: file.size || 0, xhr: null, itemEl: item, metaEl, fillEl: progressFill, statusEl, lastErr: '', _blob: null, _blobPromise: null, _autoRetried: false };
-renderEntryState(entry);
-return entry;
+  const relPath = file._relPath || file.webkitRelativePath || '';
+  const entry = {
+    uid: ++uploadSeq, batchId: batchId || '', file, relPath, status: 'queued',
+    loaded: 0, total: file.size || 0, speed: '', metaText: '', xhr: null,
+    lastErr: '', _blob: null, _blobPromise: null, _autoRetried: false,
+  };
+  entry.metaText = buildEntryMeta(entry);
+  return entry;
 }
 
-function renderEntryState(entry) {
-const t = I18N[currentLang], sizeStr = formatBytes(entry.total);
-entry.statusEl.innerHTML = '';
-if (entry.status === 'queued') {
-entry.fillEl.style.width = '0%';
-entry.fillEl.style.background = 'var(--accent-strong)';
-entry.metaEl.innerText = sizeStr + ' · ' + t.waiting;
-const cancelBtn = ce('button'); cancelBtn.type = 'button'; cancelBtn.className = 'btn-mini'; cancelBtn.innerText = t.cancelBtn;
-cancelBtn.onclick = () => cancelUploadEntry(entry);
-entry.statusEl.appendChild(cancelBtn);
-} else if (entry.status === 'uploading') {
-entry.fillEl.style.background = 'var(--accent-strong)';
-const cancelBtn = ce('button'); cancelBtn.type = 'button'; cancelBtn.className = 'btn-mini'; cancelBtn.innerText = t.cancelBtn;
-cancelBtn.onclick = () => cancelUploadEntry(entry);
-entry.statusEl.appendChild(cancelBtn);
-} else if (entry.status === 'done') {
-entry.fillEl.style.width = '100%';
-entry.fillEl.style.background = 'var(--success)';
-entry.metaEl.innerText = sizeStr + ' · ' + t.completed;
-entry.statusEl.innerHTML = '<span class="badge badge-success">✓</span>';
-} else if (entry.status === 'canceled' || entry.status === 'error') {
-entry.fillEl.style.background = entry.status === 'canceled' ? 'var(--muted)' : 'var(--danger)';
-const note = entry.status === 'canceled' ? t.canceled : t.failed.replace('{err}', entry.lastErr || '?');
-entry.metaEl.innerText = sizeStr + ' · ' + note;
-const retryBtn = ce('button'); retryBtn.type = 'button'; retryBtn.className = 'btn-mini'; retryBtn.innerText = t.retryBtn;
-retryBtn.onclick = () => retryUploadEntry(entry);
-entry.statusEl.appendChild(retryBtn);
-}
-updateBatchProgress(); hubNotify();
+function updateEntryState(entry) {
+  entry.metaText = buildEntryMeta(entry);
+  hubNotify();
 }
 
 function refreshUploadTexts() {
-uploadQueue.forEach((entry) => { if (entry.status !== 'uploading') renderEntryState(entry); });
-updateBatchProgress();
+  uploadQueue.forEach((e) => { e.metaText = buildEntryMeta(e); });
 }
 
 function cancelUploadEntry(entry) {
-if (entry.status === 'uploading') {
-entry.status = 'canceled';
-if (entry.xhr) entry.xhr.abort();
-else renderEntryState(entry);
-} else if (entry.status === 'queued') {
-entry.status = 'canceled';
-renderEntryState(entry);
-}
+  if (entry.status === 'uploading' || entry.status === 'waiting_approval') {
+    entry.status = 'canceled';
+    if (entry.xhr) entry.xhr.abort();
+    else updateEntryState(entry);
+  } else if (entry.status === 'queued') {
+    entry.status = 'canceled';
+    updateEntryState(entry);
+  }
 }
 
 function retryUploadEntry(entry) {
-if (activeUploads === 0 && !uploadQueue.some((e) => e.status === 'uploading')) batchStartTime = Date.now();
-entry._autoRetried = false;
-entry.status = 'queued'; entry.loaded = 0; entry.lastErr = ''; renderEntryState(entry); processUploadQueue();
+  entry._autoRetried = false;
+  entry.status = 'queued'; entry.loaded = 0; entry.speed = ''; entry.lastErr = '';
+  updateEntryState(entry);
+  processUploadQueue();
 }
+
 function handleFilesSelected(files) {
-const list = Array.from(files || []);
-if (list.length === 0) return;
-if (activeUploads === 0 && !uploadQueue.some((e) => e.status === 'queued' || e.status === 'uploading')) batchStartTime = Date.now();
-const batchId = list.length >= 3 ? ('b-' + (++batchSeq)) : '';
-let bufferedBytes = uploadQueue.reduce((sum, e) => sum + (e._blob ? e._blob.size : 0), 0);
-for (let i = 0; i < list.length; i++) {
-const entry = createUploadEntry(list[i], batchId), sz = list[i].size || 0;
-if (sz <= MEM_LIM && bufferedBytes + sz <= MEM_BATCH) {
-bufferedBytes += sz; entry._blobPromise = readEntryBlob(entry);
-}
-uploadQueue.push(entry);
-}
-updateBatchProgress(); processUploadQueue();
+  const list = Array.from(files || []);
+  if (list.length === 0 || sessionExpired || currentScope === 'send_only') return;
+  const batchId = list.length >= 3 ? ('b-' + (++batchSeq)) : '';
+  let bufferedBytes = uploadQueue.reduce((sum, e) => sum + (e._blob ? e._blob.size : 0), 0);
+  for (let i = 0; i < list.length; i++) {
+    const entry = createUploadEntry(list[i], batchId), sz = list[i].size || 0;
+    if (sz <= MEM_LIM && bufferedBytes + sz <= MEM_BATCH) {
+      bufferedBytes += sz; entry._blobPromise = readEntryBlob(entry);
+    }
+    uploadQueue.push(entry);
+  }
+  hubNotify();
+  processUploadQueue();
 }
 
 async function readEntryFiles(entry, prefix) {
-if (entry.isFile) {
-return new Promise((resolve) => {
-entry.file((file) => {
-file._relPath = prefix ? (prefix + '/' + file.name) : file.name;
-resolve([file]);
-}, () => resolve([]));
-});
-}
-if (entry.isDirectory) {
-const reader = entry.createReader();
-const nextPrefix = prefix ? (prefix + '/' + entry.name) : entry.name;
-const collected = [];
-while (true) {
-const batch = await new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
-if (!batch || batch.length === 0) break;
-for (const child of batch) {
-const sub = await readEntryFiles(child, nextPrefix);
-collected.push(...sub);
-}
-}
-return collected;
-}
-return [];
+  if (entry.isFile) {
+    return new Promise((resolve) => {
+      entry.file((file) => {
+        file._relPath = prefix ? (prefix + '/' + file.name) : file.name;
+        resolve([file]);
+      }, () => resolve([]));
+    });
+  }
+  if (entry.isDirectory) {
+    const reader = entry.createReader();
+    const nextPrefix = prefix ? (prefix + '/' + entry.name) : entry.name;
+    const collected = [];
+    while (true) {
+      const batch = await new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
+      if (!batch || batch.length === 0) break;
+      for (const child of batch) {
+        const sub = await readEntryFiles(child, nextPrefix);
+        collected.push(...sub);
+      }
+    }
+    return collected;
+  }
+  return [];
 }
 
 async function handleDroppedDataTransfer(dt) {
-if (!dt || sessionExpired) return;
-if (window.ZclHub && window.ZclHub.isPeerSelected && window.ZclHub.isPeerSelected()) {
-if (dt.files && dt.files.length > 0) window.ZclHub.sendFiles(dt.files);
-return;
-}
-if (currentScope === 'send_only') return;
-if (activeTab !== 'upload') switchTab('upload');
-const items = dt.items;
-if (items && items.length > 0 && items[0].webkitGetAsEntry) {
-const droppedFiles = [];
-const entries = [];
-for (let i = 0; i < items.length; i++) {
-const entry = items[i].webkitGetAsEntry();
-if (entry) entries.push(entry);
-}
-for (const entry of entries) {
-const files = await readEntryFiles(entry, '');
-droppedFiles.push(...files);
-}
-if (droppedFiles.length > 0) { handleFilesSelected(droppedFiles); return; }
-}
-if (dt.files && dt.files.length > 0) { handleFilesSelected(dt.files); }
+  if (!dt || sessionExpired) return;
+  if (window.ZclHub && window.ZclHub.isPeerSelected && window.ZclHub.isPeerSelected()) {
+    if (dt.files && dt.files.length > 0) window.ZclHub.sendFiles(dt.files);
+    return;
+  }
+  if (currentScope === 'send_only') return;
+  const items = dt.items;
+  if (items && items.length > 0 && items[0].webkitGetAsEntry) {
+    const droppedFiles = [], entries = [];
+    for (let i = 0; i < items.length; i++) {
+      const entry = items[i].webkitGetAsEntry();
+      if (entry) entries.push(entry);
+    }
+    for (const entry of entries) droppedFiles.push(...(await readEntryFiles(entry, '')));
+    if (droppedFiles.length > 0) { handleFilesSelected(droppedFiles); return; }
+  }
+  if (dt.files && dt.files.length > 0) handleFilesSelected(dt.files);
 }
 
-const dropZone = $('dropZone');
 const winOverlay = $('windowDropOverlay');
-dropZone.addEventListener('dragover', (e) => {
-e.preventDefault();
-e.stopPropagation();
-if (currentScope !== 'send_only') dropZone.classList.add('dragover');
-});
-dropZone.addEventListener('dragleave', () => { dropZone.classList.remove('dragover'); });
-dropZone.addEventListener('drop', async (e) => {
-e.preventDefault();
-e.stopPropagation();
-dropZone.classList.remove('dragover');
-winOverlay.classList.add('hidden');
-await handleDroppedDataTransfer(e.dataTransfer);
-});
-
 window.addEventListener('dragover', (e) => {
-const canPeer = !(window.ZclHub && window.ZclHub.canSendFiles && !window.ZclHub.canSendFiles());
-if (currentScope === 'send_only' || sessionExpired || !canPeer) return;
-if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.includes('Files')) {
-e.preventDefault();
-dropZone.classList.add('dragover');
-winOverlay.classList.remove('hidden');
-}
+  const canPeer = !(window.ZclHub && window.ZclHub.canSendFiles && !window.ZclHub.canSendFiles());
+  if (currentScope === 'send_only' || sessionExpired || !canPeer) return;
+  if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.includes('Files')) {
+    e.preventDefault();
+    winOverlay.classList.remove('hidden');
+  }
 });
 window.addEventListener('dragleave', (e) => {
-if (e.target === document.documentElement || e.clientX <= 0 || e.clientY <= 0) {
-dropZone.classList.remove('dragover');
-winOverlay.classList.add('hidden');
-}
+  if (e.target === document.documentElement || e.clientX <= 0 || e.clientY <= 0) winOverlay.classList.add('hidden');
 });
 window.addEventListener('drop', async (e) => {
-winOverlay.classList.add('hidden');
-if (!e.dataTransfer || !e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
-e.preventDefault();
-dropZone.classList.remove('dragover');
-await handleDroppedDataTransfer(e.dataTransfer);
+  winOverlay.classList.add('hidden');
+  if (!e.dataTransfer || !e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+  e.preventDefault();
+  await handleDroppedDataTransfer(e.dataTransfer);
 });
 
 function pasteFilename(file) {
-if (file.name && file.name !== 'image.png' && file.name !== 'blob') return file;
-const d = new Date();
-const pad = (n) => String(n).padStart(2, '0');
-const stamp = d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
-const ext = (file.type && file.type.includes('/')) ? file.type.split('/')[1].replace(/[^a-z0-9]/gi, '') : 'png';
-return new File([file], 'clipboard-' + stamp + '.' + (ext || 'png'), { type: file.type || 'image/png' });
+  if (file.name && file.name !== 'image.png' && file.name !== 'blob') return file;
+  const d = new Date(), pad = (n) => String(n).padStart(2, '0');
+  const stamp = d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+  const ext = (file.type && file.type.includes('/')) ? file.type.split('/')[1].replace(/[^a-z0-9]/gi, '') : 'png';
+  return new File([file], 'clipboard-' + stamp + '.' + (ext || 'png'), { type: file.type || 'image/png' });
 }
 
 document.addEventListener('paste', (e) => {
-if (currentScope === 'send_only' || sessionExpired) return;
-const cd = e.clipboardData;
-if (!cd) return;
-const files = [];
-if (cd.items) {
-for (let i = 0; i < cd.items.length; i++) {
-if (cd.items[i].kind === 'file') {
-const f = cd.items[i].getAsFile();
-if (f) files.push(pasteFilename(f));
-}
-}
-}
-if (files.length === 0 && cd.files && cd.files.length > 0) {
-for (let i = 0; i < cd.files.length; i++) files.push(pasteFilename(cd.files[i]));
-}
-if (files.length === 0) return;
-e.preventDefault();
-if (window.ZclHub && window.ZclHub.isPeerSelected && window.ZclHub.isPeerSelected()) {
-if (!window.ZclHub.canSendFiles || window.ZclHub.canSendFiles()) window.ZclHub.sendFiles(files);
-return;
-}
-if (activeTab !== 'upload') switchTab('upload');
-handleFilesSelected(files);
+  if (currentScope === 'send_only' || sessionExpired) return;
+  const cd = e.clipboardData;
+  if (!cd) return;
+  const files = [];
+  if (cd.items) {
+    for (let i = 0; i < cd.items.length; i++) {
+      if (cd.items[i].kind === 'file') {
+        const f = cd.items[i].getAsFile();
+        if (f) files.push(pasteFilename(f));
+      }
+    }
+  }
+  if (files.length === 0 && cd.files && cd.files.length > 0) {
+    for (let i = 0; i < cd.files.length; i++) files.push(pasteFilename(cd.files[i]));
+  }
+  if (files.length === 0) return;
+  e.preventDefault();
+  if (window.ZclHub && window.ZclHub.isPeerSelected && window.ZclHub.isPeerSelected()) {
+    if (!window.ZclHub.canSendFiles || window.ZclHub.canSendFiles()) window.ZclHub.sendFiles(files);
+    return;
+  }
+  handleFilesSelected(files);
 });
 
 function processUploadQueue() {
-while (activeUploads < UPLOAD_CONCURRENCY) {
-const next = uploadQueue.find((e) => e.status === 'queued');
-if (!next) break;
-activeUploads++;
-uploadFile(next).finally(() => { activeUploads--; processUploadQueue(); });
+  while (activeUploads < UPLOAD_CONCURRENCY) {
+    const next = uploadQueue.find((e) => e.status === 'queued');
+    if (!next) break;
+    activeUploads++;
+    uploadFile(next).finally(() => { activeUploads--; processUploadQueue(); });
+  }
 }
-updateBatchProgress();
+
+function parseServerError(xhr) {
+  try {
+    const data = JSON.parse(xhr.responseText || '');
+    if (data && data.error) return String(data.error);
+  } catch (_) {}
+  if (xhr.status === 410) return I18N[currentLang].expiredOneShot;
+  if (xhr.status === 403) return currentLang === 'vi' ? 'Không được phép gửi file' : 'Upload not allowed';
+  return I18N[currentLang].netErr;
 }
+
 async function uploadFile(entry) {
-if (entry.status === 'canceled') return;
-entry.status = 'uploading'; renderEntryState(entry);
-const payload = await (entry._blobPromise || readEntryBlob(entry));
-if (entry.status === 'canceled') return;
-return new Promise((resolve) => {
-const sendAttempt = () => {
-if (entry.status === 'canceled') { resolve(); return; }
-const file = entry.file, relPath = entry.relPath, xhr = new XMLHttpRequest(), startTime = Date.now();
-entry.xhr = xhr;
-xhr.upload.onprogress = function(e) {
-if (e.lengthComputable && entry.status === 'uploading') {
-entry.loaded = e.loaded;
-const percent = e.total > 0 ? Math.round((e.loaded / e.total) * 100) : 100;
-entry.fillEl.style.width = percent + '%';
-const elapsedSec = (Date.now() - startTime) / 1000;
-const speed = elapsedSec > 0 ? formatBytes(e.loaded / elapsedSec) + '/s' : '';
-entry.metaEl.innerText = formatBytes(entry.total) + ' · ' + I18N[currentLang].uploading.replace('{percent}', percent).replace('{speed}', speed);
-updateBatchProgress(); hubNotify();
-}
-};
-xhr.onload = function() {
-entry.xhr = null;
-if (xhr.status >= 200 && xhr.status < 300) {
-entry.loaded = entry.total; entry.status = 'done';
-entry._blob = null; entry._blobPromise = null;
-if (!uploadQueue.some((e) => e.status === 'queued' || e.status === 'uploading')) playSfx('done');
-} else { entry.status = 'error'; entry.lastErr = xhr.statusText || String(xhr.status); playSfx('err'); }
-renderEntryState(entry); resolve();
-};
-xhr.onerror = function() {
-entry.xhr = null;
-if (entry.status !== 'canceled' && !entry._autoRetried) {
-entry._autoRetried = true; entry.loaded = 0; setTimeout(sendAttempt, 350); return;
-}
-if (entry.status !== 'canceled') { entry.status = 'error'; entry.lastErr = 'Network'; playSfx('err'); }
-renderEntryState(entry); resolve();
-};
-xhr.onabort = function() { entry.xhr = null; entry.status = 'canceled'; renderEntryState(entry); resolve(); };
-let targetUrl = '/api/upload?name=' + enc(file.name) + '&token=' + enc(token);
-if (relPath && relPath.includes('/')) { targetUrl += '&rel_path=' + enc(relPath); }
-xhr.open('POST', targetUrl, true);
-xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-xhr.send(payload);
-};
-sendAttempt();
-});
+  if (entry.status === 'canceled') return;
+  entry.status = hostAutoAccept ? 'uploading' : 'waiting_approval';
+  updateEntryState(entry);
+  const payload = await (entry._blobPromise || readEntryBlob(entry));
+  if (entry.status === 'canceled') return;
+  return new Promise((resolve) => {
+    const sendAttempt = () => {
+      if (entry.status === 'canceled') { resolve(); return; }
+      const file = entry.file, relPath = entry.relPath, xhr = new XMLHttpRequest(), startTime = Date.now();
+      entry.xhr = xhr;
+      xhr.upload.onprogress = function(e) {
+        if (e.lengthComputable && (entry.status === 'uploading' || entry.status === 'waiting_approval')) {
+          entry.loaded = e.loaded;
+          const elapsedSec = (Date.now() - startTime) / 1000;
+          entry.speed = elapsedSec > 0 ? formatBytes(e.loaded / elapsedSec) + '/s' : '';
+          if (hostAutoAccept || e.loaded < e.total) {
+            entry.status = hostAutoAccept ? 'uploading' : 'waiting_approval';
+          }
+          updateEntryState(entry);
+        }
+      };
+      xhr.onload = function() {
+        entry.xhr = null;
+        if (xhr.status >= 200 && xhr.status < 300) {
+          entry.loaded = entry.total; entry.status = 'done';
+          entry._blob = null; entry._blobPromise = null;
+          if (!uploadQueue.some((e) => e.status === 'queued' || e.status === 'uploading' || e.status === 'waiting_approval')) playSfx('done');
+        } else {
+          if (xhr.status === 410) markExpired('one_shot');
+          entry.status = 'error'; entry.lastErr = parseServerError(xhr); playSfx('err');
+        }
+        updateEntryState(entry); resolve();
+      };
+      xhr.onerror = function() {
+        entry.xhr = null;
+        if (entry.status !== 'canceled' && !entry._autoRetried) {
+          entry._autoRetried = true; entry.loaded = 0; setTimeout(sendAttempt, 350); return;
+        }
+        if (entry.status !== 'canceled') { entry.status = 'error'; entry.lastErr = I18N[currentLang].netErr; playSfx('err'); }
+        updateEntryState(entry); resolve();
+      };
+      xhr.onabort = function() { entry.xhr = null; entry.status = 'canceled'; updateEntryState(entry); resolve(); };
+      let targetUrl = '/api/upload?name=' + enc(file.name) + '&token=' + enc(token);
+      if (relPath && relPath.includes('/')) targetUrl += '&rel_path=' + enc(relPath);
+      xhr.open('POST', targetUrl, true);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.send(payload);
+    };
+    sendAttempt();
+  });
 }
 
 function connectEvents() {
-if (!window.EventSource) return;
-const es = new EventSource('/api/events?token=' + enc(token));
-const onInit = (ev) => {
-try {
-const payload = JSON.parse(ev.data);
-if (payload.scope || typeof payload.one_shot === 'boolean') applyScope(payload.scope, payload.one_shot);
-if (payload.files) syncFilesAndUnread(payload.files);
-if (Array.isArray(payload.texts)) syncTextsAndUnread(payload.texts);
-} catch (_) {}
-};
-const onFiles = (ev) => {
-try {
-const payload = JSON.parse(ev.data);
-if (payload.files) syncFilesAndUnread(payload.files);
-} catch (_) {}
-};
-const onText = (ev) => {
-try {
-const payload = JSON.parse(ev.data);
-if (payload.item && !lastTexts.some((x) => x.id === payload.item.id)) syncTextsAndUnread([...lastTexts, payload.item]);
-} catch (_) {}
-};
-es.addEventListener('init', (ev) => { onInit(ev); try { if (window.ZclHub) window.ZclHub.onEvent('init', JSON.parse(ev.data)); } catch (_) {} });
-es.addEventListener('files_updated', onFiles);
-es.addEventListener('text_message', onText);
-es.addEventListener('session_expired', () => markExpired());
-['peers','pair_request','pair_updated','peer_text','relay_offer','relay_ready','relay_done','relay_error'].forEach((t) => {
-es.addEventListener(t, (ev) => { try { if (window.ZclHub) window.ZclHub.onEvent(t, JSON.parse(ev.data)); } catch (_) {} });
-});
+  if (!window.EventSource) return;
+  const es = new EventSource('/api/events?token=' + enc(token));
+  es.onopen = () => {
+    if (connLost && !sessionExpired) { connLost = false; hubNotify(); fetchInfo(); }
+  };
+  es.onerror = () => {
+    if (!sessionExpired && !connLost) { connLost = true; hubNotify(); }
+  };
+  const onInit = (ev) => {
+    try {
+      const payload = JSON.parse(ev.data);
+      connLost = false;
+      if (typeof payload.auto_accept === 'boolean') hostAutoAccept = payload.auto_accept;
+      if (payload.theme || payload.accent) applyHostAppearance(payload.theme, payload.accent);
+      if (payload.scope || typeof payload.one_shot === 'boolean') applyScope(payload.scope, payload.one_shot);
+      if (payload.files) syncFilesAndUnread(payload.files);
+      if (Array.isArray(payload.texts)) syncTextsAndUnread(payload.texts);
+    } catch (_) {}
+  };
+  es.addEventListener('init', (ev) => { onInit(ev); try { if (window.ZclHub) window.ZclHub.onEvent('init', JSON.parse(ev.data)); } catch (_) {} });
+  es.addEventListener('files_updated', (ev) => { try { const p = JSON.parse(ev.data); if (p.files) syncFilesAndUnread(p.files); } catch (_) {} });
+  es.addEventListener('text_message', (ev) => { try { const p = JSON.parse(ev.data); if (p.item && !lastTexts.some((x) => x.id === p.item.id)) syncTextsAndUnread([...lastTexts, p.item]); } catch (_) {} });
+  es.addEventListener('appearance', (ev) => { try { const p = JSON.parse(ev.data); applyHostAppearance(p.theme, p.accent); } catch (_) {} });
+  es.addEventListener('auto_accept', (ev) => { try { const p = JSON.parse(ev.data); if (typeof p.auto_accept === 'boolean') hostAutoAccept = p.auto_accept; } catch (_) {} });
+  es.addEventListener('session_expired', (ev) => {
+    let reason = 'one_shot';
+    try { const p = JSON.parse(ev.data); if (p && p.reason) reason = p.reason; } catch (_) {}
+    markExpired(reason);
+    try { es.close(); } catch (_) {}
+  });
+  ['peers','pair_request','pair_updated','peer_text','relay_offer','relay_ready','relay_done','relay_error'].forEach((t) => {
+    es.addEventListener(t, (ev) => { try { if (window.ZclHub) window.ZclHub.onEvent(t, JSON.parse(ev.data)); } catch (_) {} });
+  });
 }
 
-window.ZclGuest = { getToken: () => token, getLang: () => currentLang, formatBytes, appendLinkSafeText, copyTextValue, playSfx, getHostState: () => ({ files: lastFiles, texts: lastTexts, uploads: uploadQueue, scope: currentScope, expired: sessionExpired }), sendHostText: (v) => { $('textInput').value = v; return sendText(); }, cancelUpload: cancelUploadEntry, retryUpload: retryUploadEntry, i18n: () => I18N[currentLang] };
+window.ZclGuest = {
+  getToken: () => token,
+  getLang: () => currentLang,
+  formatBytes,
+  appendLinkSafeText,
+  playSfx,
+  openLightbox,
+  openFilePicker: () => { const p = $('filePicker'); if (p) p.click(); },
+  openFolderPicker: () => { const p = $('folderPicker'); if (p) p.click(); },
+  openCameraPicker: () => { const p = $('cameraInput'); if (p) p.click(); },
+  clearHostUnread: () => { hostUnread = 0; },
+  getHostState: () => ({
+    files: lastFiles, texts: lastTexts, uploads: uploadQueue, scope: currentScope,
+    oneShot: currentOneShot, autoAccept: hostAutoAccept, expired: sessionExpired,
+    expiredReason, connLost, hostUnread,
+  }),
+  sendHostText: sendTextValue,
+  cancelUpload: cancelUploadEntry,
+  retryUpload: retryUploadEntry,
+  i18n: () => I18N[currentLang],
+};
 updateTexts();
 fetchInfo();
 connectEvents();
 </script>
 </body>
 </html>
-"""
+""".replace("__FONT_FACE__", _FONT_FACE_CSS)
+    .replace("__LIGHT_BG__", WEB_SURFACE_LIGHT)
+    .replace("__DARK_BG__", WEB_SURFACE_DARK)
+    .replace("__ICO_MORE__", _ICO_MORE)
+    .replace("__ICO_DISMISS__", _ICO_DISMISS)
+)
 
-WEB_GUEST_PIN_HTML = """<!DOCTYPE html>
+WEB_GUEST_PIN_HTML = (
+    """<!DOCTYPE html>
 <html lang="vi">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#141416">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="ZCL Teleport">
-  <link rel="icon" type="image/svg+xml" href="/logo.svg">
-  <link rel="apple-touch-icon" href="/icon-192.png">
-  <link rel="manifest" href="/manifest.webmanifest">
-  <title>ZCL Teleport</title>
-  <style>
-    :root{--surface:#FAF7F2;--raised:#FFFFFF;--sidebar:#F4EFEA;--selected:#E8E0D5;--border:#E6DFD5;--border-strong:#786958;--text:#241E1A;--muted:#665B4E;--danger:#B5384D;--danger-bg:#FDECEE;--accent:#BFEBD9;--accent-hover:#AEE3CD;--accent-pressed:#9DDBC1;--accent-text:#0B5E47;--accent-strong:#1E7F61;}
-    @media (prefers-color-scheme:dark){
-      :root:not([data-theme="light"]){--surface:#141416;--raised:#1D1D20;--sidebar:#0F0F11;--selected:#2B2B2F;--border:#2D2D32;--border-strong:#7A7A82;--text:#F0F0F2;--muted:#B0B0B8;--danger:#FDAAB3;--danger-bg:#381E23;--accent:#2B5A4A;--accent-hover:#25503F;--accent-pressed:#204636;--accent-text:#A3E6CB;--accent-strong:#5CC9A0;}
-    }
-    :root[data-theme="dark"]{--surface:#141416;--raised:#1D1D20;--sidebar:#0F0F11;--selected:#2B2B2F;--border:#2D2D32;--border-strong:#7A7A82;--text:#F0F0F2;--muted:#B0B0B8;--danger:#FDAAB3;--danger-bg:#381E23;--accent:#2B5A4A;--accent-hover:#25503F;--accent-pressed:#204636;--accent-text:#A3E6CB;--accent-strong:#5CC9A0;}
-    *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
-    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--surface);color:var(--text);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;}
-    button,.brand,h2,p{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
-    :focus-visible{outline:2px solid var(--text);outline-offset:2px;}
-    .box{width:100%;max-width:390px;background:var(--raised);border:1px solid var(--border);border-radius:12px;padding:24px;}
-    .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;}
-    .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:1.05rem;}
-    .brand img{width:28px;height:28px;border-radius:7px;}
-    .lang{background:var(--sidebar);border:1px solid var(--border-strong);color:var(--text);padding:4px 10px;border-radius:6px;font-size:0.8rem;font-weight:600;cursor:pointer;}
-    .lang:hover{background:var(--selected);}
-    h2{font-size:1.12rem;margin-bottom:6px;}
-    p{font-size:0.88rem;color:var(--muted);margin-bottom:16px;line-height:1.45;}
-    input{width:100%;padding:12px;font-size:1.4rem;letter-spacing:0.22em;text-align:center;font-family:ui-monospace,Consolas,monospace;font-weight:700;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--text);margin-bottom:12px;}
-    input:focus{outline:2px solid var(--accent-strong);border-color:transparent;}
-    .btn{width:100%;padding:10px;border:2px solid var(--accent-strong);border-radius:6px;background:var(--accent);color:var(--accent-text);font-weight:600;font-size:0.95rem;cursor:pointer;}
-    .btn:hover:not(:disabled){background:var(--accent-hover);}
-    .btn:active:not(:disabled){background:var(--accent-pressed);}
-    .btn:disabled{opacity:0.6;cursor:default;}
-    .err{color:var(--danger);background:var(--danger-bg);border:1px solid var(--danger);border-radius:8px;padding:8px 10px;font-size:0.84rem;margin-top:12px;text-align:center;}
-    .err:empty{display:none;}
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" id="themeColorMeta" content="__DARK_BG__">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ZCL Teleport">
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/theme.css">
+<title>ZCL Teleport</title>
+<style>
+__FONT_FACE__
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:15px;background:var(--surface);color:var(--text);min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:calc(16px + env(safe-area-inset-top,0px)) 16px calc(16px + env(safe-area-inset-bottom,0px));}
+button,.brand,h2,p{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
+:focus-visible{outline:2px solid var(--text);outline-offset:2px;}
+.box{width:100%;max-width:390px;background:var(--raised);border:1px solid var(--border);border-radius:var(--radius-block);padding:24px;}
+.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:1.08rem;font-family:"Bricolage Grotesque",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+.brand img{width:28px;height:28px;border-radius:7px;}
+.lang{background:transparent;border:1px solid var(--border);color:var(--text);padding:6px 12px;min-height:36px;border-radius:var(--radius-control);font-size:0.84rem;font-weight:600;cursor:pointer;}
+.lang:hover{background:var(--selected);}
+h2{font-size:1.2rem;margin-bottom:6px;font-family:"Bricolage Grotesque",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+p{font-size:0.9rem;color:var(--muted);margin-bottom:18px;line-height:1.45;}
+input{width:100%;padding:12px;font-size:1.45rem;letter-spacing:0.22em;text-align:center;font-family:ui-monospace,Consolas,monospace;font-weight:700;border:1px solid var(--border-strong);border-radius:var(--radius-card);background:var(--surface);color:var(--text);margin-bottom:12px;}
+input:focus{outline:2px solid var(--accent-strong);border-color:transparent;}
+.btn{width:100%;padding:11px;min-height:44px;border:var(--primary-border) solid var(--accent-strong);border-radius:var(--radius-control);background:var(--accent);color:var(--accent-text);font-weight:600;font-size:0.96rem;cursor:pointer;}
+.btn:hover:not(:disabled){background:var(--accent-hover);}
+.btn:active:not(:disabled){background:var(--accent-pressed);}
+.btn:disabled{opacity:0.6;cursor:default;}
+.err{color:var(--danger);background:var(--danger-bg);border:1px solid var(--danger);border-radius:var(--radius-card);padding:8px 10px;font-size:0.86rem;margin-top:12px;text-align:center;}
+.err:empty{display:none;}
+</style>
 </head>
 <body>
-  <div class="box">
-    <div class="top">
-      <div class="brand">
-        <img src="/logo.svg" alt="ZCL Teleport" width="28" height="28">
-        <span>ZCL Teleport</span>
-      </div>
-      <button type="button" class="lang" id="langBtn" onclick="toggleLang()">EN</button>
-    </div>
-    <h2 id="titleText">Nhập mã PIN 6 số</h2>
-    <p id="subText">Xem mã PIN trên cửa sổ ZCL Teleport ở máy đang chia sẻ để kết nối an toàn trong mạng nội bộ.</p>
-    <form onsubmit="return submitPin(event)">
-      <input id="pinInput" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000" autofocus>
-      <button type="submit" class="btn" id="submitBtn">Kết nối</button>
-    </form>
-    <div class="err" id="errText"></div>
-  </div>
-  <script>
-    try{const t=localStorage.getItem('zcl_theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch(_){}
-    let lang = (() => { try { const s = localStorage.getItem('zcl_lang'); if (s === 'vi' || s === 'en') return s; } catch (_) {} return (navigator.language || '').toLowerCase().startsWith('vi') ? 'vi' : 'en'; })();
-    const T = {
-      vi: { btn:'EN', title:'Nhập mã PIN 6 số', sub:'Xem mã PIN trên cửa sổ ZCL Teleport ở máy đang chia sẻ để kết nối an toàn trong mạng nội bộ.', go:'Kết nối', empty:'Vui lòng nhập đủ 6 chữ số PIN.', wrong:'Mã PIN không đúng.', locked:'Nhập sai quá nhiều lần. Vui lòng thử lại sau.', net:'Không kết nối được tới máy chia sẻ.' },
-      en: { btn:'VI', title:'Enter 6-digit PIN', sub:'Check the PIN shown in ZCL Teleport on the sharing computer to connect over your local network.', go:'Connect', empty:'Please enter the 6-digit PIN.', wrong:'Incorrect PIN.', locked:'Too many failed attempts. Please try again later.', net:'Cannot reach the host computer.' }
-    };
-    const pinEl = document.getElementById('pinInput');
-    pinEl.addEventListener('input', () => {
-      const d = (pinEl.value || '').replace(/\\D/g, '').slice(0, 6);
-      pinEl.value = d.length > 3 ? (d.slice(0, 3) + ' ' + d.slice(3)) : d;
-    });
-    function renderTexts() {
-      const t = T[lang];
-      document.documentElement.lang = lang;
-      document.getElementById('langBtn').innerText = t.btn;
-      document.getElementById('titleText').innerText = t.title;
-      document.getElementById('subText').innerText = t.sub;
-      document.getElementById('submitBtn').innerText = t.go;
-    }
-    function toggleLang() { lang = lang === 'vi' ? 'en' : 'vi'; try { localStorage.setItem('zcl_lang', lang); } catch (_) {} renderTexts(); }
-    async function submitPin(ev) {
-      ev.preventDefault();
-      const btn = document.getElementById('submitBtn');
-      if (btn.disabled) return false;
-      const t = T[lang];
-      const err = document.getElementById('errText');
-      const raw = (pinEl.value || '').replace(/[\\s-]/g, '');
-      if (raw.length < 6) { err.innerText = t.empty; return false; }
-      err.innerText = '';
-      btn.disabled = true;
-      try {
-        const resp = await fetch('/api/auth', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ pin: raw }) });
-        if (resp.ok) { window.location.replace('/'); return false; }
-        err.innerText = resp.status === 429 ? t.locked : t.wrong;
-      } catch (_) {
-        err.innerText = t.net;
-      } finally {
-        btn.disabled = false;
-      }
-      return false;
-    }
-    renderTexts();
-  </script>
+<div class="box">
+<div class="top">
+<div class="brand"><img src="/logo.svg" alt="ZCL Teleport" width="28" height="28"><span>ZCL Teleport</span></div>
+<button type="button" class="lang" id="langBtn" onclick="toggleLang()">EN</button>
+</div>
+<h2 id="titleText">Nhập mã PIN 6 số</h2>
+<p id="subText">Xem mã PIN trên cửa sổ ZCL Teleport ở máy chia sẻ để kết nối trực tiếp trong mạng nội bộ.</p>
+<form id="pinForm" onsubmit="return submitPin(event)">
+<input id="pinInput" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="000 000" autofocus>
+<button type="submit" class="btn" id="submitBtn">Kết nối</button>
+</form>
+<div class="err" id="errText"></div>
+</div>
+<script>
+const LIGHT_BG='__LIGHT_BG__',DARK_BG='__DARK_BG__';
+try{const t=localStorage.getItem('zcl_theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch(_){}
+function syncMeta(){const th=document.documentElement.dataset.theme,dk=th==='dark'||(th!=='light'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);const m=document.getElementById('themeColorMeta');if(m)m.setAttribute('content',dk?DARK_BG:LIGHT_BG);}
+syncMeta();
+if(window.matchMedia){try{window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',syncMeta);}catch(_){}}
+let lang=(()=>{try{const s=localStorage.getItem('zcl_lang');if(s==='vi'||s==='en')return s;}catch(_){}return (navigator.language||'').toLowerCase().startsWith('vi')?'vi':'en';})();
+const T={
+vi:{btn:'EN',title:'Nhập mã PIN 6 số',sub:'Xem mã PIN trên cửa sổ ZCL Teleport ở máy chia sẻ để kết nối trực tiếp trong mạng nội bộ.',go:'Kết nối',empty:'Vui lòng nhập đủ 6 chữ số PIN.',wrong:'Mã PIN không đúng.',gone:'Phiên chia sẻ đã kết thúc.',locked:'Nhập sai quá nhiều lần. Vui lòng thử lại sau.',net:'Không kết nối được tới máy chia sẻ.'},
+en:{btn:'VI',title:'Enter 6-digit PIN',sub:'Check the PIN shown in ZCL Teleport on the sharing computer to connect over your local network.',go:'Connect',empty:'Please enter the 6-digit PIN.',wrong:'Incorrect PIN.',gone:'This sharing session has ended.',locked:'Too many failed attempts. Please try again later.',net:'Cannot reach the host computer.'}
+};
+const pinEl=document.getElementById('pinInput');
+let autoSubmitting=false;
+pinEl.addEventListener('input',()=>{
+const d=(pinEl.value||'').replace(/\\D/g,'').slice(0,6);
+pinEl.value=d.length>3?(d.slice(0,3)+' '+d.slice(3)):d;
+if(d.length===6&&!autoSubmitting){autoSubmitting=true;submitPin();}
+});
+function renderTexts(){
+const t=T[lang];document.documentElement.lang=lang;
+document.getElementById('langBtn').innerText=t.btn;
+document.getElementById('titleText').innerText=t.title;
+document.getElementById('subText').innerText=t.sub;
+document.getElementById('submitBtn').innerText=t.go;
+}
+function toggleLang(){lang=lang==='vi'?'en':'vi';try{localStorage.setItem('zcl_lang',lang);}catch(_){}renderTexts();}
+async function submitPin(ev){
+if(ev)ev.preventDefault();
+const btn=document.getElementById('submitBtn');
+if(btn.disabled)return false;
+const t=T[lang],err=document.getElementById('errText');
+const raw=(pinEl.value||'').replace(/\\D/g,'');
+if(raw.length<6){autoSubmitting=false;err.innerText=t.empty;return false;}
+err.innerText='';btn.disabled=true;
+try{
+const resp=await fetch('/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:raw})});
+if(resp.ok){window.location.replace('/');return false;}
+err.innerText=resp.status===429?t.locked:(resp.status===410?t.gone:t.wrong);
+}catch(_){err.innerText=t.net;}
+finally{btn.disabled=false;autoSubmitting=false;}
+return false;
+}
+renderTexts();
+</script>
 </body>
 </html>
-"""
+""".replace("__FONT_FACE__", _FONT_FACE_CSS)
+    .replace("__LIGHT_BG__", WEB_SURFACE_LIGHT)
+    .replace("__DARK_BG__", WEB_SURFACE_DARK)
+)

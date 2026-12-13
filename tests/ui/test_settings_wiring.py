@@ -468,7 +468,7 @@ def test_ask_off_auto_accepts_next_offer(gui, gui_wait, pair, peer, tmp_path, ui
         quit_via_tray(run, ui_helpers.plain)
 
     run = gui(["--config-dir", str(a)], script)
-    assert seen["before"] is True
+    assert seen["before"] is False
     assert seen["ask"] is False
     assert seen["offers"] == [], "không hộp hỏi nào"
     assert (receive_dir / "tu-nhan.txt").read_bytes() == b"x" * 1000

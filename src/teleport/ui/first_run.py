@@ -131,7 +131,7 @@ def form_name_text() -> str:
 
 
 def name_label_text() -> str:
-    return QCoreApplication.translate("FirstRun", "Tên thiết bị")
+    return QCoreApplication.translate("FirstRun", "Tên máy")
 
 
 def name_placeholder_text() -> str:
@@ -140,7 +140,7 @@ def name_placeholder_text() -> str:
 
 
 def dir_caption_text() -> str:
-    return QCoreApplication.translate("FirstRun", "Thư mục nhận file")
+    return QCoreApplication.translate("FirstRun", "Thư mục nhận")
 
 
 def change_dir_text() -> str:
@@ -387,6 +387,10 @@ class FirstRunForm(QWidget):
 
         QWidget.setTabOrder(self.name_edit, self.dir_button)
         QWidget.setTabOrder(self.dir_button, self.autostart_switch)
+        # Giảm chữ rườm rà ở màn chào đầu: ẩn 3 gạch đầu dòng lặp, giải thích tự khởi động và câu đồng ý.
+        self.features.setVisible(False)
+        self.autostart_hint_label.setVisible(False)
+        self.consent_label.setVisible(False)
         self.autostart_row.setVisible(False)
         self._refresh_icons()
         self.retranslate()

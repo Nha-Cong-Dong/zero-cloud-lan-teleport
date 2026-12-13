@@ -61,7 +61,7 @@ def test_nearby_card_appears_when_unpaired_device_online_and_quick_pairs(qtbot, 
 
     assert win.empty_state.secondary_button.isVisible()
     assert not win.nearby_card.isVisible()
-    assert win.onboarding_card.isVisible()
+    assert not win.onboarding_card.isVisible()
 
     # Thấy máy mới trong LAN → nearbyCard mở ra
     peer = _device("PC-A", paired=False, online=True)
@@ -74,14 +74,6 @@ def test_nearby_card_appears_when_unpaired_device_online_and_quick_pairs(qtbot, 
     win.quick_pair_requested.connect(paired_reqs.append)
     win.nearby_pair_button.click()
     assert paired_reqs == [peer]
-
-    # Đóng onboardingCard
-    dismissed: list[bool] = []
-    win.onboarding_dismissed_requested.connect(lambda: dismissed.append(True))
-    win.onboarding_close_button.click()
-    QApplication.processEvents()
-    assert dismissed == [True]
-    assert not win.onboarding_card.isVisible()
 
 
 def test_empty_state_drop_emits_files_for_web_guest(qtbot, tmp_path):

@@ -744,12 +744,12 @@ def _settings_page(qtbot, views):
 
 
 def test_h1_show_section_focus_clipboard_checkbox(qtbot):
-    from teleport.ui.settings import Section
+    from teleport.ui.settings import NAV_SECTIONS, Section
 
     page = _settings_page(qtbot, [dview(), dview(OTHER_ID, OTHER)])
     page.show_section(Section.DEVICES, OTHER_ID, focus="clipboard")
     settle()
-    assert page.sections.currentIndex() == list(Section).index(Section.DEVICES)
+    assert page.sections.currentIndex() == list(NAV_SECTIONS).index(Section.DEVICES)
     assert QApplication.focusWidget() is page.device_row(OTHER_ID).clipboard_checkbox
 
 
@@ -786,7 +786,7 @@ def test_s6_open_settings_from_hint_opens_devices_on_clipboard_checkbox(
     from teleport.ui import chat
     from teleport.ui.chat import PasteOutcome
     from teleport.ui.main_window import Page
-    from teleport.ui.settings import Section
+    from teleport.ui.settings import NAV_SECTIONS, Section
 
     monkeypatch.setattr(chat, "_clipboard_mime", lambda: text_mime())
     a, b = config_dir("A"), config_dir("B")
@@ -821,5 +821,5 @@ def test_s6_open_settings_from_hint_opens_devices_on_clipboard_checkbox(
     run = gui(["--config-dir", str(a)], script)
     assert seen["outcome"] is PasteOutcome.NOT_FILES
     assert seen["notice"] == hint_text(peer("May-B", b_id))
-    assert seen["section"] == list(Section).index(Section.DEVICES)
+    assert seen["section"] == list(NAV_SECTIONS).index(Section.DEVICES)
     assert run.code == 0

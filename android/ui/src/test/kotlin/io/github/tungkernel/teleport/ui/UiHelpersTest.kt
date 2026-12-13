@@ -121,8 +121,15 @@ class UiHelpersTest {
                 assertTrue("${field.name} ($lang) bị rỗng", value.isNotBlank())
                 assertFalse("${field.name} ($lang) chứa cụm cấm", value.contains("sinh thái", ignoreCase = true))
                 assertFalse("${field.name} ($lang) chứa cụm cấm", value.contains("ecosystem", ignoreCase = true))
+                if (lang == AppSettings.LANG_VI) {
+                    assertFalse("${field.name} dùng chữ 'tệp' thay vì 'file'", value.contains("tệp", ignoreCase = true))
+                }
             }
         }
+        assertEquals(AppSettings.LANG_VI, AppSettings.resolvedLanguage(AppSettings.LANG_SYSTEM, "vi"))
+        assertEquals(AppSettings.LANG_EN, AppSettings.resolvedLanguage(AppSettings.LANG_SYSTEM, "en"))
+        assertEquals(AppSettings.LANG_VI, AppSettings.resolvedLanguage(AppSettings.LANG_VI, "en"))
+        assertEquals(AppSettings.LANG_EN, AppSettings.resolvedLanguage(AppSettings.LANG_EN, "vi"))
     }
 
     @Test

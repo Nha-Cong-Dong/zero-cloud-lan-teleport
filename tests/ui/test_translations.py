@@ -325,7 +325,11 @@ def test_test_extractor_finds_known_strings(extracted):
     """Bộ trích của test thấy lời gọi trực tiếp, qua bí danh `t`, ở `Theme` (12.7) và `Tray` (12.10)."""
     keys = set(extracted.messages)
     assert ("Theme", "Bạc hà", "") in keys
-    assert ("Texts", "Hãy dừng nó rồi bấm Thử lại.", "") in keys  # qua `t = QCoreApplication.translate`
+    assert (
+        "Texts",
+        "Hãy đóng phiên đang chạy rồi bấm Thử lại.",
+        "",
+    ) in keys  # qua `t = QCoreApplication.translate`
     assert ("Tray", "Menu của Teleport", "") in keys
     assert len(keys) > 200, len(keys)
 

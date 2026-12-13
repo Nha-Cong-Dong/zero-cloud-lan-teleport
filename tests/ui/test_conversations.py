@@ -1302,10 +1302,11 @@ def test_empty_list_hides_list_view_but_keeps_add_button(conv, qtbot):
     conv.show(qtbot)
     w = conv.widget
     assert not w.list_view.isVisibleTo(w)
-    assert w.add_button.isVisibleTo(w)
+    assert not w.add_button.isVisibleTo(w), "trống hẳn: nút thêm ẩn vì EmptyState đã có CTA chính"
     conv.devices.reset([dview("May-U", paired=False)])
     settle()
     assert not w.list_view.isVisibleTo(w), "chỉ máy chưa ghép đôi: vẫn rỗng"
+    assert not w.add_button.isVisibleTo(w)
     conv.devices.reset([dview("May-A")])
     settle()
     assert w.list_view.isVisibleTo(w)
@@ -1362,8 +1363,8 @@ def test_k4_focus_on_hidden_copy_button_moves_to_compact_machine(window, qtbot, 
     running(window, tmp_path)
     window.set_addresses(["192.0.2.5"], None)
     show_window(window, qtbot, 980, 660, active_=True)
-    window.copy_button.setFocus(Qt.FocusReason.OtherFocusReason)
-    qtbot.waitUntil(lambda: window.focusWidget() is window.copy_button, timeout=1000)
+    window.machine_card.open_folder_button.setFocus(Qt.FocusReason.OtherFocusReason)
+    qtbot.waitUntil(lambda: window.focusWidget() is window.machine_card.open_folder_button, timeout=1000)
     resize_to(window, 720, 660)
     assert window.focusWidget() is window.compact_machine
     resize_to(window, 980, 660)
@@ -1477,6 +1478,7 @@ def test_k6_busy_row_has_accent_strong_ring_in_compact(window, qtbot, ui_theme, 
 
 def test_k7_add_button_compact_is_icon_only(window, qtbot, tmp_path):
     running(window, tmp_path)
+    window.devices.reset([dview("May-A")])
     show_window(window, qtbot, 720, 660)
     btn = window.conversations.add_button
     assert btn.toolButtonStyle() is Qt.ToolButtonStyle.ToolButtonIconOnly

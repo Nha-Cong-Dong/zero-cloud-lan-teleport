@@ -109,9 +109,9 @@ fun TeleportAppRoot(
                     !settings.onboardingCompleted ->
                         OnboardingScreen(
                             settings = settings,
+                            suggestedDeviceName = host.suggestedDeviceName(),
                             copy = copy,
                             onSelectLanguage = { lang -> host.updateSettings { it.copy(language = lang) } },
-                            onSelectFolderUri = { uri -> host.setReceiveTreeUri(uri, copy) },
                             onComplete = { name ->
                                 host.completeOnboarding(name)
                                 onRequestNotificationPermission()
@@ -166,7 +166,7 @@ private fun ActiveSession(
     val pendingShare by host.pendingShare.collectAsState()
     val selectedPeerId by host.selectedPeerId.collectAsState()
     var pages by rememberSaveable { mutableStateOf(listOf<String>()) }
-    var openSearchTick by remember { mutableIntStateOf(0) }
+    var pendingSearchPeerId by remember { mutableStateOf<String?>(null) }
 
     fun push(page: String) {
         pages = pages.filterNot { it == page } + page
@@ -197,13 +197,14 @@ private fun ActiveSession(
         osById = osById,
         activePeer = activePeer,
         topPage = topPage,
-        openSearchTick = openSearchTick,
+        pendingSearchPeerId = pendingSearchPeerId,
+        onConsumeSearch = { pendingSearchPeerId = null },
         onPush = ::push,
         onPop = ::pop,
         onClearInfo = { pages = pages.filterNot { it == Page.INFO } },
         onJumpToChatSearch = {
             pages = pages.filterNot { it == Page.INFO || Page.isFullScreen(it) }
-            openSearchTick += 1
+            pendingSearchPeerId = activePeer?.deviceId
         },
         onOpenPeerInfoFromSettings = { peer ->
             host.selectPeer(peer.deviceId)
@@ -294,7 +295,8 @@ private fun SessionViewport(
     osById: Map<String, String>,
     activePeer: PeerStatus?,
     topPage: String?,
-    openSearchTick: Int,
+    pendingSearchPeerId: String?,
+    onConsumeSearch: () -> Unit,
     onPush: (String) -> Unit,
     onPop: () -> Unit,
     onClearInfo: () -> Unit,
@@ -325,7 +327,8 @@ private fun SessionViewport(
                     osById = osById,
                     activePeer = activePeer,
                     showInfo = topPage == Page.INFO,
-                    openSearchTick = openSearchTick,
+                    pendingSearchPeerId = pendingSearchPeerId,
+                    onConsumeSearch = onConsumeSearch,
                     modifier = pageModifier,
                     onPush = onPush,
                     onPop = onPop,
@@ -340,7 +343,8 @@ private fun SessionViewport(
                     osById = osById,
                     activePeer = activePeer,
                     showInfo = topPage == Page.INFO,
-                    openSearchTick = openSearchTick,
+                    pendingSearchPeerId = pendingSearchPeerId,
+                    onConsumeSearch = onConsumeSearch,
                     modifier = pageModifier,
                     onPush = onPush,
                     onPop = onPop,
@@ -358,7 +362,8 @@ private fun CompactSessionPane(
     osById: Map<String, String>,
     activePeer: PeerStatus?,
     showInfo: Boolean,
-    openSearchTick: Int,
+    pendingSearchPeerId: String?,
+    onConsumeSearch: () -> Unit,
     modifier: Modifier,
     onPush: (String) -> Unit,
     onPop: () -> Unit,
@@ -378,7 +383,17 @@ private fun CompactSessionPane(
                 onJumpToChatSearch = onJumpToChatSearch,
             )
         activePeer != null ->
-            ChatPane(host, activePeer, osById[activePeer.deviceId], copy, openSearchTick > 0, modifier, true, onPush)
+            ChatPane(
+                host = host,
+                peer = activePeer,
+                os = osById[activePeer.deviceId],
+                copy = copy,
+                openSearchRequested = pendingSearchPeerId == activePeer.deviceId,
+                onConsumeSearch = onConsumeSearch,
+                modifier = modifier,
+                showBack = true,
+                onPush = onPush,
+            )
         else -> HomePane(host, osById, copy, sidebar = false, modifier = modifier, onPush = onPush)
     }
 }
@@ -391,7 +406,8 @@ private fun WideSessionPanes(
     osById: Map<String, String>,
     activePeer: PeerStatus?,
     showInfo: Boolean,
-    openSearchTick: Int,
+    pendingSearchPeerId: String?,
+    onConsumeSearch: () -> Unit,
     modifier: Modifier,
     onPush: (String) -> Unit,
     onPop: () -> Unit,
@@ -417,14 +433,15 @@ private fun WideSessionPanes(
                     )
                 else ->
                     ChatPane(
-                        host,
-                        activePeer,
-                        osById[activePeer.deviceId],
-                        copy,
-                        openSearchTick > 0,
-                        Modifier.fillMaxSize(),
-                        false,
-                        onPush,
+                        host = host,
+                        peer = activePeer,
+                        os = osById[activePeer.deviceId],
+                        copy = copy,
+                        openSearchRequested = pendingSearchPeerId == activePeer.deviceId,
+                        onConsumeSearch = onConsumeSearch,
+                        modifier = Modifier.fillMaxSize(),
+                        showBack = false,
+                        onPush = onPush,
                     )
             }
         }
@@ -471,6 +488,7 @@ private fun HomePane(
         selectedPeerId = if (sidebar) selectedPeerId else null,
         pendingShare = pendingShare,
         deviceName = settings.deviceName,
+        stealth = settings.stealth,
         language = settings.language,
         localEndpoints = localEndpoints,
         activeTransfers = transfers.count { hasActiveTransfer(listOf(it)) },
@@ -497,7 +515,8 @@ private fun ChatPane(
     peer: PeerStatus,
     os: String?,
     copy: UiCopy,
-    initialSearchOpen: Boolean,
+    openSearchRequested: Boolean,
+    onConsumeSearch: () -> Unit,
     modifier: Modifier,
     showBack: Boolean,
     onPush: (String) -> Unit,
@@ -514,7 +533,8 @@ private fun ChatPane(
         sentImageUris = sentImageUris,
         settings = settings,
         copy = copy,
-        initialSearchOpen = initialSearchOpen,
+        openSearchRequested = openSearchRequested,
+        onConsumeSearch = onConsumeSearch,
         modifier = modifier,
         onBack = if (showBack) ({ host.selectPeer(null) }) else null,
         onOpenInfo = { onPush(Page.INFO) },
@@ -664,6 +684,7 @@ private fun DiscoverPagePane(
         localEndpoints = localEndpoints,
         stealthEnabled = settings.stealth,
         waitingForPairing = waitingForPairing,
+        listMode = settings.discoverListMode,
         copy = copy,
         modifier = modifier,
         onBack = onBack,
@@ -673,6 +694,7 @@ private fun DiscoverPagePane(
             host.stopRadar()
             host.startRadar()
         },
+        onSetListMode = { list -> host.updateSettings { it.copy(discoverListMode = list) } },
         onSetWaitingForPairing = { host.setWaitingForPairing(it) },
         onPairDiscovered = { d -> host.pairWith(d.addresses, d.port, copy) },
         onOpenPaired = { d ->

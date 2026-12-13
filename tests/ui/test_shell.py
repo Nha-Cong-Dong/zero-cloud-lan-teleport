@@ -457,15 +457,13 @@ START_ERROR_DETAILS = {
 }
 # Dòng gợi ý của từng mã, nguyên văn mvp mục 8 (các dòng “Giao diện: … khi khởi động”, M2).
 START_ERROR_HINTS = {
-    "locked": "Hãy dừng nó rồi bấm Thử lại.",
+    "locked": "Hãy đóng phiên đang chạy rồi bấm Thử lại.",
     "config_dir": "Hãy kiểm tra quyền ghi vào thư mục đó rồi bấm Thử lại.",
-    "identity": "Hãy chạy “teleport identity” trong cửa sổ dòng lệnh để xem chi tiết.",
-    "trust_store": "Hãy chạy “teleport receive” trong cửa sổ dòng lệnh để xem chi tiết.",
+    "identity": "Hãy kiểm tra lại thư mục cấu hình hoặc khởi động lại ứng dụng rồi bấm Thử lại.",
+    "trust_store": "Hãy kiểm tra lại quyền truy cập thư mục cấu hình rồi bấm Thử lại.",
     "receive_dir": "Hãy kiểm tra ổ đĩa và quyền ghi rồi bấm Thử lại.",
     "port": E5_HINT,
-    "other": (
-        "Hãy bấm Thử lại; nếu vẫn lỗi, hãy chạy “teleport receive” trong cửa sổ dòng lệnh để xem chi tiết."
-    ),
+    "other": "Hãy bấm Thử lại; nếu vẫn gặp lỗi, hãy khởi động lại ứng dụng.",
 }
 
 
