@@ -498,6 +498,9 @@ data class PairingAdmission(
     val cancelOutgoing: PairingSlot? = null,
 )
 
+/** Giao diện cảnh báo nhiều mã khi số mã trong cửa sổ (kể cả mã đang hiện) ≥ số này; như `core/pairing.py`. */
+const val WARN_RECENT_CODES: Int = 3
+
 /**
  * Cửa vào cho các phiên ghép đôi của một node (sans-IO): tối đa một phiên tại một thời điểm,
  * giới hạn `MAX_CODES_PER_WINDOW` mã trong `CODE_WINDOW` giây và tăng thời gian chờ theo cấp số nhân theo IP.

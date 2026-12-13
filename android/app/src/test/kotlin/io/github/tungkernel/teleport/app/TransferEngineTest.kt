@@ -158,13 +158,14 @@ class TransferEngineTest {
                     it.copy(
                         deviceName = "Pixel-Pro",
                         themeMode = AppSettings.THEME_DARK,
-                        accentColor = AppSettings.ACCENT_FOREST,
+                        accentColor = AppSettings.ACCENT_VIOLET,
                         language = AppSettings.LANG_EN,
                     )
                 }
                 val reloaded = AppSettingsStore.load(setup.dirB)
                 assertEquals("Pixel-Pro", reloaded.deviceName)
                 assertEquals(AppSettings.THEME_DARK, reloaded.themeMode)
+                assertEquals(AppSettings.ACCENT_VIOLET, reloaded.accentColor)
 
                 setup.nodeA.sendChatText(setup.nodeB.identity.deviceId, "Chào máy B từ A")
                 withTimeout(EVENT_TIMEOUT_MS) {

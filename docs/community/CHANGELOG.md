@@ -5,6 +5,12 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+### Added
+- **Trải nghiệm di động & tính năng nhận/gửi mới trên Android `v2.1.0` (`android/app/`, `android/ui/`):** bổ sung màn hình chào đầu (First-run), hộp lời mời nhận nổi (`IncomingOfferDialog`), thông báo tương tác **Nhận / Từ chối** và chạm mở thẳng cuộc trò chuyện, Photo Picker, xem trước ảnh (thumbnail + phóng to toàn màn hình), danh sách mở rộng nhiều tệp kèm **Mở / Chia sẻ** từng tệp, nút **Gửi lại**, dán nhanh từ khay nhớ tạm, tìm kiếm trong luồng trò chuyện, nút cuộn xuống tin mới, tự động nhận riêng từng máy, xóa lịch sử, **Chờ ghép đôi** khi ẩn máy, tự động nối lại (`PeerReconnectManager`), xếp hàng lượt truyền (`QUEUED`), tùy chọn thư mục con theo lượt nhận, dọn phần nhận dở theo số ngày và lối tắt tối ưu pin trong Cài đặt.
+
+### Changed
+- **Đồng bộ giao diện Android `v2.1.0` với bản máy tính (`android/ui/`, `android/app/AppSettings.kt`, `android/app/TeleportNode.kt`, `src/teleport/ui/icons.py`, `tools/android_icons.py`, `tests/packaging/test_android_design_parity.py`):** thêm `Theme.Teleport` bỏ ActionBar hệ thống bị lặp và bật edge-to-edge; đồng bộ trọn bộ 24 token màu theo vai trò, 6 bộ màu nhấn (`mint` mặc định, tự chuyển đổi giá trị cũ), bo góc, font tiêu đề Bricolage Grotesque và bộ biểu tượng Fluent (bổ sung `phone`, `share_android`) từ nguồn máy tính có kiểm tra tự động; bỏ thanh tab dưới sang bố cục danh sách máy + thẻ **Máy này** (chia 2–3 cột ở màn rộng), làm mới màn trò chuyện (mốc thời gian, giờ, loại file, tốc độ và thời gian còn lại), màn **Thông tin máy**, trang **Tìm máy mới** vòng tròn đồng tâm, hộp ghép đôi đúng thứ tự chống giả mã kèm đếm ngược, 6 mục **Cài đặt** và tối ưu bố cục màn 360 dp chế độ Sáng/Tối.
+
 ## [1.10.0] - 2026-12-10
 
 ### Added

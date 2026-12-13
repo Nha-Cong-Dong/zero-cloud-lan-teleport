@@ -134,12 +134,12 @@ Khi muốn gửi ảnh, video hoặc tài liệu giữa máy tính và điện t
 
 ---
 
-## 8. Sử Dụng Trên Android (`v2.0.0`)
+## 8. Sử Dụng Trên Android (`v2.1.0`)
 
-- **Cài đặt:** Tải tệp `zcl-teleport-android-2.0.0.apk` từ trang phát hành của dự án và cho phép cài đặt từ nguồn tin cậy trên thiết bị Android 10 trở lên.
-- **Ghép đôi với máy tính hoặc điện thoại khác:** Kết nối chung mạng Wi-Fi (hoặc dùng điểm phát Wi-Fi di động trên điện thoại). Mở tab **Radar** để quét tự động hoặc gõ trực tiếp địa chỉ `IP:cổng` rồi đối chiếu mã 6 chữ số trên cả hai màn hình.
-- **Chia sẻ nhanh từ ứng dụng khác:** Trong Thư viện ảnh, Trình duyệt tệp hoặc Trình duyệt web, bấm **Chia sẻ**, chọn **ZCL Teleport**, rồi chạm vào thiết bị muốn gửi.
-- **Chọn nơi lưu tệp nhận:** Mặc định tệp nhận được lưu vào `Download/ZCL Teleport`. Bạn có thể đổi sang thư mục khác bất kỳ trong tab **Cài đặt** -> **Chọn thư mục**.
+- **Cài đặt:** Tải tệp `zcl-teleport-android-2.1.0.apk` từ trang phát hành của dự án và cho phép cài đặt từ nguồn tin cậy trên thiết bị Android 10 trở lên.
+- **Ghép đôi với máy tính hoặc điện thoại khác:** Kết nối chung mạng Wi-Fi (hoặc dùng điểm phát Wi-Fi di động trên điện thoại). Trên trang chính, bấm **Ghép đôi máy mới** để quét tự động trên màn hình vòng tròn (hoặc chuyển sang **Dạng danh sách**), hay gõ trực tiếp địa chỉ `IP:cổng` rồi đối chiếu mã 6 chữ số trên cả hai màn hình.
+- **Chia sẻ nhanh từ ứng dụng khác:** Trong Thư viện ảnh, Trình duyệt tệp hoặc Trình duyệt web, bấm **Chia sẻ**, chọn **ZCL Teleport**, rồi chạm vào máy muốn gửi trên trang chính.
+- **Xem thông tin máy và đổi nơi lưu tệp:** Trong cuộc trò chuyện, bấm biểu tượng chữ `i` ở góc trên để xem mã máy, kết nối lại hoặc hủy ghép đôi. Mặc định tệp nhận được lưu vào `Download/ZCL Teleport`; bạn có thể đổi sang thư mục khác bất kỳ trong biểu tượng bánh răng (**Cài đặt → Chung → Thư mục nhận → Đổi…**).
 - **Lưu ý khi gửi tệp nhiều GiB:** Không cần giữ sáng màn hình vì ứng dụng giữ dịch vụ nền trong lúc truyền và tự tắt khi xong; trên một số máy có chế độ tối ưu pin gắt, nên đặt ngoại lệ pin cho ZCL Teleport nếu muốn truyền liên tục nhiều giờ.
 
 ---

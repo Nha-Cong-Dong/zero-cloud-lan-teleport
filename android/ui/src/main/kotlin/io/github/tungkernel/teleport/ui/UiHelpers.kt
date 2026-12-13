@@ -3,7 +3,11 @@ package io.github.tungkernel.teleport.ui
 import android.net.Uri
 import io.github.tungkernel.teleport.app.AppSettings
 import io.github.tungkernel.teleport.app.ChatEntry
+import io.github.tungkernel.teleport.app.PeerStatus
+import io.github.tungkernel.teleport.app.TransferNoteKey
 import io.github.tungkernel.teleport.app.TransferSnapshot
+import io.github.tungkernel.teleport.app.formatTransferNote
+import io.github.tungkernel.teleport.core.Direction
 import io.github.tungkernel.teleport.core.Links
 import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.net.TeleportClient
@@ -59,21 +63,26 @@ fun parseManualHostPort(
     return ManualEndpoint(ip = pair.first, port = pair.second)
 }
 
-/** Định dạng kích thước byte theo B / KiB / MiB / GiB gọn gàng cho thẻ truyền tệp. */
-fun formatByteSize(bytes: Long): String {
+/** Định dạng kích thước byte theo B / KB / MB / GB (hệ 1024, dấu phẩy tiếng Việt như bản máy tính). */
+fun formatByteSize(
+    bytes: Long,
+    language: String = AppSettings.LANG_VI,
+): String {
     val safe = bytes.coerceAtLeast(0L)
-    return when {
-        safe < KIB_LIMIT -> "$safe B"
-        safe < MIB_LIMIT -> String.format(Locale.US, "%.1f KiB", safe.toDouble() / UNIT_STEP)
-        safe < GIB_LIMIT ->
-            String.format(Locale.US, "%.1f MiB", safe.toDouble() / (UNIT_STEP * UNIT_STEP))
-        else ->
-            String.format(
-                Locale.US,
-                "%.2f GiB",
-                safe.toDouble() / (UNIT_STEP * UNIT_STEP * UNIT_STEP),
-            )
-    }
+    val formatted =
+        when {
+            safe < KIB_LIMIT -> "$safe B"
+            safe < MIB_LIMIT -> String.format(Locale.US, "%.1f KB", safe.toDouble() / UNIT_STEP)
+            safe < GIB_LIMIT ->
+                String.format(Locale.US, "%.1f MB", safe.toDouble() / (UNIT_STEP * UNIT_STEP))
+            else ->
+                String.format(
+                    Locale.US,
+                    "%.2f GB",
+                    safe.toDouble() / (UNIT_STEP * UNIT_STEP * UNIT_STEP),
+                )
+        }
+    return if (language == AppSettings.LANG_EN) formatted else formatted.replace('.', ',')
 }
 
 /** Mục hiển thị đã trộn theo thời gian trên dòng chat (tin nhắn hoặc lượt truyền tệp). */
@@ -140,24 +149,140 @@ fun accentLabelFor(
     accent: String,
 ): String =
     when (accent) {
+        AppSettings.ACCENT_MINT -> copy.accentMint
         AppSettings.ACCENT_OCEAN -> copy.accentOcean
-        AppSettings.ACCENT_FOREST -> copy.accentForest
+        AppSettings.ACCENT_VIOLET -> copy.accentViolet
+        AppSettings.ACCENT_ROSE -> copy.accentRose
         AppSettings.ACCENT_AMBER -> copy.accentAmber
-        AppSettings.ACCENT_CORAL -> copy.accentCoral
-        AppSettings.ACCENT_INDIGO -> copy.accentIndigo
-        AppSettings.ACCENT_SLATE -> copy.accentSlate
-        else -> accent.replaceFirstChar { it.uppercase() }
+        AppSettings.ACCENT_GRAPHITE -> copy.accentGraphite
+        else -> copy.accentMint
     }
+
+/** Nhãn trạng thái đã dịch của một lượt truyền; không bao giờ trả tên enum thô. */
+fun transferStatusLabel(
+    copy: UiCopy,
+    direction: Direction,
+    status: TransferStatus,
+): String {
+    val sending = direction == Direction.SEND
+    return when (status) {
+        TransferStatus.QUEUED -> copy.statusQueued
+        TransferStatus.WAITING -> if (sending) copy.statusWaitingPeer else copy.statusWaitingYou
+        TransferStatus.TRANSFERRING -> if (sending) copy.statusSending else copy.statusReceiving
+        TransferStatus.VERIFYING -> copy.statusVerifying
+        TransferStatus.SAVING -> copy.statusSaving
+        TransferStatus.RECONNECTING -> copy.statusReconnecting
+        TransferStatus.COMPLETED -> if (sending) copy.statusSent else copy.statusSaved
+        TransferStatus.REJECTED -> copy.statusRejected
+        TransferStatus.CANCELLED -> copy.statusCancelled
+        TransferStatus.FAILED -> copy.statusFailed
+    }
+}
+
+/** Dòng trạng thái của thẻ truyền: ghi chú đã dịch của `:app` nếu có, không thì nhãn theo [transferStatusLabel]. */
+fun transferStatusLine(
+    copy: UiCopy,
+    snapshot: TransferSnapshot,
+    language: String,
+): String {
+    if (snapshot.statusNoteKey != TransferNoteKey.NONE) {
+        return formatTransferNote(snapshot.statusNoteKey, language)
+    }
+    return snapshot.statusMessage.ifBlank { transferStatusLabel(copy, snapshot.direction, snapshot.status) }
+}
+
+/** Định dạng số file của một lượt truyền theo ngôn ngữ hiện hành. */
+fun formatFileCount(
+    copy: UiCopy,
+    count: Int,
+): String = String.format(Locale.US, copy.fileCountTemplate, count.coerceAtLeast(0))
+
+/**
+ * Rút gọn tên file dài bằng `…` ở giữa, giữ đầu tên và phần đuôi (gồm phần mở rộng) để vẫn nhận ra loại file.
+ * Chuỗi không quá [maxChars] ký tự giữ nguyên.
+ */
+fun shortenMiddle(
+    name: String,
+    maxChars: Int = DEFAULT_NAME_CHARS,
+): String {
+    if (name.length <= maxChars || maxChars < MIN_SHORTEN_CHARS) {
+        return name
+    }
+    val keep = maxChars - 1
+    val head = keep / 2
+    val tail = keep - head
+    return name.take(head) + "…" + name.takeLast(tail)
+}
+
+private const val DEFAULT_NAME_CHARS = 36
+private const val MIN_SHORTEN_CHARS = 5
 
 /** Kiểm tra xem còn lượt truyền nào đang chạy để quyết định vòng đời `TeleportService`. */
 fun hasActiveTransfer(transfers: List<TransferSnapshot>): Boolean =
     transfers.any { t ->
-        t.status == TransferStatus.WAITING ||
+        t.status == TransferStatus.QUEUED ||
+            t.status == TransferStatus.WAITING ||
             t.status == TransferStatus.TRANSFERRING ||
             t.status == TransferStatus.VERIFYING ||
             t.status == TransferStatus.SAVING ||
             t.status == TransferStatus.RECONNECTING
     }
+
+/** Sắp xếp danh sách máy ở Trang chính: chờ nhận/đang truyền → trực tuyến → hoạt động gần nhất → tên. */
+fun sortPeersForHome(
+    peers: List<PeerStatus>,
+    messages: List<ChatEntry>,
+    transfers: List<TransferSnapshot>,
+): List<PeerStatus> {
+    val waitingOfferPeers =
+        transfers
+            .filter { it.direction == Direction.RECEIVE && it.status == TransferStatus.WAITING }
+            .mapTo(HashSet()) { it.peerDeviceId }
+    val activePeers =
+        transfers
+            .filter { hasActiveTransfer(listOf(it)) }
+            .mapTo(HashSet()) { it.peerDeviceId }
+    val lastActivityByPeer = HashMap<String, Long>()
+    for (m in messages) {
+        val prev = lastActivityByPeer[m.peerDeviceId] ?: 0L
+        if (m.timestampMs > prev) lastActivityByPeer[m.peerDeviceId] = m.timestampMs
+    }
+    for (tx in transfers) {
+        val prev = lastActivityByPeer[tx.peerDeviceId] ?: 0L
+        if (tx.timestampMs > prev) lastActivityByPeer[tx.peerDeviceId] = tx.timestampMs
+    }
+    return peers.sortedWith(
+        compareByDescending<PeerStatus> { it.deviceId in waitingOfferPeers }
+            .thenByDescending { it.deviceId in activePeers }
+            .thenByDescending { it.online }
+            .thenByDescending { lastActivityByPeer[it.deviceId] ?: 0L }
+            .thenBy { it.name.lowercase(Locale.ROOT) },
+    )
+}
+
+/** Lọc danh sách mục trò chuyện theo từ khóa [query] (tin nhắn hoặc tên file). */
+fun filterChatTimeline(
+    timeline: List<ChatTimelineItem>,
+    query: String,
+): List<ChatTimelineItem> {
+    val q = query.trim().lowercase(Locale.ROOT)
+    if (q.isEmpty()) {
+        return timeline
+    }
+    return timeline.filter { item ->
+        when (item) {
+            is ChatTimelineItem.Message -> item.entry.text.lowercase(Locale.ROOT).contains(q)
+            is ChatTimelineItem.Transfer -> {
+                val s = item.snapshot
+                s.currentFileName.lowercase(Locale.ROOT).contains(q) ||
+                    s.files.any { f ->
+                        f.name.lowercase(Locale.ROOT).contains(q) || f.relPath.lowercase(Locale.ROOT).contains(q)
+                    } ||
+                    s.exportedFiles.any { it.displayName.lowercase(Locale.ROOT).contains(q) }
+            }
+        }
+    }
+}
 
 /** Khóa trạng thái dùng để khử trùng và giới hạn tần suất cập nhật thông báo nền. */
 data class NotificationKey(

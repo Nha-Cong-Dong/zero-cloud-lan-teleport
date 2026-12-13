@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Bản tối: nền trùng token `surface` tối (#141416). -->
+    <style name="Theme.Teleport" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/teleport_window_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

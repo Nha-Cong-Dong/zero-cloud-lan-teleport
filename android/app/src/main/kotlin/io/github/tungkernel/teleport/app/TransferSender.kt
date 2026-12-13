@@ -173,9 +173,14 @@ internal class TransferSender(
         val fileState = transfer.state.files[fileIndex]
         val md = MessageDigest.getInstance("SHA-256")
         val digests = transfer.sentBlockDigests.getOrPut(fileIndex) { arrayOfNulls(fileState.blockCount) }
-        val limit = config.settingsProvider().speedLimitBytesPerSec
-        val bucket = if (limit > 0L) TokenBucket(rate = limit.toDouble()) else null
+        var activeLimit = config.settingsProvider().speedLimitBytesPerSec
+        var bucket = if (activeLimit > 0L) TokenBucket(rate = activeLimit.toDouble()) else null
         for (idx in missing) {
+            val currentLimit = config.settingsProvider().speedLimitBytesPerSec
+            if (currentLimit != activeLimit) {
+                activeLimit = currentLimit
+                bucket = if (activeLimit > 0L) TokenBucket(rate = activeLimit.toDouble()) else null
+            }
             val payload =
                 try {
                     config.diskExecutor.submit { src.readBlock(idx, Blocks.BLOCK_SIZE) }

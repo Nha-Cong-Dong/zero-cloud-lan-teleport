@@ -1,57 +1,99 @@
 package io.github.tungkernel.teleport.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.github.tungkernel.teleport.app.PairingPrompt
+import io.github.tungkernel.teleport.core.PairingTimings
+import io.github.tungkernel.teleport.core.WARN_RECENT_CODES
 import io.github.tungkernel.teleport.ui.R
 import io.github.tungkernel.teleport.ui.UiCopy
+import io.github.tungkernel.teleport.ui.theme.CODE_FONT_SCALE
+import io.github.tungkernel.teleport.ui.theme.Teleport
+import io.github.tungkernel.teleport.ui.theme.TeleportDimens
+import kotlinx.coroutines.delay
+import java.util.Locale
 
-/** Hộp thoại đối chiếu mã ghép đôi 6 số (`XXX XXX`). */
+/**
+ * Hộp đối chiếu mã ghép đôi, đúng thứ tự chống giả mã của mvp mục 7.2 như `pairing.py` bản máy tính:
+ * tiêu đề chỉ “Ghép đôi” → dòng đầu cố định theo vai → mã 6 số trong hai nhóm ba ô → cảnh báo nhiều mã →
+ * tên máy kia → đếm ngược → “Không trùng” / “Trùng khớp”. Trước khi bấm “Trùng khớp”, đóng hộp là “Không trùng”.
+ * [waitingForPeer] = true sau khi đã bấm “Trùng khớp”: chỉ còn dòng chờ và nút “Đóng”.
+ */
 @Composable
 fun PairingDialog(
     prompt: PairingPrompt,
+    waitingForPeer: Boolean,
     copy: UiCopy,
     onConfirm: () -> Unit,
     onReject: () -> Unit,
 ) {
-    AlertDialog(
+    val t = Teleport.tokens
+    Dialog(
         onDismissRequest = onReject,
-        icon = {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_shield),
-                contentDescription = null,
-            )
-        },
-        title = { Text(text = copy.pairingTitle) },
-        text = { PairingDialogBody(prompt = prompt, copy = copy) },
-        confirmButton = {
-            Button(onClick = onConfirm) {
-                Text(text = copy.confirmLabel)
+        properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(TeleportDimens.RadiusBlock),
+            color = t.surfaceRaised,
+            contentColor = t.text,
+            modifier = Modifier.padding(16.dp).widthIn(max = 460.dp).fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                PairingDialogBody(prompt = prompt, copy = copy)
+                Spacer(Modifier.height(20.dp))
+                PairingDialogFooter(
+                    waitingForPeer = waitingForPeer,
+                    copy = copy,
+                    onConfirm = onConfirm,
+                    onReject = onReject,
+                )
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onReject) {
-                Text(text = copy.rejectLabel)
-            }
-        },
-    )
+        }
+    }
 }
 
 @Composable
@@ -59,30 +101,172 @@ private fun PairingDialogBody(
     prompt: PairingPrompt,
     copy: UiCopy,
 ) {
-    Column(
+    Text(
+        text = copy.pairingTitle,
+        style = MaterialTheme.typography.titleLarge,
+        modifier = Modifier.fillMaxWidth().semantics { heading() },
+    )
+    Spacer(Modifier.height(12.dp))
+    Text(
+        text = if (prompt.isResponder) copy.pairingRequestHint else copy.pairingCompareHint,
+        style = MaterialTheme.typography.bodyMedium,
         modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = "${prompt.peerName} (${prompt.peerOs})",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = copy.pairingSubtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = prompt.formattedCode,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 32.sp,
-            letterSpacing = 3.sp,
-            color = MaterialTheme.colorScheme.primary,
+    )
+    Spacer(Modifier.height(20.dp))
+    PairingCode(code = prompt.code, label = copy.pairingCodeLabel)
+    if (prompt.isResponder && prompt.recentCodes >= WARN_RECENT_CODES) {
+        Spacer(Modifier.height(16.dp))
+        NoticeBanner(
+            text = String.format(Locale.US, copy.pairingWarningTemplate, prompt.recentCodes),
+            tone = Tone.WARNING,
+            icon = R.drawable.ic_warning,
         )
     }
+    Spacer(Modifier.height(16.dp))
+    ToneText(
+        text =
+            String.format(
+                Locale.US,
+                copy.pairingPeerTemplate,
+                prompt.peerName,
+                prompt.peerDeviceId.take(PEER_ID_CHARS),
+                prompt.peerAddress.ifBlank { prompt.peerOs },
+            ),
+        tone = Tone.MUTED,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(14.dp))
+    Countdown(expiresAtMs = prompt.expiresAtMs, copy = copy)
 }
+
+@Composable
+private fun PairingDialogFooter(
+    waitingForPeer: Boolean,
+    copy: UiCopy,
+    onConfirm: () -> Unit,
+    onReject: () -> Unit,
+) {
+    if (waitingForPeer) {
+        ToneText(text = copy.pairingWaitingPeer, tone = Tone.ACCENT, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(16.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            SecondaryButton(text = copy.closeLabel, onClick = onReject)
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+        ) {
+            SecondaryButton(text = copy.pairNoMatchLabel, onClick = onReject)
+            PrimaryButton(text = copy.pairMatchLabel, onClick = onConfirm)
+        }
+    }
+}
+
+private const val PEER_ID_CHARS = 8
+private const val CODE_GROUP = 3
+
+/** Mã vẽ thành hai nhóm ba ô bo `RADIUS_CONTROL` viền `border_strong`, tự co trên màn 360 dp tránh tràn. */
+@Composable
+private fun PairingCode(
+    code: String,
+    label: String,
+) {
+    val t = Teleport.tokens
+    val digits = code.filter { it.isDigit() }
+    val baseSp = MaterialTheme.typography.bodyLarge.fontSize.value * CODE_FONT_SCALE
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val groupGap = if (maxWidth < 300.dp) 10.dp else 14.dp
+        val digitGap = if (maxWidth < 300.dp) 4.dp else 6.dp
+        val cellW = ((maxWidth - groupGap - digitGap * 4) / 6).coerceIn(32.dp, 46.dp)
+        val fontSize = if (cellW < 38.dp) (baseSp * 0.78f).sp else baseSp.sp
+        Row(
+            modifier =
+                Modifier.semantics {
+                    contentDescription = "$label ${digits.chunked(CODE_GROUP).joinToString(" ")}"
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            digits.forEachIndexed { index, ch ->
+                if (index == CODE_GROUP) {
+                    Spacer(Modifier.width(groupGap))
+                } else if (index > 0) {
+                    Spacer(Modifier.width(digitGap))
+                }
+                val shape = RoundedCornerShape(TeleportDimens.RadiusControl)
+                Box(
+                    modifier =
+                        Modifier
+                            .width(cellW)
+                            .aspectRatio(0.75f)
+                            .clip(shape)
+                            .background(t.surface)
+                            .border(TeleportDimens.Hairline, t.borderStrong, shape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = ch.toString(),
+                        fontSize = fontSize,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = t.text,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Thanh và chữ đếm ngược “Còn n giây để xác nhận”; chuyển tông cảnh báo khi còn ≤ 10 giây (mvp 7.2). */
+@Composable
+private fun Countdown(
+    expiresAtMs: Long,
+    copy: UiCopy,
+) {
+    if (expiresAtMs <= 0L) return
+    val t = Teleport.tokens
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(expiresAtMs) {
+        while (now < expiresAtMs) {
+            delay(COUNTDOWN_TICK_MS)
+            now = System.currentTimeMillis()
+        }
+    }
+    val leftMs = (expiresAtMs - now).coerceAtLeast(0L)
+    val leftSec = (leftMs + MS_PER_SEC.toLong() - 1) / MS_PER_SEC.toLong()
+    val urgent = isPairingCountdownUrgent(leftSec)
+    val totalMs = (PairingTimings.CONFIRM_TIMEOUT * MS_PER_SEC).toLong()
+    Column(modifier = Modifier.fillMaxWidth()) {
+        LinearProgressIndicator(
+            progress = { (leftMs.toFloat() / totalMs).coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth().height(TeleportDimens.ProgressHeight).clip(RoundedCornerShape(2.dp)),
+            color = if (urgent) t.warning else t.accentStrong,
+            trackColor = t.track,
+            gapSize = 0.dp,
+            drawStopIndicator = {},
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                painter = painterResource(R.drawable.ic_shield_checkmark),
+                contentDescription = null,
+                tint = if (urgent) t.warning else t.textMuted,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            ToneText(
+                text = String.format(Locale.US, copy.pairingCountdownTemplate, leftSec),
+                tone = if (urgent) Tone.WARNING else Tone.MUTED,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+internal fun isPairingCountdownUrgent(remainingSeconds: Long): Boolean = remainingSeconds in 1L..URGENT_COUNTDOWN_SEC
+
+private const val URGENT_COUNTDOWN_SEC = 10L
+private const val COUNTDOWN_TICK_MS = 250L
+private const val MS_PER_SEC = 1000.0

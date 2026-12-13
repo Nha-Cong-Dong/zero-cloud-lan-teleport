@@ -4,6 +4,7 @@ import io.github.tungkernel.teleport.core.BlockHeader
 import io.github.tungkernel.teleport.core.Blocks
 import io.github.tungkernel.teleport.core.Cancel
 import io.github.tungkernel.teleport.core.DataOpen
+import io.github.tungkernel.teleport.core.Filenames
 import io.github.tungkernel.teleport.core.Resume
 import io.github.tungkernel.teleport.core.TransferConstants
 import io.github.tungkernel.teleport.core.TransferFailureDetail
@@ -13,10 +14,15 @@ import io.github.tungkernel.teleport.net.ConnectionLostError
 import io.github.tungkernel.teleport.net.TeleportConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 internal interface ReceiverCallbacks {
     fun publish(
@@ -130,7 +136,12 @@ internal class TransferReceiver(
             transfer.stateMutex.withLock {
                 val s = transfer.stagingSession
                 val st = transfer.state
-                if (s == null || opening.fileIndex != st.currentFileIndex || opening.resumeSeq != st.resumeSeq) {
+                val valid =
+                    s != null &&
+                        st.status == TransferStatus.TRANSFERRING &&
+                        opening.fileIndex == st.currentFileIndex &&
+                        opening.resumeSeq == st.resumeSeq
+                if (!valid) {
                     null
                 } else {
                     transfer.activeDataConn = conn
@@ -391,22 +402,38 @@ internal class TransferReceiver(
         exporter: ReceiveExporter,
     ): ExportedFile? =
         try {
+            val exportRelPath = resolveExportRelPath(transfer, session.relPath)
             config.diskExecutor.submit {
                 session.closeHandles()
                 val mime = guessMimeType(session.relPath)
-                val res = exporter.exportFile(session.partFile, session.relPath, session.isDir, mime)
+                val res = exporter.exportFile(session.partFile, exportRelPath, session.isDir, mime)
                 session.deleteTempFiles()
                 res
             }
         } catch (e: CancellationException) {
-            val cleanup = failAfterSaving(transfer)
-            callbacks.completeCleanup(cleanup)
+            withContext(NonCancellable) {
+                val cleanup = failAfterSaving(transfer)
+                callbacks.completeCleanup(cleanup)
+            }
             throw e
         } catch (_: Throwable) {
             val cleanup = failAfterSaving(transfer)
             callbacks.completeCleanup(cleanup)
             null
         }
+
+    private fun resolveExportRelPath(
+        transfer: ActiveTransfer,
+        relPath: String,
+    ): String {
+        if (!config.settingsProvider().subfolderPerTransfer || transfer.state.files.size <= 1) {
+            return relPath
+        }
+        val safePeer = Filenames.prepareOutgoingName(transfer.peerName).ifBlank { "Device" }
+        val stamp = SimpleDateFormat("yyyy-MM-dd HH-mm", Locale.US).format(Date(transfer.createdAtMs))
+        val folder = "$safePeer ($stamp)"
+        return "$folder/$relPath"
+    }
 
     private suspend fun finishExportedFileLocked(
         transfer: ActiveTransfer,
@@ -504,10 +531,16 @@ internal class TransferReceiver(
         val fIdx = st.currentFileIndex
         syncBitfieldSnapshot(st.files[fIdx], session.bitfield)
         callbacks.publish(transfer)
-        config.controlLink.sendControl(
-            st.peerDeviceId,
-            Resume(st.transferId, fIdx, st.resumeSeq, session.bitfield.toBase64()),
-        )
-        maybeClientOpenDataForReceive(transfer, fIdx, st.resumeSeq)
+        try {
+            config.controlLink.sendControl(
+                st.peerDeviceId,
+                Resume(st.transferId, fIdx, st.resumeSeq, session.bitfield.toBase64()),
+            )
+            maybeClientOpenDataForReceive(transfer, fIdx, st.resumeSeq)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Kết nối điều khiển đã đứt trong lúc gửi Resume; chờ bước nối lại xử lý.
+        }
     }
 }

@@ -2,8 +2,8 @@
 
 Viết theo đặc tả, không theo code:
 
-- 43 tên Fluent UI System Icons (42 của A2 + `color` của D6; `_20_regular`; năm tên có thêm
-  `_24_regular`), 48 file
+- 45 tên Fluent UI System Icons (42 của A2 + `color` của D6 + `phone`, `share_android` cho Android;
+  `_20_regular`; năm tên có thêm `_24_regular`), 50 file
   `assets/icons/<tên>_<cỡ>_regular.svg` đọc qua `importlib.resources.files("teleport.ui")`.
 - `pixmap(name, size, color, dpr=1.0)`: cỡ vật lý `round(size*dpr)`, `devicePixelRatio() == dpr`, tô bằng
   `CompositionMode_SourceIn` (mọi điểm ảnh alpha ≥ 128 có RGB = màu truyền, lệch ≤ 2 mỗi kênh); cache theo
@@ -35,7 +35,8 @@ from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
 
 UI_SRC = Path(__file__).resolve().parents[2] / "src" / "teleport" / "ui"
 
-# Danh sách tên trong spec (mục A2, “Icon”), 42 tên theo bản sửa của hoi-lai, cộng `color` (spec D6).
+# Danh sách tên trong spec (mục A2, “Icon”), 42 tên theo bản sửa của hoi-lai, cộng `color` (spec D6)
+# cùng `phone`, `share_android` (dùng chung nguồn biểu tượng cho bản Android v2.1.0).
 SPEC_NAMES = frozenset(
     {
         "search", "settings", "add", "chevron_left", "more_horizontal",
@@ -49,6 +50,7 @@ SPEC_NAMES = frozenset(
         "cloud_off", "shield_checkmark", "arrow_sync",
         "globe", "lock_closed", "arrow_swap", "wrench",
         "color",  # spec D6: icon mục “Giao diện” của Cài đặt
+        "phone", "share_android",  # nguồn biểu tượng dùng chung cho Android v2.1.0
     }
 )  # fmt: skip
 # Tên có dấu † trong spec: thêm bản 24 px.
@@ -118,10 +120,10 @@ def assert_tinted(pixmap: QPixmap, color: QColor, label: str = "") -> None:
 # =================================================================================================
 
 
-def test_spec_lists_43_names_and_48_files():
-    """Tự kiểm bảng của test: spec (hoi-lai 30/10) chốt 42 tên, 47 file; spec D6 thêm `color`."""
-    assert len(SPEC_NAMES) == 43
-    assert len(ALL_PAIRS) == 48
+def test_spec_lists_45_names_and_50_files():
+    """Tự kiểm bảng: A2 (42 tên, 47 file), D6 (`color`) và Android (`phone`, `share_android`)."""
+    assert len(SPEC_NAMES) == 45
+    assert len(ALL_PAIRS) == 50
 
 
 def test_every_spec_icon_has_its_svg_file():

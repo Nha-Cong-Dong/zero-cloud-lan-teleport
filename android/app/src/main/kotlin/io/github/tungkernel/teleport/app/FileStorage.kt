@@ -13,6 +13,7 @@ import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.system.Os
 import android.webkit.MimeTypeMap
 import io.github.tungkernel.teleport.core.Blocks
@@ -514,7 +515,8 @@ class AndroidMediaStoreExporter(
             copyPartToUri(partFile, insertedUri)
             val clearPending = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
             resolver.update(insertedUri, clearPending, null, null)
-            return ExportedFile(displayName, cleanRel, insertedUri.toString())
+            val actualName = queryActualDisplayName(resolver, insertedUri) ?: displayName
+            return ExportedFile(actualName, cleanRel, insertedUri.toString())
         } catch (e: Exception) {
             runCatching { resolver.delete(insertedUri, null, null) }
             throw e
@@ -670,7 +672,8 @@ class AndroidSafTreeExporter(
                         ?: throw IOException("Không mở được luồng ghi SAF: $docUri")
                 copyFileToOutputStream(partFile, out)
             }
-            return ExportedFile(fileName, cleanRel, docUri.toString())
+            val actualName = queryActualDisplayName(resolver, docUri) ?: fileName
+            return ExportedFile(actualName, cleanRel, docUri.toString())
         } catch (e: Exception) {
             runCatching { DocumentsContract.deleteDocument(resolver, docUri) }
             throw e
@@ -791,6 +794,20 @@ fun guessMimeType(fileName: String): String? {
         }.getOrNull()
     return systemMime?.takeIf { it.isNotBlank() } ?: FALLBACK_MIME_TYPES[ext]
 }
+
+private fun queryActualDisplayName(
+    resolver: ContentResolver,
+    uri: Uri,
+): String? =
+    runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) {
+                return@use null
+            }
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && !cursor.isNull(idx)) cursor.getString(idx)?.takeIf(String::isNotBlank) else null
+        }
+    }.getOrNull()
 
 private const val STREAM_COPY_BUFFER_SIZE = 64 * 1024
 

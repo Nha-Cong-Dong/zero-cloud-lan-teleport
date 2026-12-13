@@ -10,8 +10,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import io.github.tungkernel.teleport.app.TeleportService
 
-/** Activity chính của ZCL Teleport; tiếp nhận Share Sheet và hiển thị giao diện Compose. */
+/** Activity chính của ZCL Teleport; tiếp nhận Share Sheet, deep-link thông báo và hiển thị giao diện Compose. */
 class MainActivity : ComponentActivity() {
     private lateinit var host: TeleportAppHost
 
@@ -23,17 +24,41 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         host = TeleportAppHost.getInstance(applicationContext)
         if (savedInstanceState == null) {
-            host.onIncomingShare(intent)
+            handleLaunchIntent(intent)
         }
-        requestNotificationPermissionIfNeeded()
+        if (host.settings.value.onboardingCompleted) {
+            requestNotificationPermissionIfNeeded()
+        }
         setContent {
-            TeleportAppRoot(host = host)
+            TeleportAppRoot(
+                host = host,
+                onRequestNotificationPermission = ::requestNotificationPermissionIfNeeded,
+            )
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        host.setForeground(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        host.setForeground(false)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleLaunchIntent(intent)
+    }
+
+    private fun handleLaunchIntent(intent: Intent?) {
+        val openPeerId = intent?.getStringExtra(TeleportService.EXTRA_OPEN_PEER_ID)
+        if (!openPeerId.isNullOrBlank()) {
+            host.selectPeer(openPeerId)
+            return
+        }
         host.onIncomingShare(intent)
     }
 

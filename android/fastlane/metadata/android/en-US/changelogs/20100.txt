@@ -1,0 +1,4 @@
+ZCL Teleport 2.1.0 for Android:
+- Desktop design parity: 24 color tokens, 6 accents (Mint default), Bricolage Grotesque headings, Fluent icons, and 2–3 pane wide layouts.
+- Upgraded chat: image thumbnails & lightbox, per-file open/share, resend, clipboard paste, chat search, auto-reconnect, and transfer queue.
+- Added onboarding, incoming offer dialog, Accept/Decline notifications, per-device auto-accept, circular Find Devices, and 6-section Settings.
