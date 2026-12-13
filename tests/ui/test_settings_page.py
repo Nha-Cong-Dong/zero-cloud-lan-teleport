@@ -46,17 +46,17 @@ _DOCS = Path(__file__).resolve().parents[2] / "docs"
 # ---- Câu chữ (spec D2 1.9; OTHER theo 9.7) -----------------------------------------------------
 TITLE = "Cài đặt"
 # Spec D6 thêm “Giao diện” (icon `color`) ở vị trí thứ 2.
-NAV = ("Chung", "Giao diện", "Quyền riêng tư", "Thiết bị tin cậy", "Truyền file", "Nâng cao")
-NAV_ICONS = ("settings", "color", "eye_off", "shield_checkmark", "arrow_swap", "wrench")
-NAME_LABEL = "Tên thiết bị"
+NAV = ("Chung", "Giao diện", "Thiết bị & Riêng tư", "Nâng cao")
+NAV_ICONS = ("settings", "color", "shield_checkmark", "wrench")
+NAME_LABEL = "Tên máy"
 NAME_HIDDEN = "Máy này đang ẩn nên chỉ máy đã ghép đôi thấy tên này."
-NAME_EMPTY = "Hãy nhập tên thiết bị."
-NAME_INVALID = "Tên thiết bị cần từ 1 đến 64 ký tự và không có ký tự điều khiển."
+NAME_EMPTY = "Hãy nhập tên máy."
+NAME_INVALID = "Tên máy cần từ 1 đến 64 ký tự và không có ký tự điều khiển."
 RECEIVE_DIR = "Thư mục nhận"
 OPEN = "Mở"
 CHANGE = "Đổi…"
 LANGUAGE = "Ngôn ngữ"
-SYSTEM_LANGUAGE = "Theo hệ điều hành"
+SYSTEM_LANGUAGE = "Theo hệ thống"
 _OS_NAME = (
     "Windows"
     if sys.platform == "win32"
@@ -86,8 +86,11 @@ HISTORY_HINT = (
     "Teleport chỉ lưu tên file, cỡ và kết quả của các lượt truyền trên máy này, không lưu nội dung."
 )
 CLEAR_HISTORY = "Xóa toàn bộ lịch sử…"
-DEVICES_INTRO = "Các máy đã ghép đôi với máy này. Bỏ chọn “Hỏi trước khi nhận” để tự nhận file từ máy đó."
-ASK = "Hỏi trước khi nhận"
+DEVICES_INTRO = (
+    "Bật “Tự động nhận file” để không cần xác nhận mỗi lần gửi từ máy đó. "
+    "Clipboard chỉ đồng bộ khi cả hai máy cùng bật."
+)
+ASK = "Tự động nhận file"
 UNPAIR = "Hủy ghép đôi…"
 ST_CONNECTED = "đã kết nối"
 ST_ONLINE = "đang trong mạng"
@@ -211,9 +214,9 @@ def buttons_with_text(root: QWidget, text: str) -> list:
 
 
 def section_index(name: str) -> int:
-    from teleport.ui.settings import Section
+    from teleport.ui.settings import NAV_SECTIONS, Section, canonical_section
 
-    return list(Section).index(Section[name])
+    return list(NAV_SECTIONS).index(canonical_section(Section[name]))
 
 
 def open_section(page, name: str) -> QWidget:
@@ -399,7 +402,7 @@ def open_settings(qtbot, w) -> None:
 def test_nav_six_sections_order_icons_names(qtbot, monkeypatch):
     from teleport.ui import icons
     from teleport.ui.radar import DeviceListModel
-    from teleport.ui.settings import Section, SettingsPage
+    from teleport.ui.settings import NAV_SECTIONS, Section, SettingsPage
 
     requested: list[tuple[str, int]] = []
     real_pixmap, real_icon = icons.pixmap, icons.icon
@@ -425,12 +428,13 @@ def test_nav_six_sections_order_icons_names(qtbot, monkeypatch):
     assert page.nav.objectName() == "settingsNav"
     names = ["GENERAL", "APPEARANCE", "PRIVACY", "DEVICES", "TRANSFER", "ADVANCED"]
     assert [s.name for s in Section] == names
-    assert page.nav.count() == 6
-    assert [page.nav.item(i).text() for i in range(6)] == list(NAV)
-    assert all(not page.nav.item(i).icon().isNull() for i in range(6))
+    assert [s.name for s in NAV_SECTIONS] == ["GENERAL", "APPEARANCE", "DEVICES", "ADVANCED"]
+    assert page.nav.count() == 4
+    assert [page.nav.item(i).text() for i in range(4)] == list(NAV)
+    assert all(not page.nav.item(i).icon().isNull() for i in range(4))
     for name in NAV_ICONS:
         assert (name, 20) in requested, f"icon {name!r} cỡ 20 của nav (9.2)"
-    assert page.sections.count() == 6
+    assert page.sections.count() == 4
     assert page.nav.width() == 224 or page.nav.maximumWidth() == 224 or page.nav.minimumWidth() == 224
     assert TITLE in joined(page)
 
@@ -440,12 +444,12 @@ def test_nav_arrow_keys_switch_section(ui):
     activate(ui.qtbot, page)
     page.nav.setCurrentRow(0)
     page.nav.setFocus(Qt.FocusReason.TabFocusReason)
-    for want in (1, 2, 3, 4, 5, 5):
+    for want in (1, 2, 3, 3):
         QTest.keyClick(page.nav, Qt.Key.Key_Down)
         assert page.nav.currentRow() == want
         assert page.sections.currentIndex() == want
     QTest.keyClick(page.nav, Qt.Key.Key_Up)
-    assert page.sections.currentIndex() == 4
+    assert page.sections.currentIndex() == 2
 
 
 def test_show_section_selects_nav_row(ui):
@@ -824,7 +828,7 @@ def test_rate_limit_checkbox_and_spin_emit_bytes(ui):
     activate(ui.qtbot, page)
     open_section(page, "TRANSFER")
     assert RATE in joined(page.sections.currentWidget())
-    assert plain(page.rate_checkbox.text()) == RATE_CHECK
+    assert page.rate_checkbox.accessibleName() == RATE
     spin = page.rate_spin
     assert spin.decimals() == 1
     assert spin.suffix() == " MB/s"
@@ -1025,8 +1029,8 @@ def test_ask_checkbox_emits_id_and_value(ui):
     ui.devices([b, c])
     page.set_device_settings({b.device_id: DeviceSettings(ask_before_receive=False)})
     row_b, row_c = row_of(page, b.device_id), row_of(page, c.device_id)
-    assert not row_b.ask_checkbox.isChecked()
-    assert row_c.ask_checkbox.isChecked(), "không có mục → mặc định hỏi"
+    assert row_b.ask_checkbox.isChecked(), "ask_before_receive=False → tự động nhận đang bật"
+    assert not row_c.ask_checkbox.isChecked(), "không có mục → mặc định hỏi (tự động nhận tắt)"
     assert ui.spy.log == []
     row_b.ask_checkbox.click()
     row_c.ask_checkbox.click()
@@ -1100,7 +1104,7 @@ def test_devices_empty_state_shows_not_paired_illustration(ui):
 def test_manual_check_updates_control_only_in_advanced(ui):
     page = ui.page
     ui.devices([view("May-B")])
-    for name in ("GENERAL", "PRIVACY", "DEVICES", "TRANSFER"):
+    for name in ("GENERAL", "APPEARANCE", "DEVICES"):
         section = open_section(page, name)
         text = " | ".join(
             plain(b.text()) for b in section.findChildren(QAbstractButton) if b.isVisibleTo(section)
@@ -1270,11 +1274,11 @@ def test_export_button_disabled_while_running(ui):
 
 def test_advanced_shows_version_protocol_and_license(ui):
     import teleport
-    from teleport.core.messages import PROTOCOL_VERSION
 
     text = joined(open_section(ui.page, "ADVANCED"))
     assert VERSION in text
-    assert f"Teleport {teleport.__version__} · giao thức {PROTOCOL_VERSION}" in text
+    assert f"Teleport {teleport.__version__}" in text
+    assert "giao thức" not in text
     assert LICENSE in text
     assert "Ủng hộ dự án" not in text
     assert not hasattr(ui.page, "license_row")
@@ -1412,12 +1416,12 @@ def test_line_edit_and_spin_are_real_controls(ui):
 
 
 def test_sections_capped_and_centered_on_wide_screen(ui):
-    from teleport.ui.settings import CONTENT_MAX_WIDTH, Section
+    from teleport.ui.settings import CONTENT_MAX_WIDTH, NAV_SECTIONS
 
     page = ui.page
     page.resize(1920, 1040)
     settle(ui.qtbot, 40)
-    for sec in Section:
+    for sec in NAV_SECTIONS:
         w = open_section(page, sec.name)
         settle(ui.qtbot, 20)
         assert isinstance(w, QScrollArea)

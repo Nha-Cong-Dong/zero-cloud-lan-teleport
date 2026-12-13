@@ -39,7 +39,7 @@ def test_device_info_panel_displays_device_accordion_and_signals(qtbot) -> None:
     assert panel.name_label.text() == "Laptop-Minh"
     assert panel.name_label.textFormat() == Qt.TextFormat.PlainText
     assert panel.status_label.text() == "Đang kết nối"
-    assert PEER_ID[:8] in panel.meta_label.text()
+    assert PEER_ID[:8] not in panel.meta_label.text()
     assert "Windows" in panel.meta_label.text()
 
     # Hai nhóm đều mở sẵn và thu gọn/mở rộng được
@@ -105,17 +105,23 @@ def test_chat_view_right_panel_responsive_sync_and_toggle(qtbot) -> None:
     QApplication.processEvents()
     assert view.info_panel.isHidden()
 
-    # Bật quick_actions + cửa sổ đủ rộng (>= 780 px) -> tự hiện cột phải & ẩn nút trùng ở header
+    # Bật quick_actions: cột phải đóng mặc định, header giữ Tìm kiếm & Thông tin
     view.set_quick_actions_available(True)
+    QApplication.processEvents()
+    assert view.info_panel.isHidden()
+    assert not view.header.info_button.isChecked()
+    assert not view.header.info_button.isHidden()
+    assert not view.header.search_button.isHidden()
+    assert view.header.clipboard_button.isHidden()
+    assert view.header.auto_accept_button.isHidden()
+    assert view.header.more_button.isHidden()
+    assert view.info_panel.name_label.text() == "Laptop-Minh"
+
+    # Bấm mở ngăn thông tin thủ công
+    view.header.info_button.click()
     QApplication.processEvents()
     assert not view.info_panel.isHidden()
     assert view.header.info_button.isChecked()
-    assert not view.header.info_button.isHidden()
-    assert view.header.clipboard_button.isHidden()
-    assert view.header.auto_accept_button.isHidden()
-    assert view.header.search_button.isHidden()
-    assert view.header.more_button.isHidden()
-    assert view.info_panel.name_label.text() == "Laptop-Minh"
 
     # Đồng bộ 2 chiều giữa ChatHeader và DeviceInfoPanel
     clip_events: list[tuple[str, bool]] = []
@@ -130,14 +136,14 @@ def test_chat_view_right_panel_responsive_sync_and_toggle(qtbot) -> None:
     view.info_panel.unpair_row.click()
     assert unpair_events == [PEER_ID]
 
-    # Bấm nút info ở header để thu gọn cột phải -> các nút thừa vẫn luôn ẩn
+    # Bấm nút info ở header để thu gọn cột phải -> giữ Tìm kiếm & Thông tin, ẩn nút phụ thừa
     view.header.info_button.click()
     QApplication.processEvents()
     assert view.info_panel.isHidden()
     assert not view.header.info_button.isChecked()
     assert view.header.clipboard_button.isHidden()
     assert view.header.auto_accept_button.isHidden()
-    assert view.header.search_button.isHidden()
+    assert not view.header.search_button.isHidden()
     assert view.header.more_button.isHidden()
 
     # Thu nhỏ dưới ngưỡng tự động rồi bấm mở lại ở kích thước vừa (>= 660 px)

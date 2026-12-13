@@ -776,6 +776,7 @@ class MainWindow(QMainWindow):
         self.machine_card = MachineCard(self.sidebar)
         self.machine_card.pause_toggled.connect(self.machine_pause_toggled)
         self.machine_card.hidden_toggled.connect(self.machine_hidden_toggled)
+        self.machine_card.open_folder_requested.connect(self._on_open_machine_receive_dir)
         self.name_label = self.machine_card.name_label
         self.address_label = self.machine_card.address_label
         self.copy_button = self.machine_card.copy_button
@@ -1151,8 +1152,7 @@ class MainWindow(QMainWindow):
             return False
         if notice:
             self.discover.show_info(notice)
-        self.discover.address_edit.setFocus(Qt.FocusReason.OtherFocusReason)
-        self.discover.address_edit.selectAll()
+        self.discover.show_manual_address(focus=True)
         return True
 
     def _ensure_home_focus(self) -> None:
@@ -1215,9 +1215,12 @@ class MainWindow(QMainWindow):
             return
         if self._state is ViewState.RUNNING:
             conversations = self.conversations
-            target: QWidget = (
-                conversations.list_view if conversations.model.rowCount() > 0 else conversations.add_button
-            )
+            if conversations.model.rowCount() > 0:
+                target: QWidget = conversations.list_view
+            elif self.empty_state.action_button.isVisibleTo(self):
+                target = self.empty_state.action_button
+            else:
+                target = self.discover_button
             target.setFocus(Qt.FocusReason.OtherFocusReason)
             return
         self.status_label.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -1298,12 +1301,17 @@ class MainWindow(QMainWindow):
         self._update_stream()
         self._update_shortcuts()
 
+    def _on_open_machine_receive_dir(self) -> None:
+        if self._state is ViewState.RUNNING and self._receive_dir is not None:
+            self.open_receive_dir_requested.emit(self._receive_dir)
+
     def _apply_receive_dir(self) -> None:
-        """Áp thư mục nhận đã nhớ vào `save_bar` và huy hiệu; ngoài RUNNING thì xóa cả hai."""
+        """Áp thư mục nhận đã nhớ vào `save_bar`, thẻ Máy này và huy hiệu; ngoài RUNNING thì xóa."""
         running = self._state is ViewState.RUNNING
         receive_dir = self._receive_dir if running else None
         unavailable = self._receive_dir_unavailable if running else None
         self.save_bar.set_state(receive_dir, unavailable, self._receive_dir_pending if running else None)
+        self.machine_card.set_receive_dir(receive_dir)
         self.machine_card.set_receiving_unavailable(
             running and receive_dir is None and unavailable is not None
         )
@@ -1341,7 +1349,8 @@ class MainWindow(QMainWindow):
         self.address_label.setAccessibleName(QCoreApplication.translate("MainWindow", "Địa chỉ của máy này"))
         self.address_label.setAccessibleDescription(others)
         self.address_label.setToolTip(others)
-        self.address_label.setVisible(bool(text))
+        # Ẩn địa chỉ IP khỏi mặt tiền sidebar; người dùng có thể chép nhanh từ menu trạng thái khi cần.
+        self.address_label.setVisible(False)
         self.machine_card.set_copy_value(shown[0] if text else None)
         self.compact_machine.update_info()
 
@@ -1363,7 +1372,7 @@ class MainWindow(QMainWindow):
         empty = self.empty_state
         empty.set_content("arrow_swap", title, text, action=action)
         secondary = (
-            QCoreApplication.translate("MainWindow", "Mở chia sẻ trình duyệt (Web QR)")
+            QCoreApplication.translate("MainWindow", "Chia sẻ qua trình duyệt")
             if self.pages.has_page(Page.WEB_GUEST)
             else None
         )
@@ -1430,17 +1439,8 @@ class MainWindow(QMainWindow):
     def _update_onboarding_card(self, *, animate: bool = True) -> None:
         if "_onboarding_animator" not in self.__dict__:
             return
-        show = (
-            self._state is ViewState.RUNNING
-            and not self._has_paired
-            and not self._onboarding_dismissed
-            and self.pages.has_page(Page.WEB_GUEST)
-        )
-        token = motion.NORMAL if (animate and self.isVisible()) else motion.INSTANT
-        if show:
-            self._onboarding_animator.expand(token)
-        else:
-            self._onboarding_animator.collapse(token)
+        # Lược bỏ dải hướng dẫn 3 bước thừa khỏi màn rỗng để giữ mặt tiền thoáng gọn.
+        self._onboarding_animator.collapse(motion.INSTANT)
 
     def _on_dismiss_onboarding(self) -> None:
         self._onboarding_dismissed = True
@@ -1534,18 +1534,19 @@ class MainWindow(QMainWindow):
     def _move_focus_after_compact(self, focus: QWidget | None, compact: bool) -> None:
         if focus is None or not isValid(focus):
             return
-        if compact and focus in (self.name_label, self.address_label, self.copy_button):
+        if compact and (
+            focus in (self.name_label, self.address_label, self.copy_button)
+            or self.machine_card.isAncestorOf(focus)
+        ):
             self.compact_machine.setFocus(Qt.FocusReason.OtherFocusReason)
         elif not compact and focus is self.compact_machine:
-            for target in (self.name_label, self.copy_button):
+            for target in (self.name_label, self.machine_card.open_folder_button, self.copy_button):
                 if target.isVisibleTo(self):
                     target.setFocus(Qt.FocusReason.OtherFocusReason)
                     return
             conversations = self.conversations
-            fallback = (
-                conversations.list_view
-                if conversations.list_view.isVisibleTo(self)
-                else conversations.add_button
+            fallback: QWidget = (
+                conversations.list_view if conversations.list_view.isVisibleTo(self) else self.discover_button
             )
             fallback.setFocus(Qt.FocusReason.OtherFocusReason)
 

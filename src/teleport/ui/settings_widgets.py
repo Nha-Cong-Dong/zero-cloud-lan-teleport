@@ -96,7 +96,7 @@ _TABLE_CELL_PADDING = 8  # px, hai bên chữ mỗi ô của bảng Phím tắt
 
 
 class Section(StrEnum):
-    """Các mục của trang, đúng thứ tự trong `nav`."""
+    """Các mục của trang; `PRIVACY` và `TRANSFER` giữ làm bí danh trỏ về `DEVICES` và `ADVANCED`."""
 
     GENERAL = "general"
     APPEARANCE = "appearance"
@@ -104,6 +104,25 @@ class Section(StrEnum):
     DEVICES = "devices"
     TRANSFER = "transfer"
     ADVANCED = "advanced"
+
+
+# 4 mục chính hiển thị trên thanh điều hướng, khớp 1-1 với bản Android.
+NAV_SECTIONS: tuple[Section, ...] = (
+    Section.GENERAL,
+    Section.APPEARANCE,
+    Section.DEVICES,
+    Section.ADVANCED,
+)
+
+
+def canonical_section(section: Section) -> Section:
+    """Ánh xạ mục cũ (`PRIVACY`, `TRANSFER`) về đúng một trong 4 mục hiển thị."""
+    sec = Section(section)
+    if sec is Section.PRIVACY:
+        return Section.DEVICES
+    if sec is Section.TRANSFER:
+        return Section.ADVANCED
+    return sec
 
 
 SECTION_ICONS = {
@@ -149,9 +168,9 @@ def section_title(section: Section) -> str:
     return {
         Section.GENERAL: t("Settings", "Chung"),
         Section.APPEARANCE: appearance_title(),
-        Section.PRIVACY: t("Settings", "Quyền riêng tư"),
-        Section.DEVICES: t("Settings", "Thiết bị tin cậy"),
-        Section.TRANSFER: t("Settings", "Truyền file"),
+        Section.PRIVACY: t("Settings", "Thiết bị & Riêng tư"),
+        Section.DEVICES: t("Settings", "Thiết bị & Riêng tư"),
+        Section.TRANSFER: t("Settings", "Nâng cao"),
         Section.ADVANCED: t("Settings", "Nâng cao"),
     }[Section(section)]
 
@@ -164,12 +183,12 @@ def name_hint(visible: bool) -> str:
 
 
 def name_empty_text() -> str:
-    return QCoreApplication.translate("Settings", "Hãy nhập tên thiết bị.")
+    return QCoreApplication.translate("Settings", "Hãy nhập tên máy.")
 
 
 def name_invalid_text() -> str:
     return QCoreApplication.translate(
-        "Settings", "Tên thiết bị cần từ 1 đến 64 ký tự và không có ký tự điều khiển."
+        "Settings", "Tên máy cần từ 1 đến 64 ký tự và không có ký tự điều khiển."
     )
 
 
@@ -594,14 +613,15 @@ class TrustedDeviceRow(QFrame):
         self.detail_label.setProperty(theme.TONE_PROPERTY, "muted")
         self.ask_checkbox = QCheckBox(self)
         self.ask_checkbox.setObjectName("askBeforeReceive")
-        self.ask_checkbox.setChecked(True)
+        # Hiển thị nhất quán nhãn “Tự động nhận file” (bật = không hỏi trước khi nhận).
+        self.ask_checkbox.setChecked(False)
         self.clipboard_checkbox = QCheckBox(self)
         self.clipboard_checkbox.setObjectName("syncClipboard")
         self.clipboard_checkbox.setChecked(False)
         self.unpair_button = QPushButton(self)
         self.unpair_button.setObjectName("unpairButton")
         self.ask_checkbox.clicked.connect(
-            lambda checked: self.ask_toggled.emit(self.device_id, bool(checked))
+            lambda checked: self.ask_toggled.emit(self.device_id, not bool(checked))
         )
         self.clipboard_checkbox.clicked.connect(
             lambda checked: self.clipboard_toggled.emit(self.device_id, bool(checked))
@@ -649,8 +669,8 @@ class TrustedDeviceRow(QFrame):
         self.retranslate()
 
     def set_ask(self, ask: bool) -> None:
-        """Đặt ô “Hỏi trước khi nhận” (không phát `ask_toggled`)."""
-        self.ask_checkbox.setChecked(bool(ask))
+        """Đặt trạng thái “Tự động nhận file” từ cờ `ask_before_receive` (không phát `ask_toggled`)."""
+        self.ask_checkbox.setChecked(not bool(ask))
 
     def set_clipboard(self, enabled: bool) -> None:
         """Đặt ô “Đồng bộ clipboard” (không phát `clipboard_toggled`)."""
@@ -668,10 +688,14 @@ class TrustedDeviceRow(QFrame):
         self.setAccessibleName(summary)
         self.setToolTip(safe_tooltip(f"{name}\n{detail}"))
         self.avatar.set_presence(Presence.ONLINE if (view.connected or view.online) else Presence.OFFLINE)
-        ask = QCoreApplication.translate("Settings", "Hỏi trước khi nhận")
-        self.ask_checkbox.setText(ask)
+        auto_accept = QCoreApplication.translate("Settings", "Tự động nhận file")
+        self.ask_checkbox.setText(auto_accept)
         self.ask_checkbox.setAccessibleName(
-            texts.fill(QCoreApplication.translate("Settings", "{option}: {name}"), option=ask, name=name)
+            texts.fill(
+                QCoreApplication.translate("Settings", "{option}: {name}"),
+                option=auto_accept,
+                name=name,
+            )
         )
         clipboard = QCoreApplication.translate("Settings", "Đồng bộ clipboard")
         self.clipboard_checkbox.setText(clipboard)

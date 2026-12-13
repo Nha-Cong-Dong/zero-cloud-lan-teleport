@@ -35,9 +35,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -73,9 +75,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import io.github.tungkernel.teleport.core.DiscoveredDevice
+import io.github.tungkernel.teleport.net.TeleportClient
 import io.github.tungkernel.teleport.ui.R
 import io.github.tungkernel.teleport.ui.UiCopy
 import io.github.tungkernel.teleport.ui.components.DeviceAvatar
+import io.github.tungkernel.teleport.ui.components.EmptyState
 import io.github.tungkernel.teleport.ui.components.IconAction
 import io.github.tungkernel.teleport.ui.components.LabeledSwitch
 import io.github.tungkernel.teleport.ui.components.NoticeBanner
@@ -107,12 +111,14 @@ fun DiscoverScreen(
     localEndpoints: List<String>,
     stealthEnabled: Boolean,
     waitingForPairing: Boolean,
+    listMode: Boolean,
     copy: UiCopy,
     modifier: Modifier = Modifier,
     onBack: () -> Unit,
     onStartRadar: () -> Unit,
     onStopRadar: () -> Unit,
     onRescan: () -> Unit,
+    onSetListMode: (Boolean) -> Unit,
     onSetWaitingForPairing: (Boolean) -> Unit,
     onPairDiscovered: (DiscoveredDevice) -> Unit,
     onOpenPaired: (DiscoveredDevice) -> Unit,
@@ -120,14 +126,9 @@ fun DiscoverScreen(
     onInvalidManualAddress: () -> Unit,
     onCopiedAddress: (String) -> Unit,
 ) {
-    RadarLifecycleEffect(
-        onStartRadar = onStartRadar,
-        onStopRadar = onStopRadar,
-        onLeaveScreen = { onSetWaitingForPairing(false) },
-    )
-    val t = Teleport.tokens
+    RadarLifecycleEffect(onStartRadar, onStopRadar) { onSetWaitingForPairing(false) }
     var manualInput by rememberSaveable { mutableStateOf("") }
-    var listMode by rememberSaveable { mutableStateOf(false) }
+    var showManualSheet by rememberSaveable { mutableStateOf(false) }
     var rescanTick by remember { mutableIntStateOf(0) }
     var scanningFeedback by remember { mutableStateOf(false) }
     LaunchedEffect(rescanTick) {
@@ -139,29 +140,16 @@ fun DiscoverScreen(
     }
 
     val forceList = discovered.size > MAX_CIRCLE_DEVICES
-    val submitManual = {
-        val endpoint = parseManualHostPort(manualInput)
-        if (endpoint == null) onInvalidManualAddress() else onPairManual(endpoint.ip, endpoint.port)
-    }
     val onDevice: (DiscoveredDevice) -> Unit = { d ->
         if (d.deviceId in pairedIds) onOpenPaired(d) else onPairDiscovered(d)
     }
-    Column(modifier = modifier.background(t.surface).imePadding()) {
-        DiscoverTopBar(copy, scanningFeedback, onBack) {
+    Column(modifier = modifier.background(Teleport.tokens.surface).navigationBarsPadding().imePadding()) {
+        DiscoverTopBar(copy, scanningFeedback, onBack, onOpenManualIp = { showManualSheet = true }) {
             rescanTick += 1
             onRescan()
         }
-        DiscoverTopBanners(
-            localEndpoints.isNotEmpty(),
-            stealthEnabled,
-            waitingForPairing,
-            manualInput,
-            copy,
-            onManualChange = { manualInput = it },
-            onSubmitManual = submitManual,
-            onSetWaitingForPairing = onSetWaitingForPairing,
-        )
-        DiscoverControlsRow(forceList, listMode, copy) { listMode = !listMode }
+        DiscoverTopBanners(localEndpoints.isNotEmpty(), stealthEnabled, waitingForPairing, copy, onSetWaitingForPairing)
+        DiscoverControlsRow(forceList, listMode, copy) { onSetListMode(!listMode) }
         DiscoverRadarViewport(
             discovered,
             pairedIds,
@@ -171,7 +159,25 @@ fun DiscoverScreen(
             Modifier.weight(1f).fillMaxWidth(),
             onDevice,
         )
-        LocalAddressFooter(localEndpoints, copy, onCopiedAddress)
+    }
+    if (showManualSheet) {
+        ManualPairSheet(
+            value = manualInput,
+            localEndpoints = localEndpoints,
+            copy = copy,
+            onValueChange = { manualInput = it },
+            onSubmit = {
+                val ep = parseManualHostPort(manualInput)
+                if (ep == null) {
+                    onInvalidManualAddress()
+                } else {
+                    showManualSheet = false
+                    onPairManual(ep.ip, ep.port)
+                }
+            },
+            onCopiedAddress = onCopiedAddress,
+            onDismiss = { showManualSheet = false },
+        )
     }
 }
 
@@ -180,6 +186,7 @@ private fun DiscoverTopBar(
     copy: UiCopy,
     scanningFeedback: Boolean,
     onBack: () -> Unit,
+    onOpenManualIp: () -> Unit,
     onRescanClick: () -> Unit,
 ) {
     PageTopBar(
@@ -187,6 +194,11 @@ private fun DiscoverTopBar(
         onBack = onBack,
         backLabel = copy.backLabel,
         actions = {
+            IconAction(
+                icon = R.drawable.ic_globe,
+                contentDescription = copy.manualAddressButtonLabel,
+                onClick = onOpenManualIp,
+            )
             QuietButton(
                 text = if (scanningFeedback) copy.scanningLabel else copy.rescanLabel,
                 icon = R.drawable.ic_arrow_clockwise,
@@ -202,10 +214,7 @@ private fun DiscoverTopBanners(
     hasLocalEndpoint: Boolean,
     stealthEnabled: Boolean,
     waitingForPairing: Boolean,
-    manualInput: String,
     copy: UiCopy,
-    onManualChange: (String) -> Unit,
-    onSubmitManual: () -> Unit,
     onSetWaitingForPairing: (Boolean) -> Unit,
 ) {
     if (!hasLocalEndpoint) {
@@ -216,7 +225,6 @@ private fun DiscoverTopBanners(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
         )
     }
-    ManualPairBar(value = manualInput, copy = copy, onValueChange = onManualChange, onSubmit = onSubmitManual)
     if (stealthEnabled) {
         SettingRow(
             title = copy.waitPairingTitle,
@@ -254,19 +262,52 @@ private fun DiscoverRadarViewport(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ManualPairBar(
+private fun ManualPairSheet(
+    value: String,
+    localEndpoints: List<String>,
+    copy: UiCopy,
+    onValueChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onCopiedAddress: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val t = Teleport.tokens
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = t.surfaceRaised,
+        contentColor = t.text,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(text = copy.manualAddressButtonLabel, style = MaterialTheme.typography.titleMedium, color = t.text)
+            ToneText(text = copy.manualAddressHint, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall)
+            ManualPairInputRow(value = value, copy = copy, onValueChange = onValueChange, onSubmit = onSubmit)
+            HorizontalDivider(color = t.border)
+            ManualPairLocalEndpointRow(localEndpoints = localEndpoints, copy = copy, onCopiedAddress = onCopiedAddress)
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun ManualPairInputRow(
     value: String,
     copy: UiCopy,
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
 ) {
     val t = Teleport.tokens
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val shape = RoundedCornerShape(TeleportDimens.RadiusControl)
+    val shape = RoundedCornerShape(TeleportDimens.RadiusControl)
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
@@ -280,7 +321,7 @@ private fun ManualPairBar(
                     .weight(1f)
                     .heightIn(min = 44.dp)
                     .clip(shape)
-                    .background(t.surfaceRaised)
+                    .background(t.surface)
                     .border(TeleportDimens.Hairline, t.borderStrong, shape)
                     .padding(horizontal = 12.dp, vertical = 11.dp),
             decorationBox = { inner ->
@@ -298,6 +339,40 @@ private fun ManualPairBar(
         )
         Spacer(Modifier.width(10.dp))
         PrimaryButton(text = copy.pairButtonLabel, onClick = onSubmit, enabled = value.isNotBlank())
+    }
+}
+
+@Composable
+private fun ManualPairLocalEndpointRow(
+    localEndpoints: List<String>,
+    copy: UiCopy,
+    onCopiedAddress: (String) -> Unit,
+) {
+    val t = Teleport.tokens
+    val clipboard = LocalClipboardManager.current
+    val defaultPortSuffix = ":${TeleportClient.DEFAULT_PORT}"
+    val displayEndpoints = localEndpoints.map { it.removeSuffix(defaultPortSuffix) }
+    val first = displayEndpoints.firstOrNull()
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            ToneText(text = copy.localEndpointLabel, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall)
+            Text(
+                text = displayEndpoints.joinToString(", ").ifEmpty { copy.localEndpointEmpty },
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = FontFamily.Monospace,
+                color = t.accentText,
+            )
+        }
+        if (first != null) {
+            IconAction(
+                icon = R.drawable.ic_copy,
+                contentDescription = copy.copyAddressLabel,
+                onClick = {
+                    clipboard.setText(AnnotatedString(first))
+                    onCopiedAddress(first)
+                },
+            )
+        }
     }
 }
 
@@ -521,7 +596,7 @@ private fun DeviceCard(
         modifier =
             modifier
                 .clip(shape)
-                .background(if (paired) t.surfaceRaised else t.surfaceRaised)
+                .background(if (paired) t.surface else t.surfaceRaised)
                 .border(TeleportDimens.Hairline, if (paired) t.border else t.borderStrong, shape)
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(8.dp),
@@ -570,93 +645,69 @@ private fun DeviceList(
     copy: UiCopy,
     onDevice: (DiscoveredDevice) -> Unit,
 ) {
-    val t = Teleport.tokens
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (discovered.isEmpty()) {
-            item { ToneText(text = copy.radarEmpty, tone = Tone.MUTED) }
+            item {
+                EmptyState(title = copy.discoverTitle, body = copy.radarEmpty, icon = R.drawable.ic_phone)
+            }
         }
         items(discovered, key = { it.deviceId }) { d ->
-            val paired = d.deviceId in pairedIds
-            val shape = RoundedCornerShape(TeleportDimens.RadiusCard)
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(shape)
-                        .background(t.surfaceRaised)
-                        .border(TeleportDimens.Hairline, if (paired) t.border else t.borderStrong, shape)
-                        .clickable(role = Role.Button, onClick = { onDevice(d) })
-                        .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DeviceAvatar(os = d.os, dimmed = paired)
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = d.name,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (paired) t.textMuted else t.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val addr = d.addresses.firstOrNull().orEmpty()
-                    ToneText(
-                        text = listOfNotNull(osLabel(d.os), "$addr:${d.port}").joinToString(" · "),
-                        tone = Tone.MUTED,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                    )
-                }
-                ToneText(
-                    text = if (paired) copy.pairedLabel else copy.notPairedLabel,
-                    tone = if (paired) Tone.MUTED else Tone.ACCENT,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
+            DiscoveredListRow(device = d, paired = d.deviceId in pairedIds, copy = copy, onClick = { onDevice(d) })
         }
     }
 }
 
 @Composable
-private fun LocalAddressFooter(
-    localEndpoints: List<String>,
+private fun DiscoveredListRow(
+    device: DiscoveredDevice,
+    paired: Boolean,
     copy: UiCopy,
-    onCopiedAddress: (String) -> Unit,
+    onClick: () -> Unit,
 ) {
     val t = Teleport.tokens
-    val clipboard = LocalClipboardManager.current
-    val first = localEndpoints.firstOrNull()
-    Column(modifier = Modifier.fillMaxWidth().background(t.sidebar).navigationBarsPadding()) {
-        HorizontalDivider(color = t.border)
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                ToneText(text = copy.localEndpointLabel, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall)
-                Text(
-                    text = localEndpoints.joinToString(", ").ifEmpty { copy.localEndpointEmpty },
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontFamily = FontFamily.Monospace,
-                    color = t.accentText,
-                )
-                ToneText(text = copy.manualAddressHint, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall)
-            }
-            if (first != null) {
-                IconAction(
-                    icon = R.drawable.ic_copy,
-                    contentDescription = copy.copyAddressLabel,
-                    onClick = {
-                        clipboard.setText(AnnotatedString(first))
-                        onCopiedAddress(first)
-                    },
-                )
+    val shape = RoundedCornerShape(TeleportDimens.RadiusCard)
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(t.surfaceRaised)
+                .border(TeleportDimens.Hairline, if (paired) t.border else t.borderStrong, shape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DeviceAvatar(os = device.os, dimmed = paired)
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = device.name,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = if (paired) t.textMuted else t.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val addr = device.addresses.firstOrNull().orEmpty()
+            val displayAddr =
+                when {
+                    addr.isBlank() -> null
+                    device.port == TeleportClient.DEFAULT_PORT -> addr
+                    else -> "$addr:${device.port}"
+                }
+            val subtitle = listOfNotNull(osLabel(device.os), displayAddr).joinToString(" · ")
+            if (subtitle.isNotBlank()) {
+                ToneText(text = subtitle, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall, maxLines = 1)
             }
         }
+        ToneText(
+            text = if (paired) copy.pairedLabel else copy.notPairedLabel,
+            tone = if (paired) Tone.MUTED else Tone.ACCENT,
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }

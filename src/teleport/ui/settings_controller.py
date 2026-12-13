@@ -1155,9 +1155,9 @@ class SettingsController(QObject):
         dialog.setObjectName("verifyReceiptDialog")
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
         dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
-        dialog.setWindowTitle(QCoreApplication.translate("Settings", "Chọn tệp biên lai"))
+        dialog.setWindowTitle(QCoreApplication.translate("Settings", "Chọn file biên lai"))
         dialog.setNameFilter(
-            QCoreApplication.translate("Settings", "Tệp biên lai (*.teleport-receipt.json *.json)")
+            QCoreApplication.translate("Settings", "File biên lai (*.teleport-receipt.json *.json)")
         )
         r_dir = receipts.receipts_dir(self._config_dir)
         dialog.setDirectory(str(r_dir) if r_dir.is_dir() else default_export_dir())

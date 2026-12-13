@@ -380,7 +380,7 @@ class TransferEngineTest {
     fun cancelDuringSavingIsNotBlockedAndLocalizesTransferNotes() =
         runBlocking {
             assertEquals("Saving files...", formatTransferNote(TransferNoteKey.SAVING_FILES, AppSettings.LANG_EN))
-            assertEquals("Đang lưu tệp...", formatTransferNote(TransferNoteKey.SAVING_FILES, AppSettings.LANG_VI))
+            assertEquals("Đang lưu file...", formatTransferNote(TransferNoteKey.SAVING_FILES, AppSettings.LANG_VI))
 
             val wakeGuardB = CountingWakeGuard()
             val exportEntered = CompletableDeferred<Unit>()

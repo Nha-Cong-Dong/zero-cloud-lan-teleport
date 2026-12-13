@@ -147,7 +147,7 @@ fun formatPercent(
 ): String {
     val ratio = if (total > 0L) (done.toDouble() / total.toDouble()).coerceIn(0.0, 1.0) else 1.0
     val text = String.format(Locale.US, "%.1f%%", ratio * PERCENT)
-    return if (language == AppSettings.LANG_EN) text else text.replace('.', ',')
+    return if (AppSettings.resolvedLanguage(language) == AppSettings.LANG_EN) text else text.replace('.', ',')
 }
 
 private const val PERCENT = 100.0

@@ -41,7 +41,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 TITLE = "Tìm máy mới"
 PLACEHOLDER = "Nhập IP…"
 ADDRESS_NAME = "Địa chỉ IP của máy kia"
-ADDRESS_DESC = "Dùng khi máy kia không hiện ở đây. Ví dụ 192.168.1.5 hoặc 192.168.1.5:47474."
+ADDRESS_DESC = "Dùng khi máy kia không hiện tự động. Ví dụ 192.168.1.5."
 SUBMIT = "Ghép đôi"
 SUBMIT_NAME = "Ghép đôi theo địa chỉ IP"
 HINT = "Bấm vào một máy để ghép đôi. Máy đã ghép đôi hiện mờ."  # M5 thay câu của bảng 2.9
@@ -1183,8 +1183,9 @@ def test_escape_clears_text_then_goes_back_to_discover_button(win, qtbot):
 
     open_discover(qtbot, win)
     page = win.discover
+    page.show_manual_address(focus=True)
     edit = page.address_edit
-    assert QApplication.focusWidget() is edit, "không có máy chưa ghép: tiêu điểm vào ô nhập (mục 2.8)"
+    assert QApplication.focusWidget() is edit, "mở nhập IP: tiêu điểm vào ô nhập"
     QTest.keyClicks(edit, "192.168")
     QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Escape)
     settle(qtbot)
@@ -1201,6 +1202,7 @@ def test_escape_also_hides_address_error(win, qtbot):
 
     open_discover(qtbot, win)
     page = win.discover
+    page.show_manual_address()
     QTest.keyClicks(page.address_edit, "abc")
     QTest.keyClick(page.address_edit, Qt.Key.Key_Return)
     assert not page.info_bar.isHidden()
@@ -1260,6 +1262,7 @@ def test_invalid_address_shows_error_without_signal_then_typing_hides_it(ui):
     page = ui.page
     spy = Spy(page)
     activate(ui.qtbot, page)
+    page.show_manual_address()
     edit = page.address_edit
     edit.setFocus(Qt.FocusReason.OtherFocusReason)
     QTest.keyClicks(edit, "abc")
@@ -1338,7 +1341,9 @@ def test_tab_order_reaches_every_bubble_in_discover_order(ui):
     ui.load(views)
     page = ui.page
     activate(ui.qtbot, page)
+    page.show_manual_address(focus=False)
     page.header.back_button.setFocus(Qt.FocusReason.TabFocusReason)
+    assert press_tab()[-1] is page.manual_ip_button
     assert press_tab()[-1] is page.address_edit
     page.address_edit.setText("1")  # address_submit chỉ bật khi có chữ
     seen = press_tab(3 + len(views))
@@ -1363,7 +1368,7 @@ def test_tab_reaches_wait_button_and_empty_label_when_shown(ui):
     page = ui.page
     page.set_wait_pairing_available(True)
     activate(ui.qtbot, page)
-    page.address_edit.setFocus(Qt.FocusReason.TabFocusReason)  # rỗng: address_submit tắt, bị bỏ qua
+    page.manual_ip_button.setFocus(Qt.FocusReason.TabFocusReason)
     seen = press_tab(4)
     assert seen == [page.hint_label, page.view_button, page.wait_button, page.empty_label]
 
@@ -1374,6 +1379,7 @@ def test_tab_goes_through_info_bar_before_hint(ui):
     ui.load([view("May-1")])
     page.show_notice("Đã ghép đôi.")
     activate(ui.qtbot, page)
+    page.show_manual_address(focus=False)
     page.address_edit.setText("1")
     page.address_submit.setFocus(Qt.FocusReason.TabFocusReason)
     seen = press_tab(6)
@@ -1437,7 +1443,7 @@ def test_removing_focused_bubble_moves_focus_next_then_previous_then_address(ui)
     assert QApplication.focusWidget() is bubble_of(page, a.device_id), "không có kế → bong bóng trước"
     ui.model.apply(offline(a))
     settle(ui.qtbot)
-    assert QApplication.focusWidget() is page.address_edit, "không còn bong bóng → ô nhập"
+    assert QApplication.focusWidget() is page.manual_ip_button, "không còn bong bóng → nút Kết nối bằng IP"
 
 
 def test_switching_to_list_keeps_focus_on_same_device(ui):
@@ -1476,7 +1482,7 @@ def test_focus_on_open_with_only_paired_goes_to_address(ui):
     page = ui.page
     activate(ui.qtbot, page)
     page.setFocus(Qt.FocusReason.OtherFocusReason)
-    assert QApplication.focusWidget() is page.address_edit
+    assert QApplication.focusWidget() is page.manual_ip_button
 
 
 def test_focus_on_open_in_list_mode_goes_to_first_row(ui):
@@ -1493,7 +1499,7 @@ def test_focus_on_open_in_list_mode_goes_to_first_row(ui):
 def test_focus_proxy_follows_sync(ui):
     page = ui.page
     ui.load([view("A", paired=True)])
-    assert page.focusProxy() is page.address_edit
+    assert page.focusProxy() is page.manual_ip_button
     ui.model.apply(online(view("b")))
     settle(ui.qtbot)
     assert page.focusProxy() is bubble_of(page, view("b").device_id)

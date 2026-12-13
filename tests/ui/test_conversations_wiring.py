@@ -314,7 +314,7 @@ def test_w2_place_focus_on_running(window, qtbot, tmp_path, views, target):
     window.devices.reset(views)
     running(window, tmp_path)
     conv = window.conversations
-    expected = conv.list_view if target == "list" else conv.add_button
+    expected = conv.list_view if target == "list" else window.empty_state.action_button
     qtbot.waitUntil(lambda: QApplication.focusWidget() is expected, timeout=2000)
     if target == "list":
         assert conv.list_view.currentIndex().isValid(), "tiêu điểm vào hàng hiện hành"
@@ -365,6 +365,7 @@ def test_w3_tab_order_full_sidebar(env, qtbot):
     """Spec 2.9. Chưa có trang SETTINGS nên `settings_button` ẩn và bị bỏ qua (B1 L6)."""
     _fill(env)
     w = env.window
+    w.set_receive_dir_pending(env.tmp / "moi")
     show_window(w, qtbot, 980, 660, active=True)
     order, closed = tab_cycle(w, w.discover_button)
     assert closed, f"Tab không quay vòng sau {len(order)} widget"
@@ -374,8 +375,7 @@ def test_w3_tab_order_full_sidebar(env, qtbot):
         conv.list_view,
         conv.add_button,
         w.name_label,
-        w.address_label,
-        w.copy_button,
+        w.machine_card.open_folder_button,
     ]
     idx = [index_of(order, x) for x in chain]
     assert idx == sorted(idx), [type(x).__name__ for x in chain]
@@ -392,6 +392,7 @@ def test_w3_tab_order_full_sidebar(env, qtbot):
 def test_w3_tab_order_compact_sidebar(env, qtbot):
     _fill(env)
     w = env.window
+    w.set_receive_dir_pending(env.tmp / "moi")
     show_window(w, qtbot, 720, 660, active=True)
     assert w.sidebar_compact
     order, closed = tab_cycle(w, w.discover_button)

@@ -1121,14 +1121,21 @@ class DiscoverPage(QWidget):
         self._seen_ids: set[str] | None = None
 
         self.header = PageHeader(page_title(), self)
+        self.manual_ip_button = AnimatedButton("", self.header)
+        self.manual_ip_button.setObjectName("discoverManualIpButton")
+        self.manual_ip_button.setCheckable(True)
+        self.manual_ip_button.toggled.connect(self._set_manual_address_visible)
         self.address_edit = _AddressField(self.header)
         self.address_edit.setObjectName("discoverAddress")
         self.address_edit.setMinimumWidth(140)
         self.address_edit.setMaximumWidth(_ADDRESS_WIDTH)
+        self.address_edit.setVisible(False)
         self.address_submit = AnimatedButton("", self.header, primary=True)
         self.address_submit.setObjectName("discoverAddressSubmit")
         self.address_submit.setProperty(theme.PRIMARY_PROPERTY, True)
         self.address_submit.setEnabled(False)
+        self.address_submit.setVisible(False)
+        self.header.add_trailing(self.manual_ip_button)
         self.header.add_trailing(self.address_edit)
         self.header.add_trailing(self.address_submit)
 
@@ -1154,7 +1161,7 @@ class DiscoverPage(QWidget):
         self.stack = QStackedWidget(self)
         self.stack.setObjectName("discoverStack")
         self.canvas = RadarCanvas(self.stack)
-        self.canvas.fallback_focus = self.address_edit
+        self.canvas.fallback_focus = self.manual_ip_button
         self.proxy = DiscoverProxyModel(self)
         self.proxy.setSourceModel(model)
         self.proxy.sort(0, Qt.SortOrder.AscendingOrder)
@@ -1288,16 +1295,37 @@ class DiscoverPage(QWidget):
         self.manual_address_entered.emit(ip, port)
         return True
 
+    def show_manual_address(self, *, focus: bool = True) -> None:
+        """Mở ô nhập IP thủ công trên thanh tiêu đề và chuyển tiêu điểm vào ô đó."""
+        if not self.manual_ip_button.isChecked():
+            self.manual_ip_button.setChecked(True)
+        else:
+            self._set_manual_address_visible(True)
+        if focus:
+            self.address_edit.setFocus(Qt.FocusReason.OtherFocusReason)
+            self.address_edit.selectAll()
+
+    def _set_manual_address_visible(self, visible: bool) -> None:
+        show = bool(visible)
+        self.address_edit.setVisible(show)
+        self.address_submit.setVisible(show)
+        if show:
+            self.address_edit.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._update_tab_order()
+
     def retranslate(self) -> None:
         t = QCoreApplication.translate
         title = page_title()
         self.header.set_title(title)
         self.setAccessibleName(title)
+        ip_btn = t("Discover", "Kết nối bằng IP")
+        self.manual_ip_button.setText(ip_btn)
+        self.manual_ip_button.setAccessibleName(ip_btn)
         self.address_edit.setPlaceholderText(t("Discover", "Nhập IP…"))
         self.address_edit.setAccessibleName(t("Discover", "Địa chỉ IP của máy kia"))
         help_text = t(
             "Discover",
-            "Dùng khi máy kia không hiện ở đây. Ví dụ 192.168.1.5 hoặc 192.168.1.5:47474.",
+            "Dùng khi máy kia không hiện tự động. Ví dụ 192.168.1.5.",
         )
         self.address_edit.setAccessibleDescription(help_text)
         self.address_edit.setToolTip(safe_tooltip(help_text))
@@ -1408,6 +1436,7 @@ class DiscoverPage(QWidget):
         bar = self.info_bar
         chain: list[QWidget] = [
             self.header.back_button,
+            self.manual_ip_button,
             self.address_edit,
             self.address_submit,
             bar.title_label,
@@ -1426,7 +1455,7 @@ class DiscoverPage(QWidget):
             QWidget.setTabOrder(first, second)
 
     def _update_focus_proxy(self) -> None:
-        target: QWidget = self.address_edit
+        target: QWidget = self.address_edit if not self.address_edit.isHidden() else self.manual_ip_button
         if self._mode is ViewMode.RADAR:
             unpaired = next((b for b in self.canvas.bubbles() if not b.view.paired), None)
             if unpaired is not None:

@@ -348,7 +348,11 @@ def test_gui_saved_dir_is_a_file_runs_not_receiving_and_change_fixes_it(
         yield gui_wait(lambda: not c.changing and c.receive_dir is not None, 10, "đổi sang thư mục tốt")
         seen["after_ctl"] = (c.receive_dir, c.unavailable)
         seen["after_badge"] = (w.badge.text, w.badge.tone)
-        seen["after_bar"] = (w.save_bar.full_text, w.save_bar.open_button.isVisibleTo(w))
+        seen["after_bar"] = (
+            w.save_bar.full_text,
+            w.save_bar.isVisibleTo(w),
+            w.machine_card.open_folder_button.isVisibleTo(w.machine_card),
+        )
         seen["after_notice"] = view.notice_text() or None
         run.tray.quit_requested.emit()
 
@@ -369,7 +373,7 @@ def test_gui_saved_dir_is_a_file_runs_not_receiving_and_change_fixes_it(
     rd, unavailable = seen["after_ctl"]
     assert same(rd, good) and unavailable is None
     assert seen["after_badge"] == (READY, BadgeTone.SUCCESS)
-    assert seen["after_bar"] == (SAVE_PREFIX + shown(rd), True)
+    assert seen["after_bar"] == (SAVE_PREFIX + shown(rd), False, True)
     assert seen["after_notice"] is None, "đổi xong thì gỡ dải “không nhận file” (spec 11.1)"
     assert broken.read_bytes() == b"khong phai thu muc"
     assert same(saved_receive_dir(a), good)

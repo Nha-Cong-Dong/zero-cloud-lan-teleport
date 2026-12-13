@@ -32,11 +32,11 @@ FEATURES = (
     "Mã hóa đầu cuối giữa hai máy",
     "Tự nối lại khi rớt mạng, không phải gửi lại từ đầu",
 )
-NAME_LABEL = "Tên thiết bị"
+NAME_LABEL = "Tên máy"
 PLACEHOLDER = "Ví dụ: Laptop-Minh"
-NAME_EMPTY = "Hãy nhập tên thiết bị."
-NAME_INVALID = "Tên thiết bị cần từ 1 đến 64 ký tự và không có ký tự điều khiển."
-DIR_CAPTION = "Thư mục nhận file"
+NAME_EMPTY = "Hãy nhập tên máy."
+NAME_INVALID = "Tên máy cần từ 1 đến 64 ký tự và không có ký tự điều khiển."
+DIR_CAPTION = "Thư mục nhận"
 CHANGE_DIR = "Đổi…"
 CHANGE_DIR_LABEL = "Đổi thư mục nhận"
 DIR_DESC = "Thư mục nhận: {path}"

@@ -24,7 +24,7 @@
 > **About:** ZCL Teleport moves very large files and shared clipboard content between computers on the same local network. Data goes straight from one machine to the other, encrypted, without passing through any outside server and without collecting any user information. If the connection drops halfway, the app picks up where it stopped as soon as the link is back.
 
 > [!NOTE]
-> **Desktop `v1.10.0` and Android `v2.1.0` (`android-v2.1.0`) are ready** with signed/checksummed packages for Windows, macOS, Linux and Android. See what changed in [CHANGELOG.md](docs/community/CHANGELOG.md). Roadmap and progress: [ke_hoach.md](docs/product/ke_hoach.md) and [ke_hoach_android.md](docs/product/ke_hoach_android.md). Measured speeds: [benchmark.md](docs/technical/benchmark.md). Most internal project documents are written in Vietnamese.
+> **Desktop `v1.11.0` and Android `v2.1.1` (`android-v2.1.1`) are ready** with signed/checksummed packages for Windows, macOS, Linux and Android. See what changed in [CHANGELOG.md](docs/community/CHANGELOG.md). Roadmap and progress: [ke_hoach.md](docs/product/ke_hoach.md) and [ke_hoach_android.md](docs/product/ke_hoach_android.md). Measured speeds: [benchmark.md](docs/technical/benchmark.md). Most internal project documents are written in Vietnamese.
 
 ---
 
@@ -286,7 +286,8 @@ Detailed progress per phase lives in [ke_hoach.md](docs/product/ke_hoach.md).
 - **Upgrade `v1.8.5`:** Web LAN Hub & installable PWA with 6-digit PIN access, browser-to-browser pairing and direct memory relay, per-browser isolated chats with an **Auto-accept files** approval toggle, direct peer text messaging, auto-expanding multi-line chat composer with clipboard media paste on Web and desktop, always-on-top device floating drop bubble, and cleaner mouse focus & rounded context menus (done).
 - **Upgrade `v1.9.0`:** Deterministic `protocol = 1` golden test vectors (`tests/vectors/protocol_v1/`), native autostart for Linux (XDG `.desktop` / AppImage) and macOS (`LaunchAgents` `.plist`), macOS/Wayland background clipboard handling, duplicate peer cleanup hint after re-pairing, and standardized `N2` / `N11` measurement scripts (done).
 - **Upgrade `v1.10.0`:** Parallel uploads and grouped file cards in Web Guest, per-device receive folders on desktop and Web Guest, full-screen zoom/pan image viewer, streamlined Settings, and mobile-friendly chat refinements (done).
-- **Android (`v2.0.0` – `v2.1.0`):** Kotlin + Jetpack Compose app in [`android/`](android/) built directly on `protocol = 1`, updated in `v2.1.0` with full desktop design parity (24 color tokens, 6 accents, Fluent icons, Bricolage Grotesque headings), onboarding, interactive notifications, Photo Picker, image lightbox, chat search, auto-reconnect, and transfer queue (released as `android-v2.1.0`; see [ke_hoach_android.md](docs/product/ke_hoach_android.md)).
+- **Upgrade `v1.11.0`:** Cross-platform UX decluttering and visual parity across Web, desktop and Android: automated Web design-token/icon sync (`/theme.css`, Bricolage Grotesque, 26 Fluent SVGs, live SSE theme/accent updates), consolidated 4-section Settings, cleaner main screen and chat composer without raw IPs/crypto clutter, and unified everyday wording (done).
+- **Android (`v2.0.0` – `v2.1.1`):** Kotlin + Jetpack Compose app in [`android/`](android/) built directly on `protocol = 1`, synced with desktop design tokens/icons and streamlined in `v2.1.1` with 4-section Settings, pinch-to-zoom image viewer, unified attach menu, "Follow system" language, branded notification icon, and plain-language status messages (released as `android-v2.1.1`; see [ke_hoach_android.md](docs/product/ke_hoach_android.md)).
 
 ---
 

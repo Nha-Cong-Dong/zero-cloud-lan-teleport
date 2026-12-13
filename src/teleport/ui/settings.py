@@ -154,7 +154,7 @@ from teleport.ui import settings_sync as _sync
 from teleport.ui.radar import DeviceListModel
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QCheckBox, QSpinBox
+    from PySide6.QtWidgets import QSpinBox
 
     from teleport.ui.appearance import AppearanceSection
     from teleport.ui.widgets import EmptyState, SettingsRow, ToggleSwitch
@@ -247,6 +247,9 @@ from teleport.ui.settings_widgets import (
 )
 from teleport.ui.settings_widgets import (
     NAME_MAX_INPUT as NAME_MAX_INPUT,
+)
+from teleport.ui.settings_widgets import (
+    NAV_SECTIONS as NAV_SECTIONS,
 )
 from teleport.ui.settings_widgets import (
     NAV_WIDTH as NAV_WIDTH,
@@ -355,6 +358,9 @@ from teleport.ui.settings_widgets import (
 )
 from teleport.ui.settings_widgets import (
     cancel_pending_title as cancel_pending_title,
+)
+from teleport.ui.settings_widgets import (
+    canonical_section as canonical_section,
 )
 from teleport.ui.settings_widgets import (
     clear_history_question as clear_history_question,
@@ -537,7 +543,7 @@ class SettingsPage(QWidget):
         _device_layout: QVBoxLayout
         devices_empty: EmptyState
         rate_row: SettingsRow
-        rate_checkbox: QCheckBox
+        rate_checkbox: ToggleSwitch
         rate_spin: _DecimalSpin
         _rate_commit: _CommitSpin
         retention_row: SettingsRow
@@ -561,6 +567,7 @@ class SettingsPage(QWidget):
         export_row: SettingsRow
         export_button: QPushButton
         shortcuts_row: SettingsRow
+        shortcuts_toggle_button: QPushButton
         shortcuts_table: _ShortcutTable
         version_row: SettingsRow
         license_label: QLabel
@@ -620,7 +627,7 @@ class SettingsPage(QWidget):
         self.nav.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.nav.setUniformItemSizes(True)
-        for section in Section:
+        for section in NAV_SECTIONS:
             item = QListWidgetItem(self.nav)
             item.setData(Qt.ItemDataRole.UserRole, section.value)
             item.setSizeHint(QSize(0, _NAV_ROW_HEIGHT))
@@ -633,14 +640,12 @@ class SettingsPage(QWidget):
         self._section_contents: dict[Section, QWidget] = {}
         self._section_titles: dict[Section, QLabel] = {}
         self._section_layouts: dict[Section, QVBoxLayout] = {}
-        for section in Section:
+        for section in NAV_SECTIONS:
             self._add_section(section)
 
         self._build_general()
         self._build_appearance()
-        self._build_privacy()
         self._build_devices()
-        self._build_transfer()
         self._build_advanced()
 
         right = QVBoxLayout()
@@ -737,11 +742,23 @@ class SettingsPage(QWidget):
         Mục Nâng cao và hàng Thư mục nhận (theo `ReceiveDirController`, không theo ảnh chụp) luôn dùng
         được."""
         self._loaded = bool(loaded)
-        for section in (Section.PRIVACY, Section.DEVICES, Section.TRANSFER):
-            content = self._section_contents[section]
-            content.setEnabled(self._loaded)
-        for row in (self.name_row, self.create_subfolder_row, self.autostart_row):
-            row.setEnabled(self._loaded)
+        self._section_contents[Section.DEVICES].setEnabled(self._loaded)
+        for widget in (
+            self.name_row,
+            self.create_subfolder_row,
+            self.autostart_row,
+            self.stealth_row,
+            self.rate_row,
+            self.retention_row,
+            self.pending_row,
+            self.pending_list,
+            self.delta_row,
+            self.routing_row,
+            self.routing_list,
+            self.watch_row,
+            self.watch_list,
+        ):
+            widget.setEnabled(self._loaded)
         self.appearance.set_loaded(self._loaded)
 
     def set_values(self, s: SettingsSnapshot) -> None:
@@ -935,7 +952,8 @@ class SettingsPage(QWidget):
     ) -> None:
         """Mở mục `section`; `device_id` (mục Thiết bị tin cậy) → tiêu điểm vào ô “Hỏi trước khi nhận”
         của máy đó, hay ô “Đồng bộ clipboard” khi `focus="clipboard"` và trang đã có ảnh chụp."""
-        self.nav.setCurrentRow(list(Section).index(Section(section)))
+        target_section = canonical_section(section)
+        self.nav.setCurrentRow(NAV_SECTIONS.index(target_section))
         if device_id is not None:
             row = self._rows.get(device_id)
             if row is not None:
@@ -1051,9 +1069,7 @@ class SettingsPage(QWidget):
     _row = _sections._row
     _build_general = _sections._build_general
     _build_appearance = _sections._build_appearance
-    _build_privacy = _sections._build_privacy
     _build_devices = _sections._build_devices
-    _build_transfer = _sections._build_transfer
     _build_advanced = _sections._build_advanced
 
     _rebuild_pending_receives = _rules._rebuild_pending_receives

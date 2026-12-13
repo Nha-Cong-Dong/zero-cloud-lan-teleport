@@ -52,7 +52,7 @@ WARNING = (
     "Cảnh báo: máy này đã hiện {n} mã ghép đôi trong 1 phút qua. Nếu bạn không tự ghép đôi nhiều lần "
     "như vậy, có thể có người đang thử giả mạo: hãy bấm “Không trùng”."
 )
-LINE_PEER = "Máy kia tự xưng là “{name}” (mã máy {id8}, {address})."
+LINE_PEER = "Máy kết nối: “{name}” ({address} · {id8})."
 LINE_KNOWN = "Máy này đã ghép đôi với mã máy {id8} trước đây, tên đã lưu: “{known}”."
 LINE_RENAME = "Ghép đôi xong, tên sẽ đổi thành “{name}”."
 PROGRESS = "Đang ghép đôi với “{name}”…"

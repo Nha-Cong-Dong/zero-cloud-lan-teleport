@@ -82,7 +82,7 @@ fun formatByteSize(
                     safe.toDouble() / (UNIT_STEP * UNIT_STEP * UNIT_STEP),
                 )
         }
-    return if (language == AppSettings.LANG_EN) formatted else formatted.replace('.', ',')
+    return if (AppSettings.resolvedLanguage(language) == AppSettings.LANG_EN) formatted else formatted.replace('.', ',')
 }
 
 /** Mục hiển thị đã trộn theo thời gian trên dòng chat (tin nhắn hoặc lượt truyền tệp). */

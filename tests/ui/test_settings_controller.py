@@ -52,7 +52,7 @@ SETTINGS_ERROR = (
 OTHER_ERROR = "Chưa lưu được cài đặt vì một lỗi không mong đợi. Hãy thử lại."
 SNAPSHOT_ERROR = "Không đọc được cài đặt hiện tại."
 RETRY = "Thử lại"
-NAME_INVALID = "Tên thiết bị cần từ 1 đến 64 ký tự và không có ký tự điều khiển."
+NAME_INVALID = "Tên máy cần từ 1 đến 64 ký tự và không có ký tự điều khiển."
 AUTOSTART_WRITE_ERROR = (
     "Chưa đổi được việc khởi động cùng Windows vì Windows không cho ghi cài đặt khởi động. Hãy thử lại."
 )
@@ -663,9 +663,9 @@ def _user_change(env, field: str):
         b = env.b
         [row] = [r for r in page.findChildren(TrustedDeviceRow) if r.device_id == b.device_id]
         checkbox = row.ask_checkbox
-        checkbox.setChecked(False)
+        checkbox.setChecked(True)
         page.ask_toggled.emit(b.device_id, False)
-        return "set_ask_before_receive", lambda: checkbox.isChecked(), True
+        return "set_ask_before_receive", lambda: checkbox.isChecked(), False
     raise AssertionError(field)
 
 

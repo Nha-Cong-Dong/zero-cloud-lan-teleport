@@ -722,17 +722,11 @@ class DeviceInfoPanel(QFrame):
             self.receive_dir_reset_btn.setVisible(False)
 
     def _update_meta(self) -> None:
-        t = QCoreApplication.translate
-        parts: list[str] = []
-        if self._key:
-            parts.append(texts.fill(t("DevicePanel", "Mã máy: {id8}"), id8=self._key[:8]))
-        os_label = texts.os_label(self._os_name or "")
-        if os_label:
-            parts.append(os_label)
-        text = "\n".join(parts)
-        self.meta_label.setText(text)
-        self.meta_label.setAccessibleName(text)
-        self.meta_label.setVisible(bool(text))
+        # Ẩn mã máy 8 ký tự kỹ thuật khỏi mặt tiền; chỉ giữ tên hệ điều hành dễ hiểu.
+        os_label = texts.os_label(self._os_name or "") or ""
+        self.meta_label.setText(os_label)
+        self.meta_label.setAccessibleName(os_label)
+        self.meta_label.setVisible(bool(os_label))
 
     def retranslate(self) -> None:
         t = QCoreApplication.translate
@@ -747,7 +741,7 @@ class DeviceInfoPanel(QFrame):
         )
         self.quick_settings_action.set_text(
             t("DevicePanel", "Cài đặt"),
-            t("DevicePanel", "Cài đặt cho thiết bị này"),
+            t("DevicePanel", "Cài đặt cho máy này"),
         )
 
         self.prefs_section.set_title(t("DevicePanel", "Tùy chỉnh cho máy này"))

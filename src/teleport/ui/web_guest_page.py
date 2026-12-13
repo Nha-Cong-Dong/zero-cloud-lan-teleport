@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import importlib.resources
 import logging
 import math
 import time
@@ -17,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
+    QBrush,
     QColor,
     QDesktopServices,
     QDragEnterEvent,
@@ -24,6 +26,7 @@ from PySide6.QtGui import (
     QDropEvent,
     QFont,
     QGuiApplication,
+    QImage,
     QKeyEvent,
     QKeySequence,
     QPainter,
@@ -63,7 +66,6 @@ from teleport.ui.drop_overlay import DropOverlay
 from teleport.ui.illustrations import Illustration, Scene
 from teleport.ui.sounds import SoundCue
 from teleport.ui.thumbnails import QuickPreviewDialog, ThumbnailLoader, is_thumbnailable
-from teleport.ui.web_guest_dialog import _format_pin, _guest_appearance, qr_matrix_to_pixmap
 from teleport.ui.widgets import (
     AvatarKind,
     BadgeTone,
@@ -83,6 +85,54 @@ from teleport.ui.widgets import (
 if TYPE_CHECKING:
     from teleport.app.node import Node
     from teleport.ui.bridge import NodeHost
+
+
+@functools.lru_cache(maxsize=1)
+def _load_web_font_bytes() -> bytes | None:
+    """Đọc tệp font tiêu đề Bricolage Grotesque đóng gói trong `teleport.ui.assets.fonts` để phục vụ Web."""
+    try:
+        ref = importlib.resources.files("teleport.ui").joinpath("assets/fonts/BricolageGrotesque.ttf")
+        return ref.read_bytes()
+    except OSError:
+        return None
+
+
+def qr_matrix_to_pixmap(matrix: list[list[bool]], module_size: int = 6, border: int = 4) -> QPixmap:
+    """Chuyển đổi ma trận QR boolean sang QPixmap để hiển thị trong giao diện Qt."""
+    size = len(matrix)
+    full_size = (size + 2 * border) * module_size
+    img = QImage(full_size, full_size, QImage.Format.Format_RGB32)
+    tok = theme.tokens(dark=False)
+    img.fill(tok.surface_raised)
+    painter = QPainter(img)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QBrush(tok.text))
+    for r in range(size):
+        for c in range(size):
+            if matrix[r][c]:
+                painter.drawRect(
+                    (c + border) * module_size,
+                    (r + border) * module_size,
+                    module_size,
+                    module_size,
+                )
+    painter.end()
+    return QPixmap.fromImage(img)
+
+
+def _guest_appearance(node: Node) -> tuple[str, str]:
+    settings_obj = getattr(node, "_settings", None)
+    ui_theme = getattr(settings_obj, "theme", None) or theme.current_mode().setting_value or "system"
+    ui_accent = getattr(settings_obj, "accent", None) or theme.current_accent()
+    return ui_theme, ui_accent
+
+
+def _format_pin(pin: str) -> str:
+    clean = pin.strip()
+    if len(clean) == 6 and clean.isdigit():
+        return f"{clean[:3]} {clean[3:]}"
+    return clean
+
 
 log = logging.getLogger(__name__)
 file_dialog_factory: Callable[[QWidget | None], QFileDialog] = QFileDialog
@@ -656,7 +706,7 @@ class WebGuestPage(QWidget):
 
         self.add_file_btn = IconButton(
             "attach",
-            QCoreApplication.translate("WebGuest", "Chọn tệp chia sẻ qua trình duyệt"),
+            QCoreApplication.translate("WebGuest", "Chọn file chia sẻ qua trình duyệt"),
             self.composer,
             show_text=False,
         )
@@ -798,49 +848,32 @@ class WebGuestPage(QWidget):
 
         action_btns = QHBoxLayout()
         action_btns.setSpacing(theme.SPACING[1])
-        self.wifi_qr_btn = AnimatedButton("", self.session_card)
-        self.wifi_qr_btn.setObjectName("webGuestWifiBtn")
-        self.wifi_qr_btn.setCheckable(True)
-        self.wifi_qr_btn.toggled.connect(self._toggle_wifi_panel)
-        action_btns.addWidget(self.wifi_qr_btn)
         self.session_toggle_btn = AnimatedButton("", self.session_card)
         self.session_toggle_btn.setObjectName("webGuestSessionToggleBtn")
         self.session_toggle_btn.clicked.connect(self._toggle_session)
         action_btns.addWidget(self.session_toggle_btn)
+        self.options_toggle_btn = AnimatedButton("", self.session_card)
+        self.options_toggle_btn.setObjectName("webGuestOptionsToggleBtn")
+        self.options_toggle_btn.setCheckable(True)
+        self.options_toggle_btn.toggled.connect(self._toggle_options_panel)
+        action_btns.addWidget(self.options_toggle_btn)
         action_btns.addStretch(1)
         sess_layout.addLayout(action_btns)
 
-        self.wifi_panel = QFrame(self.session_card)
-        self.wifi_panel.setObjectName("webGuestWifiPanel")
-        self.wifi_panel.setProperty(theme.SURFACE_PROPERTY, "raised")
-        wifi_layout = QVBoxLayout(self.wifi_panel)
-        wifi_layout.setContentsMargins(theme.SPACING[2], theme.SPACING[2], theme.SPACING[2], theme.SPACING[2])
-        wifi_layout.setSpacing(theme.SPACING[1])
-        wifi_row = QHBoxLayout()
-        self.wifi_ssid_input = QLineEdit(self.wifi_panel)
-        self.wifi_ssid_input.setObjectName("webGuestWifiSsid")
-        self.wifi_password_input = QLineEdit(self.wifi_panel)
-        self.wifi_password_input.setObjectName("webGuestWifiPassword")
-        self.wifi_password_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self.wifi_generate_btn = AnimatedButton("", self.wifi_panel)
-        self.wifi_generate_btn.setObjectName("webGuestWifiGenerate")
-        self.wifi_generate_btn.clicked.connect(self._generate_wifi_qr)
-        wifi_row.addWidget(self.wifi_ssid_input, 1)
-        wifi_row.addWidget(self.wifi_password_input, 1)
-        wifi_row.addWidget(self.wifi_generate_btn)
-        wifi_layout.addLayout(wifi_row)
-        self.wifi_qr_label = _plain_label("", self.wifi_panel, object_name="webGuestWifiQr")
-        self.wifi_qr_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        wifi_layout.addWidget(self.wifi_qr_label)
-        self.wifi_panel.setVisible(False)
-        self._wifi_anim = motion.HeightAnimator(self.wifi_panel)
-        sess_layout.addWidget(self.wifi_panel)
+        # Khối “Tùy chọn phiên” đóng mặc định để mặt tiền chỉ còn QR + địa chỉ + mã PIN.
+        self.options_panel = QFrame(self.session_card)
+        self.options_panel.setObjectName("webGuestOptionsPanel")
+        self.options_panel.setFrameShape(QFrame.Shape.NoFrame)
+        self.options_panel.setAutoFillBackground(False)
+        opts_layout = QVBoxLayout(self.options_panel)
+        opts_layout.setContentsMargins(0, theme.SPACING[1], 0, 0)
+        opts_layout.setSpacing(theme.SPACING[2])
 
         scope_col = QVBoxLayout()
         scope_col.setSpacing(theme.SPACING[1])
-        self.scope_label = _plain_label("", self.session_card)
+        self.scope_label = _plain_label("", self.options_panel)
         self.scope_label.setProperty(theme.TONE_PROPERTY, "muted")
-        self.scope_combo = QComboBox(self.session_card)
+        self.scope_combo = QComboBox(self.options_panel)
         self.scope_combo.setObjectName("webGuestScopeCombo")
         self.scope_combo.addItem("", GuestScope.BOTH)
         self.scope_combo.addItem("", GuestScope.RECEIVE_ONLY)
@@ -848,38 +881,38 @@ class WebGuestPage(QWidget):
         self.scope_combo.currentIndexChanged.connect(self._on_options_changed)
         scope_col.addWidget(self.scope_label)
         scope_col.addWidget(self.scope_combo)
-        sess_layout.addLayout(scope_col)
+        opts_layout.addLayout(scope_col)
 
         one_shot_row = QHBoxLayout()
         one_shot_row.setSpacing(theme.SPACING[2])
-        self.one_shot_label = _plain_label("", self.session_card)
+        self.one_shot_label = _plain_label("", self.options_panel)
         self.one_shot_label.setProperty(theme.TONE_PROPERTY, "muted")
-        self.one_shot_check = ToggleSwitch(self.session_card)
+        self.one_shot_check = ToggleSwitch(self.options_panel)
         self.one_shot_check.setObjectName("webGuestOneShotCheck")
         self.one_shot_check.toggled.connect(self._on_options_changed)
         one_shot_row.addWidget(self.one_shot_label, 1)
         one_shot_row.addWidget(self.one_shot_check)
-        sess_layout.addLayout(one_shot_row)
+        opts_layout.addLayout(one_shot_row)
 
         auto_accept_row = QHBoxLayout()
         auto_accept_row.setSpacing(theme.SPACING[2])
-        self.auto_accept_label = _plain_label("", self.session_card)
+        self.auto_accept_label = _plain_label("", self.options_panel)
         self.auto_accept_label.setProperty(theme.TONE_PROPERTY, "muted")
-        self.auto_accept_check = ToggleSwitch(self.session_card)
+        self.auto_accept_check = ToggleSwitch(self.options_panel)
         self.auto_accept_check.setObjectName("webGuestAutoAcceptCheck")
         self.auto_accept_check.setChecked(True)
         self.auto_accept_check.toggled.connect(self._on_auto_accept_changed)
         auto_accept_row.addWidget(self.auto_accept_label, 1)
         auto_accept_row.addWidget(self.auto_accept_check)
-        sess_layout.addLayout(auto_accept_row)
+        opts_layout.addLayout(auto_accept_row)
 
         peer_dir_col = QVBoxLayout()
         peer_dir_col.setSpacing(theme.SPACING[1])
-        self.peer_recv_dir_label = _plain_label("", self.session_card)
+        self.peer_recv_dir_label = _plain_label("", self.options_panel)
         self.peer_recv_dir_label.setProperty(theme.TONE_PROPERTY, "muted")
         self.peer_recv_dir_value = _plain_label(
             "",
-            self.session_card,
+            self.options_panel,
             object_name="webGuestPeerReceiveDirLabel",
         )
         self.peer_recv_dir_value.setProperty(theme.TONE_PROPERTY, "muted")
@@ -889,10 +922,10 @@ class WebGuestPage(QWidget):
         self.peer_recv_dir_value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         peer_dir_btns = QHBoxLayout()
         peer_dir_btns.setSpacing(theme.SPACING[1])
-        self.peer_recv_dir_change_btn = QPushButton("", self.session_card)
+        self.peer_recv_dir_change_btn = QPushButton("", self.options_panel)
         self.peer_recv_dir_change_btn.setObjectName("webGuestChangePeerDirBtn")
         self.peer_recv_dir_change_btn.clicked.connect(self._choose_peer_receive_dir)
-        self.peer_recv_dir_reset_btn = QPushButton("", self.session_card)
+        self.peer_recv_dir_reset_btn = QPushButton("", self.options_panel)
         self.peer_recv_dir_reset_btn.setObjectName("webGuestResetPeerDirBtn")
         self.peer_recv_dir_reset_btn.clicked.connect(self._reset_peer_receive_dir)
         peer_dir_btns.addWidget(self.peer_recv_dir_change_btn)
@@ -901,7 +934,42 @@ class WebGuestPage(QWidget):
         peer_dir_col.addWidget(self.peer_recv_dir_label)
         peer_dir_col.addWidget(self.peer_recv_dir_value)
         peer_dir_col.addLayout(peer_dir_btns)
-        sess_layout.addLayout(peer_dir_col)
+        opts_layout.addLayout(peer_dir_col)
+
+        self.wifi_qr_btn = AnimatedButton("", self.options_panel)
+        self.wifi_qr_btn.setObjectName("webGuestWifiBtn")
+        self.wifi_qr_btn.setCheckable(True)
+        self.wifi_qr_btn.toggled.connect(self._toggle_wifi_panel)
+        opts_layout.addWidget(self.wifi_qr_btn, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.wifi_panel = QFrame(self.options_panel)
+        self.wifi_panel.setObjectName("webGuestWifiPanel")
+        self.wifi_panel.setProperty(theme.SURFACE_PROPERTY, "raised")
+        wifi_layout = QVBoxLayout(self.wifi_panel)
+        wifi_layout.setContentsMargins(theme.SPACING[2], theme.SPACING[2], theme.SPACING[2], theme.SPACING[2])
+        wifi_layout.setSpacing(theme.SPACING[1])
+        # Xếp dọc các ô nhập Wi-Fi để không bị ép chữ trong cột phải 268 px.
+        self.wifi_ssid_input = QLineEdit(self.wifi_panel)
+        self.wifi_ssid_input.setObjectName("webGuestWifiSsid")
+        self.wifi_password_input = QLineEdit(self.wifi_panel)
+        self.wifi_password_input.setObjectName("webGuestWifiPassword")
+        self.wifi_password_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.wifi_generate_btn = AnimatedButton("", self.wifi_panel)
+        self.wifi_generate_btn.setObjectName("webGuestWifiGenerate")
+        self.wifi_generate_btn.clicked.connect(self._generate_wifi_qr)
+        wifi_layout.addWidget(self.wifi_ssid_input)
+        wifi_layout.addWidget(self.wifi_password_input)
+        wifi_layout.addWidget(self.wifi_generate_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self.wifi_qr_label = _plain_label("", self.wifi_panel, object_name="webGuestWifiQr")
+        self.wifi_qr_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        wifi_layout.addWidget(self.wifi_qr_label)
+        self.wifi_panel.setVisible(False)
+        self._wifi_anim = motion.HeightAnimator(self.wifi_panel)
+        opts_layout.addWidget(self.wifi_panel)
+
+        self.options_panel.setVisible(False)
+        self._options_anim = motion.HeightAnimator(self.options_panel)
+        sess_layout.addWidget(self.options_panel)
 
         col.addWidget(self.session_card)
         col.addStretch(1)
@@ -1136,7 +1204,7 @@ class WebGuestPage(QWidget):
         mime = event.mimeData()
         if mime is not None and mime.hasUrls() and any(u.isLocalFile() for u in mime.urls()):
             self._drop_overlay.show_text(
-                QCoreApplication.translate("WebGuest", "Thả tệp hoặc thư mục để chia sẻ ngay")
+                QCoreApplication.translate("WebGuest", "Thả file hoặc thư mục để chia sẻ ngay")
             )
             event.acceptProposedAction()
             return
@@ -1202,6 +1270,19 @@ class WebGuestPage(QWidget):
             self._refresh_chrome_styles()
             self._rebuild_peers_list()
             self._rebuild_chat_list()
+            self._push_live_appearance()
+
+    def _push_live_appearance(self) -> None:
+        if self._host is None or not self._session_active:
+            return
+        ui_theme = theme.current_mode().setting_value or "system"
+        ui_accent = theme.current_accent()
+
+        def _sync(node: Node, t_val: str = ui_theme, a_val: str = ui_accent) -> None:
+            if node._guest_manager is not None:
+                node._guest_manager.set_appearance(t_val, a_val)
+
+        self._host.call(_sync)
 
     def _chat_bubble_max_width(self) -> int:
         vp_w = self.chat_scroll.viewport().width()
@@ -1362,6 +1443,7 @@ class WebGuestPage(QWidget):
                 accent=ui_accent,
                 auto_accept=auto_accept,
                 on_upload_request=on_upload_req,
+                font_bytes=_load_web_font_bytes(),
             )
             info = await node._guest_manager.start_session(
                 shared_files=shared_snapshot,
@@ -1479,6 +1561,12 @@ class WebGuestPage(QWidget):
             t("WebGuest", "Đã chép") if active else t("WebGuest", "Sao chép địa chỉ")
         )
 
+    def _toggle_options_panel(self, checked: bool) -> None:
+        if checked:
+            self._options_anim.expand()
+        else:
+            self._options_anim.collapse()
+
     def _toggle_wifi_panel(self, checked: bool) -> None:
         if checked:
             self._wifi_anim.expand()
@@ -1512,7 +1600,7 @@ class WebGuestPage(QWidget):
         dialog.setObjectName("webGuestPickFilesDialog")
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptOpen)
         dialog.setFileMode(QFileDialog.FileMode.ExistingFiles)
-        dialog.setWindowTitle(t("WebGuest", "Chọn tệp chia sẻ qua trình duyệt"))
+        dialog.setWindowTitle(t("WebGuest", "Chọn file chia sẻ qua trình duyệt"))
         dialog.filesSelected.connect(lambda paths: self.add_shared_paths([Path(p) for p in paths]))
         dialog.finished.connect(functools.partial(self._on_dialog_finished, dialog))
         self._dialogs.append(dialog)
@@ -1779,7 +1867,7 @@ class WebGuestPage(QWidget):
             )
         else:
             label_text = texts.fill(
-                t("WebGuest", "Đang nhận %n tệp: {percent}% {size_info}", None, count),
+                t("WebGuest", "Đang nhận %n file: {percent}% {size_info}", None, count),
                 percent=str(percent),
                 size_info=size_info,
             )
@@ -2043,7 +2131,7 @@ class WebGuestPage(QWidget):
         title_text = (
             t("WebGuest", "Đã nhận %n ảnh", None, count)
             if all_images
-            else t("WebGuest", "Đã nhận %n tệp", None, count)
+            else t("WebGuest", "Đã nhận %n file", None, count)
         )
         title_lbl = _plain_label(title_text, bubble)
         title_font = theme.font_for(theme.TextStyle.BODY, title_lbl.font())
@@ -2085,7 +2173,7 @@ class WebGuestPage(QWidget):
         elif not expanded:
             preview_names = ", ".join(n for n, _, _ in entries[:3])
             if count > 3:
-                preview_names += ", " + t("WebGuest", "và %n tệp khác", None, count - 3)
+                preview_names += ", " + t("WebGuest", "và %n file khác", None, count - 3)
             summary_lbl = _plain_label(preview_names, bubble)
             summary_lbl.setProperty(theme.TONE_PROPERTY, "muted")
             inner.addWidget(summary_lbl)
@@ -2170,7 +2258,7 @@ class WebGuestPage(QWidget):
         title_text = (
             t("WebGuest", "Đã chia sẻ %n ảnh", None, count)
             if all_images
-            else t("WebGuest", "Đã chia sẻ %n tệp", None, count)
+            else t("WebGuest", "Đã chia sẻ %n file", None, count)
         )
         title_lbl = _plain_label(title_text, bubble)
         title_font = theme.font_for(theme.TextStyle.BODY, title_lbl.font())
@@ -2725,16 +2813,17 @@ class WebGuestPage(QWidget):
         self._sync_peer_receive_dir()
         self.pin_heading.setText(t("WebGuest", "PIN:"))
         self._render_copy_short_button()
+        self.options_toggle_btn.setText(t("WebGuest", "Tùy chọn phiên"))
         self.wifi_qr_btn.setText(t("WebGuest", "QR Wi-Fi…"))
         self.wifi_ssid_input.setAccessibleName(t("WebGuest", "Tên mạng Wi-Fi"))
         self.wifi_ssid_input.setPlaceholderText(t("WebGuest", "Tên mạng Wi-Fi (SSID)"))
         self.wifi_password_input.setAccessibleName(t("WebGuest", "Mật khẩu Wi-Fi"))
         self.wifi_password_input.setPlaceholderText(t("WebGuest", "Mật khẩu Wi-Fi"))
         self.wifi_generate_btn.setText(t("WebGuest", "Tạo QR"))
-        self.add_file_btn.set_label(t("WebGuest", "Chọn tệp chia sẻ qua trình duyệt"))
+        self.add_file_btn.set_label(t("WebGuest", "Chọn file chia sẻ qua trình duyệt"))
         self.add_folder_btn.set_label(t("WebGuest", "Chọn thư mục chia sẻ qua trình duyệt"))
         self.peers_empty_label.setText(t("WebGuest", "Chưa có thiết bị"))
-        self.chat_empty_label.setText(t("WebGuest", "Thả tệp hoặc nhập tin nhắn bên dưới"))
+        self.chat_empty_label.setText(t("WebGuest", "Thả file hoặc nhập tin nhắn bên dưới"))
         self.text_input.setAccessibleName(t("WebGuest", "Văn bản gửi sang trình duyệt"))
         self.text_input.setPlaceholderText(t("WebGuest", "Nhập tin nhắn…"))
         self.send_text_btn.setText(t("WebGuest", "Gửi"))

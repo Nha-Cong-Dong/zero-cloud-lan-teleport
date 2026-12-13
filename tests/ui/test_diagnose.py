@@ -58,7 +58,7 @@ SPEC_TEXTS = {
     ),
     "wrong_address_title": "Địa chỉ IP vừa nhập là của một máy khác, không phải {name}",
     "wrong_address_body": (
-        "Hãy xem lại địa chỉ ở dòng “Địa chỉ” trong cửa sổ Teleport trên {name}, rồi kết nối lại."
+        "Hãy xem lại địa chỉ IP trong menu trạng thái của Teleport trên {name}, rồi kết nối lại."
     ),
     "connecting_title": "Đang kết nối tới {name}…",
     "still_failed_title": "Vẫn chưa kết nối được với {name}",
@@ -68,9 +68,7 @@ SPEC_TEXTS = {
     "connect_by_ip": "Kết nối bằng IP…",
     "dialog_title": "Kết nối bằng IP",
     "dialog_label": "Địa chỉ IP của {name}",
-    "dialog_help": (
-        "Xem ở dòng “Địa chỉ” trong cửa sổ Teleport trên máy đó, ví dụ 192.168.1.5 hoặc 192.168.1.5:47474."
-    ),
+    "dialog_help": ("Xem địa chỉ IP trong menu trạng thái trên máy kia (ví dụ 192.168.1.5)."),
     "dialog_connect": "Kết nối",
     "dialog_cancel": "Hủy",
     "dialog_connecting": "Đang kết nối tới {address}…",

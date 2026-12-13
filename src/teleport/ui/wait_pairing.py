@@ -249,10 +249,11 @@ class WaitPairingPage(QWidget):
         top = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
         grid.addWidget(self._name_caption, 0, 0, top)
         grid.addWidget(self.name_label, 0, 1)
-        grid.addWidget(self._id_caption, 1, 0, top)
-        grid.addWidget(self.id_label, 1, 1)
-        grid.addWidget(self._address_caption, 2, 0, top)
-        grid.addLayout(self._address_box, 2, 1)
+        # Ẩn mã máy 8 ký tự kỹ thuật khỏi trang Chờ ghép đôi cho người dùng phổ thông.
+        self._id_caption.setVisible(False)
+        self.id_label.setVisible(False)
+        grid.addWidget(self._address_caption, 1, 0, top)
+        grid.addLayout(self._address_box, 1, 1)
         grid.setColumnStretch(1, 1)
 
         self.hidden_label = _plain_label("waitPairingHidden", content)

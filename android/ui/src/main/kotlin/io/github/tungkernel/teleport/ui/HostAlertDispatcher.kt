@@ -216,7 +216,9 @@ internal class HostForegroundController(
             if (active.statusNoteKey != io.github.tungkernel.teleport.app.TransferNoteKey.NONE) {
                 io.github.tungkernel.teleport.app.formatTransferNote(active.statusNoteKey, lang)
             } else {
-                active.statusMessage.ifBlank { active.status.name }
+                active.statusMessage.ifBlank {
+                    transferStatusLabel(copyForLanguage(lang), active.direction, active.status)
+                }
             }
         runCatching {
             TeleportService.startOrUpdate(

@@ -87,6 +87,7 @@ class WebGuestManager:
         accent: str = "mint",
         auto_accept: bool = True,
         on_upload_request: Callable[[str, str, str, str, int], None] | None = None,
+        font_bytes: bytes | None = None,
     ) -> None:
         self.receive_dir = receive_dir
         self.device_name = device_name
@@ -94,6 +95,7 @@ class WebGuestManager:
         self.theme = theme
         self.accent = accent
         self.auto_accept = bool(auto_accept)
+        self._font_bytes = font_bytes
 
         self.on_upload_start = on_upload_start
         self.on_upload_progress = on_upload_progress
@@ -157,6 +159,7 @@ class WebGuestManager:
             accent=self.accent,
             auto_accept=self.auto_accept,
             on_upload_request=self.on_upload_request,
+            font_bytes=self._font_bytes,
         )
 
         if shared_files:
@@ -247,10 +250,17 @@ class WebGuestManager:
         return self._server.push_text(text, peer_id=peer_id)
 
     def set_auto_accept(self, enabled: bool) -> None:
-        """Cập nhật chế độ tự động nhận tệp cho phiên khách hiện tại."""
+        """Cập nhật chế độ tự động nhận file cho phiên khách hiện tại."""
         self.auto_accept = bool(enabled)
         if self._server is not None:
             self._server.set_auto_accept(self.auto_accept)
+
+    def set_appearance(self, theme: str, accent: str) -> None:
+        """Cập nhật giao diện sáng/tối và màu nhấn cho phiên khách đang chạy."""
+        self.theme = theme
+        self.accent = accent
+        if self._server is not None:
+            self._server.set_appearance(theme, accent)
 
     def set_peer_upload_dir(self, peer_id: str, path: Path | None) -> None:
         """Đặt hoặc gỡ (`None`) thư mục nhận riêng cho một thiết bị trình duyệt."""

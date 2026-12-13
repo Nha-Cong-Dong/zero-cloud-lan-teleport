@@ -136,6 +136,7 @@ class WebGuestHttpServer:
         accent: str = "mint",
         auto_accept: bool = True,
         on_upload_request: Callable[[str, str, str, str, int], None] | None = None,
+        font_bytes: bytes | None = None,
     ) -> None:
         self.token = token
         self.pin: str | None = pin.strip() if isinstance(pin, str) and pin.strip() else None
@@ -143,6 +144,7 @@ class WebGuestHttpServer:
         self.theme: str = raw_theme if raw_theme in _ALLOWED_THEMES else "system"
         raw_accent = accent.strip().lower() if isinstance(accent, str) else "mint"
         self.accent: str = raw_accent if raw_accent in _ALLOWED_ACCENTS else "mint"
+        self._font_bytes: bytes | None = font_bytes
         self.upload_dir = upload_dir
         self.device_name = device_name
         self.inactivity_timeout = inactivity_timeout
@@ -203,8 +205,77 @@ class WebGuestHttpServer:
         return self.upload_dir
 
     def set_auto_accept(self, enabled: bool) -> None:
-        """Bật hoặc tắt chế độ tự động nhận tệp từ trình duyệt."""
+        """Bật hoặc tắt chế độ tự động nhận file từ trình duyệt."""
         self.auto_accept = bool(enabled)
+        self._broadcast_event("auto_accept", {"auto_accept": self.auto_accept})
+
+    def set_appearance(self, theme: str, accent: str) -> None:
+        """Cập nhật giao diện sáng/tối và màu nhấn rồi đẩy trực tiếp tới các trình duyệt đang mở."""
+        raw_theme = theme.strip().lower() if isinstance(theme, str) else "system"
+        next_theme = raw_theme if raw_theme in _ALLOWED_THEMES else "system"
+        raw_accent = accent.strip().lower() if isinstance(accent, str) else "mint"
+        next_accent = raw_accent if raw_accent in _ALLOWED_ACCENTS else "mint"
+        if next_theme == self.theme and next_accent == self.accent:
+            return
+        self.theme = next_theme
+        self.accent = next_accent
+        self._broadcast_event("appearance", {"theme": self.theme, "accent": self.accent})
+
+    def _inject_appearance(self, html: str) -> bytes:
+        """Tiêm sẵn `data-theme`, `data-accent` và `theme-color` khớp máy chủ trước khi tải JS."""
+        attrs = f' data-accent="{self.accent}"'
+        if self.theme in ("light", "dark"):
+            attrs += f' data-theme="{self.theme}"'
+        out = html.replace('<html lang="vi">', f'<html lang="vi"{attrs}>', 1)
+        if self.theme == "light":
+            out = out.replace(
+                '<meta name="theme-color" content="#141416">',
+                '<meta name="theme-color" content="#FAF7F2">',
+                1,
+            )
+        return out.encode("utf-8")
+
+    async def _send_error(
+        self,
+        writer: asyncio.StreamWriter,
+        status: int,
+        headers: dict[str, str],
+        path: str,
+        message: str,
+        *,
+        json_error: bool = False,
+    ) -> None:
+        """Gửi lỗi dạng trang HTML tiếng Việt gọn khi mở bằng trình duyệt, hoặc JSON/text cho API."""
+        accept = headers.get("accept", "").lower()
+        wants_html = "text/html" in accept and not path.startswith("/api/")
+        if wants_html:
+            safe = message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            page = (
+                '<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width,initial-scale=1">'
+                "<title>ZCL Teleport</title><style>"
+                "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;"
+                "background:#FAF7F2;color:#241E1A;margin:0;min-height:100vh;display:flex;"
+                "align-items:center;justify-content:center;padding:20px;}"
+                "@media(prefers-color-scheme:dark){body{background:#141416;color:#F0F0F2;}"
+                ".card{background:#1D1D20;border-color:#2D2D32;}}"
+                ".card{max-width:380px;width:100%;background:#FFFFFF;border:1px solid #E6DFD5;"
+                "border-radius:12px;padding:24px;text-align:center;line-height:1.5;}"
+                "h1{font-size:1.1rem;margin:0 0 8px;}p{margin:0;font-size:0.94rem;opacity:0.85;}"
+                '</style></head><body><div class="card"><h1>ZCL Teleport</h1>'
+                f"<p>{safe}</p></div></body></html>"
+            )
+            await self._send_response(writer, status, "text/html; charset=utf-8", page.encode("utf-8"))
+            return
+        if json_error:
+            await self._send_response(
+                writer,
+                status,
+                "application/json; charset=utf-8",
+                json.dumps({"ok": False, "error": message}, ensure_ascii=False).encode("utf-8"),
+            )
+            return
+        await self._send_response(writer, status, "text/plain; charset=utf-8", f"{message}\n".encode())
 
     def resolve_upload_request(self, upload_id: str, accept: bool) -> bool:
         """Phản hồi yêu cầu gửi tệp đang chờ xác nhận từ người dùng."""
@@ -402,6 +473,13 @@ class WebGuestHttpServer:
                 fut.set_result(False)
         self._pending_uploads.clear()
 
+        # Báo ngay tới các trình duyệt đang mở trước khi đóng kết nối SSE
+        if not self._consumed and self._sse_writers:
+            self._broadcast_event("session_expired", {"reason": "closed"})
+            for writer in list(self._sse_writers):
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(writer.drain(), timeout=0.15)
+
         # Đóng toàn bộ socket khách (gồm kết nối SSE giữ mở) trước wait_closed() của Python 3.12+
         for writer in list(self._active_connections):
             with contextlib.suppress(Exception):
@@ -502,7 +580,10 @@ class WebGuestHttpServer:
             if not (ip_obj.is_private or ip_obj.is_loopback):
                 log.warning("Từ chối kết nối ngoài mạng nội bộ từ IP: %s", client_ip)
                 await self._send_response(
-                    writer, 403, "text/plain; charset=utf-8", b"Tu choi: Chi cho phep mang noi bo\n"
+                    writer,
+                    403,
+                    "text/plain; charset=utf-8",
+                    "Từ chối: Chỉ cho phép kết nối trong mạng nội bộ.\n".encode(),
                 )
                 return
 
@@ -534,7 +615,7 @@ class WebGuestHttpServer:
                     k, v = line.split(":", 1)
                     headers[k.strip().lower()] = v.strip()
 
-            # Tài nguyên tĩnh công khai (logo, manifest & biểu tượng PWA)
+            # Tài nguyên tĩnh công khai (logo, manifest, biểu tượng PWA & font tiêu đề)
             if method == "GET" and path in _PUBLIC_STATIC:
                 mime, payload_bytes = _PUBLIC_STATIC[path]
                 await self._send_response(
@@ -544,6 +625,18 @@ class WebGuestHttpServer:
                     payload_bytes,
                     extra_headers={"Cache-Control": "public, max-age=3600"},
                 )
+                return
+            if method == "GET" and path == "/bricolage.ttf":
+                if self._font_bytes:
+                    await self._send_response(
+                        writer,
+                        200,
+                        "font/ttf",
+                        self._font_bytes,
+                        extra_headers={"Cache-Control": "public, max-age=86400"},
+                    )
+                else:
+                    await self._send_response(writer, 404, "text/plain", b"Not Found\n")
                 return
 
             # Xác thực qua PIN 6 số (khi có bật `pin`) hoặc kiểm tra token
@@ -560,30 +653,30 @@ class WebGuestHttpServer:
             ):
                 if self._is_ip_locked(client_ip):
                     log.warning("IP %s bị tạm khóa do nhập sai mã kết nối nhiều lần", client_ip)
-                    await self._send_response(
+                    await self._send_error(
                         writer,
                         429,
-                        "text/plain; charset=utf-8",
-                        b"Tu choi: Nhap sai ma ket noi qua nhieu lan. Vui long thu lai sau.\n",
+                        headers,
+                        path,
+                        "Bạn đã nhập sai mã kết nối quá nhiều lần. Vui lòng thử lại sau.",
                     )
                     return
                 if not self._token_matches(cookie_token):
                     if self._consumed:
-                        await self._send_response(
+                        await self._send_error(
                             writer,
                             410,
-                            "application/json; charset=utf-8",
-                            json.dumps(
-                                {"ok": False, "error": "Phiên chỉ dùng một lần đã kết thúc"},
-                                ensure_ascii=False,
-                            ).encode("utf-8"),
+                            headers,
+                            path,
+                            "Phiên chỉ dùng 1 lượt đã kết thúc.",
+                            json_error=True,
                         )
                         return
                     await self._send_response(
                         writer,
                         200,
                         "text/html; charset=utf-8",
-                        WEB_GUEST_PIN_HTML.encode("utf-8"),
+                        self._inject_appearance(WEB_GUEST_PIN_HTML),
                         extra_headers={"Cache-Control": "no-store"},
                     )
                     return
@@ -595,29 +688,33 @@ class WebGuestHttpServer:
             if auth_error is not None:
                 if auth_error == 429:
                     log.warning("IP %s bị tạm khóa do nhập sai mã kết nối nhiều lần", client_ip)
-                    await self._send_response(
+                    await self._send_error(
                         writer,
                         429,
-                        "text/plain; charset=utf-8",
-                        b"Tu choi: Nhap sai ma ket noi qua nhieu lan. Vui long thu lai sau.\n",
+                        headers,
+                        path,
+                        "Bạn đã nhập sai mã kết nối quá nhiều lần. Vui lòng thử lại sau.",
                     )
                 else:
                     log.warning("Yêu cầu từ %s có mã token không hợp lệ hoặc bị thiếu", client_ip)
-                    await self._send_response(
-                        writer, 403, "text/plain; charset=utf-8", b"Tu choi: Ma token khong chinh xac\n"
+                    await self._send_error(
+                        writer,
+                        403,
+                        headers,
+                        path,
+                        "Liên kết không hợp lệ hoặc đã hết hạn. Hãy quét lại mã QR trên máy chia sẻ.",
                     )
                 return
 
             # Xử lý các tuyến đường
             if method != "OPTIONS" and self._consumed:
-                await self._send_response(
+                await self._send_error(
                     writer,
                     410,
-                    "application/json; charset=utf-8",
-                    json.dumps(
-                        {"ok": False, "error": "Phiên chỉ dùng một lần đã kết thúc"},
-                        ensure_ascii=False,
-                    ).encode("utf-8"),
+                    headers,
+                    path,
+                    "Phiên chỉ dùng 1 lượt đã kết thúc.",
+                    json_error=True,
                 )
                 return
 

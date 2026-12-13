@@ -5,6 +5,24 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [android-v2.1.1] - 2026-12-13
+
+### Changed
+- **Tinh giản giao diện & đồng bộ bản máy tính (`android/ui/`, `android/app/`):** gom 6 mục Cài đặt thành 4 mục (`Chung`, `Giao diện`, `Thiết bị & Riêng tư`, `Nâng cao`) đồng nhất với máy tính; ẩn địa chỉ IP trên thẻ **Máy này** (chạm mở bảng xem/chép IP), cất mã máy/mã băm vào mục **Chi tiết bảo mật** thu gọn trên màn **Thông tin máy**, đưa nhập tay IP vào sheet **Kết nối bằng IP** từ thanh đầu Radar; gộp 3 nút đính kèm trong khung chat thành 1 nút `+` (gồm Ảnh & video, Chọn file, Chụp ảnh, Dán từ bộ nhớ tạm); bổ sung tùy chọn ngôn ngữ `Theo hệ thống` mặc định, lưu bền chế độ danh sách Radar và thống nhất thuật ngữ `file`.
+- **Nâng cấp trình xem ảnh & thông báo (`android/ui/components/TransferSheets.kt`, `android/app/TeleportService.kt`, `android/app/src/main/res/drawable/ic_stat_teleport.xml`):** hỗ trợ phóng to hai ngón (`pinch-to-zoom`) và chạm đúp trên trình xem ảnh toàn màn hình, mở rộng vùng chạm nút sao chép tin nhắn lên `36 dp`, thay `ClickableText` bằng `LinkAnnotation.Url` và dùng biểu tượng thông báo thương hiệu nét đơn `ic_stat_teleport`.
+
+### Fixed
+- **Khắc phục các lỗi UX trên Android (`android/ui/`, `android/app/`):** sửa lỗi kẹt thanh tìm kiếm chat khi quay lại màn hình, sửa lỗi nút dọn dữ liệu tạm trong Cài đặt không hiện khi còn tệp tạm mồ côi (`stagingBytes > 0`), gợi ý đúng tên model khi cài mới, và chuyển toàn bộ thông báo lỗi kỹ thuật/trạng thái thô sang tiếng Việt/Anh dễ hiểu.
+
+## [1.11.0] - 2026-12-13
+
+### Added
+- **Đồng bộ hệ thiết kế Web tự động từ bản máy tính (`tools/web_design_sync.py`, `src/teleport/net/web_design_tokens.py`, `tests/packaging/test_web_design_parity.py`):** sinh tự động `/theme.css` (24 token màu Sáng/Tối và 6 bộ màu nhấn), font `/bricolage.ttf` và 26 biểu tượng SVG nét đơn Fluent cho Web Guest / Web LAN Hub từ `ui/theme.py` mà giữ nguyên phân tầng `net <- app <- ui`; đồng bộ chủ đề sáng/tối, màu nhấn và công tắc `Tự động nhận file` theo thời gian thực qua SSE (`appearance`, `auto_accept`) kèm bài kiểm tra tự động.
+
+### Changed
+- **Tinh giản giao diện Máy tính cho người dùng phổ thông (`src/teleport/ui/`):** gom trang Cài đặt từ 6 mục xuống **4 mục** (`Chung`, `Giao diện`, `Thiết bị & Riêng tư`, `Nâng cao`), đặt gọn các tính năng chuyên sâu (Smart Delta, quy tắc phân loại, cổng đẩy tự động, giới hạn tốc độ, chế độ ẩn, bảng phím tắt thu gọn, xuất log, kiểm tra biên lai) trong `Nâng cao`; ẩn địa chỉ IP thô trên thẻ **Máy này** (chuyển sao chép IP vào menu trạng thái và thêm nút mở nhanh thư mục nhận), ẩn thanh chân `SaveBar` khi đang ở trạng thái sẵn sàng bình thường; đóng mặc định cột thông tin thiết bị, gộp nút gửi thư mục/dán ảnh vào nút `+` gọn, ẩn đồ thị tốc độ và mã kỹ thuật khỏi bong bóng; tinh gọn màn lần chạy đầu, màn trống và trang `Chia sẻ qua trình duyệt` (gỡ hẳn `ui/web_guest_dialog.py`), thống nhất nhất quán thuật ngữ `file` và nhãn `Theo hệ thống` trên cả giao diện tiếng Việt, tiếng Anh và tài liệu.
+- **Tái cấu trúc Web Guest & Web LAN Hub (`src/teleport/net/web_guest*.py`, `src/teleport/net/web_hub*.py`):** gỡ bỏ vùng DOM `#workBody` ẩn thừa trong `WEB_GUEST_HTML`, đồng bộ trang nhập mã PIN 6 số theo `/theme.css`, tối ưu tương phản badge tin chưa đọc ở chế độ Tối và hoàn thiện hiển thị di động/iOS PWA (`100dvh`, `safe-area-inset-*`).
+
 ## [android-v2.1.0] - 2026-12-13
 
 ### Added

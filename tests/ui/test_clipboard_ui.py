@@ -56,9 +56,8 @@ TOOLTIP_UTF16_BUDGET = 127  # 9.1.6
 SYNC_CLIPBOARD = "Đồng bộ clipboard"
 ASK = "Hỏi trước khi nhận"
 TRUSTED_DESCRIPTION = (
-    "Các máy đã ghép đôi với máy này. Bỏ chọn “Hỏi trước khi nhận” để tự nhận file từ máy đó. Clipboard chỉ "
-    "đồng bộ khi cả hai máy cùng bật “Đồng bộ clipboard”; mật khẩu chép từ trình quản lý mật khẩu không được "
-    "gửi."
+    "Bật “Tự động nhận file” để không cần xác nhận mỗi lần gửi từ máy đó. "
+    "Clipboard chỉ đồng bộ khi cả hai máy cùng bật."
 )
 SETTINGS_ERROR = (
     "Chưa lưu được cài đặt vì không ghi được vào thư mục cấu hình của Teleport. Hãy kiểm tra quyền ghi "

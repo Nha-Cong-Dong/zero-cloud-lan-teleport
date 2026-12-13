@@ -678,7 +678,8 @@ class GuiApp(QObject):
         self.transfers.view.clipboard_settings_requested.connect(self._open_clipboard_settings)
         self.transfers.view.notice_dismissed.connect(self._on_chat_notice_dismissed)
         self.transfers.view.set_quick_actions_available(True)
-        self.transfers.view.set_receipt_export_available(True)
+        # Ẩn nút “Xuất biên lai…” trên từng bong bóng mặc định; gom biên lai trong Cài đặt ▸ Nâng cao.
+        self.transfers.view.set_receipt_export_available(False)
         self.transfers.view.header_clipboard_toggled.connect(self._on_header_clipboard_toggled)
         self.transfers.view.header_auto_accept_toggled.connect(self._on_header_auto_accept_toggled)
         self.transfers.view.header_connect_ip_requested.connect(self._on_header_connect_ip)

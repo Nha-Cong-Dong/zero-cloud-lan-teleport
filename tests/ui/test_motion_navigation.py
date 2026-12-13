@@ -185,7 +185,7 @@ def win(qtbot, tmp_path):
     w.show_running("May-A", tmp_path / "nhan")
     w.resize(980, 660)
     activate(qtbot, w)
-    start = w.conversations.add_button
+    start = w.empty_state.action_button
     start.setFocus(Qt.FocusReason.OtherFocusReason)
     settle()
     return SimpleNamespace(window=w, page=page, button=button, pages=w.pages, start=start)
@@ -293,18 +293,18 @@ def nav_item_rect(page, row: int) -> QRectF:
 
 
 def section_row(name: str) -> int:
-    from teleport.ui.settings import Section
+    from teleport.ui.settings import NAV_SECTIONS, Section, canonical_section
 
-    return list(Section).index(Section[name])
+    return list(NAV_SECTIONS).index(canonical_section(Section[name]))
 
 
 def other_section(page) -> str:
     """Tên mục khác mục đang mở."""
-    from teleport.ui.settings import Section
+    from teleport.ui.settings import NAV_SECTIONS
 
     current = page.nav.currentRow()
-    names = [s.name for s in Section]
-    return names[(current + 3) % len(names)]
+    names = [s.name for s in NAV_SECTIONS]
+    return names[(current + 2) % len(names)]
 
 
 def repaint_nav(page) -> None:

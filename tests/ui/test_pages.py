@@ -458,7 +458,7 @@ def test_focus_moves_to_page_proxy_and_returns_on_back(window, qtbot, tmp_path):
     window.add_page(Page.WAIT_PAIRING, page)
     _running(window, tmp_path)
     _activate(qtbot, window)
-    target = window.conversations.add_button
+    target = window.discover_button
     target.setFocus()
     qtbot.waitUntil(lambda: window.focusWidget() is target, timeout=1000)
 
@@ -476,7 +476,7 @@ def test_esc_back_also_restores_focus(window, qtbot, tmp_path):
     window.add_page(Page.WAIT_PAIRING, page)
     _running(window, tmp_path)
     _activate(qtbot, window)
-    target = window.conversations.add_button
+    target = window.discover_button
     target.setFocus()
     qtbot.waitUntil(lambda: window.focusWidget() is target, timeout=1000)
     window.open_page(Page.WAIT_PAIRING)

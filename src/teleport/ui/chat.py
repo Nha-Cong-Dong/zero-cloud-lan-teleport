@@ -485,6 +485,7 @@ class ChatView(QWidget):
             self.threads,
             self.new_button,
             self.composer.send_button,
+            self.composer.more_send_button,
             self.composer.send_folder_button,
             self.composer.send_multi_button,
             self.composer.push_clipboard_button,
@@ -763,6 +764,7 @@ class ChatView(QWidget):
         self.setAccessibleName(t("Chat", "Lượt gửi nhận"))
         self.placeholder.setText(t("Chat", "Chọn một máy ở cột trái để xem file đã gửi và nhận."))
         self.composer.send_button.set_label(t("Chat", "Gửi file"))
+        self.composer.more_send_button.set_label(t("Chat", "Tùy chọn gửi khác"))
         self.composer.send_folder_button.set_label(t("Chat", "Gửi thư mục"))
         self.composer.send_multi_button.set_label(t("Chat", "Gửi tới nhiều máy"))
         self.composer.push_clipboard_button.set_label(t("Chat", "Gửi clipboard"))

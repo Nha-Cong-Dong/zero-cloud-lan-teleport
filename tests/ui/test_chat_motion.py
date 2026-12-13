@@ -1465,8 +1465,8 @@ def test_wave5_shimmer_and_speed_sparkline(h, animate):
             )
         )
     assert isinstance(b.sparkline, _SpeedSparkline)
-    assert b.sparkline.samples() == (1_000_000.0, 2_500_000.0, 4_000_000.0)
-    assert b.sparkline.isVisibleTo(b)
+    assert b.sparkline.samples() == ()
+    assert not b.sparkline.isVisibleTo(b), "biểu đồ sparkline kỹ thuật được ẩn cho giao diện gọn"
     b.sparkline.repaint()
 
     assert isinstance(b.progress_bar, BubbleBar)

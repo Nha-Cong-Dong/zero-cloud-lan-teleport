@@ -653,8 +653,8 @@ def test_page_shows_display_name_and_short_device_id(make_app, qtbot, ui_helpers
     wait_status(qtbot, page, ui_helpers)
     text = page_text(page, ui_helpers)
     assert display_name(printable(name)) in text
-    assert device_id[:8] in text
-    assert device_id not in text, "chỉ 8 ký tự đầu của mã máy"
+    assert device_id[:8] not in text, "ẩn mã máy 8 ký tự kỹ thuật khỏi trang Chờ ghép đôi"
+    assert device_id not in text
 
 
 def test_set_identity_sanitizes_name(page, ui_helpers):
@@ -666,7 +666,7 @@ def test_set_identity_sanitizes_name(page, ui_helpers):
     text = page_text(page, ui_helpers)
     assert display_name(printable(raw)) in text
     assert raw not in text
-    assert "abcd1234" in text
+    assert "abcd1234" not in text
 
 
 # =================================================================================================

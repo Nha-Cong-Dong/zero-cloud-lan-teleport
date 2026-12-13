@@ -543,8 +543,8 @@ class TransferBubble(_Bubble):
         self.raise_shown(update.shown_bytes, info.total_bytes)
         speed = float(update.bytes_per_second)
         active_speed = speed if math.isfinite(speed) and speed > 0 else 0.0
-        if info.status is TransferStatus.TRANSFERRING and not self._is_stalled():
-            self.sparkline.push(active_speed)
+        # Ẩn biểu đồ đường tốc độ để bong bóng gọn gàng cho người dùng phổ thông.
+        self.sparkline.setVisible(False)
         motion = self.motion
         if motion is not None:
             motion.set_shimmer(

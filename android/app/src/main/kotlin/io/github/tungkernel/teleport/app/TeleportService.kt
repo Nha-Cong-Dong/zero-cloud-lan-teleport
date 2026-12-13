@@ -136,7 +136,7 @@ class TeleportService : Service() {
     ): Notification {
         val builder =
             NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setSmallIcon(R.drawable.ic_stat_teleport)
                 .setContentTitle(title)
                 .setContentText(detail)
                 .setOngoing(true)
@@ -180,7 +180,7 @@ class TeleportService : Service() {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val builder =
                 NotificationCompat.Builder(this, CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.stat_sys_warning)
+                    .setSmallIcon(R.drawable.ic_stat_teleport)
                     .setContentTitle(strings.timeoutTitle)
                     .setContentText(strings.timeoutDetail)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(strings.timeoutDetail))
@@ -246,9 +246,9 @@ class TeleportService : Service() {
         private const val MAX_PROGRESS = 100
         private const val INDETERMINATE_PROGRESS = -1
         private const val DEFAULT_TITLE = "ZCL Teleport"
-        private const val CHANNEL_NAME_VI = "Truyền tệp ZCL Teleport"
+        private const val CHANNEL_NAME_VI = "Truyền file ZCL Teleport"
         private const val ALERT_CHANNEL_NAME_VI = "Tin nhắn và lời mời nhận file"
-        private const val DEFAULT_DETAIL_VI = "Đang truyền tệp trong mạng LAN"
+        private const val DEFAULT_DETAIL_VI = "Đang truyền file trong mạng LAN"
         private const val LISTENING_DETAIL_VI = "Đang lắng nghe trong mạng LAN"
         private const val ACTION_LABEL_CANCEL_VI = "Hủy"
         private const val TIMEOUT_TITLE_VI = "Đã tạm dừng lắng nghe nền"
@@ -264,7 +264,7 @@ class TeleportService : Service() {
             "Paused due to Android background limits. Open the app to turn it back on."
 
         private fun resolveServiceStrings(language: String?): ServiceStrings =
-            if (language == AppSettings.LANG_EN) {
+            if (AppSettings.resolvedLanguage(language) == AppSettings.LANG_EN) {
                 ServiceStrings(
                     channelName = CHANNEL_NAME_EN,
                     defaultDetail = DEFAULT_DETAIL_EN,
@@ -301,7 +301,12 @@ class TeleportService : Service() {
             language: String,
         ): NotificationManager {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val name = if (language == AppSettings.LANG_EN) ALERT_CHANNEL_NAME_EN else ALERT_CHANNEL_NAME_VI
+            val name =
+                if (AppSettings.resolvedLanguage(language) == AppSettings.LANG_EN) {
+                    ALERT_CHANNEL_NAME_EN
+                } else {
+                    ALERT_CHANNEL_NAME_VI
+                }
             val channel = NotificationChannel(ALERT_CHANNEL_ID, name, NotificationManager.IMPORTANCE_HIGH)
             nm.createNotificationChannel(channel)
             return nm
@@ -364,7 +369,7 @@ class TeleportService : Service() {
                 val rejectPi = PendingIntent.getService(context, id * 2 + 1, rejectIntent, flags)
                 val builder =
                     NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
-                        .setSmallIcon(android.R.drawable.stat_sys_download)
+                        .setSmallIcon(R.drawable.ic_stat_teleport)
                         .setContentTitle(title)
                         .setContentText(summary)
                         .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
@@ -399,7 +404,7 @@ class TeleportService : Service() {
                 val id = chatNotificationId(peerDeviceId)
                 val builder =
                     NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
-                        .setSmallIcon(android.R.drawable.stat_notify_chat)
+                        .setSmallIcon(R.drawable.ic_stat_teleport)
                         .setContentTitle(peerName)
                         .setContentText(preview)
                         .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
@@ -420,7 +425,7 @@ class TeleportService : Service() {
                 val nm = ensureAlertChannel(context, language)
                 val builder =
                     NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
-                        .setSmallIcon(android.R.drawable.ic_lock_lock)
+                        .setSmallIcon(R.drawable.ic_stat_teleport)
                         .setContentTitle(title)
                         .setContentText(detail)
                         .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -450,7 +455,7 @@ class TeleportService : Service() {
                 val id = doneNotificationId(transferId)
                 val builder =
                     NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
-                        .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                        .setSmallIcon(R.drawable.ic_stat_teleport)
                         .setContentTitle(title)
                         .setContentText(summary)
                         .setPriority(NotificationCompat.PRIORITY_DEFAULT)

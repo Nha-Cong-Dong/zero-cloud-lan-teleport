@@ -29,16 +29,16 @@ from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel, QRadioButto
 
 # ---- Câu chữ (spec D6 mục 3) ---------------------------------------------------------------------
 MODE_LABEL = "Chế độ màu"
-MODE_OPTIONS = ("Theo hệ điều hành", "Sáng", "Tối")
+MODE_OPTIONS = ("Theo hệ thống", "Sáng", "Tối")
 MODE_VALUES = (None, "light", "dark")
-MODE_HINT = "Chọn “Theo hệ điều hành” để Teleport đổi sáng/tối cùng hệ điều hành."
+MODE_HINT = "Chọn “Theo hệ thống” để Teleport đổi sáng/tối cùng máy."
 ACCENT_LABEL = "Màu nhấn"
 ACCENT_HINT = "Dùng cho nút chính, thanh tiến độ và khung file gửi đi."
 CURRENT = "Đang dùng: {name}"
 ACCENT_IDS = ("mint", "ocean", "violet", "rose", "amber", "graphite")
 ACCENT_NAMES = ("Bạc hà", "Đại dương", "Tím", "Hồng", "Hổ phách", "Than chì")
 LANGUAGE_LABEL = "Ngôn ngữ"
-LANGUAGE_SYSTEM = "Theo hệ điều hành"
+LANGUAGE_SYSTEM = "Theo hệ thống"
 LANGUAGE_HINT = "Đổi ngay, không cần mở lại Teleport."
 ACCENT_DESCRIPTION = "Màu nhấn"
 
@@ -208,11 +208,12 @@ def test_texts_match_spec_section_3(sec):
         MODE_HINT,
         ACCENT_LABEL,
         ACCENT_HINT,
-        CURRENT.format(name="Bạc hà"),
         LANGUAGE_LABEL,
         LANGUAGE_HINT,
     ):
         assert want in text, f"thiếu câu {want!r} trong:\n{text}"
+    assert sec.w.accent_current.isHidden()
+    assert sec.w.accent_current.text() == CURRENT.format(name="Bạc hà")
     assert [plain(b.text()) for b in mode_buttons(sec.w)] == list(MODE_OPTIONS)
     assert sec.w.language_combo.itemText(0) == LANGUAGE_SYSTEM
     assert sec.w.language_combo.accessibleName() == LANGUAGE_LABEL
@@ -356,7 +357,8 @@ def test_unknown_accent_shows_default(sec, value):
     w.set_accent(value)
     settle(sec.qtbot)
     assert checked_accent(w) == "mint"
-    assert CURRENT.format(name="Bạc hà") in all_text(w)
+    assert w.accent_current.text() == CURRENT.format(name="Bạc hà")
+    assert not w.accent_current.isVisibleTo(w)
     assert sec.spy.log == []
 
 
@@ -364,12 +366,11 @@ def test_current_label_follows_selection(sec):
     w = sec.w
     w.set_accent("amber")
     settle(sec.qtbot)
-    assert CURRENT.format(name="Hổ phách") in all_text(w)
+    assert w.accent_current.text() == CURRENT.format(name="Hổ phách")
     swatch(w, "graphite").click()
     settle(sec.qtbot)
-    text = all_text(w)
-    assert CURRENT.format(name="Than chì") in text
-    assert CURRENT.format(name="Hổ phách") not in text
+    assert w.accent_current.text() == CURRENT.format(name="Than chì")
+    assert not w.accent_current.isVisibleTo(w)
 
 
 def test_set_accent_checks_swatch_without_signal(sec):
@@ -439,12 +440,13 @@ def test_language_change_retranslates_keeps_selection(sec):
         assert swatch(w, "ocean").accessibleName() == PREFIX + "Đại dương", (
             "tên màu dịch lại (ngữ cảnh Theme)"
         )
-        assert any(PREFIX + "Đang dùng" in plain(x.text()) for x in labels(w))
+        assert w.accent_current.text().startswith(PREFIX + "Đang dùng")
     finally:
         QCoreApplication.removeTranslator(translator)
     sec.qtbot.waitUntil(lambda: any(plain(x.text()) == MODE_LABEL for x in labels(w)), timeout=3000)
     assert checked_accent(w) == "ocean"
-    assert CURRENT.format(name="Đại dương") in all_text(w)
+    assert w.accent_current.isHidden()
+    assert w.accent_current.text() == CURRENT.format(name="Đại dương")
     assert sec.spy.log == [], "dịch lại không phát signal"
 
 

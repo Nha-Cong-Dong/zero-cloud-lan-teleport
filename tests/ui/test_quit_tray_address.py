@@ -286,7 +286,8 @@ def test_address_label_shows_first_address_without_default_port(window):
     running(window).set_addresses(["192.0.2.5"], DEFAULT_PORT)
     label = window.address_label
     assert label.objectName() == "addressLabel"
-    assert label.isVisibleTo(window)
+    assert not label.isVisibleTo(window), "IP ẩn khỏi mặt tiền sidebar"
+    assert window.machine_card.copy_value == "192.0.2.5"
     assert label.text() == ADDRESS.format(address="192.0.2.5")
     assert label.toolTip() == ""
 
@@ -298,7 +299,8 @@ def test_address_label_without_port_has_no_suffix(window):
 
 def test_address_label_appends_non_default_port(window):
     running(window).set_addresses(["192.0.2.5"], 50000)
-    assert window.address_label.isVisibleTo(window)
+    assert not window.address_label.isVisibleTo(window)
+    assert window.machine_card.copy_value == "192.0.2.5:50000"
     assert window.address_label.text() == ADDRESS.format(address="192.0.2.5:50000")
 
 
@@ -332,22 +334,23 @@ def test_address_label_hidden_while_starting_even_with_addresses(window):
 @pytest.mark.parametrize("leave", ["starting", "error", "welcome"])
 def test_leaving_running_hides_and_forgets_addresses(window, leave):
     running(window).set_addresses(["192.0.2.5"], 50000)
-    assert window.address_label.isVisibleTo(window)
+    assert window.machine_card.copy_value == "192.0.2.5:50000"
     if leave == "starting":
         window.show_starting()
     elif leave == "error":
         window.show_error("locked", "")
     else:
         window.show_welcome("May-A")
-    assert not window.address_label.isVisibleTo(window)
+    assert window.machine_card.copy_value is None
+    assert window.address_label.text() == ""
     running(window)  # quay lại RUNNING mà chưa đọc lại: địa chỉ cũ đã bị xóa
-    assert not window.address_label.isVisibleTo(window), "rời RUNNING phải xóa địa chỉ đã nhớ"
+    assert window.machine_card.copy_value is None, "rời RUNNING phải xóa địa chỉ đã nhớ"
 
 
 def test_address_label_survives_retranslate(window):
     running(window).set_addresses(["192.0.2.5", "10.0.0.7"], 50000)
     window.retranslate()
-    assert window.address_label.isVisibleTo(window)
+    assert window.machine_card.copy_value == "192.0.2.5:50000"
     assert window.address_label.text() == ADDRESS.format(address="192.0.2.5:50000")
     assert window.address_label.toolTip() == ADDRESS_OTHERS.format(list="10.0.0.7:50000")
 
@@ -444,7 +447,7 @@ def test_gui_shows_loopback_address_reads_off_qt_thread_and_refreshes(gui, gui_w
         yield gui_wait(
             lambda: (
                 address_spy.port is not None
-                and win.address_label.isVisibleTo(win)
+                and win.machine_card.copy_value == f"127.0.0.1:{address_spy.port}"
                 and win.address_label.text() == expected()
             ),
             5,
@@ -490,14 +493,14 @@ def test_gui_address_read_error_keeps_old_address_and_logs_type(
         yield gui_wait(lambda: run.windows and host_started(run), 15, "node chạy")
         win = run.window
         win.resize(980, 660)  # spec B2 2.6: hẹp hơn 820 px thì cột trái thu gọn, `machine_card` ẩn
-        yield gui_wait(lambda: win.address_label.isVisibleTo(win), 5, "nhãn địa chỉ")
+        yield gui_wait(lambda: win.machine_card.copy_value is not None, 5, "nhãn địa chỉ")
         before = win.address_label.text()
         run.tray.parent().address_timer.setInterval(30)
         yield gui_wait(lambda: address_spy.calls >= 3, 5, "các lần đọc lỗi")
         for _ in range(5):
             yield
         seen["before"], seen["after"] = before, win.address_label.text()
-        seen["visible"] = win.address_label.isVisibleTo(win)
+        seen["visible"] = win.machine_card.copy_value is not None
         tray_action(run, QUIT_YES).trigger()
 
     with caplog.at_level(logging.WARNING):
@@ -526,7 +529,7 @@ def test_gui_address_read_in_flight_is_not_stacked(gui, gui_wait, config_dir, ad
         yield gui_wait(lambda: run.windows and host_started(run), 15, "node chạy")
         win = run.window
         win.resize(980, 660)  # spec B2 2.6: hẹp hơn 820 px thì cột trái thu gọn, `machine_card` ẩn
-        yield gui_wait(lambda: win.address_label.isVisibleTo(win), 5, "nhãn địa chỉ")
+        yield gui_wait(lambda: win.machine_card.copy_value is not None, 5, "nhãn địa chỉ")
         run.tray.parent().address_timer.setInterval(30)
         yield gui_wait(lambda: address_spy.calls >= 2, 5, "lần đọc thứ hai")
         t0 = time.monotonic()
@@ -548,13 +551,13 @@ def test_gui_start_failed_stops_address_timer_and_hides_label(gui, gui_wait, con
         yield gui_wait(lambda: run.windows and host_started(run), 15, "node chạy")
         win = run.window
         win.resize(980, 660)  # spec B2 2.6: hẹp hơn 820 px thì cột trái thu gọn, `machine_card` ẩn
-        yield gui_wait(lambda: win.address_label.isVisibleTo(win), 5, "nhãn địa chỉ")
+        yield gui_wait(lambda: win.machine_card.copy_value is not None, 5, "nhãn địa chỉ")
         timer = run.tray.parent().address_timer
         seen["before"] = timer.isActive()
         run.host.start_failed.emit("locked", "")  # giả lập start_failed của host hiện tại
         yield
         seen["after"] = timer.isActive()
-        seen["label"] = win.address_label.isVisibleTo(win)
+        seen["label"] = win.machine_card.copy_value is not None
         tray_action(run, QUIT_YES).trigger()
 
     run = gui(["--config-dir", str(d)], script)
@@ -588,7 +591,7 @@ def test_gui_retry_after_locked_shows_address_of_new_host(gui, gui_wait, config_
         yield gui_wait(
             lambda: (
                 win.address_label.text() == ADDRESS.format(address=f"127.0.0.1:{address_spy.port}")
-                and win.address_label.isVisibleTo(win)
+                and win.machine_card.copy_value == f"127.0.0.1:{address_spy.port}"
             ),
             5,
             "địa chỉ của host mới",

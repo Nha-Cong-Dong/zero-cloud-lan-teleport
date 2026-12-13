@@ -71,11 +71,8 @@ _UI_DIR = Path(__file__).resolve().parent
 
 # Câu chữ người dùng duyệt nguyên văn (spec-p4-3 mục 5). Sau soat-code vòng 1: câu GUI không dùng
 # backtick quanh tên lệnh mà dùng ngoặc “…” (backtick là quy ước của dòng lệnh/Markdown).
-M2_HEAD = (
-    "Teleport đang chạy ở nơi khác với thư mục cấu hình này (ví dụ lệnh “teleport receive” trong cửa sổ "
-    "dòng lệnh)."
-)
-M2_HINT = "Hãy dừng nó rồi bấm Thử lại."
+M2_HEAD = "Teleport đang chạy ở một phiên khác với cùng thư mục cấu hình."
+M2_HINT = "Hãy đóng phiên đang chạy rồi bấm Thử lại."
 # Màn lần chạy đầu thay M3 (mvp F1, spec D1): chưa có danh tính → chờ người dùng bấm “Bắt đầu”.
 WELCOME_HEAD = (
     "Gửi file lớn giữa các máy trong cùng mạng. Không qua cloud."  # câu giá trị (`firstRunTagline`)

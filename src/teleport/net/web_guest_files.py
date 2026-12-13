@@ -54,7 +54,7 @@ async def _handle_get(
     if path in ("/", "/index.html"):
         # Trả về giao diện web khách và cấp cookie định danh thiết bị
         self._hub.ensure_peer(peer_id, client_ip)
-        body = WEB_GUEST_HTML.encode("utf-8")
+        body = self._inject_appearance(WEB_GUEST_HTML)
         await self._send_response(
             writer,
             200,
@@ -93,6 +93,7 @@ async def _handle_get(
             "files": self._get_files_meta(cookie_pid),
             "scope": self.scope.value,
             "one_shot": self.one_shot,
+            "auto_accept": self.auto_accept,
             "texts": self._get_texts_for(cookie_pid),
             "theme": self.theme,
             "accent": self.accent,
@@ -197,6 +198,9 @@ async def _handle_get(
                 "files": self._get_files_meta(cookie_pid),
                 "scope": self.scope.value,
                 "one_shot": self.one_shot,
+                "auto_accept": self.auto_accept,
+                "theme": self.theme,
+                "accent": self.accent,
                 "texts": self._get_texts_for(cookie_pid),
                 "peer_id": peer_id,
                 "peer_name": peer.name,
@@ -671,7 +675,7 @@ async def _handle_post(
                 403,
                 "application/json; charset=utf-8",
                 json.dumps(
-                    {"ok": False, "error": "Người nhận đã tắt tự động nhận tệp"},
+                    {"ok": False, "error": "Người nhận đã tắt tự động nhận file"},
                     ensure_ascii=False,
                 ).encode("utf-8"),
                 extra_headers={"Connection": "close"},
@@ -711,7 +715,7 @@ async def _handle_post(
                 403,
                 "application/json; charset=utf-8",
                 json.dumps(
-                    {"ok": False, "error": "Người nhận đã từ chối tệp"},
+                    {"ok": False, "error": "Người nhận đã từ chối file"},
                     ensure_ascii=False,
                 ).encode("utf-8"),
                 extra_headers={"Connection": "close"},

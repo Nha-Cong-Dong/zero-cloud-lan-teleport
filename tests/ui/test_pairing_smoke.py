@@ -114,7 +114,7 @@ def test_dialog_layout_code_alone_and_plain_text(qtbot):
     warning = dialog.findChild(QLabel, "pairingWarning")
     assert not warning.isHidden() and "3 mã ghép đôi" in warning.text()
     peer = dialog.findChild(QLabel, "pairingPeer")
-    assert "Máy kia tự xưng là “PC-A:" in peer.text()
+    assert "Máy kết nối: “PC-A:" in peer.text()
     assert "tên đã lưu: “MacBook”" in peer.text()
     for label in dialog.findChildren(QLabel):
         assert label.textFormat() == Qt.TextFormat.PlainText

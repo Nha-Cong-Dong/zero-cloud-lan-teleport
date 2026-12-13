@@ -39,7 +39,7 @@ SHORT_SAVED = "Đã lưu"  # spec B3 9.8 (ii): nhãn DONE bên nhận (thay “X
 SHORT_SENT = "Đã gửi"  # spec B3 9.8 (ii): nhãn DONE bên gửi
 # Dòng phụ khi xong (mvp mục 7.3 GUI, dòng 3: “khi xong “Đã kiểm tra toàn vẹn””). Kiểm “chứa”, không
 # “bằng”: câu xong có thể thêm phần đầu (ví dụ tên file đã lưu khác tên gốc).
-VERIFIED = "Đã kiểm tra toàn vẹn"
+VERIFIED = "Hoàn tất"
 SHORT_REJECTED = "Đã từ chối"
 SHORT_CANCELLED = "Đã hủy"
 SHORT_RECONNECTING = "Đang nối lại…"  # mvp F6

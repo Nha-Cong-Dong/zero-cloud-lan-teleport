@@ -77,7 +77,7 @@ def section_title() -> str:
 def mode_text(mode: theme.Mode) -> str:
     t = QCoreApplication.translate
     return {
-        theme.Mode.SYSTEM: t("Appearance", "Theo hệ điều hành"),
+        theme.Mode.SYSTEM: t("Appearance", "Theo hệ thống"),
         theme.Mode.LIGHT: t("Appearance", "Sáng"),
         theme.Mode.DARK: t("Appearance", "Tối"),
     }[theme.Mode(mode)]
@@ -286,6 +286,8 @@ class AppearanceSection(QWidget):
         self.accent_row.set_control(self.accent_picker)
         self.accent_current = _plain(self.accent_row, "accentCurrent")
         self.accent_current.setProperty(theme.TONE_PROPERTY, "muted")
+        # Ẩn dòng lặp tên màu thừa bên dưới 6 ô màu nhấn.
+        self.accent_current.setVisible(False)
         self.accent_row.add_line(self.accent_current)
         layout.addWidget(self.accent_row)
 
@@ -339,6 +341,8 @@ class AppearanceSection(QWidget):
         self.auto_dismiss_toggle.setChecked(self._auto_dismiss_notices)
         self.auto_dismiss_toggle.clicked.connect(self._on_auto_dismiss_toggled)
         self.auto_dismiss_row.set_control(self.auto_dismiss_toggle)
+        # Tự động tắt thông báo để mặc định bật và ẩn khỏi trang Giao diện cho gọn.
+        self.auto_dismiss_row.setVisible(False)
         layout.addWidget(self.auto_dismiss_row)
 
         self.tray_notifications_row = SettingsRow(self, object_name="trayNotificationsRow")
@@ -445,7 +449,7 @@ class AppearanceSection(QWidget):
         mode_label = t("Appearance", "Chế độ màu")
         self.theme_row.set_text(
             mode_label,
-            t("Appearance", "Chọn “Theo hệ điều hành” để Teleport đổi sáng/tối cùng hệ điều hành."),
+            t("Appearance", "Chọn “Theo hệ thống” để Teleport đổi sáng/tối cùng máy."),
         )
         self.theme_control.set_texts([mode_text(mode) for mode in MODES])
         for button in self.theme_control.buttons():
@@ -493,7 +497,9 @@ class AppearanceSection(QWidget):
     # ---- Bên trong -----------------------------------------------------------------------------
 
     def _sync_sound_enabled(self) -> None:
-        self.sound_volume_row.setEnabled(self._loaded and self._sound_mode is not SoundMode.OFF)
+        sound_on = self._sound_mode is not SoundMode.OFF
+        self.sound_volume_row.setVisible(sound_on)
+        self.sound_volume_row.setEnabled(self._loaded and sound_on)
 
     def _update_volume_label(self) -> None:
         self.sound_volume_label.setText(f"{self.sound_volume_slider.value()}%")
@@ -568,7 +574,7 @@ class AppearanceSection(QWidget):
         old = combo.blockSignals(True)
         try:
             combo.clear()
-            combo.addItem(QCoreApplication.translate("Appearance", "Theo hệ điều hành"), None)
+            combo.addItem(QCoreApplication.translate("Appearance", "Theo hệ thống"), None)
             codes = list(self._languages)
             if self._language is not None and self._language not in codes:
                 codes.append(self._language)

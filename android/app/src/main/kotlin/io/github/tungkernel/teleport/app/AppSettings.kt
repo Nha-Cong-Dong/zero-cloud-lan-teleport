@@ -13,6 +13,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
+import java.util.Locale
 
 /** Cấu hình cục bộ của ZCL Teleport lưu nguyên tử trong `settings.json`. */
 data class AppSettings(
@@ -23,7 +24,7 @@ data class AppSettings(
     val speedLimitBytesPerSec: Long = 0L,
     val themeMode: String = THEME_SYSTEM,
     val accentColor: String = DEFAULT_ACCENT,
-    val language: String = LANG_VI,
+    val language: String = LANG_SYSTEM,
     val receiveTreeUri: String? = null,
     val backgroundListen: Boolean = false,
     val autoAcceptPeerIds: Set<String> = emptySet(),
@@ -31,6 +32,7 @@ data class AppSettings(
     val subfolderPerTransfer: Boolean = false,
     val tempRetentionDays: Int = DEFAULT_TEMP_RETENTION_DAYS,
     val onboardingCompleted: Boolean = false,
+    val discoverListMode: Boolean = false,
 ) {
     init {
         MessageRules.validateDeviceName(deviceName)
@@ -69,6 +71,7 @@ data class AppSettings(
         const val ACCENT_AMBER: String = "amber"
         const val ACCENT_GRAPHITE: String = "graphite"
         const val DEFAULT_ACCENT: String = ACCENT_MINT
+        const val LANG_SYSTEM: String = "system"
         const val LANG_VI: String = "vi"
         const val LANG_EN: String = "en"
 
@@ -96,7 +99,18 @@ data class AppSettings(
                 else -> LEGACY_ACCENTS[value] ?: DEFAULT_ACCENT
             }
 
-        val VALID_LANGUAGES: Set<String> = setOf(LANG_VI, LANG_EN)
+        val VALID_LANGUAGES: Set<String> = setOf(LANG_SYSTEM, LANG_VI, LANG_EN)
+
+        /** Trả về [LANG_VI] hoặc [LANG_EN] tương ứng với cài đặt [language] (giải quyết [LANG_SYSTEM] theo máy). */
+        fun resolvedLanguage(
+            language: String?,
+            systemLang: String = Locale.getDefault().language,
+        ): String =
+            when (language) {
+                LANG_VI -> LANG_VI
+                LANG_EN -> LANG_EN
+                else -> if (systemLang.lowercase(Locale.ROOT).startsWith("vi")) LANG_VI else LANG_EN
+            }
     }
 }
 
@@ -170,6 +184,7 @@ object AppSettingsStore {
                 put("subfolder_per_transfer", settings.subfolderPerTransfer)
                 put("temp_retention_days", settings.tempRetentionDays)
                 put("onboarding_completed", settings.onboardingCompleted)
+                put("discover_list_mode", settings.discoverListMode)
             }
         val payload = jsonFormatter.encodeToString(JsonObject.serializer(), obj) + "\n"
         AtomicFile.writeAtomic(File(configDir, SETTINGS_FILE), payload.toByteArray(Charsets.UTF_8))
@@ -196,7 +211,7 @@ object AppSettingsStore {
         val accent = AppSettings.accentFromSetting(stringOrNull(obj, "accent_color"))
         val lang =
             stringOrNull(obj, "language")?.takeIf { it in AppSettings.VALID_LANGUAGES }
-                ?: AppSettings.LANG_VI
+                ?: AppSettings.LANG_SYSTEM
         val treeUri = stringOrNull(obj, "receive_tree_uri")?.takeIf { it.isNotBlank() }
         val backgroundListen = boolOrNull(obj, "background_listen") ?: false
         val autoAcceptPeers = parseStringSet(obj, "auto_accept_peers")
@@ -208,6 +223,7 @@ object AppSettingsStore {
                 ?: AppSettings.DEFAULT_TEMP_RETENTION_DAYS
         // Người dùng cũ đã có `settings.json` từ trước (không có khóa này) không bị ép xem lại màn hình chào.
         val onboardingCompleted = boolOrNull(obj, "onboarding_completed") ?: true
+        val discoverListMode = boolOrNull(obj, "discover_list_mode") ?: false
         return AppSettings(
             deviceName = safeName,
             stealth = stealth,
@@ -224,6 +240,7 @@ object AppSettingsStore {
             subfolderPerTransfer = subfolderPerTransfer,
             tempRetentionDays = tempRetentionDays,
             onboardingCompleted = onboardingCompleted,
+            discoverListMode = discoverListMode,
         )
     }
 

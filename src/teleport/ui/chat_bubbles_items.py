@@ -446,7 +446,7 @@ class ClipboardNote(QFrame):
         self.title_label.setText(title)
         self.detail_label.set_full_text(detail)
         t = QCoreApplication.translate
-        copy_label = t("Chat", "✓ Đã chép") if self._copied else t("Chat", "Chép lại")
+        copy_label = t("Chat", "Đã chép") if self._copied else t("Chat", "Chép lại")
         self.copy_button.setText(copy_label)
         self.copy_button.setAccessibleName(copy_label)
         self.copy_button.setAccessibleDescription(detail)

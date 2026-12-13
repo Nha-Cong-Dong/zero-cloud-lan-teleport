@@ -144,17 +144,19 @@ private fun OfferDestinationControls(
     onChangeFolder: () -> Unit,
 ) {
     val t = Teleport.tokens
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        val folder = formatSafTreeLabel(receiveTreeUri) ?: copy.defaultFolderValue
-        ToneText(
-            text = String.format(Locale.US, copy.saveToTemplate, folder),
-            tone = Tone.MUTED,
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 2,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(8.dp))
-        QuietButton(text = copy.chooseFolderLabel, onClick = onChangeFolder)
+    val customFolder = formatSafTreeLabel(receiveTreeUri)
+    if (customFolder != null) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            ToneText(
+                text = String.format(Locale.US, copy.saveToTemplate, customFolder),
+                tone = Tone.MUTED,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            QuietButton(text = copy.chooseFolderLabel, onClick = onChangeFolder)
+        }
     }
     Row(
         modifier =
@@ -175,7 +177,15 @@ private fun OfferDestinationControls(
                 ),
         )
         Spacer(Modifier.width(8.dp))
-        Text(text = copy.alwaysAcceptFromPeerLabel, style = MaterialTheme.typography.bodyMedium, color = t.text)
+        Text(
+            text = copy.alwaysAcceptFromPeerLabel,
+            style = MaterialTheme.typography.bodyMedium,
+            color = t.text,
+            modifier = Modifier.weight(1f),
+        )
+        if (customFolder == null) {
+            QuietButton(text = copy.chooseFolderLabel, onClick = onChangeFolder)
+        }
     }
 }
 

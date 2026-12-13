@@ -4,6 +4,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,9 +45,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -63,6 +70,7 @@ import io.github.tungkernel.teleport.ui.UiCopy
 import io.github.tungkernel.teleport.ui.fileKindFor
 import io.github.tungkernel.teleport.ui.formatByteSize
 import io.github.tungkernel.teleport.ui.parseManualHostPort
+import io.github.tungkernel.teleport.ui.presenceLine
 import io.github.tungkernel.teleport.ui.shortenMiddle
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
@@ -113,26 +121,80 @@ fun ImagePreviewDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Box(
-            modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.92f)),
-        ) {
-            bitmap?.let { img ->
-                Image(
-                    bitmap = img,
-                    contentDescription = displayName,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().padding(vertical = 64.dp, horizontal = 8.dp),
-                )
-            }
-            PreviewTopBar(
-                displayName = displayName,
-                copy = copy,
-                modifier = Modifier.align(Alignment.TopCenter),
-                onDismiss = onDismiss,
-                onShare = onShare,
-                onOpenExternal = onOpenExternal,
+        ZoomableImagePreviewCanvas(
+            uriString = uriString,
+            bitmap = bitmap,
+            displayName = displayName,
+            copy = copy,
+            onDismiss = onDismiss,
+            onOpenExternal = onOpenExternal,
+            onShare = onShare,
+        )
+    }
+}
+
+@Composable
+private fun ZoomableImagePreviewCanvas(
+    uriString: String,
+    bitmap: ImageBitmap?,
+    displayName: String,
+    copy: UiCopy,
+    onDismiss: () -> Unit,
+    onOpenExternal: () -> Unit,
+    onShare: () -> Unit,
+) {
+    var scale by remember(uriString) { mutableFloatStateOf(1f) }
+    var offset by remember(uriString) { mutableStateOf(Offset.Zero) }
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.92f))
+                .pointerInput(uriString) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val nextScale = (scale * zoom).coerceIn(1f, MAX_PREVIEW_ZOOM)
+                        scale = nextScale
+                        offset = if (nextScale > 1f) offset + pan else Offset.Zero
+                    }
+                }
+                .pointerInput(uriString) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (scale > 1f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                scale = DOUBLE_TAP_ZOOM
+                            }
+                        },
+                    )
+                },
+    ) {
+        bitmap?.let { img ->
+            Image(
+                bitmap = img,
+                contentDescription = displayName,
+                contentScale = ContentScale.Fit,
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(vertical = 64.dp, horizontal = 8.dp)
+                        .graphicsLayer(
+                            scaleX = scale,
+                            scaleY = scale,
+                            translationX = offset.x,
+                            translationY = offset.y,
+                        ),
             )
         }
+        PreviewTopBar(
+            displayName = displayName,
+            copy = copy,
+            modifier = Modifier.align(Alignment.TopCenter),
+            onDismiss = onDismiss,
+            onShare = onShare,
+            onOpenExternal = onOpenExternal,
+        )
     }
 }
 
@@ -150,6 +212,7 @@ private fun PreviewTopBar(
             modifier
                 .fillMaxWidth()
                 .background(Color.Black.copy(alpha = 0.55f))
+                .statusBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -310,7 +373,7 @@ private fun FileListRow(
     }
 }
 
-/** Bottom Sheet chọn nguồn gửi trên Android: Ảnh & Video (Photo Picker), Tệp bất kỳ, hoặc Thư mục. */
+/** Bottom Sheet chọn nguồn gửi trên Android: Ảnh & Video, File, Thư mục, hoặc Dán từ bộ nhớ tạm. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AttachPickerSheet(
@@ -319,6 +382,7 @@ fun AttachPickerSheet(
     onPickPhotos: () -> Unit,
     onPickFiles: () -> Unit,
     onPickFolder: () -> Unit,
+    onPasteClipboard: () -> Unit,
 ) {
     val t = Teleport.tokens
     ModalBottomSheet(
@@ -343,7 +407,7 @@ fun AttachPickerSheet(
             )
             AttachOptionRow(
                 icon = R.drawable.ic_attach,
-                title = copy.attachLabel,
+                title = copy.attachFilesLabel,
                 subtitle = copy.attachFilesDesc,
                 onClick = {
                     onDismiss()
@@ -357,6 +421,15 @@ fun AttachPickerSheet(
                 onClick = {
                     onDismiss()
                     onPickFolder()
+                },
+            )
+            AttachOptionRow(
+                icon = R.drawable.ic_clipboard_paste,
+                title = copy.pasteClipboardLabel,
+                subtitle = copy.pasteClipboardDesc,
+                onClick = {
+                    onDismiss()
+                    onPasteClipboard()
                 },
             )
             Spacer(Modifier.height(16.dp))
@@ -558,7 +631,11 @@ private fun PeerQuickActionsContent(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = peer.name, style = MaterialTheme.typography.titleMedium, color = t.text)
-                ToneText(text = peer.shortFingerprint, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall)
+                ToneText(
+                    text = presenceLine(peer.online, peer.os, null, copy),
+                    tone = Tone.MUTED,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -588,3 +665,5 @@ private fun PeerQuickActionsContent(
 }
 
 private const val CONTENT_URI_PREFIX = "content://"
+private const val MAX_PREVIEW_ZOOM = 4f
+private const val DOUBLE_TAP_ZOOM = 2.5f

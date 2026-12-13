@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox,
     QFrame,
     QHBoxLayout,
     QPushButton,
@@ -157,33 +156,6 @@ def _build_appearance(self: SettingsPage) -> None:
     layout.addStretch(1)
 
 
-def _build_privacy(self: SettingsPage) -> None:
-    self.visible_row = self._row(Section.PRIVACY, "visibleRow")
-    self.visible_switch = ToggleSwitch(self.visible_row)
-    self.visible_switch.setObjectName("visibleSwitch")
-    self.visible_switch.setChecked(True)
-    self.visible_switch.clicked.connect(self._on_visible_clicked)
-    self.visible_row.set_control(self.visible_switch)
-    self.hidden_label = _plain(self.visible_row, object_name="hiddenNotice")
-    self.hidden_label.setProperty(theme.TONE_PROPERTY, "warning")
-    self.hidden_label.setVisible(False)
-    self.visible_row.add_line(self.hidden_label)
-
-    self.stealth_row = self._row(Section.PRIVACY, "stealthRow")
-    self.stealth_switch = ToggleSwitch(self.stealth_row)
-    self.stealth_switch.setObjectName("stealthSwitch")
-    self.stealth_switch.setChecked(False)
-    self.stealth_switch.clicked.connect(self._on_stealth_clicked)
-    self.stealth_row.set_control(self.stealth_switch)
-
-    self.history_row = self._row(Section.PRIVACY, "historyRow")
-    self.clear_history_button = QPushButton(self.history_row)
-    self.clear_history_button.setObjectName("clearHistoryButton")
-    self.clear_history_button.clicked.connect(self.clear_history_requested)
-    self.history_row.set_control(self.clear_history_button)
-    self._section_layouts[Section.PRIVACY].addStretch(1)
-
-
 def _build_devices(self: SettingsPage) -> None:
     content = self._section_contents[Section.DEVICES]
     layout = self._section_layouts[Section.DEVICES]
@@ -205,16 +177,45 @@ def _build_devices(self: SettingsPage) -> None:
     self.devices_empty.setObjectName("trustedEmpty")
     self.devices_empty.action_triggered.connect(self.discover_requested)
     layout.addWidget(self.devices_empty)
+
+    # Quyền riêng tư cốt lõi nằm ngay dưới danh sách thiết bị (khớp 4 mục bản Android).
+    self.visible_row = self._row(Section.DEVICES, "visibleRow")
+    self.visible_switch = ToggleSwitch(self.visible_row)
+    self.visible_switch.setObjectName("visibleSwitch")
+    self.visible_switch.setChecked(True)
+    self.visible_switch.clicked.connect(self._on_visible_clicked)
+    self.visible_row.set_control(self.visible_switch)
+    self.hidden_label = _plain(self.visible_row, object_name="hiddenNotice")
+    self.hidden_label.setProperty(theme.TONE_PROPERTY, "warning")
+    self.hidden_label.setVisible(False)
+    self.visible_row.add_line(self.hidden_label)
+
+    self.history_row = self._row(Section.DEVICES, "historyRow")
+    self.clear_history_button = QPushButton(self.history_row)
+    self.clear_history_button.setObjectName("clearHistoryButton")
+    self.clear_history_button.clicked.connect(self.clear_history_requested)
+    self.history_row.set_control(self.clear_history_button)
     layout.addStretch(1)
 
 
-def _build_transfer(self: SettingsPage) -> None:
-    self.rate_row = self._row(Section.TRANSFER, "rateRow")
+def _build_advanced(self: SettingsPage) -> None:
+    adv_content = self._section_contents[Section.ADVANCED]
+    adv_layout = self._section_layouts[Section.ADVANCED]
+
+    # Các tùy chọn chuyên sâu gom vào mục Nâng cao để người dùng phổ thông không bị rối.
+    self.stealth_row = self._row(Section.ADVANCED, "stealthRow")
+    self.stealth_switch = ToggleSwitch(self.stealth_row)
+    self.stealth_switch.setObjectName("stealthSwitch")
+    self.stealth_switch.setChecked(False)
+    self.stealth_switch.clicked.connect(self._on_stealth_clicked)
+    self.stealth_row.set_control(self.stealth_switch)
+
+    self.rate_row = self._row(Section.ADVANCED, "rateRow")
     box = QWidget(self.rate_row)
     box_layout = QHBoxLayout(box)
     box_layout.setContentsMargins(0, 0, 0, 0)
     box_layout.setSpacing(theme.SPACING[1])
-    self.rate_checkbox = QCheckBox(box)
+    self.rate_checkbox = ToggleSwitch(box)
     self.rate_checkbox.setObjectName("rateCheckbox")
     self.rate_spin = _DecimalSpin(box)
     self.rate_spin.setObjectName("rateSpin")
@@ -231,7 +232,7 @@ def _build_transfer(self: SettingsPage) -> None:
     self.rate_checkbox.clicked.connect(self._on_rate_checkbox)
     self._rate_commit = _CommitSpin(self.rate_spin, self._commit_rate)
 
-    self.retention_row = self._row(Section.TRANSFER, "retentionRow")
+    self.retention_row = self._row(Section.ADVANCED, "retentionRow")
     self.retention_spin = QSpinBox(self.retention_row)
     self.retention_spin.setObjectName("retentionSpin")
     self.retention_spin.setRange(app_settings.MIN_RETENTION_DAYS, app_settings.MAX_RETENTION_DAYS)
@@ -240,43 +241,42 @@ def _build_transfer(self: SettingsPage) -> None:
     self.retention_row.set_control(self.retention_spin)
     self._retention_commit = _CommitSpin(self.retention_spin, self._commit_retention)
 
-    self.pending_row = self._row(Section.TRANSFER, "pendingTransfersRow")
+    self.pending_row = self._row(Section.ADVANCED, "pendingTransfersRow")
     self.cancel_all_pending_button = QPushButton(self.pending_row)
     self.cancel_all_pending_button.setObjectName("cancelAllPendingButton")
     self.cancel_all_pending_button.setProperty("keepAccessible", True)
     self.cancel_all_pending_button.setVisible(False)
     self.cancel_all_pending_button.clicked.connect(self.cancel_all_pending_requested)
     self.pending_row.set_control(self.cancel_all_pending_button)
-    transfer_content = self._section_contents[Section.TRANSFER]
-    self.pending_list = QWidget(transfer_content)
+    self.pending_list = QWidget(adv_content)
     self.pending_list.setObjectName("pendingTransfersList")
     self._pending_layout = QVBoxLayout(self.pending_list)
     self._pending_layout.setContentsMargins(0, 0, 0, 0)
     self._pending_layout.setSpacing(ROW_SPACING)
     self.pending_list.setVisible(False)
-    self._section_layouts[Section.TRANSFER].addWidget(self.pending_list)
+    adv_layout.addWidget(self.pending_list)
 
-    self.delta_row = self._row(Section.TRANSFER, "deltaSyncRow")
+    self.delta_row = self._row(Section.ADVANCED, "deltaSyncRow")
     self.delta_switch = ToggleSwitch(self.delta_row)
     self.delta_switch.setObjectName("deltaSyncSwitch")
     self.delta_switch.setChecked(True)
     self.delta_switch.clicked.connect(self._on_delta_clicked)
     self.delta_row.set_control(self.delta_switch)
 
-    self.routing_row = self._row(Section.TRANSFER, "routingRulesRow")
+    self.routing_row = self._row(Section.ADVANCED, "routingRulesRow")
     self.add_routing_button = QPushButton(self.routing_row)
     self.add_routing_button.setObjectName("addRoutingRuleButton")
     self.add_routing_button.clicked.connect(self._open_add_routing_dialog)
     self.routing_row.set_control(self.add_routing_button)
-    self.routing_list = QWidget(transfer_content)
+    self.routing_list = QWidget(adv_content)
     self.routing_list.setObjectName("routingRulesList")
     self._routing_layout = QVBoxLayout(self.routing_list)
     self._routing_layout.setContentsMargins(0, 0, 0, 0)
     self._routing_layout.setSpacing(ROW_SPACING)
     self.routing_list.setVisible(False)
-    self._section_layouts[Section.TRANSFER].addWidget(self.routing_list)
+    adv_layout.addWidget(self.routing_list)
 
-    self.watch_row = self._row(Section.TRANSFER, "watchPortalsRow")
+    self.watch_row = self._row(Section.ADVANCED, "watchPortalsRow")
     watch_controls = QWidget(self.watch_row)
     watch_box = QHBoxLayout(watch_controls)
     watch_box.setContentsMargins(0, 0, 0, 0)
@@ -293,18 +293,20 @@ def _build_transfer(self: SettingsPage) -> None:
     watch_box.addWidget(self.add_watch_button)
     watch_controls.setProperty("keepAccessible", True)
     self.watch_row.set_control(watch_controls)
-    self.watch_list = QWidget(transfer_content)
+    self.watch_list = QWidget(adv_content)
     self.watch_list.setObjectName("watchPortalsList")
     self._watch_layout = QVBoxLayout(self.watch_list)
     self._watch_layout.setContentsMargins(0, 0, 0, 0)
     self._watch_layout.setSpacing(ROW_SPACING)
     self.watch_list.setVisible(False)
-    self._section_layouts[Section.TRANSFER].addWidget(self.watch_list)
+    adv_layout.addWidget(self.watch_list)
 
-    self._section_layouts[Section.TRANSFER].addStretch(1)
+    self.verify_receipt_row = self._row(Section.ADVANCED, "verifyReceiptRow")
+    self.verify_receipt_button = QPushButton(self.verify_receipt_row)
+    self.verify_receipt_button.setObjectName("verifyReceiptButton")
+    self.verify_receipt_button.clicked.connect(self.verify_receipt_requested)
+    self.verify_receipt_row.set_control(self.verify_receipt_button)
 
-
-def _build_advanced(self: SettingsPage) -> None:
     self.export_row = self._row(Section.ADVANCED, "exportRow")
     self.export_button = QPushButton(self.export_row)
     self.export_button.setObjectName("exportLogsButton")
@@ -312,7 +314,13 @@ def _build_advanced(self: SettingsPage) -> None:
     self.export_row.set_control(self.export_button)
 
     self.shortcuts_row = self._row(Section.ADVANCED, "shortcutsRow")
+    self.shortcuts_toggle_button = QPushButton(self.shortcuts_row)
+    self.shortcuts_toggle_button.setObjectName("shortcutsToggleButton")
+    self.shortcuts_toggle_button.setCheckable(True)
+    self.shortcuts_row.set_control(self.shortcuts_toggle_button)
     self.shortcuts_table = _ShortcutTable(self.shortcuts_row)
+    self.shortcuts_table.setVisible(False)
+    self.shortcuts_toggle_button.toggled.connect(self.shortcuts_table.setVisible)
     self.shortcuts_row.add_line(self.shortcuts_table)
 
     self.version_row = self._row(Section.ADVANCED, "versionRow")
@@ -349,9 +357,4 @@ def _build_advanced(self: SettingsPage) -> None:
     self.update_status_label.setVisible(False)
     self.update_row.add_line(self.update_status_label)
 
-    self.verify_receipt_row = self._row(Section.ADVANCED, "verifyReceiptRow")
-    self.verify_receipt_button = QPushButton(self.verify_receipt_row)
-    self.verify_receipt_button.setObjectName("verifyReceiptButton")
-    self.verify_receipt_button.clicked.connect(self.verify_receipt_requested)
-    self.verify_receipt_row.set_control(self.verify_receipt_button)
-    self._section_layouts[Section.ADVANCED].addStretch(1)
+    adv_layout.addStretch(1)

@@ -1,15 +1,11 @@
 package io.github.tungkernel.teleport.ui.screens
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,38 +42,36 @@ import androidx.compose.ui.unit.dp
 import io.github.tungkernel.teleport.app.AppSettings
 import io.github.tungkernel.teleport.ui.R
 import io.github.tungkernel.teleport.ui.UiCopy
-import io.github.tungkernel.teleport.ui.components.NoticeBanner
 import io.github.tungkernel.teleport.ui.components.PrimaryButton
-import io.github.tungkernel.teleport.ui.components.QuietButton
-import io.github.tungkernel.teleport.ui.components.SecondaryButton
 import io.github.tungkernel.teleport.ui.components.SegmentedControl
 import io.github.tungkernel.teleport.ui.components.SettingRow
 import io.github.tungkernel.teleport.ui.components.Tone
 import io.github.tungkernel.teleport.ui.components.ToneText
-import io.github.tungkernel.teleport.ui.formatSafTreeLabel
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
 
 private val ONBOARDING_LOGO_BG = Color(0xFF141416)
 
 /**
- * Màn hình chào một bước ở lần mở đầu tiên: đặt tên máy thân thiện (thay mã phần cứng khó nhận biết),
- * chọn ngôn ngữ/thư mục nhận nếu muốn, rồi bắt đầu sử dụng.
+ * Màn hình chào một bước ở lần mở đầu tiên: chọn ngôn ngữ và đặt tên máy gợi ý sẵn theo tên thiết bị,
+ * gọn nhẹ và đồng bộ với màn lần chạy đầu trên máy tính.
  */
 @Composable
 fun OnboardingScreen(
     settings: AppSettings,
+    suggestedDeviceName: String,
     copy: UiCopy,
     onSelectLanguage: (String) -> Unit,
-    onSelectFolderUri: (Uri?) -> Unit,
     onComplete: (String) -> Unit,
 ) {
     val t = Teleport.tokens
-    var nameDraft by rememberSaveable { mutableStateOf(settings.deviceName) }
-    val folderLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            if (uri != null) onSelectFolderUri(uri)
+    val initialName =
+        if (settings.deviceName == AppSettings.DEFAULT_DEVICE_NAME) {
+            suggestedDeviceName
+        } else {
+            settings.deviceName
         }
+    var nameDraft by rememberSaveable { mutableStateOf(initialName) }
     val submit: () -> Unit = {
         val clean = nameDraft.trim()
         if (clean.isNotEmpty()) {
@@ -99,20 +93,21 @@ fun OnboardingScreen(
         Column(
             modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             OnboardingBrandHeader(copy)
             SegmentedControl(
-                options = listOf(AppSettings.LANG_VI to copy.languageVi, AppSettings.LANG_EN to copy.languageEn),
+                options =
+                    listOf(
+                        AppSettings.LANG_SYSTEM to copy.languageSystem,
+                        AppSettings.LANG_VI to copy.languageVi,
+                        AppSettings.LANG_EN to copy.languageEn,
+                    ),
                 selected = settings.language,
                 onSelect = onSelectLanguage,
                 modifier = Modifier.fillMaxWidth(),
             )
             OnboardingNameField(nameDraft, copy, { nameDraft = it }, submit)
-            OnboardingFolderCard(settings.receiveTreeUri, copy, { folderLauncher.launch(null) }) {
-                onSelectFolderUri(null)
-            }
-            NoticeBanner(copy.onboardingNotificationHint, Tone.ACCENT, icon = R.drawable.ic_info)
             Spacer(Modifier.height(4.dp))
             PrimaryButton(copy.onboardingStartLabel, submit, Modifier.fillMaxWidth(), nameDraft.isNotBlank())
         }
@@ -122,7 +117,7 @@ fun OnboardingScreen(
 @Composable
 private fun OnboardingBrandHeader(copy: UiCopy) {
     val t = Teleport.tokens
-    Spacer(Modifier.height(8.dp))
+    Spacer(Modifier.height(12.dp))
     Box(
         modifier =
             Modifier
@@ -176,31 +171,6 @@ private fun OnboardingNameField(
                         .border(TeleportDimens.Hairline, t.borderStrong, shape)
                         .padding(horizontal = 12.dp, vertical = 11.dp),
             )
-        },
-    )
-}
-
-@Composable
-private fun OnboardingFolderCard(
-    receiveTreeUri: String?,
-    copy: UiCopy,
-    onPickFolder: () -> Unit,
-    onResetFolder: () -> Unit,
-) {
-    SettingRow(
-        title = copy.receiveFolderLabel,
-        description = formatSafTreeLabel(receiveTreeUri) ?: copy.defaultFolderValue,
-        below = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SecondaryButton(
-                    text = copy.chooseFolderLabel,
-                    icon = R.drawable.ic_folder,
-                    onClick = onPickFolder,
-                )
-                if (receiveTreeUri != null) {
-                    QuietButton(text = copy.resetDefaultLabel, onClick = onResetFolder)
-                }
-            }
         },
     )
 }

@@ -9,6 +9,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from teleport.core.filenames import sanitize_filename, sanitize_rel_path
+from teleport.net.web_design_tokens import WEB_THEME_CSS
 from teleport.net.web_guest_assets import WEB_GUEST_LOGO_SVG
 from teleport.net.web_hub_assets import WEB_ICON_192_PNG, WEB_ICON_512_PNG, WEB_MANIFEST_JSON
 
@@ -33,6 +34,7 @@ _ALLOWED_ACCENTS = frozenset({"mint", "ocean", "violet", "rose", "amber", "graph
 _MAX_HUB_JSON_BYTES = 128 * 1024
 _PUBLIC_STATIC: dict[str, tuple[str, bytes]] = {
     "/logo.svg": ("image/svg+xml; charset=utf-8", WEB_GUEST_LOGO_SVG),
+    "/theme.css": ("text/css; charset=utf-8", WEB_THEME_CSS.encode("utf-8")),
     "/manifest.webmanifest": ("application/manifest+json; charset=utf-8", WEB_MANIFEST_JSON),
     "/icon-192.png": ("image/png", WEB_ICON_192_PNG),
     "/icon-512.png": ("image/png", WEB_ICON_512_PNG),
