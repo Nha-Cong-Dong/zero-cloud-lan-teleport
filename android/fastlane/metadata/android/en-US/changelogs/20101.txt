@@ -1,0 +1,4 @@
+ZCL Teleport 2.1.1 for Android:
+- Streamlined UI aligned with desktop: consolidated 4-section Settings (General, Appearance, Devices & Privacy, Advanced), hid raw LAN IPs and crypto hashes from primary screens, added "Follow system" language default.
+- Improved chat & discovery: unified "+" attach menu, pinch-to-zoom and double-tap image lightbox, dedicated "Connect by IP" sheet, and branded monochrome notification icon.
+- Fixed sticky chat search bar, orphan staging cleanup button visibility, and replaced raw exception text with plain user messages.

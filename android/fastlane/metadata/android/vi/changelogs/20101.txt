@@ -1,0 +1,4 @@
+ZCL Teleport 2.1.1 cho Android:
+- Tinh giản giao diện và đồng bộ bản máy tính: 4 mục Cài đặt (Chung, Giao diện, Thiết bị & Riêng tư, Nâng cao), ẩn địa chỉ IP và mã kỹ thuật khỏi mặt tiền, thống nhất từ ngữ "file" và ngôn ngữ "Theo hệ thống".
+- Nâng cấp khung chat và Radar: gộp nút đính kèm "+", xem ảnh hỗ trợ phóng to hai ngón và chạm đúp, sheet Kết nối bằng IP riêng, biểu tượng thông báo riêng.
+- Sửa lỗi kẹt tìm kiếm chat, hiện nút dọn dữ liệu tạm đầy đủ và chuyển câu lỗi kỹ thuật sang thông báo dễ hiểu.
