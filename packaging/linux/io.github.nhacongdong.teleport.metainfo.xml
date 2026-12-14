@@ -29,6 +29,16 @@
   </provides>
 
   <releases>
+    <release version="1.12.0" date="2026-12-14">
+      <description>
+        <p>Tăng tốc nhận nhiều file nhỏ hơn 3 lần, bổ sung tạm dừng/tiếp tục thủ công (pause-v1), lưu bền lịch sử trò chuyện và hàng chờ ngoại tuyến, khay xếp chờ file/ảnh thống nhất kèm dán Ctrl+V, lịch sử clipboard trong RAM, trình xem biên lai ký số, mẫu loại trừ và IPC CLI đầy đủ, nâng cấp Web LAN Hub và tinh gọn bong bóng chat đồng nhất.</p>
+      </description>
+    </release>
+    <release version="1.11.0" date="2026-12-13">
+      <description>
+        <p>Đồng bộ tự động hệ thiết kế Web từ bản máy tính, gom Cài đặt còn 4 mục, tinh giản giao diện chính và thống nhất thuật ngữ.</p>
+      </description>
+    </release>
     <release version="1.8.5" date="2026-12-02">
       <description>
         <p>Mở rộng Chế độ khách thành Web LAN Hub &amp; PWA đa thiết bị kèm mã PIN 6 số, nhắn tin trực tiếp giữa các máy và trình duyệt, khung nhập nhiều dòng tự giãn, bong bóng thả file nổi luôn trên màn hình, công tắc duyệt nhận tệp theo yêu cầu và menu ngữ cảnh bo tròn đồng bộ.</p>

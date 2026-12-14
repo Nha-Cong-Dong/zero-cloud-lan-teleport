@@ -1,0 +1,4 @@
+ZCL Teleport 2.2.0 for Android:
+- Desktop parity: manual pause/resume, Smart Delta, 2-way clipboard sync, multi-device sending, signed receipts, and auto foreground discovery/reconnect.
+- Mobile upgrades: CameraX QR scanner, instant photo capture, Quick Settings Tile, per-device pin/alias/receive folder, attachment staging tray, and swipeable fullscreen chat photo gallery.
+- Fixed consecutive desktop-to-Android transfer stalls, camera permissions, and decluttered bubbles.

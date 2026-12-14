@@ -3,7 +3,7 @@
 > **Vai trò:** số đo thực tế của các yêu cầu phi chức năng và kết quả kiểm tiêu chí MVP hackathon.
 > **Nguồn duy nhất cho:** định nghĩa từng phép đo, môi trường, kết quả từng lần đo và kết luận so với ngưỡng.
 > **Không chứa:** ngưỡng yêu cầu → [mvp.md](../product/mvp.md) mục 9 (tham chiếu theo mã `mvp N1`…, không chép số). Thiết kế khám phá, TTL, chu kỳ kiểm còn sống và cận trên đã tính → [protocol.md](protocol.md) mục 8. Trạng thái giai đoạn → [ke_hoach.md](../product/ke_hoach.md) mục 5.1.
-> **Cập nhật:** 2026-12-06
+> **Cập nhật:** 2026-12-14
 
 ## 1. Quy ước
 
@@ -32,6 +32,7 @@
 | mvp N12 | 2026-11-20: `bench_local_mvp.py` (336 cặp màu trên 6 bộ nhấn × Sáng/Tối) + `pytest tests/ui/test_tokens.py test_a11y.py test_shortcuts.py test_appearance.py` (mục 15) | **ĐẠT:** Tương phản chữ nhỏ nhất **5,05:1** ($\ge 4{,}5:1$), thành phần UI nhỏ nhất **3,93:1** ($\ge 3{,}0:1$); 479 test tự động UI/a11y/phím tắt đạt (86 skip theo nền tảng) |
 | mvp mục 4.1 (H1–H5) | 2026-11-05: zip RC1 `7824259`, hai máy Windows thật qua Wi-Fi 2,4 GHz (mục 6.1) | **ĐẠT** cả năm tiêu chí (mục 6) |
 | Chuyền tay nội bộ nhóm nhiều máy & Web LAN Hub 1→4 | 2026-12-06: 5 `Node` loopback (tệp 32 MiB, `K5`) và Web LAN Hub `1→4` (8 MiB, `_HostChunkCache`; mục 19) | **ĐẠT trên loopback:** máy gửi giảm phát từ **4,00×** xuống trung vị **1,094×** (**35,0 MiB** thay vì **128,0 MiB**, tiết kiệm **72,7%**), cache đỉnh **16,0 MiB/node**, cắt 1 máy giữa chừng vẫn hoàn tất **3/3** SHA-256 100%, Host cache hit **75,0%**; đo nhiều PC thật qua Wi-Fi để sau |
+| Nhận nhiều tệp nhỏ (`storage_finalize` + `verified.log` + `fast_small`) | 2026-12-14: Windows 11 NTFS đĩa thật (`fsync` + `MoveFileExW(WRITE_THROUGH)` + đọc kiểm F7), 1 000 tệp × 4 KiB (mục 20) | **ĐẠT (nhanh gấp 3,04×):** hoàn tất **12,92 s** (**77,4 tệp/s**) so với mốc nền **39,3 s** (~25 tệp/s), giữ nguyên F7 và `O_EXCL` chống ghi đè |
 
 ## 3. mvp N1: Khám phá
 
@@ -1577,5 +1578,21 @@ Thay cho việc phải kiểm tra thủ công trên từng cặp máy vật lý 
 
 - **Phát tán nhóm `1→4` qua vòng đệm RAM (`POST /api/relay/offer-group`, 32 MiB giao nhận):** máy gửi tải lên **1 lần** (`8,0 MiB`), 4 khách tải song song hoàn tất trong **0,215 s** (tổng thông lượng **148,67 MiB/s**), đỉnh vòng đệm RAM đạt **0,25 MiB** (dưới ngưỡng **8,0 MiB** `STREAM_RING_MAX_BYTES`), toàn vẹn SHA-256 **4/4**.
 - **Bộ đệm Host dùng chung (`_HostChunkCache`, 4 khách tải cùng `/api/download/`):** hoàn tất trong **0,199 s**, bộ đệm giữ đúng trần **8,0 MiB** (`HOST_CHUNK_CACHE_MAX_BYTES`), ghi nhận **96 hit / 32 miss** (tỉ lệ trúng **75,0%**, giảm 3/4 lượt đọc đĩa lặp lại), toàn vẹn SHA-256 **4/4**.
+
+---
+
+## 20. Tối ưu đĩa nhận thư mục nhiều tệp nhỏ (2026-12-14)
+
+- **Mục tiêu:** Đo tốc độ nhận trực tiếp trên ổ đĩa thật (Windows 11 NTFS, `fsync` + `MoveFileExW(WRITE_THROUGH)` + bước đọc kiểm F7 `reread` và giữ chỗ `O_CREAT | O_EXCL`) sau khi bổ sung bộ đệm tên tệp theo thư mục con trong `TransferTemp`, đường dẫn tệp 1 khối `fast_small` (`_MemoryResumeLog` bỏ tạo/xóa `.state`) và nhật ký nối thêm `verified.log` (gộp `transfer.json` mỗi `16` tệp).
+- **Môi trường:** Windows 11, ổ NVMe NTFS thật, Python 3.14 (64-bit), kịch bản 1 000 tệp × 4 KiB trong 1 lượt truyền (`ReceiveDir` / `TransferTemp` + `finalize`).
+- **Kết quả:**
+
+| Phiên bản / cơ chế | Tổng thời gian (1 000 × 4 KiB) | Tốc độ trung bình | Hệ số cải thiện | Toàn vẹn F7 & `O_EXCL` |
+|---|---|---|---|---|
+| Mốc nền trước tối ưu (`.state` + `transfer.json` + `listdir` mỗi tệp) | 39,3 s | ~25,4 tệp/s | 1,00× | Đạt |
+| Sau tối ưu (`fast_small` + `verified.log` + cache `taken`) | **12,92 s** | **77,4 tệp/s** | **3,04×** | Đạt (1 000/1 000 tệp, kiểm khôi phục sau sự cố trong `test_storage_recovery.py`) |
+
+- **Kết luận:** Giảm thời gian lưu 1 000 tệp nhỏ trên NTFS thật xuống còn **1/3** mà không đánh đổi bước đọc kiểm toàn vẹn F7, không ghi đè tệp hiện có và vẫn khôi phục chính xác qua `verified.log` khi tiến trình dừng đột ngột.
+
 
 

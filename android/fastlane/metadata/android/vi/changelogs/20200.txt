@@ -1,0 +1,4 @@
+ZCL Teleport 2.2.0 cho Android:
+- Ngang hàng bản máy tính: tạm dừng/tiếp tục truyền, Smart Delta, đồng bộ clipboard 2 chiều, gửi nhiều máy, biên lai ký số và tự quét/tự nối máy tin cậy.
+- Tính năng mới: quét mã QR, chụp ảnh gửi ngay, ô Cài đặt nhanh, ghim/biệt danh/thư mục nhận riêng từng máy, khay xếp chờ file và xem ảnh vuốt ngang toàn cuộc trò chuyện.
+- Sửa treo lượt gửi liên tiếp từ máy tính, cấp quyền chụp ảnh và làm gọn bong bóng chat.

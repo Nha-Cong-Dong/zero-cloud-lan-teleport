@@ -65,7 +65,7 @@ Tải bản phát hành mới nhất từ Microsoft Store hoặc trang dự án:
 
 Có 3 cách đơn giản để gửi:
 - **Kéo thả:** Kéo một hoặc nhiều file từ cửa sổ thư mục của bạn và thả trực tiếp vào tên máy nhận ở danh sách bên trái hoặc vào khung gửi.
-- **Bấm nút gửi:** Chọn máy nhận trong danh sách, bấm nút **Gửi file** (hoặc nhấn phím tắt `Ctrl + O`) rồi chọn file cần gửi. Bấm nút dấu `+` cạnh khung nhập để gửi thư mục hoặc ảnh từ bộ nhớ tạm.
+- **Bấm nút gửi hoặc dán nhanh:** Chọn máy nhận trong danh sách, bấm biểu tượng kẹp giấy (hoặc nhấn phím tắt `Ctrl + O`) để chọn file, bấm dấu `+` để gửi thư mục hoặc chọn ảnh/file từ bộ nhớ tạm (**Dán từ clipboard** / **Chọn từ clipboard…**), hay nhấn trực tiếp `Ctrl + V` vào khung nhập. Mọi ảnh, file và thư mục chọn trong cùng một lượt sẽ được gom gọn vào **khay xếp chờ** ngay phía trên khung nhập để bạn xem lại, thêm bớt rồi mới bấm **Gửi** một lần.
 - **Chuột phải:** Nhấn chuột phải vào tên máy nhận và chọn **Gửi file...**, hoặc chọn **Gửi tới nhiều máy...** khi cần phát cùng lúc một bộ file dung lượng lớn cho cả nhóm (các máy đã ghép đôi với nhau sẽ tự chia sẻ phụ giúp máy gửi để giảm nghẽn mạng mà không cần thao tác thêm).
 
 ### 4.2. Cách nhận file
@@ -76,9 +76,10 @@ Có 3 cách đơn giản để gửi:
 
 ### 4.3. Theo dõi tiến trình truyền
 
-- Thanh tiến trình hiển thị rõ tỉ lệ phần trăm đã nhận, tốc độ truyền tải thực tế và thời gian ước tính còn lại.
+- Thanh tiến trình hiển thị rõ tỉ lệ phần trăm đã nhận, tốc độ truyền tải thực tế và thời gian ước tính còn lại. Bạn có thể bấm **Tạm dừng** / **Tiếp tục** ngay trên thẻ truyền khi cần nhường đường truyền mạng, hoặc kéo file đã nhận xong trực tiếp từ khung trò chuyện thả sang ứng dụng khác.
+- **Lưu lịch sử trò chuyện & gửi khi máy kia đang tắt:** Toàn bộ tin nhắn văn bản được giữ lại sau khi tắt mở lại ứng dụng, hiển thị gọn gàng với nút sao chép đặt ngay cạnh giờ gửi; nếu gửi tin lúc máy kia ngoại tuyến, tin nhắn sẽ tự xếp hàng và đẩy đi ngay khi hai máy nối lại.
 - **Tự động gửi tiếp khi mất mạng:** Nếu vô tình bị vấp dây mạng, mất sóng Wi-Fi hoặc máy bị tắt đột ngột, quá trình truyền sẽ tạm dừng. Ngay khi có mạng trở lại, ứng dụng sẽ **tự động gửi tiếp đúng phần còn thiếu** mà không cần gửi lại từ đầu.
-- Khi truyền xong, ứng dụng sẽ kiểm tra lại tính toàn vẹn của file để đảm bảo nội dung file nhận được khớp từng phần với file gốc trước khi mở cho bạn sử dụng.
+- Khi truyền xong, ứng dụng sẽ kiểm tra lại tính toàn vẹn của file và tự lưu biên lai ký số; bạn có thể mở **Cài đặt → Nâng cao → Kiểm tra biên lai** để xem chi tiết chữ ký và đối chiếu file với thư mục bất cứ lúc nào.
 
 ---
 
@@ -87,6 +88,8 @@ Có 3 cách đơn giản để gửi:
 ZCL Teleport hỗ trợ tính năng chia sẻ nội dung sao chép giữa các máy tính đã ghép đôi:
 - **Văn bản:** Sao chép một đoạn văn bản ở máy này, bạn có thể dán ngay sang máy kia.
 - **Hình ảnh:** Chụp ảnh màn hình ở máy này, bạn có thể dán ngay vào trình soạn thảo ở máy kia.
+
+- **Lịch sử bộ nhớ tạm trong phiên:** Nhấn `Ctrl + Shift + V` để mở nhanh **Lịch sử clipboard** (tối đa 25 mục gần nhất, chỉ giữ tạm trong bộ nhớ RAM và tự xóa sạch khi đóng ứng dụng), cho phép tìm nhanh, xem ảnh thu nhỏ và sao chép lại đầy đủ nội dung văn bản hay ảnh.
 
 > **Lưu ý bảo mật và hoạt động nền:** Để bảo vệ tối đa quyền riêng tư của bạn, tính năng đồng bộ nội dung sao chép **mặc định được tắt**. Bạn chỉ bật lên trong **Cài đặt → Thiết bị & Riêng tư** khi có nhu cầu sử dụng. Ứng dụng cũng tự động phát hiện và bỏ qua các nội dung nhạy cảm từ trình quản lý mật khẩu. Trên một số môi trường màn hình Linux không hỗ trợ đọc clipboard khi ẩn, tính năng tự gửi nội dung mới chỉ chạy khi cửa sổ ZCL Teleport đang mở hoặc vừa được bấm chọn (ứng dụng sẽ hiện nhắc nhẹ ngay trong phần **Cài đặt → Thiết bị & Riêng tư**).
 
@@ -97,16 +100,16 @@ ZCL Teleport hỗ trợ tính năng chia sẻ nội dung sao chép giữa các m
 Khi muốn gửi ảnh, video hoặc tài liệu giữa máy tính và điện thoại (hoặc máy khác chưa cài ứng dụng) mà không cần cài thêm phần mềm:
 
 1. Trên giao diện máy tính, bấm nút **Chia sẻ qua trình duyệt** (hoặc chọn trong menu khay hệ thống, hay chạy lệnh `teleport guest` trên cửa sổ dòng lệnh). Bạn cũng có thể chọn file từ Windows Explorer qua **Gửi tới › ZCL Teleport** rồi bấm **Chia sẻ qua trình duyệt…**.
-2. Trang **Chia sẻ qua trình duyệt** sẽ mở mã QR và giữ phiên hoạt động liên tục ngay cả khi bạn quay lại màn hình chính để làm việc khác. Hãy mở máy ảnh điện thoại (đang dùng chung mạng Wi-Fi với máy tính) để quét mã và mở đường dẫn trên trình duyệt web, hoặc nhập địa chỉ ngắn kèm mã PIN 6 số.
-3. **Gửi từ trình duyệt sang máy tính:** Chọn file, thư mục, chụp ảnh trực tiếp, kéo thả hoặc dán từ clipboard (`Ctrl + V`); danh sách gửi hỗ trợ nút **Hủy** / **Thử lại** từng file cùng thanh tiến độ tổng và thời gian còn lại. File nhận về hiện ngay trong cuộc trò chuyện với nút **Mở file** (chỉ bật cho định dạng an toàn) và **Hiện trong thư mục**.
-4. **Tải từ máy tính về trình duyệt:** Trên máy tính bạn có thể kéo thả file/thư mục trực tiếp vào khung chia sẻ hoặc bấm **+ Gửi file…** / **+ Gửi thư mục…**, gỡ từng mục khi cần. Trên trình duyệt có thể xem trước ảnh thu nhỏ trước khi tải về, hoặc bấm **Tải tất cả (.zip)** để tải trọn bộ không tốn dung lượng tạm.
-5. **Nhắn văn bản và tùy chọn phiên:** Gửi/nhận liên kết hoặc ghi chú hai chiều theo thời gian thực với dấu báo tin mới ở danh sách thiết bị. Bật **Tự động nhận file** nếu muốn bỏ qua bước duyệt từng file, hoặc mở mục **Tùy chọn phiên** để chỉnh quyền phiên, chế độ **Chỉ dùng 1 lượt** và mã QR Wi-Fi. Khi xong việc, bấm **Dừng phiên** trên trang (hoặc rời trang vẫn chạy tới khi hết 10 phút không thao tác). Lưu ý: nếu đổi quyền phiên hoặc chế độ **Chỉ dùng 1 lượt** khi đang chạy, ứng dụng sẽ tạo mã QR mới và làm mã cũ hết hạn.
+2. Trang **Chia sẻ qua trình duyệt** cho phép chọn đúng card mạng / địa chỉ IP (ví dụ Wi-Fi hoặc điểm phát di động Hotspot) và đổi mã QR trực tiếp mà không cần tắt phiên. Hãy mở máy ảnh điện thoại để quét mã QR, hoặc nhập địa chỉ ngắn kèm mã PIN 6 số (có nút sao chép nhanh mã PIN).
+3. **Gửi từ trình duyệt sang máy tính:** Chọn file, thư mục, chụp ảnh trực tiếp, kéo thả hoặc dán từ clipboard (`Ctrl + V`); danh sách gửi hỗ trợ nút **Hủy** / **Thử lại** từng file cùng thanh tiến độ tổng và thời gian còn lại.
+4. **Tải từ máy tính về trình duyệt & xem trước trực tiếp:** Kéo thả file/thư mục trực tiếp vào khung chia sẻ. Trên trình duyệt bạn có thể xem trước ảnh trong gallery vuốt chuyển trái/phải, phát trực tiếp video và âm thanh, bấm **Xem file bên trong** để duyệt và tải lẻ từng file trong thư mục chia sẻ, hoặc tải gói `.zip` có hiển thị tiến độ dung lượng đầy đủ.
+5. **Tùy chọn phiên & gia hạn:** Chọn thời hạn tự tắt phiên (`10 phút`, `30 phút`, `60 phút` hoặc `Không tự tắt`) và bấm **Gia hạn +10 phút** khi sắp hết giờ. Bạn cũng có thể hiện/ẩn mật khẩu ở khung QR Wi-Fi, chọn mạng ẩn (Hidden SSID) và chọn từng máy nhận cụ thể khi phát nhóm nhiều trình duyệt.
 
 ### 6.1. Lối tắt thao tác nhanh hằng ngày
 
-- **Tìm nhanh và lọc máy:** Dùng ô lọc ở cột danh sách thiết bị khi có từ 5 máy trở lên, hoặc nhấn `Ctrl + F` trong khung trò chuyện để tìm nhanh theo tên file / văn bản; dùng `Ctrl + Shift + V` để gửi ngay ảnh đang sao chép trong clipboard.
-- **Bật/tắt nhanh ngay trên cửa sổ & khay:** Nhấp trực tiếp vào nhãn trạng thái (**Sẵn sàng nhận** / **Đã tạm dừng nhận** / **Đang ẩn**) ở thẻ **Máy này** dưới cột trái để tạm dừng nhận, ẩn máy hoặc chép địa chỉ IP tức thì; bấm biểu tượng thư mục ngay cạnh để mở thư mục nhận, hoặc dùng biểu tượng khay hệ thống để mở nhanh thư mục nhận và trang **Chia sẻ qua trình duyệt**.
-- **Tự phân loại & cổng đẩy thư mục dễ dùng:** Trong **Cài đặt → Nâng cao**, bạn có thể bấm **Sửa** từng quy tắc phân loại, dùng các nút chọn nhanh loại file (**Ảnh**, **Video**, **Tài liệu**, **Nén**, **Nhạc**) thay vì gõ tay, và bấm **Tạm dừng tất cả** khi cần tạm ngưng mọi cổng đẩy.
+- **Tìm nhanh, ghim và đặt biệt danh:** Nhấn chuột phải vào thiết bị ở thanh bên để **Ghim lên đầu** hoặc **Đặt biệt danh cục bộ**; dùng ô lọc khi có từ 5 máy trở lên, `Ctrl + F` để tìm trong khung trò chuyện, `Ctrl + K` nhảy nhanh giữa các máy và `Ctrl + Shift + V` mở lịch sử clipboard trong RAM.
+- **Bật/tắt nhanh ngay trên cửa sổ & khay:** Nhấp trực tiếp vào nhãn trạng thái (**Sẵn sàng nhận** / **Đã tạm dừng nhận** / **Đang ẩn**) ở thẻ **Máy này** dưới cột trái để tạm dừng nhận, ẩn máy hoặc chép địa chỉ IP tức thì; bấm biểu tượng thư mục ngay cạnh để mở thư mục nhận.
+- **Tự phân loại & cổng đẩy thư mục dễ dùng:** Trong **Cài đặt → Nâng cao**, bạn có thể thêm mẫu loại trừ (ví dụ `*.tmp, *.crdownload`), gõ thử tên file mẫu để xem trước thư mục đích ngay trên màn hình, và bật tùy chọn nhớ file đã gửi cho từng cổng đẩy tự động.
 
 ---
 
@@ -134,12 +137,12 @@ Khi muốn gửi ảnh, video hoặc tài liệu giữa máy tính và điện t
 
 ---
 
-## 8. Sử Dụng Trên Android (`v2.1.1`)
+## 8. Sử Dụng Trên Android (`v2.2.0`)
 
-- **Cài đặt:** Tải file `zcl-teleport-android-2.1.1.apk` từ trang phát hành của dự án và cho phép cài đặt từ nguồn tin cậy trên thiết bị Android 10 trở lên.
-- **Ghép đôi với máy tính hoặc điện thoại khác:** Kết nối chung mạng Wi-Fi (hoặc dùng điểm phát Wi-Fi di động trên điện thoại). Trên trang chính, bấm **Tìm máy mới** (dấu `+`) để quét tự động trên màn hình vòng tròn (hoặc chuyển sang **Dạng danh sách**), hay bấm biểu tượng địa cầu ở góc trên để **Kết nối bằng IP** rồi đối chiếu mã 6 chữ số trên cả hai màn hình. Chạm vào thẻ **Máy này** trên trang chính bất cứ lúc nào để xem và sao chép địa chỉ IP của điện thoại.
-- **Gửi file và chia sẻ nhanh:** Trong khung trò chuyện, bấm nút dấu `+` ở góc trái để chọn **Ảnh & video**, **Chọn file**, **Chụp ảnh** hoặc **Dán từ bộ nhớ tạm**. Bạn cũng có thể bấm **Chia sẻ** từ Thư viện ảnh, Trình quản lý file hoặc Trình duyệt web rồi chọn **ZCL Teleport**.
-- **Xem thông tin máy và đổi nơi lưu file:** Trong cuộc trò chuyện, bấm biểu tượng chữ `i` ở góc trên để xem **Thông tin máy**, kết nối lại hoặc hủy ghép đôi. Mặc định file nhận được lưu vào `Download/ZCL Teleport`; bạn có thể đổi sang thư mục khác bất kỳ trong biểu tượng bánh răng (**Cài đặt → Chung → Thư mục nhận → Đổi…**). Trang **Cài đặt** được sắp gọn theo 4 mục đồng nhất với bản máy tính (**Chung**, **Giao diện**, **Thiết bị & Riêng tư**, **Nâng cao**).
+- **Cài đặt:** Tải file `zcl-teleport-android-2.2.0.apk` từ trang phát hành của dự án và cho phép cài đặt từ nguồn tin cậy trên thiết bị Android 10 trở lên.
+- **Tự tìm máy & quét mã QR:** Khi mở ứng dụng, điện thoại tự quét mạng Wi-Fi và nối lại các máy đã ghép đôi. Để ghép máy mới, bấm **Tìm máy mới** (dấu `+`) trên trang chính, bấm **Quét mã QR** để quét mã từ máy tính/Web LAN Hub, hoặc nhập tay **Kết nối bằng IP** rồi đối chiếu mã 6 số. Chạm vào thẻ **Máy này** bất cứ lúc nào để sao chép riêng từng địa chỉ IP của điện thoại.
+- **Gửi file, chụp ảnh, xem ảnh vuốt ngang & gửi nhiều máy:** Trong khung trò chuyện, bạn vẫn có thể soạn tin hoặc gửi file kể cả khi máy kia đang ngoại tuyến (ứng dụng tự xếp hàng và đẩy đi khi nối lại). Bấm nút `+` để chọn **Chụp ảnh**, **Ảnh & video**, **Chọn file**, **Chọn thư mục**, **Gửi bộ nhớ tạm** hoặc **Dán từ bộ nhớ tạm**; các ảnh/file chọn trong một lượt sẽ nằm gọn ở khay xếp chờ cho tới khi bạn bấm **Gửi**. Chạm vào bất kỳ ảnh nào trong khung trò chuyện (hoặc trong mục **Xem tất cả file**) để mở trình xem toàn màn hình, hỗ trợ **vuốt trái/phải** chuyển nhanh qua toàn bộ ảnh trong cuộc trò chuyện, phóng to hai ngón/chạm đúp và **Chia sẻ** / **Mở** trực tiếp. Trên thẻ truyền đang chạy có nút **Tạm dừng** / **Tiếp tục**; khi chia sẻ từ ứng dụng khác, bạn có thể bấm **Chọn nhiều máy** để gửi một lần cho cả nhóm.
+- **Tùy chỉnh từng máy, biên lai & ô Cài đặt nhanh:** Trong **Thông tin máy** (biểu tượng `i`), bạn có thể **Ghim lên đầu danh sách**, đặt **Biệt danh cục bộ**, bật **Đồng bộ bộ nhớ tạm** và chọn **Thư mục nhận riêng** cho từng máy. Trong **Cài đặt → Nâng cao** có công tắc **Smart Delta**, mục **Biên lai ký số** và nút **Xuất file log chẩn đoán**. Bạn cũng có thể thêm ô **ZCL Teleport** vào thanh Cài đặt nhanh của Android để bật/tắt chế độ nhận nền bằng một chạm.
 - **Lưu ý khi gửi file nhiều GiB:** Không cần giữ sáng màn hình vì ứng dụng giữ dịch vụ nền trong lúc truyền và tự tắt khi xong; trên một số máy có chế độ tối ưu pin gắt, nên đặt ngoại lệ pin cho ZCL Teleport trong **Cài đặt → Nâng cao** nếu muốn truyền liên tục nhiều giờ.
 
 ---
@@ -155,4 +158,4 @@ Nếu ứng dụng giúp bạn tiết kiệm thời gian mỗi ngày, bạn có 
 
 ---
 
-*Tài liệu được cập nhật ngày: 2026-12-13 · Tác giả: Nguyễn Hoàng Tùng (@tungkernel)*
+*Tài liệu được cập nhật ngày: 2026-12-14 · Tác giả: Nguyễn Hoàng Tùng (@tungkernel)*
