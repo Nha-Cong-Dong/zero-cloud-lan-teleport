@@ -5,6 +5,7 @@ enum class TransferStatus {
     QUEUED,
     WAITING,
     TRANSFERRING,
+    PAUSED,
     VERIFYING,
     SAVING,
     RECONNECTING,
@@ -22,6 +23,7 @@ enum class TransferFailureDetail {
     VERIFY_FAILED,
     PROTOCOL,
     SOURCE_READ,
+    SOURCE_CHANGED,
 }
 
 data class TransferFileState(
@@ -68,58 +70,68 @@ data class TransferSessionState(
         }
 
     fun transitionTo(next: TransferStatus) {
-        val allowed =
-            when (status) {
-                TransferStatus.QUEUED ->
-                    setOf(
-                        TransferStatus.WAITING,
-                        TransferStatus.TRANSFERRING,
-                        TransferStatus.CANCELLED,
-                        TransferStatus.FAILED,
-                    )
-                TransferStatus.WAITING ->
-                    setOf(
-                        TransferStatus.TRANSFERRING,
-                        TransferStatus.REJECTED,
-                        TransferStatus.CANCELLED,
-                        TransferStatus.FAILED,
-                    )
-                TransferStatus.TRANSFERRING ->
-                    setOf(
-                        TransferStatus.VERIFYING,
-                        TransferStatus.RECONNECTING,
-                        TransferStatus.CANCELLED,
-                        TransferStatus.FAILED,
-                        TransferStatus.COMPLETED,
-                    )
-                TransferStatus.VERIFYING ->
-                    setOf(
-                        TransferStatus.SAVING,
-                        TransferStatus.COMPLETED,
-                        TransferStatus.TRANSFERRING,
-                        TransferStatus.CANCELLED,
-                        TransferStatus.FAILED,
-                    )
-                TransferStatus.SAVING ->
-                    setOf(
-                        TransferStatus.TRANSFERRING,
-                        TransferStatus.RECONNECTING,
-                        TransferStatus.COMPLETED,
-                        TransferStatus.CANCELLED,
-                        TransferStatus.FAILED,
-                    )
-                TransferStatus.RECONNECTING ->
-                    setOf(TransferStatus.TRANSFERRING, TransferStatus.CANCELLED, TransferStatus.FAILED)
-                TransferStatus.COMPLETED,
-                TransferStatus.REJECTED,
-                TransferStatus.CANCELLED,
-                TransferStatus.FAILED,
-                -> emptySet()
-            }
+        val allowed = ALLOWED_TRANSITIONS[status].orEmpty()
         require(next in allowed) { "chuyển trạng thái không hợp lệ: $status -> $next" }
         status = next
     }
 }
+
+private val ALLOWED_TRANSITIONS: Map<TransferStatus, Set<TransferStatus>> =
+    mapOf(
+        TransferStatus.QUEUED to
+            setOf(
+                TransferStatus.WAITING,
+                TransferStatus.TRANSFERRING,
+                TransferStatus.CANCELLED,
+                TransferStatus.FAILED,
+            ),
+        TransferStatus.WAITING to
+            setOf(
+                TransferStatus.TRANSFERRING,
+                TransferStatus.REJECTED,
+                TransferStatus.CANCELLED,
+                TransferStatus.FAILED,
+            ),
+        TransferStatus.TRANSFERRING to
+            setOf(
+                TransferStatus.PAUSED,
+                TransferStatus.VERIFYING,
+                TransferStatus.RECONNECTING,
+                TransferStatus.CANCELLED,
+                TransferStatus.FAILED,
+                TransferStatus.COMPLETED,
+            ),
+        TransferStatus.PAUSED to
+            setOf(
+                TransferStatus.TRANSFERRING,
+                TransferStatus.RECONNECTING,
+                TransferStatus.CANCELLED,
+                TransferStatus.FAILED,
+            ),
+        TransferStatus.VERIFYING to
+            setOf(
+                TransferStatus.SAVING,
+                TransferStatus.COMPLETED,
+                TransferStatus.TRANSFERRING,
+                TransferStatus.CANCELLED,
+                TransferStatus.FAILED,
+            ),
+        TransferStatus.SAVING to
+            setOf(
+                TransferStatus.TRANSFERRING,
+                TransferStatus.RECONNECTING,
+                TransferStatus.COMPLETED,
+                TransferStatus.CANCELLED,
+                TransferStatus.FAILED,
+            ),
+        TransferStatus.RECONNECTING to
+            setOf(
+                TransferStatus.TRANSFERRING,
+                TransferStatus.PAUSED,
+                TransferStatus.CANCELLED,
+                TransferStatus.FAILED,
+            ),
+    )
 
 object TransferConstants {
     const val SYNC_EVERY: Int = 16

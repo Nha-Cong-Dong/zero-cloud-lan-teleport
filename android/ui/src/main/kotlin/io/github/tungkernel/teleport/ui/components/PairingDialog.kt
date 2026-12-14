@@ -123,21 +123,60 @@ private fun PairingDialogBody(
         )
     }
     Spacer(Modifier.height(16.dp))
+    val safePeerName = sanitizePairingDisplayName(prompt.peerName)
     ToneText(
         text =
             String.format(
                 Locale.US,
                 copy.pairingPeerTemplate,
-                prompt.peerName,
+                safePeerName,
                 prompt.peerDeviceId.take(PEER_ID_CHARS),
                 prompt.peerAddress.ifBlank { prompt.peerOs },
             ),
         tone = Tone.MUTED,
         modifier = Modifier.fillMaxWidth(),
     )
+    val known = prompt.knownName?.let(::sanitizePairingDisplayName)
+    if (!known.isNullOrEmpty()) {
+        Spacer(Modifier.height(6.dp))
+        val rePairText =
+            if (known == safePeerName) {
+                String.format(Locale.US, copy.pairingKnownNameTemplate, known)
+            } else {
+                String.format(Locale.US, copy.pairingRenameTemplate, known, safePeerName)
+            }
+        ToneText(text = rePairText, tone = Tone.MUTED, modifier = Modifier.fillMaxWidth())
+    }
     Spacer(Modifier.height(14.dp))
     Countdown(expiresAtMs = prompt.expiresAtMs, copy = copy)
 }
+
+internal fun sanitizePairingDisplayName(raw: String): String {
+    val sb = StringBuilder(raw.length)
+    var count = 0
+    for (ch in raw.trim()) {
+        val type = Character.getType(ch)
+        val hidden =
+            type == Character.CONTROL.toInt() ||
+                type == Character.FORMAT.toInt() ||
+                type == Character.LINE_SEPARATOR.toInt() ||
+                type == Character.PARAGRAPH_SEPARATOR.toInt() ||
+                ch == '\u200B' ||
+                ch == '\uFEFF' ||
+                ch == '\u2060'
+        sb.append(if (hidden) '·' else ch)
+        count++
+        if (count >= MAX_PAIRING_NAME_CHARS) {
+            if (raw.trim().length > MAX_PAIRING_NAME_CHARS) {
+                sb.append('…')
+            }
+            break
+        }
+    }
+    return sb.toString()
+}
+
+private const val MAX_PAIRING_NAME_CHARS = 32
 
 @Composable
 private fun PairingDialogFooter(

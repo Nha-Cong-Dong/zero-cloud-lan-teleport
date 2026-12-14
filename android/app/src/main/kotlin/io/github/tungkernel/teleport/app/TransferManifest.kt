@@ -363,7 +363,11 @@ internal fun detachTransferOnShutdown(
     val st = transfer.state
     val canPreserve =
         (st.direction == Direction.RECEIVE || st.direction == Direction.SEND) &&
-            (st.status == TransferStatus.TRANSFERRING || st.status == TransferStatus.RECONNECTING)
+            (
+                st.status == TransferStatus.TRANSFERRING ||
+                    st.status == TransferStatus.PAUSED ||
+                    st.status == TransferStatus.RECONNECTING
+            )
     val manifest = if (canPreserve) buildManifestFromTransfer(transfer, nowMs) else null
     val dir = File(stagingRoot, st.transferId)
     val preserve = manifest != null

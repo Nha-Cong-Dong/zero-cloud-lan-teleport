@@ -1,6 +1,10 @@
 package io.github.tungkernel.teleport.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,11 +12,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -40,12 +48,15 @@ import io.github.tungkernel.teleport.ui.components.DeviceAvatar
 import io.github.tungkernel.teleport.ui.components.IconAction
 import io.github.tungkernel.teleport.ui.components.LabeledSwitch
 import io.github.tungkernel.teleport.ui.components.PageTopBar
+import io.github.tungkernel.teleport.ui.components.PrimaryButton
 import io.github.tungkernel.teleport.ui.components.QuietButton
+import io.github.tungkernel.teleport.ui.components.SecondaryButton
 import io.github.tungkernel.teleport.ui.components.SectionHeader
 import io.github.tungkernel.teleport.ui.components.SettingRow
 import io.github.tungkernel.teleport.ui.components.StatusChip
 import io.github.tungkernel.teleport.ui.components.Tone
 import io.github.tungkernel.teleport.ui.components.ToneText
+import io.github.tungkernel.teleport.ui.formatSafTreeLabel
 import io.github.tungkernel.teleport.ui.presenceLine
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
@@ -61,11 +72,19 @@ fun DeviceInfoScreen(
     peer: PeerStatus,
     os: String?,
     autoAcceptEnabled: Boolean,
+    pinned: Boolean = false,
+    nickname: String = "",
+    clipboardSyncEnabled: Boolean = false,
+    peerReceiveTreeUri: String? = null,
     copy: UiCopy,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)?,
     onSearchInChat: () -> Unit,
     onToggleAutoAccept: (Boolean) -> Unit,
+    onTogglePin: (Boolean) -> Unit = {},
+    onSaveNickname: (String) -> Unit = {},
+    onToggleClipboardSync: (Boolean) -> Unit = {},
+    onSelectPeerFolder: (Uri?) -> Unit = {},
     onReconnect: () -> Unit,
     onConnectByIp: (ip: String, port: Int) -> Unit,
     onInvalidAddress: () -> Unit,
@@ -73,12 +92,15 @@ fun DeviceInfoScreen(
     onCopiedValue: (String) -> Unit,
     onUnpair: () -> Unit,
 ) {
-    val t = Teleport.tokens
     val clipboard = LocalClipboardManager.current
     val effectiveOs = peer.os ?: os
     var confirmUnpair by remember { mutableStateOf(false) }
     var confirmClearHistory by remember { mutableStateOf(false) }
     var showConnectIp by remember { mutableStateOf(false) }
+    val folderLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) onSelectPeerFolder(uri)
+        }
 
     val copyFingerprint = {
         clipboard.setText(AnnotatedString(peer.shortFingerprint))
@@ -88,11 +110,20 @@ fun DeviceInfoScreen(
         peer = peer,
         os = effectiveOs,
         autoAcceptEnabled = autoAcceptEnabled,
+        pinned = pinned,
+        nickname = nickname,
+        clipboardSyncEnabled = clipboardSyncEnabled,
+        peerReceiveTreeUri = peerReceiveTreeUri,
         copy = copy,
         modifier = modifier,
         onBack = onBack,
         onSearchInChat = onSearchInChat,
         onToggleAutoAccept = onToggleAutoAccept,
+        onTogglePin = onTogglePin,
+        onSaveNickname = onSaveNickname,
+        onToggleClipboardSync = onToggleClipboardSync,
+        onChoosePeerFolder = { folderLauncher.launch(null) },
+        onResetPeerFolder = { onSelectPeerFolder(null) },
         onReconnect = onReconnect,
         onCopyFingerprint = copyFingerprint,
         onOpenConnectIp = { showConnectIp = true },
@@ -126,11 +157,20 @@ private fun DeviceInfoContent(
     peer: PeerStatus,
     os: String?,
     autoAcceptEnabled: Boolean,
+    pinned: Boolean,
+    nickname: String,
+    clipboardSyncEnabled: Boolean,
+    peerReceiveTreeUri: String?,
     copy: UiCopy,
     modifier: Modifier,
     onBack: (() -> Unit)?,
     onSearchInChat: () -> Unit,
     onToggleAutoAccept: (Boolean) -> Unit,
+    onTogglePin: (Boolean) -> Unit,
+    onSaveNickname: (String) -> Unit,
+    onToggleClipboardSync: (Boolean) -> Unit,
+    onChoosePeerFolder: () -> Unit,
+    onResetPeerFolder: () -> Unit,
     onReconnect: () -> Unit,
     onCopyFingerprint: () -> Unit,
     onOpenConnectIp: () -> Unit,
@@ -154,7 +194,20 @@ private fun DeviceInfoContent(
         ) {
             DeviceInfoHeader(peer, os, copy, onSearchInChat, onReconnect, onOpenConnectIp)
             Spacer(Modifier.height(20.dp))
-            PeerCustomSection(autoAcceptEnabled, copy, onToggleAutoAccept)
+            PeerCustomSection(
+                autoAcceptEnabled = autoAcceptEnabled,
+                pinned = pinned,
+                nickname = nickname,
+                clipboardSyncEnabled = clipboardSyncEnabled,
+                peerReceiveTreeUri = peerReceiveTreeUri,
+                copy = copy,
+                onToggleAutoAccept = onToggleAutoAccept,
+                onTogglePin = onTogglePin,
+                onSaveNickname = onSaveNickname,
+                onToggleClipboardSync = onToggleClipboardSync,
+                onChoosePeerFolder = onChoosePeerFolder,
+                onResetPeerFolder = onResetPeerFolder,
+            )
             Spacer(Modifier.height(20.dp))
             ConnectionSecuritySection(
                 peer = peer,
@@ -253,12 +306,33 @@ private fun QuickActionCircle(
 @Composable
 private fun PeerCustomSection(
     autoAcceptEnabled: Boolean,
+    pinned: Boolean,
+    nickname: String,
+    clipboardSyncEnabled: Boolean,
+    peerReceiveTreeUri: String?,
     copy: UiCopy,
     onToggleAutoAccept: (Boolean) -> Unit,
+    onTogglePin: (Boolean) -> Unit,
+    onSaveNickname: (String) -> Unit,
+    onToggleClipboardSync: (Boolean) -> Unit,
+    onChoosePeerFolder: () -> Unit,
+    onResetPeerFolder: () -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionHeader(text = copy.peerCustomSectionLabel)
-        Spacer(Modifier.height(6.dp))
+        PeerNicknameRow(nickname = nickname, copy = copy, onSave = onSaveNickname)
+        SettingRow(
+            title = copy.pinPeerLabel,
+            description = copy.pinPeerHint,
+            trailing = {
+                LabeledSwitch(
+                    checked = pinned,
+                    onCheckedChange = onTogglePin,
+                    onLabel = copy.switchOn,
+                    offLabel = copy.switchOff,
+                )
+            },
+        )
         SettingRow(
             title = copy.autoAcceptPeerLabel,
             description = copy.autoAcceptPeerHint,
@@ -271,7 +345,72 @@ private fun PeerCustomSection(
                 )
             },
         )
+        SettingRow(
+            title = copy.clipboardSyncPeerLabel,
+            description = copy.clipboardSyncPeerHint,
+            trailing = {
+                LabeledSwitch(
+                    checked = clipboardSyncEnabled,
+                    onCheckedChange = onToggleClipboardSync,
+                    onLabel = copy.switchOn,
+                    offLabel = copy.switchOff,
+                )
+            },
+        )
+        SettingRow(
+            title = copy.peerReceiveFolderLabel,
+            description = formatSafTreeLabel(peerReceiveTreeUri) ?: copy.peerReceiveFolderDefault,
+            below = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryButton(
+                        text = copy.chooseFolderLabel,
+                        icon = R.drawable.ic_folder,
+                        onClick = onChoosePeerFolder,
+                    )
+                    if (peerReceiveTreeUri != null) {
+                        QuietButton(text = copy.resetDefaultLabel, onClick = onResetPeerFolder)
+                    }
+                }
+            },
+        )
     }
+}
+
+@Composable
+private fun PeerNicknameRow(
+    nickname: String,
+    copy: UiCopy,
+    onSave: (String) -> Unit,
+) {
+    val t = Teleport.tokens
+    var draft by remember(nickname) { mutableStateOf(nickname) }
+    val changed = draft.trim() != nickname.trim()
+    val shape = RoundedCornerShape(TeleportDimens.RadiusControl)
+    SettingRow(
+        title = copy.nicknameLabel,
+        description = copy.nicknameHint,
+        below = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = t.text),
+                    cursorBrush = SolidColor(t.accentStrong),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 42.dp)
+                            .clip(shape)
+                            .background(t.surfaceRaised)
+                            .border(TeleportDimens.Hairline, t.borderStrong, shape)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                PrimaryButton(text = copy.saveLabel, onClick = { onSave(draft.trim()) }, enabled = changed)
+            }
+        },
+    )
 }
 
 @Composable

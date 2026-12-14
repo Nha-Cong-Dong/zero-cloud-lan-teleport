@@ -754,6 +754,34 @@ data class ChatText(
     }
 }
 
+data class TransferPause(
+    val transferId: String,
+) : WireMessage {
+    override val type: String = TYPE
+
+    init {
+        MessageRules.validateDeviceId(transferId)
+    }
+
+    companion object {
+        const val TYPE: String = "transfer_pause"
+    }
+}
+
+data class TransferResume(
+    val transferId: String,
+) : WireMessage {
+    override val type: String = TYPE
+
+    init {
+        MessageRules.validateDeviceId(transferId)
+    }
+
+    companion object {
+        const val TYPE: String = "transfer_resume"
+    }
+}
+
 /** Bộ phân tích, mã hóa và kiểm tra phân luồng message điều khiển. */
 object Messages {
     private val ALLOWED_PAIRING: Set<String> =
@@ -788,6 +816,8 @@ object Messages {
             SwarmPullReject.TYPE,
             Clipboard.TYPE,
             ChatText.TYPE,
+            TransferPause.TYPE,
+            TransferResume.TYPE,
         )
 
     fun parseMessage(obj: JsonObject): WireMessage {
@@ -974,6 +1004,12 @@ object Messages {
                     msgId = reqString(obj, "msg_id", ChatText.TYPE),
                     text = reqString(obj, "text", ChatText.TYPE),
                 )
+            },
+            TransferPause.TYPE to { obj ->
+                TransferPause(transferId = reqString(obj, "transfer_id", TransferPause.TYPE))
+            },
+            TransferResume.TYPE to { obj ->
+                TransferResume(transferId = reqString(obj, "transfer_id", TransferResume.TYPE))
             },
         )
 
@@ -1175,7 +1211,7 @@ object Messages {
             ControlOpen, is Ping, is Pong, is Clipboard, is ChatText,
             -> appendSessionOrChatFields(msg)
             is DataOpen, is Offer, is Accept, is Reject, is Resume, is Complete, is Verified, is Cancel,
-            is DeltaProbe, is DeltaMatch,
+            is TransferPause, is TransferResume, is DeltaProbe, is DeltaMatch,
             -> appendTransferFields(msg)
             is SwarmDataOpen, is SwarmJoin, is SwarmLeave, is SwarmHashes, is SwarmState, is SwarmHave,
             is SwarmPull, is SwarmPullReject,
@@ -1234,6 +1270,8 @@ object Messages {
                 put("transfer_id", msg.transferId)
                 put("reason", msg.reason)
             }
+            is TransferPause -> put("transfer_id", msg.transferId)
+            is TransferResume -> put("transfer_id", msg.transferId)
             is DeltaProbe -> appendDeltaProbe(msg)
             is DeltaMatch -> appendDeltaMatch(msg)
             else -> Unit

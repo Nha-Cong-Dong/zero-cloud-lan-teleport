@@ -1,5 +1,7 @@
 package io.github.tungkernel.teleport.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -56,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -69,6 +72,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import io.github.tungkernel.teleport.app.AppSettings
 import io.github.tungkernel.teleport.app.ChatEntry
 import io.github.tungkernel.teleport.app.ExportedFile
@@ -85,19 +89,28 @@ import io.github.tungkernel.teleport.ui.UiCopy
 import io.github.tungkernel.teleport.ui.activeTransferDetail
 import io.github.tungkernel.teleport.ui.clockText
 import io.github.tungkernel.teleport.ui.components.AttachPickerSheet
+import io.github.tungkernel.teleport.ui.components.AttachmentStagingTray
+import io.github.tungkernel.teleport.ui.components.BubbleActionChip
+import io.github.tungkernel.teleport.ui.components.CompactImageThumb
 import io.github.tungkernel.teleport.ui.components.ConnectByIpDialog
 import io.github.tungkernel.teleport.ui.components.DeviceAvatar
 import io.github.tungkernel.teleport.ui.components.IconAction
 import io.github.tungkernel.teleport.ui.components.ImagePreviewDialog
-import io.github.tungkernel.teleport.ui.components.InlineImageThumbnail
+import io.github.tungkernel.teleport.ui.components.ImageThumbStrip
 import io.github.tungkernel.teleport.ui.components.NoticeBanner
 import io.github.tungkernel.teleport.ui.components.PageTopBar
+import io.github.tungkernel.teleport.ui.components.PreviewImageItem
 import io.github.tungkernel.teleport.ui.components.PrimaryButton
 import io.github.tungkernel.teleport.ui.components.QuietButton
 import io.github.tungkernel.teleport.ui.components.SecondaryButton
+import io.github.tungkernel.teleport.ui.components.StagedAttachment
+import io.github.tungkernel.teleport.ui.components.TakePictureWithGrantContract
 import io.github.tungkernel.teleport.ui.components.Tone
 import io.github.tungkernel.teleport.ui.components.ToneText
 import io.github.tungkernel.teleport.ui.components.TransferFilesSheet
+import io.github.tungkernel.teleport.ui.components.extractClipboardPayload
+import io.github.tungkernel.teleport.ui.components.resolveStagedAttachment
+import io.github.tungkernel.teleport.ui.components.resolveStagedTree
 import io.github.tungkernel.teleport.ui.fileKindFor
 import io.github.tungkernel.teleport.ui.filterChatTimeline
 import io.github.tungkernel.teleport.ui.formatByteSize
@@ -114,13 +127,50 @@ import io.github.tungkernel.teleport.ui.theme.TeleportDimens
 import io.github.tungkernel.teleport.ui.transferStatusLine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 
-private data class PreviewImageState(
-    val uriString: String,
-    val displayName: String,
-    val exported: ExportedFile?,
-)
+internal fun collectChatImageGallery(
+    transfers: List<TransferSnapshot>,
+    sentImageUris: Map<String, List<String>>,
+): List<PreviewImageItem> {
+    val gallery = ArrayList<PreviewImageItem>()
+    for (snapshot in transfers.sortedBy { it.timestampMs }) {
+        val exportedImages =
+            snapshot.exportedFiles
+                .filter {
+                    it.location.startsWith(CONTENT_URI_PREFIX) && fileKindFor(it.displayName, 1) == FileKind.IMAGE
+                }
+                .map { PreviewImageItem(it.location, it.displayName, it, snapshot.transferId) }
+        if (exportedImages.isNotEmpty()) {
+            gallery.addAll(exportedImages)
+            continue
+        }
+        val sentUris = sentImageUris[snapshot.transferId].orEmpty()
+        sentUris.forEachIndexed { idx, uri ->
+            val name = snapshot.files.getOrNull(idx)?.name ?: snapshot.currentFileName
+            if (uri.startsWith(CONTENT_URI_PREFIX) && fileKindFor(name, 1) == FileKind.IMAGE) {
+                gallery.add(PreviewImageItem(uri, name, null, snapshot.transferId))
+            }
+        }
+    }
+    return gallery
+}
+
+internal fun findGalleryStartIndex(
+    gallery: List<PreviewImageItem>,
+    target: PreviewImageItem,
+): Int {
+    val exact =
+        gallery.indexOfFirst {
+            it.transferId == target.transferId && it.uriString == target.uriString
+        }
+    if (exact >= 0) {
+        return exact
+    }
+    val byUri = gallery.indexOfFirst { it.uriString == target.uriString }
+    return if (byUri >= 0) byUri else 0
+}
 
 /** Cuộc trò chuyện với một máy đã ghép đôi: tin nhắn `chat_text`, truyền file/ảnh, tìm kiếm và gửi nhanh clipboard. */
 @Composable
@@ -129,9 +179,10 @@ fun ChatScreen(
     os: String?,
     messages: List<ChatEntry>,
     transfers: List<TransferSnapshot>,
-    sentImageUris: Map<String, String>,
+    sentImageUris: Map<String, List<String>>,
     settings: AppSettings,
     copy: UiCopy,
+    displayName: String = peer.name,
     openSearchRequested: Boolean = false,
     onConsumeSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -140,9 +191,15 @@ fun ChatScreen(
     onSendChat: (String) -> Unit,
     onSendUris: (List<Uri>) -> Unit,
     onSendTreeUri: (Uri) -> Unit,
+    onCreateCameraTarget: () -> Pair<File, Uri>? = { null },
+    onCameraError: () -> Unit = {},
+    onCameraPermissionDenied: () -> Unit = {},
+    onPushClipboard: () -> Unit = {},
     onAcceptTransfer: (transferId: String, alwaysAcceptFromPeer: Boolean) -> Unit,
     onRejectTransfer: (String) -> Unit,
     onCancelTransfer: (String) -> Unit,
+    onPauseTransfer: (String) -> Unit = {},
+    onResumeTransfer: (String) -> Unit = {},
     onResendTransfer: (String) -> Unit,
     canResendTransfer: (String) -> Boolean,
     onOpenExportedFile: (ExportedFile) -> Unit,
@@ -154,12 +211,14 @@ fun ChatScreen(
     onCopiedText: () -> Unit,
     onClipboardEmpty: () -> Unit,
 ) {
+    val context = LocalContext.current
     var inputText by rememberSaveable(peer.deviceId) { mutableStateOf("") }
+    var stagedAttachments by remember(peer.deviceId) { mutableStateOf<List<StagedAttachment>>(emptyList()) }
     var searchOpen by rememberSaveable(peer.deviceId) { mutableStateOf(false) }
     var searchQuery by rememberSaveable(peer.deviceId) { mutableStateOf("") }
     var showConnectIp by remember { mutableStateOf(false) }
     var filesSheetSnapshot by remember { mutableStateOf<TransferSnapshot?>(null) }
-    var previewImage by remember { mutableStateOf<PreviewImageState?>(null) }
+    var previewImage by remember { mutableStateOf<PreviewImageItem?>(null) }
     val folderLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             if (uri != null) onChangeReceiveFolder(uri)
@@ -171,26 +230,26 @@ fun ChatScreen(
         }
     }
     ChatScreenScaffold(
-        peer, peer.os ?: os, !peer.online && peer.address != null && peer.port != null,
-        messages, transfers, sentImageUris, inputText, searchOpen, searchQuery, settings, copy, modifier,
-        onBack,
+        peer, displayName, peer.os ?: os, !peer.online && peer.address != null && peer.port != null,
+        messages, transfers, sentImageUris, inputText, stagedAttachments, searchOpen, searchQuery,
+        settings, copy, modifier, onBack,
         onToggleSearch = {
             searchOpen = !searchOpen
             if (!searchOpen) searchQuery = ""
         },
         onSearchQueryChange = { searchQuery = it },
-        onCloseSearch = {
-            searchOpen = false
-            searchQuery = ""
-        },
+        onCloseSearch = { searchOpen = false.also { searchQuery = "" } },
         onInputChange = { inputText = it },
-        onSendChat = {
-            if (inputText.isNotBlank()) {
-                onSendChat(inputText)
-                inputText = ""
-            }
+        onSendAction = {
+            val result = flushComposerBatch(stagedAttachments, inputText, onSendUris, onSendTreeUri, onSendChat)
+            stagedAttachments = result.first
+            inputText = result.second
         },
-        onSendUris, onSendTreeUri, onAcceptTransfer, onRejectTransfer, onCancelTransfer,
+        onStageUris = { uris, img -> stagedAttachments = appendStagedUris(context, stagedAttachments, uris, img) },
+        onRemoveStaged = { target -> stagedAttachments = stagedAttachments.filterNot { it.uri == target } },
+        onStageTreeUri = { uri -> stagedAttachments = appendStagedTree(stagedAttachments, uri) },
+        onCreateCameraTarget, onCameraError, onCameraPermissionDenied, onPushClipboard,
+        onAcceptTransfer, onRejectTransfer, onCancelTransfer, onPauseTransfer, onResumeTransfer,
         onResendTransfer, canResendTransfer, onOpenExportedFile, onShareExportedFile,
         onViewAllFiles = { filesSheetSnapshot = it },
         onPreviewImage = { previewImage = it },
@@ -200,23 +259,63 @@ fun ChatScreen(
         onOpenInfo, onCopiedText, onClipboardEmpty,
     )
     ChatOverlays(
-        peer, filesSheetSnapshot, previewImage, showConnectIp, settings.language, copy,
+        peer, transfers, sentImageUris, filesSheetSnapshot, previewImage, showConnectIp, settings.language, copy,
         onDismissFilesSheet = { filesSheetSnapshot = null },
+        onPreviewImage = { previewImage = it.also { filesSheetSnapshot = null } },
         onDismissPreview = { previewImage = null },
         onDismissConnectIp = { showConnectIp = false },
         onOpenExportedFile, onShareExportedFile, onConnectByIp, onInvalidAddress,
     )
 }
 
+private fun flushComposerBatch(
+    staged: List<StagedAttachment>,
+    text: String,
+    onSendUris: (List<Uri>) -> Unit,
+    onSendTreeUri: (Uri) -> Unit,
+    onSendChat: (String) -> Unit,
+): Pair<List<StagedAttachment>, String> {
+    val fileUris = staged.filterNot { it.isTree }.map { it.uri }
+    if (fileUris.isNotEmpty()) {
+        onSendUris(fileUris)
+    }
+    staged.filter { it.isTree }.forEach { onSendTreeUri(it.uri) }
+    val nextText = if (text.isNotBlank()) "".also { onSendChat(text) } else text
+    return emptyList<StagedAttachment>() to nextText
+}
+
+private fun appendStagedUris(
+    context: android.content.Context,
+    current: List<StagedAttachment>,
+    uris: List<Uri>,
+    forceImage: Boolean,
+): List<StagedAttachment> {
+    val existing = current.mapTo(mutableSetOf()) { it.uri.toString() }
+    val additions =
+        uris.filter { existing.add(it.toString()) }
+            .map { resolveStagedAttachment(context, it, forceImage = forceImage) }
+    return if (additions.isEmpty()) current else current + additions
+}
+
+private fun appendStagedTree(
+    current: List<StagedAttachment>,
+    uri: Uri,
+): List<StagedAttachment> {
+    if (current.any { it.uri == uri }) return current
+    return current + resolveStagedTree(uri)
+}
+
 @Composable
 private fun ChatScreenScaffold(
     peer: PeerStatus,
+    displayName: String,
     os: String?,
     canReconnect: Boolean,
     messages: List<ChatEntry>,
     transfers: List<TransferSnapshot>,
-    sentImageUris: Map<String, String>,
+    sentImageUris: Map<String, List<String>>,
     inputText: String,
+    stagedAttachments: List<StagedAttachment>,
     searchOpen: Boolean,
     searchQuery: String,
     settings: AppSettings,
@@ -227,18 +326,25 @@ private fun ChatScreenScaffold(
     onSearchQueryChange: (String) -> Unit,
     onCloseSearch: () -> Unit,
     onInputChange: (String) -> Unit,
-    onSendChat: () -> Unit,
-    onSendUris: (List<Uri>) -> Unit,
-    onSendTreeUri: (Uri) -> Unit,
+    onSendAction: () -> Unit,
+    onStageUris: (List<Uri>, Boolean) -> Unit,
+    onRemoveStaged: (Uri) -> Unit,
+    onStageTreeUri: (Uri) -> Unit,
+    onCreateCameraTarget: () -> Pair<File, Uri>?,
+    onCameraError: () -> Unit,
+    onCameraPermissionDenied: () -> Unit,
+    onPushClipboard: () -> Unit,
     onAcceptTransfer: (String, Boolean) -> Unit,
     onRejectTransfer: (String) -> Unit,
     onCancelTransfer: (String) -> Unit,
+    onPauseTransfer: (String) -> Unit,
+    onResumeTransfer: (String) -> Unit,
     onResendTransfer: (String) -> Unit,
     canResendTransfer: (String) -> Boolean,
     onOpenExportedFile: (ExportedFile) -> Unit,
     onShareExportedFile: (ExportedFile) -> Unit,
     onViewAllFiles: (TransferSnapshot) -> Unit,
-    onPreviewImage: (PreviewImageState) -> Unit,
+    onPreviewImage: (PreviewImageItem) -> Unit,
     onChangeFolder: () -> Unit,
     onReconnect: () -> Unit,
     onOpenConnectIp: () -> Unit,
@@ -247,7 +353,7 @@ private fun ChatScreenScaffold(
     onClipboardEmpty: () -> Unit,
 ) {
     Column(modifier = modifier.background(Teleport.tokens.surface).imePadding()) {
-        ChatScreenTopBar(peer, os, copy, onBack, onToggleSearch, onOpenInfo)
+        ChatScreenTopBar(peer, displayName, os, copy, onBack, onToggleSearch, onOpenInfo)
         if (searchOpen) {
             ChatSearchBar(searchQuery, copy.searchChatHint, copy.closeLabel, onSearchQueryChange, onCloseSearch)
         }
@@ -262,6 +368,8 @@ private fun ChatScreenScaffold(
             onAccept = onAcceptTransfer,
             onReject = onRejectTransfer,
             onCancel = onCancelTransfer,
+            onPause = onPauseTransfer,
+            onResume = onResumeTransfer,
             onResend = onResendTransfer,
             canResend = canResendTransfer,
             onOpenFile = onOpenExportedFile,
@@ -275,14 +383,20 @@ private fun ChatScreenScaffold(
             OfflineNoticeBanner(canReconnect, copy, onReconnect, onOpenConnectIp)
         }
         ChatComposer(
-            inputText,
-            copy,
-            peer.online,
-            onInputChange,
-            onSendChat,
-            onSendUris,
-            onSendTreeUri,
-            onClipboardEmpty,
+            text = inputText,
+            stagedAttachments = stagedAttachments,
+            copy = copy,
+            enabled = true,
+            onTextChange = onInputChange,
+            onSend = onSendAction,
+            onStageUris = onStageUris,
+            onRemoveStaged = onRemoveStaged,
+            onStageTreeUri = onStageTreeUri,
+            onCreateCameraTarget = onCreateCameraTarget,
+            onCameraError = onCameraError,
+            onCameraPermissionDenied = onCameraPermissionDenied,
+            onPushClipboard = onPushClipboard,
+            onClipboardEmpty = onClipboardEmpty,
         )
     }
 }
@@ -290,6 +404,7 @@ private fun ChatScreenScaffold(
 @Composable
 private fun ChatScreenTopBar(
     peer: PeerStatus,
+    displayName: String,
     os: String?,
     copy: UiCopy,
     onBack: (() -> Unit)?,
@@ -297,7 +412,7 @@ private fun ChatScreenTopBar(
     onOpenInfo: () -> Unit,
 ) {
     PageTopBar(
-        title = peer.name,
+        title = displayName,
         subtitle = presenceLine(peer.online, os, null, copy),
         onBack = onBack,
         backLabel = copy.backLabel,
@@ -312,12 +427,15 @@ private fun ChatScreenTopBar(
 @Composable
 private fun ChatOverlays(
     peer: PeerStatus,
+    transfers: List<TransferSnapshot>,
+    sentImageUris: Map<String, List<String>>,
     filesSheetSnapshot: TransferSnapshot?,
-    previewImage: PreviewImageState?,
+    previewImage: PreviewImageItem?,
     showConnectIp: Boolean,
     language: String,
     copy: UiCopy,
     onDismissFilesSheet: () -> Unit,
+    onPreviewImage: (PreviewImageItem) -> Unit,
     onDismissPreview: () -> Unit,
     onDismissConnectIp: () -> Unit,
     onOpenExportedFile: (ExportedFile) -> Unit,
@@ -333,17 +451,26 @@ private fun ChatOverlays(
             onDismiss = onDismissFilesSheet,
             onOpenFile = onOpenExportedFile,
             onShareFile = onShareExportedFile,
+            onPreviewImage = onPreviewImage,
         )
     }
     previewImage?.let { img ->
-        val fallbackExport = img.exported ?: ExportedFile(img.displayName, img.displayName, img.uriString)
+        val gallery = remember(transfers, sentImageUris) { collectChatImageGallery(transfers, sentImageUris) }
+        val items = if (gallery.isNotEmpty()) gallery else listOf(img)
+        val initialIndex = remember(items, img) { findGalleryStartIndex(items, img) }
         ImagePreviewDialog(
-            uriString = img.uriString,
-            displayName = img.displayName,
+            items = items,
+            initialIndex = initialIndex,
             copy = copy,
             onDismiss = onDismissPreview,
-            onOpenExternal = { onOpenExportedFile(fallbackExport) },
-            onShare = { onShareExportedFile(fallbackExport) },
+            onOpenExternal = { current ->
+                val exp = current.exported ?: ExportedFile(current.displayName, current.displayName, current.uriString)
+                onOpenExportedFile(exp)
+            },
+            onShare = { current ->
+                val exp = current.exported ?: ExportedFile(current.displayName, current.displayName, current.uriString)
+                onShareExportedFile(exp)
+            },
         )
     }
     if (showConnectIp) {
@@ -417,7 +544,7 @@ private fun OfflineNoticeBanner(
     onConnectByIp: () -> Unit,
 ) {
     NoticeBanner(
-        text = copy.offlineComposerNotice,
+        text = copy.queuedOfflineHint,
         tone = Tone.WARNING,
         icon = R.drawable.ic_plug_disconnected,
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -437,7 +564,7 @@ private fun OfflineNoticeBanner(
 private fun ChatTimeline(
     messages: List<ChatEntry>,
     transfers: List<TransferSnapshot>,
-    sentImageUris: Map<String, String>,
+    sentImageUris: Map<String, List<String>>,
     searchQuery: String,
     settings: AppSettings,
     copy: UiCopy,
@@ -445,12 +572,14 @@ private fun ChatTimeline(
     onAccept: (String, Boolean) -> Unit,
     onReject: (String) -> Unit,
     onCancel: (String) -> Unit,
+    onPause: (String) -> Unit,
+    onResume: (String) -> Unit,
     onResend: (String) -> Unit,
     canResend: (String) -> Boolean,
     onOpenFile: (ExportedFile) -> Unit,
     onShareFile: (ExportedFile) -> Unit,
     onViewAllFiles: (TransferSnapshot) -> Unit,
-    onPreviewImage: (PreviewImageState) -> Unit,
+    onPreviewImage: (PreviewImageItem) -> Unit,
     onChangeFolder: () -> Unit,
     onCopiedText: () -> Unit,
 ) {
@@ -492,6 +621,8 @@ private fun ChatTimeline(
         onAccept = onAccept,
         onReject = onReject,
         onCancel = onCancel,
+        onPause = onPause,
+        onResume = onResume,
         onResend = onResend,
         canResend = canResend,
         onOpenFile = onOpenFile,
@@ -511,7 +642,7 @@ private fun ChatTimelineList(
     unseenCount: Int,
     nowMs: Long,
     estimator: TransferRateEstimator,
-    sentImageUris: Map<String, String>,
+    sentImageUris: Map<String, List<String>>,
     settings: AppSettings,
     copy: UiCopy,
     modifier: Modifier,
@@ -519,12 +650,14 @@ private fun ChatTimelineList(
     onAccept: (String, Boolean) -> Unit,
     onReject: (String) -> Unit,
     onCancel: (String) -> Unit,
+    onPause: (String) -> Unit,
+    onResume: (String) -> Unit,
     onResend: (String) -> Unit,
     canResend: (String) -> Boolean,
     onOpenFile: (ExportedFile) -> Unit,
     onShareFile: (ExportedFile) -> Unit,
     onViewAllFiles: (TransferSnapshot) -> Unit,
-    onPreviewImage: (PreviewImageState) -> Unit,
+    onPreviewImage: (PreviewImageItem) -> Unit,
     onChangeFolder: () -> Unit,
     onCopiedText: () -> Unit,
 ) {
@@ -539,7 +672,7 @@ private fun ChatTimelineList(
             itemsIndexed(timeline, key = { _, item -> item.key }) { index, item ->
                 TimelineRow(
                     item, timeline.getOrNull(index - 1)?.timestampMs, nowMs, estimator, sentImageUris,
-                    settings, copy, bubbleMax, onAccept, onReject, onCancel, onResend, canResend,
+                    settings, copy, bubbleMax, onAccept, onReject, onCancel, onPause, onResume, onResend, canResend,
                     onOpenFile, onShareFile, onViewAllFiles, onPreviewImage, onChangeFolder, onCopiedText,
                 )
             }
@@ -651,19 +784,21 @@ private fun TimelineRow(
     prevMs: Long?,
     nowMs: Long,
     estimator: TransferRateEstimator,
-    sentImageUris: Map<String, String>,
+    sentImageUris: Map<String, List<String>>,
     settings: AppSettings,
     copy: UiCopy,
     maxWidth: Dp,
     onAccept: (String, Boolean) -> Unit,
     onReject: (String) -> Unit,
     onCancel: (String) -> Unit,
+    onPause: (String) -> Unit,
+    onResume: (String) -> Unit,
     onResend: (String) -> Unit,
     canResend: (String) -> Boolean,
     onOpenFile: (ExportedFile) -> Unit,
     onShareFile: (ExportedFile) -> Unit,
     onViewAllFiles: (TransferSnapshot) -> Unit,
-    onPreviewImage: (PreviewImageState) -> Unit,
+    onPreviewImage: (PreviewImageItem) -> Unit,
     onChangeFolder: () -> Unit,
     onCopiedText: () -> Unit,
 ) {
@@ -686,7 +821,7 @@ private fun TimelineRow(
                 val eta = if (active) estimator.etaSeconds(s.transferId, s.totalBytes - s.completedBytes) else null
                 TransferBubble(
                     snapshot = s,
-                    sentImageUri = sentImageUris[s.transferId],
+                    sentImageUris = sentImageUris[s.transferId].orEmpty(),
                     rate = rate,
                     eta = eta,
                     settings = settings,
@@ -696,6 +831,8 @@ private fun TimelineRow(
                     onAccept = { always -> onAccept(s.transferId, always) },
                     onReject = { onReject(s.transferId) },
                     onCancel = { onCancel(s.transferId) },
+                    onPause = { onPause(s.transferId) },
+                    onResume = { onResume(s.transferId) },
                     onResend = { onResend(s.transferId) },
                     onOpenFile = onOpenFile,
                     onShareFile = onShareFile,
@@ -754,7 +891,12 @@ private fun TextBubble(
         ) {
             LinkableMessageText(text = entry.text)
             Spacer(Modifier.height(4.dp))
-            TextBubbleFooter(timestampMs = entry.timestampMs, copyLabel = copy.copyLabel, onCopy = copyAction)
+            TextBubbleFooter(
+                timestampMs = entry.timestampMs,
+                queuedLabel = if (entry.status == ChatEntry.STATUS_QUEUED) copy.msgQueuedLabel else null,
+                copyLabel = copy.copyLabel,
+                onCopy = copyAction,
+            )
         }
     }
 }
@@ -788,6 +930,7 @@ private fun buildLinkAnnotatedString(
 @Composable
 private fun TextBubbleFooter(
     timestampMs: Long,
+    queuedLabel: String?,
     copyLabel: String,
     onCopy: () -> Unit,
 ) {
@@ -796,10 +939,13 @@ private fun TextBubbleFooter(
         if (timestampMs > 0L) {
             Text(text = clockText(timestampMs), style = MaterialTheme.typography.labelSmall, color = t.textMuted)
         }
+        if (!queuedLabel.isNullOrBlank()) {
+            ToneText(text = "· $queuedLabel", tone = Tone.WARNING, style = MaterialTheme.typography.labelSmall)
+        }
         Box(
             modifier =
                 Modifier
-                    .size(36.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
                     .clickable(role = Role.Button, onClick = onCopy),
             contentAlignment = Alignment.Center,
@@ -821,7 +967,7 @@ private fun TextBubbleFooter(
 @Composable
 private fun TransferBubble(
     snapshot: TransferSnapshot,
-    sentImageUri: String?,
+    sentImageUris: List<String>,
     rate: Double,
     eta: Long?,
     settings: AppSettings,
@@ -831,11 +977,13 @@ private fun TransferBubble(
     onAccept: (alwaysAcceptFromPeer: Boolean) -> Unit,
     onReject: () -> Unit,
     onCancel: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
     onResend: () -> Unit,
     onOpenFile: (ExportedFile) -> Unit,
     onShareFile: (ExportedFile) -> Unit,
     onViewAllFiles: () -> Unit,
-    onPreviewImage: (PreviewImageState) -> Unit,
+    onPreviewImage: (PreviewImageItem) -> Unit,
     onChangeFolder: () -> Unit,
 ) {
     val t = Teleport.tokens
@@ -844,16 +992,17 @@ private fun TransferBubble(
     val shape = bubbleShape(outgoing)
     val bg = if (outgoing) t.bubbleOut else t.bubbleIn
     val borderColor =
-        if (offer) {
-            t.accentStrong
-        } else if (outgoing) {
-            bg
-        } else {
-            t.border
+        when {
+            offer -> t.accentStrong
+            outgoing -> bg
+            else -> t.border
         }
     val borderWidth = if (offer) TeleportDimens.PrimaryBorder else TeleportDimens.Hairline
     val tone = statusTone(snapshot.status)
-    val singleImagePreview = resolveSingleImagePreview(snapshot, sentImageUri)
+    val singleImagePreview = resolveSingleImagePreview(snapshot, sentImageUris)
+    val multiImagePreviews = resolveMultiImagePreviews(snapshot, sentImageUris)
+
+    val isDone = snapshot.status == TransferStatus.COMPLETED
 
     Box(
         modifier = Modifier.fillMaxWidth(),
@@ -862,45 +1011,70 @@ private fun TransferBubble(
         Column(
             modifier =
                 Modifier
-                    .widthIn(max = maxWidth)
-                    .fillMaxWidth()
+                    .widthIn(min = 216.dp, max = maxWidth)
                     .clip(shape)
                     .background(bg)
                     .border(borderWidth, borderColor, shape)
-                    .padding(14.dp),
+                    .padding(10.dp),
         ) {
-            singleImagePreview?.let { img ->
-                InlineImageThumbnail(uriString = img.uriString, onClick = { onPreviewImage(img) })
-                Spacer(Modifier.height(10.dp))
+            TransferBubbleHeader(
+                snapshot, settings.language, offer, copy, singleImagePreview,
+                onPreviewImage, onPause, onResume, onCancel,
+            )
+            if (multiImagePreviews.size >= 2) {
+                Spacer(Modifier.height(7.dp))
+                ImageThumbStrip(
+                    uriStrings = multiImagePreviews.map { it.uriString },
+                    onClickIndex = { idx -> multiImagePreviews.getOrNull(idx)?.let(onPreviewImage) },
+                )
             }
-            TransferBubbleHeader(snapshot, settings.language, offer, copy, onCancel)
             if (showsProgressBar(snapshot.status)) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(7.dp))
                 TransferBubbleProgress(snapshot, tone)
             }
-            Spacer(Modifier.height(8.dp))
-            TransferBubbleStatus(snapshot, tone, rate, eta, settings, copy)
+            if (!isDone) {
+                Spacer(Modifier.height(5.dp))
+                TransferBubbleStatus(snapshot, tone, rate, eta, settings, copy)
+            }
+            if (snapshot.totalFiles > 1 && multiImagePreviews.size < 2) {
+                MultiFileSummaryLine(snapshot, copy)
+            }
             TransferBubbleActions(
                 snapshot, outgoing, offer, canResend, settings, copy,
                 onAccept, onReject, onResend, onOpenFile, onShareFile, onViewAllFiles, onChangeFolder,
             )
-            if (snapshot.timestampMs > 0L) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = clockText(snapshot.timestampMs),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = t.textMuted,
-                    modifier = Modifier.align(Alignment.End),
-                )
-            }
         }
+    }
+}
+
+@Composable
+private fun MultiFileSummaryLine(
+    snapshot: TransferSnapshot,
+    copy: UiCopy,
+) {
+    val summaryLine =
+        if (snapshot.files.isNotEmpty()) {
+            val preview = snapshot.files.take(2).joinToString(" · ") { shortenMiddle(it.name, maxChars = 18) }
+            val extra = snapshot.totalFiles - 2
+            if (extra > 0) "$preview (${String.format(Locale.US, copy.moreFilesTemplate, extra)})" else preview
+        } else {
+            shortenMiddle(snapshot.currentFileName)
+        }
+    if (summaryLine.isNotBlank()) {
+        Spacer(Modifier.height(4.dp))
+        ToneText(
+            text = summaryLine,
+            tone = Tone.MUTED,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+        )
     }
 }
 
 private fun resolveSingleImagePreview(
     snapshot: TransferSnapshot,
-    sentImageUri: String?,
-): PreviewImageState? {
+    sentImageUris: List<String>,
+): PreviewImageItem? {
     if (snapshot.totalFiles != 1) {
         return null
     }
@@ -909,12 +1083,38 @@ private fun resolveSingleImagePreview(
     }
     val exported = snapshot.exportedFiles.firstOrNull { it.location.startsWith(CONTENT_URI_PREFIX) }
     if (exported != null) {
-        return PreviewImageState(exported.location, exported.displayName, exported)
+        return PreviewImageItem(exported.location, exported.displayName, exported, snapshot.transferId)
     }
-    if (!sentImageUri.isNullOrBlank() && sentImageUri.startsWith(CONTENT_URI_PREFIX)) {
-        return PreviewImageState(sentImageUri, snapshot.currentFileName, null)
+    val sentUri = sentImageUris.firstOrNull { it.startsWith(CONTENT_URI_PREFIX) }
+    if (sentUri != null) {
+        return PreviewImageItem(sentUri, snapshot.currentFileName, null, snapshot.transferId)
     }
     return null
+}
+
+private fun resolveMultiImagePreviews(
+    snapshot: TransferSnapshot,
+    sentImageUris: List<String>,
+): List<PreviewImageItem> {
+    if (snapshot.totalFiles <= 1) {
+        return emptyList()
+    }
+    val exportedImages =
+        snapshot.exportedFiles
+            .filter {
+                it.location.startsWith(CONTENT_URI_PREFIX) && fileKindFor(it.displayName, 1) == FileKind.IMAGE
+            }
+            .map { PreviewImageItem(it.location, it.displayName, it, snapshot.transferId) }
+    if (exportedImages.size >= 2) {
+        return exportedImages
+    }
+    val sentImages =
+        sentImageUris.mapIndexedNotNull { idx, uri ->
+            val name = snapshot.files.getOrNull(idx)?.name ?: snapshot.currentFileName
+            val isImg = uri.startsWith(CONTENT_URI_PREFIX) && fileKindFor(name, 1) == FileKind.IMAGE
+            if (isImg) PreviewImageItem(uri, name, null, snapshot.transferId) else null
+        }
+    return if (sentImages.size >= 2) sentImages else emptyList()
 }
 
 @Composable
@@ -923,6 +1123,10 @@ private fun TransferBubbleHeader(
     language: String,
     offer: Boolean,
     copy: UiCopy,
+    singleImagePreview: PreviewImageItem?,
+    onPreviewImage: (PreviewImageItem) -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val t = Teleport.tokens
@@ -933,15 +1137,13 @@ private fun TransferBubbleHeader(
         } else {
             shortenMiddle(snapshot.currentFileName)
         }
-    Row(verticalAlignment = Alignment.Top) {
-        Icon(
-            painter = painterResource(kind.icon),
-            contentDescription = null,
-            tint = t.text,
-            modifier = Modifier.size(20.dp),
-        )
+    val sizeText = formatByteSize(snapshot.totalBytes, language)
+    val subtitleText =
+        if (snapshot.timestampMs > 0L) "$sizeText · ${clockText(snapshot.timestampMs)}" else sizeText
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TransferHeaderLeading(kind, singleImagePreview, onPreviewImage)
         Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f, fill = false)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
@@ -951,18 +1153,41 @@ private fun TransferBubbleHeader(
                 overflow = TextOverflow.Ellipsis,
             )
             ToneText(
-                text = formatByteSize(snapshot.totalBytes, language),
+                text = subtitleText,
                 tone = Tone.MUTED,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        if (hasActiveTransfer(listOf(snapshot)) && !offer) {
-            IconAction(
-                icon = R.drawable.ic_dismiss,
-                contentDescription = copy.cancelTransferLabel,
-                onClick = onCancel,
-            )
+        if (snapshot.status == TransferStatus.TRANSFERRING && !offer) {
+            IconAction(R.drawable.ic_pause, copy.pauseLabel, onClick = onPause)
+        } else if (snapshot.status == TransferStatus.PAUSED && !offer) {
+            IconAction(R.drawable.ic_play, copy.resumeLabel, onClick = onResume)
         }
+        if (hasActiveTransfer(listOf(snapshot)) && !offer) {
+            IconAction(R.drawable.ic_dismiss, copy.cancelTransferLabel, onClick = onCancel)
+        }
+    }
+}
+
+@Composable
+private fun TransferHeaderLeading(
+    kind: FileKind,
+    singleImagePreview: PreviewImageItem?,
+    onPreviewImage: (PreviewImageItem) -> Unit,
+) {
+    if (singleImagePreview != null) {
+        CompactImageThumb(
+            uriString = singleImagePreview.uriString,
+            size = 52.dp,
+            onClick = { onPreviewImage(singleImagePreview) },
+        )
+    } else {
+        Icon(
+            painter = painterResource(kind.icon),
+            contentDescription = null,
+            tint = Teleport.tokens.text,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
@@ -1010,25 +1235,6 @@ private fun TransferBubbleStatus(
             style = MaterialTheme.typography.bodySmall,
         )
     }
-    if (snapshot.totalFiles > 1) {
-        val summaryLine =
-            if (snapshot.files.isNotEmpty()) {
-                val preview = snapshot.files.take(2).joinToString(" · ") { shortenMiddle(it.name, maxChars = 18) }
-                val extra = snapshot.totalFiles - 2
-                if (extra > 0) "$preview (${String.format(Locale.US, copy.moreFilesTemplate, extra)})" else preview
-            } else {
-                shortenMiddle(snapshot.currentFileName)
-            }
-        if (summaryLine.isNotBlank()) {
-            Spacer(Modifier.height(2.dp))
-            ToneText(
-                text = summaryLine,
-                tone = Tone.MUTED,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
-            )
-        }
-    }
 }
 
 @Composable
@@ -1055,16 +1261,22 @@ private fun TransferBubbleActions(
     val showMulti = snapshot.totalFiles > 1 && (snapshot.files.isNotEmpty() || openableFiles.isNotEmpty())
     val showResend = outgoing && canResend && isResendableStatus(snapshot.status)
     when {
-        showMulti -> MultiFilesActionButton(snapshot.totalFiles, copy, onViewAllFiles)
+        showMulti -> {
+            MultiFilesActionButton(snapshot.totalFiles, copy, onViewAllFiles)
+            if (showResend) {
+                Spacer(Modifier.height(6.dp))
+                BubbleActionChip(text = copy.resendLabel, icon = R.drawable.ic_arrow_clockwise, onClick = onResend)
+            }
+        }
         !outgoing && snapshot.status == TransferStatus.COMPLETED && openableFiles.isNotEmpty() ->
             SingleFileDoneButtons(openableFiles.first(), copy, onOpenFile, onShareFile)
         !outgoing && snapshot.statusNoteKey == TransferNoteKey.DISK_FULL -> {
-            Spacer(Modifier.height(10.dp))
-            SecondaryButton(text = copy.chooseFolderLabel, icon = R.drawable.ic_folder, onClick = onChangeFolder)
+            Spacer(Modifier.height(7.dp))
+            BubbleActionChip(text = copy.chooseFolderLabel, icon = R.drawable.ic_folder, onClick = onChangeFolder)
         }
         showResend -> {
-            Spacer(Modifier.height(10.dp))
-            SecondaryButton(text = copy.resendLabel, icon = R.drawable.ic_arrow_clockwise, onClick = onResend)
+            Spacer(Modifier.height(7.dp))
+            BubbleActionChip(text = copy.resendLabel, icon = R.drawable.ic_arrow_clockwise, onClick = onResend)
         }
     }
 }
@@ -1072,6 +1284,7 @@ private fun TransferBubbleActions(
 private fun showsProgressBar(status: TransferStatus): Boolean =
     status == TransferStatus.QUEUED ||
         status == TransferStatus.TRANSFERRING ||
+        status == TransferStatus.PAUSED ||
         status == TransferStatus.VERIFYING ||
         status == TransferStatus.SAVING ||
         status == TransferStatus.RECONNECTING
@@ -1146,12 +1359,11 @@ private fun MultiFilesActionButton(
     copy: UiCopy,
     onViewAllFiles: () -> Unit,
 ) {
-    Spacer(Modifier.height(10.dp))
-    SecondaryButton(
+    Spacer(Modifier.height(7.dp))
+    BubbleActionChip(
         text = String.format(Locale.US, copy.viewAllFilesTemplate, totalFiles),
         icon = R.drawable.ic_folder_open,
         onClick = onViewAllFiles,
-        modifier = Modifier.fillMaxWidth(),
     )
 }
 
@@ -1162,19 +1374,17 @@ private fun SingleFileDoneButtons(
     onOpenFile: (ExportedFile) -> Unit,
     onShareFile: (ExportedFile) -> Unit,
 ) {
-    Spacer(Modifier.height(10.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        SecondaryButton(
+    Spacer(Modifier.height(7.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        BubbleActionChip(
             text = copy.openFileLabel,
             icon = R.drawable.ic_folder_open,
             onClick = { onOpenFile(file) },
-            modifier = Modifier.weight(1f),
         )
-        SecondaryButton(
+        BubbleActionChip(
             text = copy.shareLabel,
             icon = R.drawable.ic_share_android,
             onClick = { onShareFile(file) },
-            modifier = Modifier.weight(1f),
         )
     }
 }
@@ -1186,7 +1396,7 @@ private fun statusTone(status: TransferStatus): Tone =
         TransferStatus.COMPLETED -> Tone.SUCCESS
         TransferStatus.FAILED -> Tone.DANGER
         TransferStatus.REJECTED, TransferStatus.CANCELLED -> Tone.MUTED
-        TransferStatus.SAVING, TransferStatus.RECONNECTING -> Tone.WARNING
+        TransferStatus.SAVING, TransferStatus.RECONNECTING, TransferStatus.PAUSED -> Tone.WARNING
         else -> Tone.ACCENT
     }
 
@@ -1194,43 +1404,124 @@ private fun statusTone(status: TransferStatus): Tone =
  * Ô soạn trên Android: nút Ảnh/Video nhanh (Photo Picker), nút đính kèm (tệp/thư mục), nút dán từ bộ nhớ tạm,
  * ô nhập nhiều dòng và nút Gửi. Đệm `navigationBarsPadding()` trên nền thanh để tràn mép sạch.
  */
+private class ChatAttachLaunchers(
+    val launchCamera: () -> Unit,
+    val launchPhotos: () -> Unit,
+    val launchFiles: () -> Unit,
+    val launchFolder: () -> Unit,
+)
+
+@Composable
+private fun rememberChatAttachLaunchers(
+    onStageUris: (List<Uri>, Boolean) -> Unit,
+    onStageTreeUri: (Uri) -> Unit,
+    onCreateCameraTarget: () -> Pair<File, Uri>?,
+    onCameraError: () -> Unit,
+    onCameraPermissionDenied: () -> Unit,
+): ChatAttachLaunchers {
+    val context = LocalContext.current
+    var pendingCameraTarget by remember { mutableStateOf<Pair<File, Uri>?>(null) }
+    val cameraLauncher =
+        rememberLauncherForActivityResult(TakePictureWithGrantContract()) { captured ->
+            val target = pendingCameraTarget
+            pendingCameraTarget = null
+            if (captured && target != null && target.first.isFile && target.first.length() > 0L) {
+                onStageUris(listOf(target.second), true)
+            } else if (target != null) {
+                runCatching { target.first.delete() }
+            }
+        }
+    val startCameraCapture = {
+        val target = onCreateCameraTarget()
+        if (target == null) {
+            onCameraError()
+        } else {
+            pendingCameraTarget = target
+            runCatching { cameraLauncher.launch(target.second) }.onFailure {
+                pendingCameraTarget = null
+                runCatching { target.first.delete() }
+                onCameraError()
+            }
+        }
+    }
+    val cameraPermissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) startCameraCapture() else onCameraPermissionDenied()
+        }
+    val photoPicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+            if (uris.isNotEmpty()) onStageUris(uris, false)
+        }
+    val filePicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isNotEmpty()) onStageUris(uris, false)
+        }
+    val folderPicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) onStageTreeUri(uri)
+        }
+    return ChatAttachLaunchers(
+        launchCamera = {
+            val hasPerm =
+                ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+            if (hasPerm) startCameraCapture() else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        },
+        launchPhotos = {
+            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+        },
+        launchFiles = { filePicker.launch(arrayOf("*/*")) },
+        launchFolder = { folderPicker.launch(null) },
+    )
+}
+
 @Composable
 private fun ChatComposer(
     text: String,
+    stagedAttachments: List<StagedAttachment>,
     copy: UiCopy,
     enabled: Boolean,
     onTextChange: (String) -> Unit,
     onSend: () -> Unit,
-    onSendUris: (List<Uri>) -> Unit,
-    onSendTreeUri: (Uri) -> Unit,
+    onStageUris: (List<Uri>, Boolean) -> Unit,
+    onRemoveStaged: (Uri) -> Unit,
+    onStageTreeUri: (Uri) -> Unit,
+    onCreateCameraTarget: () -> Pair<File, Uri>?,
+    onCameraError: () -> Unit,
+    onCameraPermissionDenied: () -> Unit,
+    onPushClipboard: () -> Unit,
     onClipboardEmpty: () -> Unit,
 ) {
     val t = Teleport.tokens
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var showAttachSheet by remember { mutableStateOf(false) }
-    val photoPicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
-            if (uris.isNotEmpty()) onSendUris(uris)
-        }
-    val filePicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-            if (uris.isNotEmpty()) onSendUris(uris)
-        }
-    val folderPicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            if (uri != null) onSendTreeUri(uri)
-        }
-    val launchPhotos = {
-        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-    }
+    val launchers =
+        rememberChatAttachLaunchers(
+            onStageUris = onStageUris,
+            onStageTreeUri = onStageTreeUri,
+            onCreateCameraTarget = onCreateCameraTarget,
+            onCameraError = onCameraError,
+            onCameraPermissionDenied = onCameraPermissionDenied,
+        )
     val pasteClipboard = {
-        val clip = clipboard.getText()?.text?.trim().orEmpty()
-        if (clip.isEmpty()) onClipboardEmpty() else onTextChange(if (text.isBlank()) clip else "$text\n$clip")
+        val payload = extractClipboardPayload(context)
+        when {
+            payload.uris.isNotEmpty() -> onStageUris(payload.uris, false)
+            payload.text.isNotBlank() -> onTextChange(if (text.isBlank()) payload.text else "$text\n${payload.text}")
+            else -> onClipboardEmpty()
+        }
     }
     Column(modifier = Modifier.fillMaxWidth().background(t.surface).navigationBarsPadding()) {
         HorizontalDivider(color = t.border)
+        AttachmentStagingTray(
+            items = stagedAttachments,
+            copy = copy,
+            onAddMore = { showAttachSheet = true },
+            onRemove = onRemoveStaged,
+        )
         ComposerBarRow(
             text = text,
+            hasStaged = stagedAttachments.isNotEmpty(),
             copy = copy,
             enabled = enabled,
             onOpenAttach = { showAttachSheet = true },
@@ -1242,10 +1533,12 @@ private fun ChatComposer(
         AttachPickerSheet(
             copy = copy,
             onDismiss = { showAttachSheet = false },
-            onPickPhotos = launchPhotos,
-            onPickFiles = { filePicker.launch(arrayOf("*/*")) },
-            onPickFolder = { folderPicker.launch(null) },
+            onTakePhoto = launchers.launchCamera,
+            onPickPhotos = launchers.launchPhotos,
+            onPickFiles = launchers.launchFiles,
+            onPickFolder = launchers.launchFolder,
             onPasteClipboard = pasteClipboard,
+            onPushClipboard = onPushClipboard,
         )
     }
 }
@@ -1253,6 +1546,7 @@ private fun ChatComposer(
 @Composable
 private fun ComposerBarRow(
     text: String,
+    hasStaged: Boolean,
     copy: UiCopy,
     enabled: Boolean,
     onOpenAttach: () -> Unit,
@@ -1279,7 +1573,7 @@ private fun ComposerBarRow(
         PrimaryButton(
             text = copy.sendLabel,
             onClick = onSend,
-            enabled = enabled && text.isNotBlank(),
+            enabled = enabled && (text.isNotBlank() || hasStaged),
             modifier = Modifier.padding(start = 4.dp, end = 4.dp),
         )
     }

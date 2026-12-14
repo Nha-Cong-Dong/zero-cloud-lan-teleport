@@ -56,6 +56,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.tungkernel.teleport.app.AppSettings
 import io.github.tungkernel.teleport.app.PeerStatus
+import io.github.tungkernel.teleport.app.ReceiptVerification
+import io.github.tungkernel.teleport.app.SavedReceiptInfo
 import io.github.tungkernel.teleport.app.TransferSnapshot
 import io.github.tungkernel.teleport.ui.BuildConfig
 import io.github.tungkernel.teleport.ui.R
@@ -69,6 +71,7 @@ import io.github.tungkernel.teleport.ui.components.LabeledSwitch
 import io.github.tungkernel.teleport.ui.components.PageTopBar
 import io.github.tungkernel.teleport.ui.components.PrimaryButton
 import io.github.tungkernel.teleport.ui.components.QuietButton
+import io.github.tungkernel.teleport.ui.components.ReceiptViewerSheet
 import io.github.tungkernel.teleport.ui.components.SecondaryButton
 import io.github.tungkernel.teleport.ui.components.SegmentedControl
 import io.github.tungkernel.teleport.ui.components.SettingRow
@@ -80,6 +83,7 @@ import io.github.tungkernel.teleport.ui.presenceLine
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
 import io.github.tungkernel.teleport.ui.theme.accentSwatch
+import java.io.File
 import java.util.Locale
 
 /** Bốn mục cài đặt gọn gàng, cùng tên và thứ tự với bản máy tính. */
@@ -156,10 +160,12 @@ private data class SettingsData(
 
 private data class SettingsActions(
     val onSaveName: (String) -> Unit,
+    val onToggleVisible: (Boolean) -> Unit,
     val onToggleStealth: (Boolean) -> Unit,
     val onToggleBackgroundListen: (Boolean) -> Unit,
     val onToggleSubfolderPerTransfer: (Boolean) -> Unit,
     val onToggleAutoAccept: (Boolean) -> Unit,
+    val onToggleDeltaSync: (Boolean) -> Unit,
     val onSelectAcceptTimeout: (Int) -> Unit,
     val onSelectSpeedLimit: (Long) -> Unit,
     val onSelectRetentionDays: (Int) -> Unit,
@@ -172,12 +178,14 @@ private data class SettingsActions(
     val onOpenPeerInfo: (PeerStatus) -> Unit,
     val onRequestUnpair: (PeerStatus) -> Unit,
     val onRequestClearAllHistory: () -> Unit,
+    val onOpenReceipts: () -> Unit,
+    val onExportLogs: () -> Unit,
     val onOpenBatterySettings: () -> Unit,
     val onCopiedValue: (String) -> Unit,
 )
 
 /**
- * Trang Cài đặt: danh sách 6 mục cuộn được kèm tóm tắt giá trị hiện tại, hỗ trợ 2 cột trên màn rộng.
+ * Trang Cài đặt: danh sách mục cuộn được kèm tóm tắt giá trị hiện tại, hỗ trợ 2 cột trên màn rộng.
  */
 @Composable
 fun SettingsScreen(
@@ -194,10 +202,12 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenSection: (String) -> Unit,
     onSaveName: (String) -> Unit,
+    onToggleVisible: (Boolean) -> Unit = {},
     onToggleStealth: (Boolean) -> Unit,
     onToggleBackgroundListen: (Boolean) -> Unit,
     onToggleSubfolderPerTransfer: (Boolean) -> Unit,
     onToggleAutoAccept: (Boolean) -> Unit,
+    onToggleDeltaSync: (Boolean) -> Unit = {},
     onSelectAcceptTimeout: (Int) -> Unit,
     onSelectSpeedLimit: (Long) -> Unit,
     onSelectRetentionDays: (Int) -> Unit,
@@ -209,6 +219,10 @@ fun SettingsScreen(
     onOpenPeerInfo: (PeerStatus) -> Unit,
     onUnpair: (String) -> Unit,
     onClearAllHistory: () -> Unit,
+    onListSavedReceipts: () -> List<SavedReceiptInfo> = { emptyList() },
+    onVerifySavedReceipt: (File) -> ReceiptVerification? = { null },
+    onVerifyExternalReceipt: (Uri) -> ReceiptVerification? = { null },
+    onExportDiagnosticLog: (Uri) -> Unit = {},
     onOpenBatterySettings: () -> Unit,
     onCopiedValue: (String) -> Unit,
 ) {
@@ -217,30 +231,22 @@ fun SettingsScreen(
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             if (uri != null) onSelectFolderUri(uri)
         }
+    val logLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+            if (uri != null) onExportDiagnosticLog(uri)
+        }
     var unpairTarget by remember { mutableStateOf<PeerStatus?>(null) }
     var confirmClearHistory by remember { mutableStateOf(false) }
+    var showReceiptsSheet by remember { mutableStateOf(false) }
     val data = SettingsData(settings, peers, pendingReceives, stagingBytes, shortFingerprint, localEndpoints, copy)
     val actions =
         SettingsActions(
-            onSaveName = onSaveName,
-            onToggleStealth = onToggleStealth,
-            onToggleBackgroundListen = onToggleBackgroundListen,
-            onToggleSubfolderPerTransfer = onToggleSubfolderPerTransfer,
-            onToggleAutoAccept = onToggleAutoAccept,
-            onSelectAcceptTimeout = onSelectAcceptTimeout,
-            onSelectSpeedLimit = onSelectSpeedLimit,
-            onSelectRetentionDays = onSelectRetentionDays,
-            onDiscardPendingReceives = onDiscardPendingReceives,
-            onChooseFolder = { folderLauncher.launch(null) },
-            onResetFolder = { onSelectFolderUri(null) },
-            onSelectTheme = onSelectTheme,
-            onSelectAccent = onSelectAccent,
-            onSelectLanguage = onSelectLanguage,
-            onOpenPeerInfo = onOpenPeerInfo,
-            onRequestUnpair = { unpairTarget = it },
-            onRequestClearAllHistory = { confirmClearHistory = true },
-            onOpenBatterySettings = onOpenBatterySettings,
-            onCopiedValue = onCopiedValue,
+            onSaveName, onToggleVisible, onToggleStealth, onToggleBackgroundListen, onToggleSubfolderPerTransfer,
+            onToggleAutoAccept, onToggleDeltaSync, onSelectAcceptTimeout, onSelectSpeedLimit, onSelectRetentionDays,
+            onDiscardPendingReceives, { folderLauncher.launch(null) }, { onSelectFolderUri(null) }, onSelectTheme,
+            onSelectAccent, onSelectLanguage, onOpenPeerInfo, { unpairTarget = it }, { confirmClearHistory = true },
+            { showReceiptsSheet = true }, { logLauncher.launch("zcl-teleport-diagnostics.txt") },
+            onOpenBatterySettings, onCopiedValue,
         )
 
     Column(modifier = modifier.background(Teleport.tokens.surface).imePadding()) {
@@ -262,6 +268,38 @@ fun SettingsScreen(
             confirmClearHistory = false
             onClearAllHistory()
         },
+    )
+    if (showReceiptsSheet) {
+        SettingsReceiptsModal(
+            language = settings.language,
+            copy = copy,
+            onListSavedReceipts = onListSavedReceipts,
+            onVerifySavedReceipt = onVerifySavedReceipt,
+            onVerifyExternalReceipt = onVerifyExternalReceipt,
+            onDismiss = { showReceiptsSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun SettingsReceiptsModal(
+    language: String,
+    copy: UiCopy,
+    onListSavedReceipts: () -> List<SavedReceiptInfo>,
+    onVerifySavedReceipt: (File) -> ReceiptVerification?,
+    onVerifyExternalReceipt: (Uri) -> ReceiptVerification?,
+    onDismiss: () -> Unit,
+) {
+    val saved = remember { onListSavedReceipts() }
+    val fallback = ReceiptVerification(false, null, false, null, listOf(copy.receiptInvalidStatus))
+    ReceiptViewerSheet(
+        savedReceipts = saved,
+        initialVerification = null,
+        language = language,
+        copy = copy,
+        onVerifySaved = { file -> onVerifySavedReceipt(file) ?: fallback },
+        onVerifyExternalUri = { uri -> onVerifyExternalReceipt(uri) ?: fallback },
+        onDismiss = onDismiss,
     )
 }
 
@@ -562,6 +600,7 @@ private fun LazyListScope.devicesPrivacySection(
             }
         }
     }
+    item { SwitchRow(copy.visibleLabel, copy.visibleHint, data.settings.visible, copy, actions.onToggleVisible) }
     item { SwitchRow(copy.stealthLabel, copy.stealthHint, data.settings.stealth, copy, actions.onToggleStealth) }
     item {
         SettingRow(
@@ -707,10 +746,53 @@ private fun LazyListScope.advancedSection(
     val copy = data.copy
     val settings = data.settings
     item { SwitchRow(copy.autoAcceptLabel, copy.autoAcceptHint, settings.autoAccept, copy, actions.onToggleAutoAccept) }
+    item {
+        SwitchRow(
+            copy.deltaSyncLabel,
+            copy.deltaSyncHint,
+            settings.deltaSyncEnabled,
+            copy,
+            actions.onToggleDeltaSync,
+        )
+    }
     item { AcceptTimeoutSettingRow(settings.acceptTimeoutSec, copy, actions.onSelectAcceptTimeout) }
     item { SpeedLimitSettingRow(settings.speedLimitBytesPerSec, copy, actions.onSelectSpeedLimit) }
     item { TempRetentionSettingRow(settings.tempRetentionDays, copy, actions.onSelectRetentionDays) }
     item { PendingReceivesSettingRow(data, actions.onDiscardPendingReceives) }
+    advancedDiagnosticsItems(data, actions)
+}
+
+private fun LazyListScope.advancedDiagnosticsItems(
+    data: SettingsData,
+    actions: SettingsActions,
+) {
+    val copy = data.copy
+    item {
+        SettingRow(
+            title = copy.receiptsTitle,
+            description = copy.receiptsHint,
+            below = {
+                SecondaryButton(
+                    text = copy.receiptsOpenLabel,
+                    icon = R.drawable.ic_shield_checkmark,
+                    onClick = actions.onOpenReceipts,
+                )
+            },
+        )
+    }
+    item {
+        SettingRow(
+            title = copy.exportLogsLabel,
+            description = copy.exportLogsHint,
+            below = {
+                SecondaryButton(
+                    text = copy.exportLogsLabel,
+                    icon = R.drawable.ic_document,
+                    onClick = actions.onExportLogs,
+                )
+            },
+        )
+    }
     item {
         SettingRow(
             title = copy.batteryOptimizationLabel,
@@ -772,31 +854,40 @@ private fun LocalEndpointsSettingRow(
     onCopiedValue: (String) -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
-    val joined = localEndpoints.joinToString("\n")
-    val first = localEndpoints.firstOrNull()
     SettingRow(
         title = copy.localEndpointLabel,
-        trailing =
-            if (first != null) {
-                {
-                    IconAction(
-                        icon = R.drawable.ic_copy,
-                        contentDescription = copy.copyAddressLabel,
-                        onClick = {
-                            clipboard.setText(AnnotatedString(first))
-                            onCopiedValue(first)
-                        },
-                    )
-                }
-            } else {
-                null
-            },
         below = {
-            Text(
-                text = joined.ifEmpty { copy.localEndpointEmpty },
-                fontFamily = FontFamily.Monospace,
-                color = Teleport.tokens.text,
-            )
+            if (localEndpoints.isEmpty()) {
+                Text(
+                    text = copy.localEndpointEmpty,
+                    fontFamily = FontFamily.Monospace,
+                    color = Teleport.tokens.textMuted,
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (endpoint in localEndpoints) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = endpoint,
+                                fontFamily = FontFamily.Monospace,
+                                color = Teleport.tokens.text,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconAction(
+                                icon = R.drawable.ic_copy,
+                                contentDescription = copy.copyAddressLabel,
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(endpoint))
+                                    onCopiedValue(endpoint)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
         },
     )
 }

@@ -67,17 +67,21 @@ internal class TransferSender(
         fileIndex: Int,
     ) {
         val src = transfer.sendSources[fileIndex]
+        val unchanged = config.diskExecutor.submit { src.verifyUnchanged() }
+        if (!unchanged) {
+            throw SourceChangedException()
+        }
         val rootHex =
             if (src.isDir || src.size == 0L) {
                 Merkle.EMPTY_ROOT.toHexLower()
             } else {
                 computeSourceMerkleRootHex(transfer, fileIndex, src)
             }
+        val completeMsg = Complete(transfer.state.transferId, fileIndex, rootHex)
+        transfer.verifiedRoots[fileIndex] = rootHex
+        transfer.lastSentComplete = completeMsg
         transfer.state.files[fileIndex].verified = false
-        config.controlLink.sendControl(
-            transfer.state.peerDeviceId,
-            Complete(transfer.state.transferId, fileIndex, rootHex),
-        )
+        config.controlLink.sendControl(transfer.state.peerDeviceId, completeMsg)
     }
 
     private suspend fun streamSession(
@@ -98,16 +102,11 @@ internal class TransferSender(
             if (rethrowCancellation) {
                 throw e
             }
+        } catch (_: SourceChangedException) {
+            handleSourceChangedFailure(transfer)
+            return
         } catch (_: SourceReadException) {
-            withContext(NonCancellable) {
-                onSendFailed(transfer, TransferFailureDetail.SOURCE_READ, TransferNoteKey.SOURCE_READ_FAILED)
-                runCatching {
-                    config.controlLink.sendControl(
-                        transfer.state.peerDeviceId,
-                        Cancel(transfer.state.transferId, TransferEngine.REASON_ERROR),
-                    )
-                }
-            }
+            handleSourceReadFailure(transfer)
             return
         } catch (_: ConnectionLostError) {
             conn.abort()
@@ -126,18 +125,36 @@ internal class TransferSender(
                 if (rethrowCancellation) {
                     throw e
                 }
+            } catch (_: SourceChangedException) {
+                handleSourceChangedFailure(transfer)
             } catch (_: SourceReadException) {
-                withContext(NonCancellable) {
-                    onSendFailed(transfer, TransferFailureDetail.SOURCE_READ, TransferNoteKey.SOURCE_READ_FAILED)
-                    runCatching {
-                        config.controlLink.sendControl(
-                            transfer.state.peerDeviceId,
-                            Cancel(transfer.state.transferId, TransferEngine.REASON_ERROR),
-                        )
-                    }
-                }
+                handleSourceReadFailure(transfer)
             } catch (_: Exception) {
                 onSendFailed(transfer, null, TransferNoteKey.TRANSFER_FAILED)
+            }
+        }
+    }
+
+    private suspend fun handleSourceReadFailure(transfer: ActiveTransfer) {
+        withContext(NonCancellable) {
+            onSendFailed(transfer, TransferFailureDetail.SOURCE_READ, TransferNoteKey.SOURCE_READ_FAILED)
+            runCatching {
+                config.controlLink.sendControl(
+                    transfer.state.peerDeviceId,
+                    Cancel(transfer.state.transferId, TransferEngine.REASON_ERROR),
+                )
+            }
+        }
+    }
+
+    private suspend fun handleSourceChangedFailure(transfer: ActiveTransfer) {
+        withContext(NonCancellable) {
+            onSendFailed(transfer, TransferFailureDetail.SOURCE_CHANGED, TransferNoteKey.SOURCE_CHANGED)
+            runCatching {
+                config.controlLink.sendControl(
+                    transfer.state.peerDeviceId,
+                    Cancel(transfer.state.transferId, TransferEngine.REASON_SOURCE_CHANGED),
+                )
             }
         }
     }
@@ -170,6 +187,10 @@ internal class TransferSender(
         missing: List<Int>,
     ) {
         val src = transfer.sendSources[fileIndex]
+        val unchangedAtStart = config.diskExecutor.submit { src.verifyUnchanged() }
+        if (!unchangedAtStart) {
+            throw SourceChangedException()
+        }
         val fileState = transfer.state.files[fileIndex]
         val md = MessageDigest.getInstance("SHA-256")
         val digests = transfer.sentBlockDigests.getOrPut(fileIndex) { arrayOfNulls(fileState.blockCount) }
@@ -250,6 +271,8 @@ internal class TransferSender(
     }
 
     private class SourceReadException(cause: Throwable) : Exception(cause)
+
+    internal class SourceChangedException : Exception("Nguồn tệp đã thay đổi trong lúc gửi")
 
     companion object {
         private const val DATA_OPEN_WAIT_MS = 10_000L

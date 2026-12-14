@@ -50,6 +50,8 @@ import io.github.tungkernel.teleport.ui.screens.DeviceInfoScreen
 import io.github.tungkernel.teleport.ui.screens.DiscoverScreen
 import io.github.tungkernel.teleport.ui.screens.HomeScreen
 import io.github.tungkernel.teleport.ui.screens.OnboardingScreen
+import io.github.tungkernel.teleport.ui.screens.QrScanPayload
+import io.github.tungkernel.teleport.ui.screens.QrScanScreen
 import io.github.tungkernel.teleport.ui.screens.SettingsScreen
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
@@ -60,11 +62,13 @@ import java.util.Locale
 /** Trang phụ chồng lên trang chính/chat; lưu dạng chuỗi để `rememberSaveable` giữ qua xoay màn hình. */
 private object Page {
     const val DISCOVER = "discover"
+    const val QR_SCAN = "qr_scan"
     const val SETTINGS = "settings"
     const val INFO = "info"
     const val SECTION_PREFIX = "section:"
 
-    fun isFullScreen(page: String): Boolean = page == DISCOVER || page == SETTINGS || page.startsWith(SECTION_PREFIX)
+    fun isFullScreen(page: String): Boolean =
+        page == DISCOVER || page == QR_SCAN || page == SETTINGS || page.startsWith(SECTION_PREFIX)
 }
 
 /**
@@ -211,7 +215,7 @@ private fun ActiveSession(
             pages = listOf(Page.INFO)
         },
     )
-    SessionModals(host, pairingPrompt, peers, transfers, activePeer?.deviceId, topPage, osById, settings, copy) { id ->
+    SessionModals(host, pairingPrompt, transfers, activePeer?.deviceId, topPage, osById, settings, copy) { id ->
         pages = emptyList()
         host.selectPeer(id)
     }
@@ -221,7 +225,6 @@ private fun ActiveSession(
 private fun SessionModals(
     host: TeleportAppHost,
     pairingPrompt: PairingPrompt?,
-    peers: List<PeerStatus>,
     transfers: List<TransferSnapshot>,
     activePeerId: String?,
     topPage: String?,
@@ -230,7 +233,7 @@ private fun SessionModals(
     copy: UiCopy,
     onNavigateToPeer: (String) -> Unit,
 ) {
-    PairingOverlay(host = host, pairingPrompt = pairingPrompt, peers = peers, copy = copy)
+    PairingOverlay(host = host, pairingPrompt = pairingPrompt, copy = copy)
     if (pairingPrompt == null) {
         IncomingOfferOverlay(host, transfers, activePeerId, topPage, osById, settings, copy, onNavigateToPeer)
     }
@@ -317,6 +320,7 @@ private fun SessionViewport(
                     wide = mode != LayoutMode.COMPACT,
                     modifier = pageModifier,
                     onBack = onPop,
+                    onOpenQrScan = { onPush(Page.QR_SCAN) },
                     onOpenSection = { onPush(Page.SECTION_PREFIX + it) },
                     onOpenPeerInfo = onOpenPeerInfoFromSettings,
                 )
@@ -495,7 +499,10 @@ private fun HomePane(
         copy = copy,
         sidebar = sidebar,
         modifier = modifier,
+        pinnedPeerIds = settings.pinnedPeerIds,
+        nicknames = settings.peerNicknames,
         onSelectPeer = { peer -> openPeer(peer, pendingShare != null, host, copy) },
+        onSendShareToPeers = { ids -> host.sendPendingShareToPeers(ids) },
         onOpenPeerInfo = { peer ->
             host.selectPeer(peer.deviceId)
             onPush(Page.INFO)
@@ -533,6 +540,7 @@ private fun ChatPane(
         sentImageUris = sentImageUris,
         settings = settings,
         copy = copy,
+        displayName = displayNameForPeer(peer, settings.peerNicknames),
         openSearchRequested = openSearchRequested,
         onConsumeSearch = onConsumeSearch,
         modifier = modifier,
@@ -541,11 +549,17 @@ private fun ChatPane(
         onSendChat = { host.sendChat(peer.deviceId, it) },
         onSendUris = { host.sendUris(peer.deviceId, it) },
         onSendTreeUri = { host.sendTreeUri(peer.deviceId, it) },
+        onCreateCameraTarget = { host.createCameraPhotoTarget() },
+        onCameraError = { host.showNotice(copy.cameraCaptureError) },
+        onCameraPermissionDenied = { host.showNotice(copy.cameraPermissionDeniedNotice) },
+        onPushClipboard = { host.pushClipboardTo(peer.deviceId, copy) },
         onAcceptTransfer = { txId, always ->
             host.acceptTransfer(txId, if (always) peer.deviceId else null)
         },
         onRejectTransfer = { host.rejectTransfer(it) },
         onCancelTransfer = { host.cancelTransfer(it) },
+        onPauseTransfer = { host.pauseTransfer(it) },
+        onResumeTransfer = { host.resumeTransfer(it) },
         onResendTransfer = { host.resendTransfer(it, peer.deviceId) },
         canResendTransfer = { host.canResend(it) },
         onOpenExportedFile = { host.openExportedFile(it, copy) },
@@ -575,11 +589,19 @@ private fun InfoPane(
         peer = peer,
         os = os,
         autoAcceptEnabled = peer.deviceId in settings.autoAcceptPeerIds,
+        pinned = peer.deviceId in settings.pinnedPeerIds,
+        nickname = settings.peerNicknames[peer.deviceId].orEmpty(),
+        clipboardSyncEnabled = peer.deviceId in settings.clipboardPeerIds,
+        peerReceiveTreeUri = settings.peerReceiveTreeUris[peer.deviceId],
         copy = copy,
         modifier = modifier,
         onBack = onBack,
         onSearchInChat = onJumpToChatSearch,
         onToggleAutoAccept = { on -> host.setPeerAutoAccept(peer.deviceId, on) },
+        onTogglePin = { on -> host.togglePinPeer(peer.deviceId, on) },
+        onSaveNickname = { name -> host.setPeerNickname(peer.deviceId, name, copy) },
+        onToggleClipboardSync = { on -> host.setPeerClipboardSync(peer.deviceId, on) },
+        onSelectPeerFolder = { uri -> host.setPeerReceiveTreeUri(peer.deviceId, uri, copy) },
         onReconnect = { host.reconnectPeer(peer, copy) },
         onConnectByIp = { ip, port -> host.connectPeer(peer.deviceId, listOf(ip), port) },
         onInvalidAddress = { host.showNotice(copy.invalidAddressError) },
@@ -597,10 +619,10 @@ private fun InfoPane(
 private fun PairingOverlay(
     host: TeleportAppHost,
     pairingPrompt: PairingPrompt?,
-    peers: List<PeerStatus>,
     copy: UiCopy,
 ) {
     var confirmedPrompt by remember { mutableStateOf<PairingPrompt?>(null) }
+    val pairingInProgress by host.pairingInProgress.collectAsState()
     val waiting = confirmedPrompt
     if (pairingPrompt != null) {
         PairingDialog(
@@ -622,9 +644,9 @@ private fun PairingOverlay(
             onReject = { confirmedPrompt = null },
         )
     }
-    LaunchedEffect(waiting, peers) {
+    LaunchedEffect(waiting, pairingInProgress) {
         val prompt = waiting ?: return@LaunchedEffect
-        if (peers.any { it.deviceId == prompt.peerDeviceId }) {
+        if (!pairingInProgress) {
             confirmedPrompt = null
             return@LaunchedEffect
         }
@@ -652,13 +674,27 @@ private fun FullScreenPage(
     wide: Boolean,
     modifier: Modifier,
     onBack: () -> Unit,
+    onOpenQrScan: () -> Unit,
     onOpenSection: (String) -> Unit,
     onOpenPeerInfo: (PeerStatus) -> Unit,
 ) {
-    if (page == Page.DISCOVER) {
-        DiscoverPagePane(host, copy, peers, discovered, modifier, onBack)
-    } else {
-        SettingsPagePane(page, host, copy, peers, wide, modifier, onBack, onOpenSection, onOpenPeerInfo)
+    when (page) {
+        Page.DISCOVER -> DiscoverPagePane(host, copy, peers, discovered, modifier, onBack, onOpenQrScan)
+        Page.QR_SCAN ->
+            QrScanScreen(
+                copy = copy,
+                modifier = modifier,
+                onBack = onBack,
+                onDetected = { payload ->
+                    onBack()
+                    when (payload) {
+                        is QrScanPayload.TeleportPeer ->
+                            host.pairWith(listOf(payload.endpoint.ip), payload.endpoint.port, copy)
+                        is QrScanPayload.WebGuestUrl -> host.openWebGuestUrl(payload.url, copy)
+                    }
+                },
+            )
+        else -> SettingsPagePane(page, host, copy, peers, wide, modifier, onBack, onOpenSection, onOpenPeerInfo)
     }
 }
 
@@ -670,6 +706,7 @@ private fun DiscoverPagePane(
     discovered: List<DiscoveredDevice>,
     modifier: Modifier,
     onBack: () -> Unit,
+    onOpenQrScan: () -> Unit,
 ) {
     val settings by host.settings.collectAsState()
     val localEndpoints by host.localEndpointsFlow.collectAsState()
@@ -706,6 +743,7 @@ private fun DiscoverPagePane(
         onCopiedAddress = { addr ->
             host.showNotice(String.format(Locale.US, copy.copiedAddressTemplate, addr))
         },
+        onOpenQrScan = onOpenQrScan,
     )
 }
 
@@ -728,7 +766,7 @@ private fun SettingsPagePane(
         remember(transfers) {
             transfers.filter { it.direction == Direction.RECEIVE && it.status == TransferStatus.RECONNECTING }
         }
-    val stagingBytes = remember(transfers) { host.stagingBytes() }
+    val stagingBytes by host.stagingBytesFlow.collectAsState()
     SettingsScreen(
         section = page.removePrefix(Page.SECTION_PREFIX).takeIf { page.startsWith(Page.SECTION_PREFIX) },
         wide = wide,
@@ -743,10 +781,12 @@ private fun SettingsPagePane(
         onBack = onBack,
         onOpenSection = onOpenSection,
         onSaveName = { name -> host.updateSettings(copy) { it.copy(deviceName = name) } },
+        onToggleVisible = { on -> host.updateSettings { it.copy(visible = on) } },
         onToggleStealth = { on -> host.updateSettings { it.copy(stealth = on) } },
         onToggleBackgroundListen = { on -> host.updateSettings { it.copy(backgroundListen = on) } },
         onToggleSubfolderPerTransfer = { on -> host.updateSettings { it.copy(subfolderPerTransfer = on) } },
         onToggleAutoAccept = { on -> host.updateSettings { it.copy(autoAccept = on) } },
+        onToggleDeltaSync = { on -> host.updateSettings { it.copy(deltaSyncEnabled = on) } },
         onSelectAcceptTimeout = { sec -> host.updateSettings { it.copy(acceptTimeoutSec = sec) } },
         onSelectSpeedLimit = { limit -> host.updateSettings { it.copy(speedLimitBytesPerSec = limit) } },
         onSelectRetentionDays = { days -> host.updateSettings { it.copy(tempRetentionDays = days) } },
@@ -758,6 +798,10 @@ private fun SettingsPagePane(
         onOpenPeerInfo = onOpenPeerInfo,
         onUnpair = { id -> host.unpair(id) },
         onClearAllHistory = { host.clearAllHistory(copy) },
+        onListSavedReceipts = { host.listSavedReceipts() },
+        onVerifySavedReceipt = { file -> host.verifySavedReceipt(file) },
+        onVerifyExternalReceipt = { uri -> host.verifyExternalReceipt(uri) },
+        onExportDiagnosticLog = { uri -> host.exportDiagnosticLog(uri, copy) },
         onOpenBatterySettings = { host.openBatteryOptimizationSettings() },
         onCopiedValue = { v -> host.showNotice(String.format(Locale.US, copy.copiedTextTemplate, v)) },
     )

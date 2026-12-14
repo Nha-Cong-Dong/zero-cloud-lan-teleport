@@ -78,7 +78,7 @@ class TeleportNodeTest {
         }
 
     @Test
-    fun helloCapabilitiesAreEmptyAndNameHotUpdatesOnListener() =
+    fun helloCapabilitiesAdvertiseSwarmAndPauseAndNameHotUpdatesOnListener() =
         runBlocking {
             val wrapper = PassthroughKeyWrapper()
             val cfgA = tempFolder.newFolder("helloA")
@@ -138,7 +138,13 @@ class TeleportNodeTest {
             )
         try {
             assertEquals(expectedName, conn.peer.hello.name)
-            assertTrue(conn.peer.hello.capabilities.isEmpty())
+            assertEquals(
+                listOf(
+                    io.github.tungkernel.teleport.core.MessageRules.CAP_SWARM_V1,
+                    io.github.tungkernel.teleport.core.MessageRules.CAP_PAUSE_V1,
+                ),
+                conn.peer.hello.capabilities,
+            )
         } finally {
             conn.close()
         }

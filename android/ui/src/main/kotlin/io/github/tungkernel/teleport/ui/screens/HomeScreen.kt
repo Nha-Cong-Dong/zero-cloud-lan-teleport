@@ -3,6 +3,7 @@ package io.github.tungkernel.teleport.ui.screens
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,8 +24,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -37,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -65,6 +71,7 @@ import io.github.tungkernel.teleport.ui.components.QuietButton
 import io.github.tungkernel.teleport.ui.components.SecondaryButton
 import io.github.tungkernel.teleport.ui.components.Tone
 import io.github.tungkernel.teleport.ui.components.ToneText
+import io.github.tungkernel.teleport.ui.displayNameForPeer
 import io.github.tungkernel.teleport.ui.formatPercent
 import io.github.tungkernel.teleport.ui.formatShareItemsCount
 import io.github.tungkernel.teleport.ui.hasActiveTransfer
@@ -96,7 +103,10 @@ fun HomeScreen(
     copy: UiCopy,
     sidebar: Boolean,
     modifier: Modifier = Modifier,
+    pinnedPeerIds: Set<String> = emptySet(),
+    nicknames: Map<String, String> = emptyMap(),
     onSelectPeer: (PeerStatus) -> Unit,
+    onSendShareToPeers: (List<String>) -> Unit = {},
     onOpenPeerInfo: (PeerStatus) -> Unit,
     onConnectPeer: (PeerStatus) -> Unit,
     onUnpairPeer: (PeerStatus) -> Unit,
@@ -106,34 +116,171 @@ fun HomeScreen(
     onCopiedAddress: (String) -> Unit,
 ) {
     val t = Teleport.tokens
-    val sortedPeers = remember(peers, messages, transfers) { sortPeersForHome(peers, messages, transfers) }
-    var quickActionPeer by remember { mutableStateOf<PeerStatus?>(null) }
-    var unpairTarget by remember { mutableStateOf<PeerStatus?>(null) }
-    var showThisDeviceSheet by remember { mutableStateOf(false) }
+    val state = rememberHomeScreenState(pendingShare)
+    val sortedPeers =
+        remember(peers, messages, transfers, pinnedPeerIds, nicknames, state.filterQuery) {
+            filterAndSortHomePeers(peers, messages, transfers, pinnedPeerIds, nicknames, state.filterQuery)
+        }
     Column(modifier = modifier.background(if (sidebar) t.sidebar else t.surface)) {
         HomeHeader(copy = copy, onPairNew = onPairNew, onOpenSettings = onOpenSettings)
-        HomeTopBanners(localEndpoints.isNotEmpty(), pendingShare, copy, onCancelShare)
+        HomeTopBanners(
+            hasLocalEndpoint = localEndpoints.isNotEmpty(),
+            pendingShare = pendingShare,
+            canMultiSelect = pendingShare != null && peers.size >= 2,
+            multiSelectMode = state.multiSelectMode,
+            selectedCount = state.multiSelectIds.size,
+            copy = copy,
+            onToggleMultiSelect = { state.toggleMultiSelect() },
+            onConfirmMultiSend = {
+                if (state.multiSelectIds.isNotEmpty()) onSendShareToPeers(state.multiSelectIds.toList())
+            },
+            onCancelShare = onCancelShare,
+        )
+        if (peers.size >= MIN_PEERS_FOR_FILTER) {
+            HomeFilterField(state.filterQuery, copy.filterDevicesHint) { state.filterQuery = it }
+        }
         HomePeerList(
-            sortedPeers, osById, messages, transfers, unreadByPeer, selectedPeerId, language, copy,
-            Modifier.weight(1f).fillMaxWidth(), onSelectPeer, { quickActionPeer = it }, onConnectPeer, onPairNew,
+            sortedPeers, osById, messages, transfers, unreadByPeer, selectedPeerId, pinnedPeerIds, nicknames,
+            state.multiSelectMode, state.multiSelectIds, language, copy, Modifier.weight(1f).fillMaxWidth(),
+            onSelectPeer = { peer ->
+                if (state.multiSelectMode) state.togglePeerSelection(peer.deviceId) else onSelectPeer(peer)
+            },
+            onLongPressPeer = { state.quickActionPeer = it },
+            onConnectPeer = onConnectPeer,
+            onPairNew = onPairNew,
         )
         HorizontalDivider(color = t.border)
-        ThisDeviceCard(deviceName, stealth, activeTransfers, copy) { showThisDeviceSheet = true }
+        ThisDeviceCard(deviceName, stealth, activeTransfers, copy) { state.showThisDeviceSheet = true }
     }
-    if (showThisDeviceSheet) {
-        ThisDeviceAddressSheet(deviceName, localEndpoints, copy, { showThisDeviceSheet = false }, onCopiedAddress) {
-            showThisDeviceSheet = false
-            onOpenSettings()
-        }
+    HomeScreenOverlays(
+        state, deviceName, localEndpoints, copy,
+        onCopiedAddress, onOpenSettings, onSelectPeer, onConnectPeer, onOpenPeerInfo, onUnpairPeer,
+    )
+}
+
+private class HomeScreenState {
+    var filterQuery by mutableStateOf("")
+    var multiSelectIds by mutableStateOf(emptySet<String>())
+    var multiSelectMode by mutableStateOf(false)
+    var quickActionPeer by mutableStateOf<PeerStatus?>(null)
+    var unpairTarget by mutableStateOf<PeerStatus?>(null)
+    var showThisDeviceSheet by mutableStateOf(false)
+
+    fun toggleMultiSelect() {
+        multiSelectMode = !multiSelectMode
+        if (!multiSelectMode) multiSelectIds = emptySet()
+    }
+
+    fun togglePeerSelection(deviceId: String) {
+        multiSelectIds = toggleMultiSelectId(multiSelectIds, deviceId)
+    }
+}
+
+@Composable
+private fun rememberHomeScreenState(pendingShare: PendingShare?): HomeScreenState =
+    remember(pendingShare) { HomeScreenState() }
+
+@Composable
+private fun HomeScreenOverlays(
+    state: HomeScreenState,
+    deviceName: String,
+    localEndpoints: List<String>,
+    copy: UiCopy,
+    onCopiedAddress: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+    onSelectPeer: (PeerStatus) -> Unit,
+    onConnectPeer: (PeerStatus) -> Unit,
+    onOpenPeerInfo: (PeerStatus) -> Unit,
+    onUnpairPeer: (PeerStatus) -> Unit,
+) {
+    if (state.showThisDeviceSheet) {
+        ThisDeviceAddressSheet(
+            deviceName = deviceName,
+            localEndpoints = localEndpoints,
+            copy = copy,
+            onDismiss = { state.showThisDeviceSheet = false },
+            onCopiedAddress = onCopiedAddress,
+            onOpenSettings = {
+                state.showThisDeviceSheet = false
+                onOpenSettings()
+            },
+        )
     }
     HomePeerOverlays(
-        quickActionPeer, unpairTarget, copy, { quickActionPeer = null }, onSelectPeer, onConnectPeer, onOpenPeerInfo,
-        { unpairTarget = it }, { unpairTarget = null },
+        state.quickActionPeer, state.unpairTarget, copy, { state.quickActionPeer = null }, onSelectPeer,
+        onConnectPeer, onOpenPeerInfo, { state.unpairTarget = it }, { state.unpairTarget = null },
         onConfirmUnpair = { target ->
-            unpairTarget = null
+            state.unpairTarget = null
             onUnpairPeer(target)
         },
     )
+}
+
+private fun toggleMultiSelectId(
+    current: Set<String>,
+    deviceId: String,
+): Set<String> = if (deviceId in current) current - deviceId else current + deviceId
+
+private fun filterAndSortHomePeers(
+    peers: List<PeerStatus>,
+    messages: List<ChatEntry>,
+    transfers: List<TransferSnapshot>,
+    pinnedPeerIds: Set<String>,
+    nicknames: Map<String, String>,
+    query: String,
+): List<PeerStatus> {
+    val base = sortPeersForHome(peers, messages, transfers, pinnedPeerIds, nicknames)
+    val q = query.trim().lowercase(Locale.ROOT)
+    if (q.isEmpty()) return base
+    return base.filter { p ->
+        displayNameForPeer(p, nicknames).lowercase(Locale.ROOT).contains(q) ||
+            p.name.lowercase(Locale.ROOT).contains(q)
+    }
+}
+
+private const val MIN_PEERS_FOR_FILTER = 5
+
+@Composable
+private fun HomeFilterField(
+    query: String,
+    hint: String,
+    onQueryChange: (String) -> Unit,
+) {
+    val t = Teleport.tokens
+    val shape = RoundedCornerShape(TeleportDimens.RadiusControl)
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .clip(shape)
+                .background(t.surfaceRaised)
+                .border(TeleportDimens.Hairline, t.borderStrong, shape)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_search),
+            contentDescription = null,
+            tint = t.textMuted,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        BasicTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = t.text),
+            cursorBrush = SolidColor(t.accentStrong),
+            modifier = Modifier.weight(1f),
+            decorationBox = { inner ->
+                if (query.isEmpty()) {
+                    Text(text = hint, style = MaterialTheme.typography.bodyMedium, color = t.textMuted)
+                }
+                inner()
+            },
+        )
+    }
 }
 
 @Composable
@@ -144,6 +291,10 @@ private fun HomePeerList(
     transfers: List<TransferSnapshot>,
     unreadByPeer: Map<String, Int>,
     selectedPeerId: String?,
+    pinnedPeerIds: Set<String>,
+    nicknames: Map<String, String>,
+    multiSelectMode: Boolean,
+    multiSelectIds: Set<String>,
     language: String,
     copy: UiCopy,
     modifier: Modifier,
@@ -170,6 +321,10 @@ private fun HomePeerList(
         items(sortedPeers, key = { it.deviceId }) { peer ->
             PeerRow(
                 peer = peer,
+                displayName = displayNameForPeer(peer, nicknames),
+                pinned = peer.deviceId in pinnedPeerIds,
+                multiSelectMode = multiSelectMode,
+                multiSelected = peer.deviceId in multiSelectIds,
                 os = peer.os ?: osById[peer.deviceId],
                 peerTransfers = transfers.filter { it.peerDeviceId == peer.deviceId },
                 latestMessage = messages.lastOrNull { it.peerDeviceId == peer.deviceId },
@@ -189,7 +344,12 @@ private fun HomePeerList(
 private fun HomeTopBanners(
     hasLocalEndpoint: Boolean,
     pendingShare: PendingShare?,
+    canMultiSelect: Boolean,
+    multiSelectMode: Boolean,
+    selectedCount: Int,
     copy: UiCopy,
+    onToggleMultiSelect: () -> Unit,
+    onConfirmMultiSend: () -> Unit,
     onCancelShare: () -> Unit,
 ) {
     if (!hasLocalEndpoint) {
@@ -210,7 +370,19 @@ private fun HomeTopBanners(
             text = "${copy.shareBannerTitle} ($summary). ${copy.shareBannerHint}",
             tone = Tone.ACCENT,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            action = { QuietButton(text = copy.cancelLabel, onClick = onCancelShare) },
+            action = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (canMultiSelect && !multiSelectMode) {
+                        QuietButton(text = copy.multiSendStartLabel, onClick = onToggleMultiSelect)
+                    } else if (multiSelectMode && selectedCount > 0) {
+                        PrimaryButton(
+                            text = String.format(Locale.US, copy.multiSendConfirmTemplate, selectedCount),
+                            onClick = onConfirmMultiSend,
+                        )
+                    }
+                    QuietButton(text = copy.cancelLabel, onClick = onCancelShare)
+                }
+            },
         )
     }
 }
@@ -349,6 +521,10 @@ private fun activePeerSubtitle(
 @Composable
 private fun PeerRow(
     peer: PeerStatus,
+    displayName: String,
+    pinned: Boolean,
+    multiSelectMode: Boolean,
+    multiSelected: Boolean,
     os: String?,
     peerTransfers: List<TransferSnapshot>,
     latestMessage: ChatEntry?,
@@ -367,16 +543,29 @@ private fun PeerRow(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(TeleportDimens.RadiusBlock))
-                .background(if (selected) t.selected else Color.Transparent)
+                .background(if (selected || multiSelected) t.selected else Color.Transparent)
                 .combinedClickable(role = Role.Button, onClick = onOpen, onLongClick = onLongPress)
                 .heightIn(min = 70.dp)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (multiSelectMode) {
+            Checkbox(
+                checked = multiSelected,
+                onCheckedChange = null,
+                colors =
+                    CheckboxDefaults.colors(
+                        checkedColor = t.accentStrong,
+                        checkmarkColor = t.surfaceRaised,
+                        uncheckedColor = t.borderStrong,
+                    ),
+            )
+            Spacer(Modifier.width(6.dp))
+        }
         DeviceAvatar(os = os, online = peer.online)
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            PeerRowTitleLine(name = peer.name, lastTimestampMs = meta.lastTimestampMs)
+            PeerRowTitleLine(name = displayName, pinned = pinned, lastTimestampMs = meta.lastTimestampMs)
             ToneText(
                 text = meta.subtitle,
                 tone = meta.tone,
@@ -388,17 +577,29 @@ private fun PeerRow(
                 ToneText(text = preview, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall, maxLines = 1)
             }
         }
-        PeerRowTrailing(peer = peer, badgeCount = meta.badgeCount, copy = copy, onConnect = onConnect)
+        if (!multiSelectMode) {
+            PeerRowTrailing(peer = peer, badgeCount = meta.badgeCount, copy = copy, onConnect = onConnect)
+        }
     }
 }
 
 @Composable
 private fun PeerRowTitleLine(
     name: String,
+    pinned: Boolean,
     lastTimestampMs: Long,
 ) {
     val t = Teleport.tokens
     Row(verticalAlignment = Alignment.CenterVertically) {
+        if (pinned) {
+            Icon(
+                painter = painterResource(R.drawable.ic_checkmark_circle),
+                contentDescription = null,
+                tint = t.accentText,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+        }
         Text(
             text = name,
             style = MaterialTheme.typography.bodyLarge,
@@ -520,27 +721,17 @@ private fun ThisDeviceAddressSheet(
     val defaultPortSuffix = ":${TeleportClient.DEFAULT_PORT}"
     val displayList = localEndpoints.map { it.removeSuffix(defaultPortSuffix) }
     val primary = displayList.firstOrNull()
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = t.surfaceRaised,
-        contentColor = t.text,
-    ) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = t.surfaceRaised, contentColor = t.text) {
         Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(text = deviceName, style = MaterialTheme.typography.titleMedium, color = t.text)
             ToneText(text = copy.localEndpointLabel, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall)
-            Text(
-                text = displayList.joinToString("\n").ifEmpty { copy.localEndpointEmpty },
-                style = MaterialTheme.typography.bodyLarge,
-                fontFamily = FontFamily.Monospace,
-                color = if (primary != null) t.accentText else t.textMuted,
-            )
+            ThisDeviceAddressList(displayList, copy) { endpoint ->
+                clipboard.setText(AnnotatedString(endpoint))
+                onCopiedAddress(endpoint)
+            }
             Spacer(Modifier.height(4.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (primary != null) {
@@ -563,6 +754,40 @@ private fun ThisDeviceAddressSheet(
                 )
             }
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun ThisDeviceAddressList(
+    displayList: List<String>,
+    copy: UiCopy,
+    onCopyEndpoint: (String) -> Unit,
+) {
+    val t = Teleport.tokens
+    if (displayList.isEmpty()) {
+        Text(
+            text = copy.localEndpointEmpty,
+            style = MaterialTheme.typography.bodyLarge,
+            fontFamily = FontFamily.Monospace,
+            color = t.textMuted,
+        )
+        return
+    }
+    for (endpoint in displayList) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = endpoint,
+                style = MaterialTheme.typography.bodyLarge,
+                fontFamily = FontFamily.Monospace,
+                color = t.accentText,
+                modifier = Modifier.weight(1f),
+            )
+            IconAction(
+                icon = R.drawable.ic_copy,
+                contentDescription = copy.copyAddressLabel,
+                onClick = { onCopyEndpoint(endpoint) },
+            )
         }
     }
 }

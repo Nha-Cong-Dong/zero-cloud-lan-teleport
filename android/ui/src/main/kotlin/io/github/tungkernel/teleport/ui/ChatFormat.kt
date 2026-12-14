@@ -139,18 +139,28 @@ fun formatDuration(
 private const val SECONDS_PER_MINUTE = 60L
 private const val SECONDS_PER_HOUR = 3600L
 
-/** Phần trăm một chữ số thập phân theo ngôn ngữ: “61,9%” (vi) / “61.9%” (en). */
+/** Phần trăm một chữ số thập phân làm tròn xuống, không hiện 100,0% trước khi xong. */
 fun formatPercent(
     done: Long,
     total: Long,
     language: String,
 ): String {
-    val ratio = if (total > 0L) (done.toDouble() / total.toDouble()).coerceIn(0.0, 1.0) else 1.0
-    val text = String.format(Locale.US, "%.1f%%", ratio * PERCENT)
+    val pct =
+        if (total <= 0L || done >= total) {
+            PERCENT
+        } else {
+            val raw = (done.toDouble() / total.toDouble()).coerceIn(0.0, 1.0)
+            val floored = kotlin.math.floor(raw * PERCENT_TENTHS) / TENTHS_DIVISOR
+            floored.coerceAtMost(MAX_INCOMPLETE_PERCENT)
+        }
+    val text = String.format(Locale.US, "%.1f%%", pct)
     return if (AppSettings.resolvedLanguage(language) == AppSettings.LANG_EN) text else text.replace('.', ',')
 }
 
 private const val PERCENT = 100.0
+private const val PERCENT_TENTHS = 1000.0
+private const val TENTHS_DIVISOR = 10.0
+private const val MAX_INCOMPLETE_PERCENT = 99.9
 
 /**
  * Ước lượng tốc độ của từng lượt truyền từ chuỗi [TransferSnapshot] theo thời gian (trung bình trượt hàm mũ),

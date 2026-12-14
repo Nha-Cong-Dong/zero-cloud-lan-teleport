@@ -4,9 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.provider.Settings
-import io.github.tungkernel.teleport.app.AndroidMediaStoreExporter
-import io.github.tungkernel.teleport.app.AndroidSafTreeExporter
 import io.github.tungkernel.teleport.app.AndroidTransferWakeGuard
 import io.github.tungkernel.teleport.app.AppSettings
 import io.github.tungkernel.teleport.app.AppSettingsStore
@@ -14,14 +11,12 @@ import io.github.tungkernel.teleport.app.ChatEntry
 import io.github.tungkernel.teleport.app.ExportedFile
 import io.github.tungkernel.teleport.app.PairingPrompt
 import io.github.tungkernel.teleport.app.PeerStatus
-import io.github.tungkernel.teleport.app.ReceiveExporter
 import io.github.tungkernel.teleport.app.TeleportNode
 import io.github.tungkernel.teleport.app.TeleportNodeConfig
 import io.github.tungkernel.teleport.app.TeleportService
 import io.github.tungkernel.teleport.app.TransferSnapshot
 import io.github.tungkernel.teleport.app.guessMimeType
 import io.github.tungkernel.teleport.core.DiscoveredDevice
-import io.github.tungkernel.teleport.core.PairingOutcome
 import io.github.tungkernel.teleport.net.AndroidNsdDiscovery
 import io.github.tungkernel.teleport.net.AndroidWifiSocketBinder
 import io.github.tungkernel.teleport.net.listLocalLanIpv4Addresses
@@ -55,9 +50,9 @@ data class StartupFailure(
 
 /** Giữ vòng đời [TeleportNode], Foreground Service và thao tác bất đồng bộ cho giao diện Compose. */
 class TeleportAppHost private constructor(
-    private val appContext: Context,
+    internal val appContext: Context,
 ) {
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    internal val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val configDir = File(appContext.filesDir, CONFIG_SUBDIR).apply { mkdirs() }
     private val stagingDir = File(appContext.filesDir, STAGING_SUBDIR).apply { mkdirs() }
     private val collectorJobs = mutableListOf<Job>()
@@ -83,6 +78,12 @@ class TeleportAppHost private constructor(
     private val _pairingPrompt = MutableStateFlow<PairingPrompt?>(null)
     val pairingPrompt: StateFlow<PairingPrompt?> = _pairingPrompt.asStateFlow()
 
+    private val _pairingInProgress = MutableStateFlow(false)
+    val pairingInProgress: StateFlow<Boolean> = _pairingInProgress.asStateFlow()
+
+    private val _stagingBytesFlow = MutableStateFlow(0L)
+    val stagingBytesFlow: StateFlow<Long> = _stagingBytesFlow.asStateFlow()
+
     private val _waitingForPairing = MutableStateFlow(false)
     val waitingForPairing: StateFlow<Boolean> = _waitingForPairing.asStateFlow()
 
@@ -92,8 +93,8 @@ class TeleportAppHost private constructor(
     private val _unreadByPeer = MutableStateFlow<Map<String, Int>>(emptyMap())
     val unreadByPeer: StateFlow<Map<String, Int>> = _unreadByPeer.asStateFlow()
 
-    private val _sentImageUris = MutableStateFlow<Map<String, String>>(emptyMap())
-    val sentImageUris: StateFlow<Map<String, String>> = _sentImageUris.asStateFlow()
+    private val _sentImageUris = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    val sentImageUris: StateFlow<Map<String, List<String>>> = _sentImageUris.asStateFlow()
 
     private val _startupError = MutableStateFlow<StartupFailure?>(null)
     val startupError: StateFlow<StartupFailure?> = _startupError.asStateFlow()
@@ -140,11 +141,14 @@ class TeleportAppHost private constructor(
     init {
         initNode()
         registerLanNetworkCallback(appContext, ::refreshLocalEndpoints)
-        ensureStarted()
+        if (_settings.value.onboardingCompleted) {
+            ensureStarted()
+        }
     }
 
     fun setForeground(foreground: Boolean) {
         isForeground.set(foreground)
+        activeNode?.setForegroundDiscovery(foreground)
         if (foreground) {
             refreshLocalEndpoints()
             TeleportService.cancelPairingNotification(appContext)
@@ -194,6 +198,31 @@ class TeleportAppHost private constructor(
 
     fun clearPendingShare() {
         _pendingShare.value = null
+    }
+
+    internal fun postNotice(message: String) {
+        _noticeMessage.value = message
+    }
+
+    internal fun consumePendingShare(): PendingShare? {
+        val current = _pendingShare.value ?: return null
+        _pendingShare.value = null
+        return current
+    }
+
+    internal fun updateStagingBytes(bytes: Long) {
+        _stagingBytesFlow.value = bytes
+    }
+
+    internal fun clearSelectedPeerIf(deviceId: String) {
+        if (_selectedPeerId.value == deviceId) {
+            _selectedPeerId.value = null
+        }
+    }
+
+    internal fun launchNodeAction(block: suspend (TeleportNode) -> Unit) {
+        val currentNode = activeNode ?: return
+        scope.launch { runActionSafely { block(currentNode) } }
     }
 
     fun sendPendingShareTo(peerDeviceId: String) {
@@ -332,13 +361,14 @@ class TeleportAppHost private constructor(
         }
     }
 
-    private fun recordOutgoingUris(
+    internal fun recordOutgoingUris(
         transferId: String,
         uris: List<Uri>,
     ) {
         resendUrisByTransfer[transferId] = uris
-        if (uris.size == 1) {
-            _sentImageUris.value = _sentImageUris.value + (transferId to uris.first().toString())
+        if (uris.isNotEmpty()) {
+            val previewList = uris.take(MAX_TRACKED_PREVIEW_URIS).map { it.toString() }
+            _sentImageUris.value = _sentImageUris.value + (transferId to previewList)
         }
     }
 
@@ -366,147 +396,17 @@ class TeleportAppHost private constructor(
         scope.launch { runActionSafely { currentNode.cancelTransfer(transferId) } }
     }
 
-    fun setPeerAutoAccept(
-        deviceId: String,
-        enabled: Boolean,
-    ) {
-        updateSettings { cur ->
-            val next = if (enabled) cur.autoAcceptPeerIds + deviceId else cur.autoAcceptPeerIds - deviceId
-            cur.copy(autoAcceptPeerIds = next)
-        }
-    }
-
-    fun clearHistoryForPeer(
-        deviceId: String,
-        copy: UiCopy,
-    ) {
-        val currentNode = activeNode ?: return
-        currentNode.clearHistoryForPeer(deviceId)
-        _noticeMessage.value = copy.historyClearedNotice
-    }
-
-    fun clearAllHistory(copy: UiCopy) {
-        val currentNode = activeNode ?: return
-        currentNode.clearAllHistory()
-        _noticeMessage.value = copy.historyClearedNotice
-    }
-
-    fun stagingBytes(): Long = activeNode?.stagingBytes() ?: 0L
-
-    fun discardAllPendingReceives() {
-        val currentNode = activeNode ?: return
-        val pending = currentNode.listPendingReceives()
-        scope.launch {
-            for (tx in pending) {
-                runCatching { currentNode.discardPendingReceive(tx.transferId) }
-            }
-        }
-    }
-
     fun completeOnboarding(deviceName: String) {
         val trimmed = deviceName.trim()
         updateSettings { cur ->
             val nextName = trimmed.ifEmpty { cur.deviceName }
             cur.copy(deviceName = nextName, onboardingCompleted = true)
         }
+        ensureStarted()
     }
 
     fun setWaitingForPairing(enabled: Boolean) {
         activeNode?.setWaitingForPairing(enabled)
-    }
-
-    fun openBatteryOptimizationSettings() {
-        val intent =
-            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        runCatching { appContext.startActivity(intent) }
-    }
-
-    fun connectPeer(
-        deviceId: String,
-        addresses: List<String>,
-        port: Int,
-    ) {
-        val currentNode = activeNode ?: return
-        scope.launch {
-            runActionSafely {
-                currentNode.connectPeer(deviceId, addresses, port)
-            }
-        }
-    }
-
-    fun reconnectPeer(
-        peer: PeerStatus,
-        copy: UiCopy,
-    ) {
-        val currentNode = activeNode ?: return
-        val addr = peer.address
-        val port = peer.port
-        if (addr == null || port == null) {
-            _noticeMessage.value = copy.peerOfflineError
-            return
-        }
-        _noticeMessage.value = copy.connectingToPeerMsg
-        scope.launch {
-            val ok = runCatching { currentNode.connectPeer(peer.deviceId, listOf(addr), port) }.isSuccess
-            if (!ok) {
-                _noticeMessage.value = copy.peerOfflineError
-            }
-        }
-    }
-
-    fun openExportedFile(
-        exported: ExportedFile,
-        copy: UiCopy,
-    ) {
-        if (!launchOpenExportedFile(appContext, exported)) {
-            _noticeMessage.value = copy.cannotOpenFileError
-        }
-    }
-
-    fun shareExportedFile(
-        exported: ExportedFile,
-        copy: UiCopy,
-    ) {
-        if (!launchShareExportedFile(appContext, exported)) {
-            _noticeMessage.value = copy.cannotOpenFileError
-        }
-    }
-
-    fun pairWith(
-        addresses: List<String>,
-        port: Int,
-        copy: UiCopy,
-    ) {
-        val currentNode = activeNode ?: return
-        scope.launch {
-            runActionSafely {
-                val outcome = currentNode.pairWith(addresses, port)
-                _noticeMessage.value =
-                    if (outcome == PairingOutcome.PAIRED) copy.pairingSuccessMsg else copy.pairingFailedMsg
-            }
-        }
-    }
-
-    fun confirmPairing() {
-        activeNode?.confirmPairing()
-    }
-
-    fun rejectPairing() {
-        activeNode?.rejectPairing()
-    }
-
-    fun unpair(deviceId: String) {
-        val currentNode = activeNode ?: return
-        scope.launch {
-            runActionSafely {
-                currentNode.unpair(deviceId)
-                if (_selectedPeerId.value == deviceId) {
-                    _selectedPeerId.value = null
-                }
-            }
-        }
     }
 
     fun suggestedDeviceName(): String = buildDeviceDefaultName()
@@ -524,32 +424,6 @@ class TeleportAppHost private constructor(
         }.onFailure {
             _noticeMessage.value = (copy ?: copyForLanguage(_settings.value.language)).settingsSaveError
         }
-    }
-
-    fun setReceiveTreeUri(
-        uri: Uri?,
-        copy: UiCopy,
-    ) {
-        if (uri != null) {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            val granted =
-                runCatching {
-                    appContext.contentResolver.takePersistableUriPermission(uri, flags)
-                }.isSuccess
-            if (!granted) {
-                _noticeMessage.value = copy.folderPermissionError
-                return
-            }
-        }
-        updateSettings(copy) { cur -> cur.copy(receiveTreeUri = uri?.toString()) }
-    }
-
-    fun startRadar() {
-        activeNode?.startDiscovery()
-    }
-
-    fun stopRadar() {
-        activeNode?.stopDiscovery()
     }
 
     /** Xóa tệp danh tính hoặc danh sách tin cậy bị hỏng theo loại lỗi và khởi tạo lại nút mạng. */
@@ -580,7 +454,11 @@ class TeleportAppHost private constructor(
                         configDir = configDir,
                         stagingDir = stagingDir,
                         keyWrapper = AndroidKeyStoreWrapper(),
-                        exporterProvider = ::resolveExporter,
+                        exporterProvider = { resolvePeerExporter(appContext, _settings.value, null) },
+                        exporterForPeerProvider = {
+                                peerId ->
+                            resolvePeerExporter(appContext, _settings.value, peerId)
+                        },
                         socketBinder = AndroidWifiSocketBinder(appContext),
                         wakeGuard = AndroidTransferWakeGuard(appContext),
                         discoveryFactory = { AndroidNsdDiscovery(appContext) },
@@ -611,7 +489,15 @@ class TeleportAppHost private constructor(
                 return
             }
         activeNode = created
+        created.setOnRemoteClipReady { ready, peerName ->
+            if (AndroidClipboardBridge.writeRemoteClip(appContext, ready)) {
+                val copy = copyForLanguage(_settings.value.language)
+                _noticeMessage.value =
+                    String.format(java.util.Locale.US, copy.clipboardReceivedNoticeTemplate, peerName)
+            }
+        }
         _startupError.value = null
+        _stagingBytesFlow.value = runCatching { created.stagingBytes() }.getOrDefault(0L)
         attachNodeCollectors(created)
     }
 
@@ -626,6 +512,7 @@ class TeleportAppHost private constructor(
         collectorJobs += scope.launch { targetNode.peers.collect { _peers.value = it } }
         collectorJobs += scope.launch { targetNode.discoveredPeers.collect { _discoveredPeers.value = it } }
         collectorJobs += scope.launch { targetNode.waitingForPairing.collect { _waitingForPairing.value = it } }
+        collectorJobs += scope.launch { targetNode.pairingInProgress.collect { _pairingInProgress.value = it } }
         collectorJobs +=
             scope.launch {
                 targetNode.chatMessages.collect { list ->
@@ -645,6 +532,7 @@ class TeleportAppHost private constructor(
                 targetNode.transfers.collect { list ->
                     alerts.onTransfers(list)
                     _transfers.value = list
+                    _stagingBytesFlow.value = runCatching { targetNode.stagingBytes() }.getOrDefault(0L)
                     foregroundService.sync(list)
                 }
             }
@@ -674,7 +562,10 @@ class TeleportAppHost private constructor(
                 runCatching { currentNode.updateSettings { it.copy(deviceName = defaultName) } }
             }
             runCatching { currentNode.start() }
-                .onSuccess { refreshLocalEndpoints() }
+                .onSuccess {
+                    refreshLocalEndpoints()
+                    currentNode.setForegroundDiscovery(isForeground.get())
+                }
                 .onFailure {
                     _noticeMessage.value = copyForLanguage(_settings.value.language).startNodeError
                 }
@@ -693,24 +584,11 @@ class TeleportAppHost private constructor(
         }
     }
 
-    private fun resolveExporter(): ReceiveExporter {
-        val rawTree = _settings.value.receiveTreeUri
-        if (!rawTree.isNullOrBlank()) {
-            val parsed = runCatching { Uri.parse(rawTree) }.getOrNull()
-            if (parsed != null) {
-                return AndroidSafTreeExporter(appContext, parsed)
-            }
-        }
-        return AndroidMediaStoreExporter(appContext)
-    }
-
-    private suspend fun runActionSafely(block: suspend () -> Unit) {
+    internal suspend fun runActionSafely(block: suspend () -> Unit) {
         try {
             block()
-        } catch (err: ShareParseException) {
-            _noticeMessage.value = formatShareParseError(err, _settings.value.language)
-        } catch (_: Exception) {
-            _noticeMessage.value = copyForLanguage(_settings.value.language).genericActionError
+        } catch (err: Exception) {
+            _noticeMessage.value = formatErrorForUser(err, copyForLanguage(_settings.value.language))
         }
     }
 
@@ -794,5 +672,14 @@ internal fun launchShareExportedFile(
     }.isSuccess
 }
 
+internal suspend fun discardAllStagingImpl(node: TeleportNode): Long {
+    for (item in node.listPendingReceives()) {
+        runCatching { node.discardPendingReceive(item.transferId) }
+    }
+    runCatching { node.clearOrphanStagingDirs() }
+    return runCatching { node.stagingBytes() }.getOrDefault(0L)
+}
+
 private const val CONTENT_URI_PREFIX = "content://"
 private const val WILDCARD_MIME = "*/*"
+private const val MAX_TRACKED_PREVIEW_URIS = 16
