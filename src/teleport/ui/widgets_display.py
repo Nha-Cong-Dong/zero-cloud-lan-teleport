@@ -337,6 +337,7 @@ class AvatarKind(StrEnum):
 
     DESKTOP = "desktop"
     LAPTOP = "laptop"
+    PHONE = "phone"
 
 
 _RING_TOKENS = frozenset({"surface", "sidebar", "surface_raised", "selected"})
@@ -410,8 +411,9 @@ def paint_avatar(
             painter.drawEllipse(circle.adjusted(0.5, 0.5, -0.5, -0.5))
             icon_color = tokens.text_muted
 
-        size = 24 if d >= 44 else 20
-        pm = icons.pixmap(str(AvatarKind(kind)), size, icon_color, dpr)
+        icon_name = str(AvatarKind(kind))
+        size = 24 if d >= 44 and 24 in icons.SIZES[icon_name] else 20
+        pm = icons.pixmap(icon_name, size, icon_color, dpr)
         if not pm.isNull():
             painter.save()
             if presence is Presence.OFFLINE:
@@ -472,8 +474,9 @@ def _paint_avatar_fading(
             painter.drawEllipse(circle.adjusted(0.5, 0.5, -0.5, -0.5))
             icon_color = tokens.text_muted
 
-        size = 24 if d >= 44 else 20
-        pm = icons.pixmap(str(AvatarKind(kind)), size, icon_color, dpr)
+        icon_name = str(AvatarKind(kind))
+        size = 24 if d >= 44 and 24 in icons.SIZES[icon_name] else 20
+        pm = icons.pixmap(icon_name, size, icon_color, dpr)
         if not pm.isNull():
             painter.save()
             start, end = _icon_opacity(previous), _icon_opacity(presence)
@@ -706,7 +709,7 @@ class ChatBubble(QFrame):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._body = QVBoxLayout(self)
-        self._body.setContentsMargins(14, 10, 14, 10)
+        self._body.setContentsMargins(10, 8, 10, 8)
         self._body.setSpacing(6)
         self.retranslate()
 
@@ -803,6 +806,20 @@ class BubbleRow(QWidget):
     def bubble(self) -> ChatBubble:
         return self._bubble
 
+    def hasHeightForWidth(self) -> bool:
+        return self._bubble.hasHeightForWidth()
+
+    def heightForWidth(self, width: int) -> int:
+        if not self._bubble.hasHeightForWidth():
+            return super().heightForWidth(width)
+        max_w = max(1, round(width * BUBBLE_MAX_RATIO))
+        hint_w = max(self._bubble.minimumSizeHint().width(), self._bubble.sizeHint().width())
+        target_w = max(1, min(max_w, hint_w) if hint_w > 0 else max_w)
+        return self._bubble.heightForWidth(target_w)
+
     def resizeEvent(self, event: QResizeEvent) -> None:
-        self._bubble.setMaximumWidth(max(1, round(event.size().width() * BUBBLE_MAX_RATIO)))
+        max_w = max(1, round(event.size().width() * BUBBLE_MAX_RATIO))
+        if self._bubble.maximumWidth() != max_w:
+            self._bubble.setMaximumWidth(max_w)
+            self.updateGeometry()
         super().resizeEvent(event)

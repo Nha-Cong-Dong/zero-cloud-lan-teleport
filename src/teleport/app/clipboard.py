@@ -100,13 +100,15 @@ import contextlib
 import functools
 import hashlib
 import logging
+import threading
 import time
 import uuid
+from collections import OrderedDict, deque
 from collections.abc import Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Protocol, TypeVar
+from typing import Any, Literal, Protocol, TypeVar
 
 from teleport.core import clipboard as core_clipboard
 from teleport.core.clipboard import (
@@ -246,6 +248,127 @@ class ClipboardEvent:
     clip_id: str | None = None
     preview: str | None = field(default=None, repr=False)
     image_size: tuple[int, int] | None = None
+
+
+MAX_RECENT_PAYLOADS = 4
+MAX_RECENT_PAYLOAD_BYTES = 4 * 1024 * 1024
+MAX_CLIP_HISTORY_ITEMS = 25
+MAX_CLIP_HISTORY_BYTES = 32 * 1024 * 1024  # 32 MiB trần RAM; tuyệt đối không ghi đĩa (mvp N9)
+
+
+@dataclass(frozen=True, slots=True)
+class ClipboardHistoryEntry:
+    """Một mục lịch sử clipboard cục bộ chỉ giữ trong RAM (mvp N9: không ghi đĩa, repr không lộ dữ liệu)."""
+
+    entry_id: str
+    kind: ClipKind
+    direction: Literal["in", "out"]
+    peer_id: str | None
+    peer_name: str
+    size: int
+    created_at: float
+    text: str | None = field(default=None, repr=False)
+    image_png: bytes | None = field(default=None, repr=False)
+    image_size: tuple[int, int] | None = None
+
+    @property
+    def mem_bytes(self) -> int:
+        if self.image_png is not None:
+            return len(self.image_png)
+        if self.text is not None:
+            return len(self.text.encode("utf-8"))
+        return max(0, self.size)
+
+
+class LocalClipboardHistory:
+    """Bộ đệm vòng trong RAM lưu tối đa 25 mục clipboard gần nhất (trần 32 MiB, không bao giờ ghi đĩa)."""
+
+    def __init__(
+        self,
+        *,
+        max_items: int = MAX_CLIP_HISTORY_ITEMS,
+        max_bytes: int = MAX_CLIP_HISTORY_BYTES,
+    ) -> None:
+        self._max_items = max(1, int(max_items))
+        self._max_bytes = max(1024, int(max_bytes))
+        self._entries: deque[ClipboardHistoryEntry] = deque()
+        self._total_bytes = 0
+
+    @property
+    def total_bytes(self) -> int:
+        return self._total_bytes
+
+    def add(
+        self,
+        *,
+        kind: ClipKind,
+        direction: Literal["in", "out"],
+        peer_id: str | None,
+        peer_name: str,
+        size: int,
+        text: str | None = None,
+        image_png: bytes | None = None,
+        image_size: tuple[int, int] | None = None,
+        created_at: float | None = None,
+    ) -> ClipboardHistoryEntry | None:
+        """Thêm một mục vào đầu danh sách RAM; bỏ qua nếu rỗng, vượt trần RAM hay trùng mục mới nhất."""
+        if kind is ClipKind.TEXT and not text:
+            return None
+        if kind is ClipKind.PNG and not image_png:
+            return None
+        entry = ClipboardHistoryEntry(
+            entry_id=uuid.uuid4().hex[:12],
+            kind=kind,
+            direction=direction,
+            peer_id=peer_id,
+            peer_name=peer_name,
+            size=max(0, int(size)),
+            created_at=time.time() if created_at is None else float(created_at),
+            text=text,
+            image_png=image_png,
+            image_size=image_size,
+        )
+        cost = entry.mem_bytes
+        if cost > self._max_bytes:
+            return None
+        if self._entries:
+            head = self._entries[0]
+            if (
+                head.kind is entry.kind
+                and head.direction == entry.direction
+                and head.peer_id == entry.peer_id
+                and head.text == entry.text
+                and head.image_png == entry.image_png
+            ):
+                return head
+        self._entries.appendleft(entry)
+        self._total_bytes += cost
+        while len(self._entries) > self._max_items or self._total_bytes > self._max_bytes:
+            old = self._entries.pop()
+            self._total_bytes = max(0, self._total_bytes - old.mem_bytes)
+        return entry
+
+    def entries(self) -> tuple[ClipboardHistoryEntry, ...]:
+        """Các mục từ mới nhất tới cũ nhất."""
+        return tuple(self._entries)
+
+    def search(self, query: str) -> tuple[ClipboardHistoryEntry, ...]:
+        """Lọc theo từ khóa trong văn bản hoặc tên thiết bị."""
+        needle = query.strip().casefold()
+        if not needle:
+            return self.entries()
+        matched: list[ClipboardHistoryEntry] = []
+        for item in self._entries:
+            if needle in item.peer_name.casefold() or (
+                item.text is not None and needle in item.text.casefold()
+            ):
+                matched.append(item)
+        return tuple(matched)
+
+    def clear(self) -> None:
+        """Xóa sạch lịch sử clipboard khỏi RAM ngay lập tức."""
+        self._entries.clear()
+        self._total_bytes = 0
 
 
 # ---- Clipboard giả -------------------------------------------------------------------------
@@ -543,6 +666,38 @@ class ClipboardSync:
         self._budget_logged: dict[str, float] = {}  # device_id → lần ghi INFO gần nhất (giờ loop)
         self._abandoned: dict[str, float] = {}  # device_id → lần gần nhất bỏ dở clip của chính nó
         self._open_clip: dict[str, str] = {}  # device_id → clip_id của mảnh 0 gần nhất chưa ráp xong
+        self._recent_lock = threading.Lock()
+        self._recent_payloads: OrderedDict[str, tuple[str | bytes, int]] = OrderedDict()
+        self._recent_bytes = 0
+
+    def take_received_payload(self, clip_id: str) -> str | bytes | None:
+        """Lấy và xóa nội dung đầy đủ vừa nhận theo `clip_id` (an toàn đa luồng, giới hạn RAM chặt)."""
+        with self._recent_lock:
+            item = self._recent_payloads.pop(clip_id, None)
+            if item is None:
+                return None
+            payload, cost = item
+            self._recent_bytes = max(0, self._recent_bytes - cost)
+            return payload
+
+    def _stash_received_payload(self, clip_id: str, payload: str | bytes | None) -> None:
+        if not clip_id or payload is None:
+            return
+        cost = len(payload) if isinstance(payload, bytes) else len(payload.encode("utf-8"))
+        if cost <= 0 or cost > MAX_RECENT_PAYLOAD_BYTES:
+            return
+        with self._recent_lock:
+            old = self._recent_payloads.pop(clip_id, None)
+            if old is not None:
+                self._recent_bytes = max(0, self._recent_bytes - old[1])
+            self._recent_payloads[clip_id] = (payload, cost)
+            self._recent_bytes += cost
+            while (
+                len(self._recent_payloads) > MAX_RECENT_PAYLOADS
+                or self._recent_bytes > MAX_RECENT_PAYLOAD_BYTES
+            ):
+                _, (_, evicted) = self._recent_payloads.popitem(last=False)
+                self._recent_bytes = max(0, self._recent_bytes - evicted)
 
     # ---- Vòng đời --------------------------------------------------------------------------
 
@@ -580,6 +735,9 @@ class ClipboardSync:
         self._drop_pending_write()
         self._failed = None
         self._failed_fp = None
+        with self._recent_lock:
+            self._recent_payloads.clear()
+            self._recent_bytes = 0
         for sender in self._senders.values():
             sender.close()
         self._executor.shutdown(wait=False, cancel_futures=True)
@@ -1164,7 +1322,12 @@ class ClipboardSync:
             self._failed_fp = None
             if not self._wanted(job):
                 return ClipOutcome.NOTHING_TO_RETRY
-            return self._received(job, size, preview=clip.content[:PREVIEW_CHARS])
+            return self._received(
+                job,
+                size,
+                preview=clip.content[:PREVIEW_CHARS],
+                full_text=clip.content,
+            )
         # Clipboard có thể vẫn là nội dung cũ: trả tập về như trước để `on_change` thừa không gửi lại
         # nó; giữ cả `fingerprint` vì backend có thể đã ghi rồi mới báo lỗi/quá hạn (không chuyển tiếp).
         self._guard.restore(before | {fingerprint})
@@ -1179,7 +1342,8 @@ class ClipboardSync:
             self._guard.remote_written(*result.fingerprints)
             if not self._wanted(job):
                 return ClipOutcome.NOTHING_TO_RETRY
-            return self._received(job, size, image_size=result.image_size)
+            png_bytes = bytes(clip.content) if isinstance(clip.content, bytes | bytearray) else None
+            return self._received(job, size, image_size=result.image_size, image_png=png_bytes)
         return self._write_error(job, result, size)
 
     async def _backend_write(self, clip: ClipReady) -> ClipWrite | None:
@@ -1199,10 +1363,16 @@ class ClipboardSync:
         *,
         preview: str | None = None,
         image_size: tuple[int, int] | None = None,
+        full_text: str | None = None,
+        image_png: bytes | None = None,
     ) -> ClipOutcome:
         clip = job.clip
         if self._failed is clip:
             self._failed = None
+        if full_text is not None:
+            self._stash_received_payload(clip.clip_id, full_text)
+        elif image_png is not None:
+            self._stash_received_payload(clip.clip_id, image_png)
         log.info("đã chép clipboard %s từ %s, %d byte", clip.kind.value, clip.device_id[:8], size)
         self._emit(
             ClipboardEvent(

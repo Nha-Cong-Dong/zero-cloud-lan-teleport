@@ -80,6 +80,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QDialog,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -354,8 +355,17 @@ class SendPickerDialog(QDialog):
         self.title_label.setFont(theme.font_for(theme.TextStyle.SECTION, self.title_label.font()))
         self.title_label.setWordWrap(True)
         self.files_caption = self._label("sendPickerFilesLabel")
+        self.add_files_button = QPushButton()
+        self.add_files_button.setObjectName("sendPickerAddFiles")
+        self.add_files_button.setAutoDefault(False)
+        self.remove_file_button = QPushButton()
+        self.remove_file_button.setObjectName("sendPickerRemoveFile")
+        self.remove_file_button.setAutoDefault(False)
+        self.remove_file_button.setEnabled(False)
+        self._add_dialog: QFileDialog | None = None
         self.files_view = _list("sendPickerFiles")
-        self.files_view.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.files_view.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.files_view.itemSelectionChanged.connect(self._on_file_selection_changed)
         self.files_caption.setBuddy(self.files_view)
         self.devices_caption = self._label("sendPickerDevicesLabel")
         self.select_all_button = QPushButton()
@@ -409,11 +419,15 @@ class SendPickerDialog(QDialog):
         buttons.addStretch(1)
         buttons.addWidget(self.cancel_button)
         buttons.addWidget(self.send_button)
+        files_header = QHBoxLayout()
+        files_header.addWidget(self.files_caption, 1, Qt.AlignmentFlag.AlignVCenter)
+        files_header.addWidget(self.add_files_button, 0, Qt.AlignmentFlag.AlignRight)
+        files_header.addWidget(self.remove_file_button, 0, Qt.AlignmentFlag.AlignRight)
         layout = QVBoxLayout(self)
         layout.setSpacing(theme.SPACING[1])
         layout.addWidget(self.title_label)
         layout.addSpacing(theme.SPACING[1])
-        layout.addWidget(self.files_caption)
+        layout.addLayout(files_header)
         layout.addWidget(self.files_view)
         layout.addSpacing(theme.SPACING[1])
         layout.addLayout(devices_header)
@@ -433,6 +447,8 @@ class SendPickerDialog(QDialog):
         QWidget.setTabOrder(self.web_guest_button, self.cancel_button)
         QWidget.setTabOrder(self.cancel_button, self.send_button)
 
+        self.add_files_button.clicked.connect(self._on_add_files)
+        self.remove_file_button.clicked.connect(self._on_remove_selected_file)
         self.select_all_button.clicked.connect(self._toggle_select_all)
         self.web_guest_button.clicked.connect(self._on_web_guest)
         self.cancel_button.clicked.connect(self.reject)
@@ -582,6 +598,9 @@ class SendPickerDialog(QDialog):
         caption = files_label()
         self.files_caption.setText(caption)
         self.files_view.setAccessibleName(caption)
+        t = QCoreApplication.translate
+        self.add_files_button.setText(t("SendPicker", "Thêm file…"))
+        self.remove_file_button.setText(t("SendPicker", "Bỏ mục chọn"))
         caption = devices_label()
         self.devices_caption.setText(caption)
         self.devices_view.setAccessibleName(caption)
@@ -612,6 +631,41 @@ class SendPickerDialog(QDialog):
         self._notice = False
         self._update_description()
 
+    def _on_file_selection_changed(self) -> None:
+        self.remove_file_button.setEnabled(len(self._paths) > 1 and bool(self.files_view.selectedItems()))
+
+    def _on_remove_selected_file(self) -> None:
+        if len(self._paths) <= 1:
+            return
+        row = self.files_view.currentRow()
+        if not 0 <= row < len(self._paths):
+            return
+        self._paths = (*self._paths[:row], *self._paths[row + 1 :])
+        self.retranslate()
+        self._fit_files_height()
+
+    def _on_add_files(self) -> None:
+        old, self._add_dialog = self._add_dialog, None
+        if old is not None:
+            old.close()
+            old.deleteLater()
+        dlg = QFileDialog(self)
+        dlg.setFileMode(QFileDialog.FileMode.ExistingFiles)
+        dlg.setWindowTitle(QCoreApplication.translate("SendPicker", "Chọn thêm file"))
+
+        def _picked(files: list[str]) -> None:
+            seen = {str(p) for p in self._paths}
+            added = [Path(f) for f in files if f and f not in seen]
+            if added:
+                self._paths = (*self._paths, *added)
+                self.retranslate()
+                self._fit_files_height()
+
+        dlg.filesSelected.connect(_picked)
+        dlg.finished.connect(lambda _code, d=dlg: d.deleteLater())
+        self._add_dialog = dlg
+        dlg.open()
+
     def _fill_files(self) -> None:
         view = self.files_view
         view.clear()
@@ -619,12 +673,13 @@ class SendPickerDialog(QDialog):
             name = texts.file_label(path.name or str(path))
             folder = send.printable(str(path.parent))
             item = QListWidgetItem(name)
-            item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
             item.setData(_SECONDARY_ROLE, folder)
             item.setData(_ELIDE_ROLE, Qt.TextElideMode.ElideMiddle)
             item.setData(Qt.ItemDataRole.ToolTipRole, safe_tooltip(send.printable(str(path))))
             item.setData(Qt.ItemDataRole.AccessibleTextRole, file_row_accessible(name, folder))
             view.addItem(item)
+        self._on_file_selection_changed()
 
     def _fit_files_height(self) -> None:
         view = self.files_view

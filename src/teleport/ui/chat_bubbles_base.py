@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import math
 import ntpath
 import os
 import weakref
@@ -15,18 +16,23 @@ from PySide6.QtCore import (
     QCoreApplication,
     QDate,
     QEvent,
+    QMimeData,
+    QPoint,
     QPointF,
     QRectF,
     QSize,
     Qt,
     QTime,
+    QUrl,
     Signal,
 )
 from PySide6.QtGui import (
     QColor,
+    QDrag,
     QFocusEvent,
     QFont,
     QFontMetrics,
+    QImage,
     QLinearGradient,
     QMouseEvent,
     QPainter,
@@ -35,9 +41,13 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QResizeEvent,
+    QShowEvent,
+    QTextDocument,
+    QTextOption,
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QProgressBar,
@@ -449,10 +459,176 @@ def paint_thin_bar(
         painter.end()
 
 
+THUMB_SINGLE_SIZE = 48
+THUMB_GRID_SIZE = 56
+
+
+class WrapAnywhereLabel(QLabel):
+    """Nhãn `QLabel` giữ `WrapAtWordBoundaryOrAnywhere` kể cả chuỗi dài không dấu cách (URL, mã dài).
+
+    Tự tính `heightForWidth` / `sizeHint` / `minimumSizeHint` theo `QTextDocument` có
+    `WrapAtWordBoundaryOrAnywhere` để bong bóng không bị khoảng trắng dọc dư thừa khi xuống dòng.
+    """
+
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setWordWrap(True)
+        self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+
+    def _enforce_wrap(self) -> None:
+        for doc in self.findChildren(QTextDocument):
+            opt = doc.defaultTextOption()
+            if opt.wrapMode() != QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere:
+                opt.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+                doc.setDefaultTextOption(opt)
+
+    def _measure_doc(self, text_width: float) -> QTextDocument:
+        doc = QTextDocument()
+        doc.setDocumentMargin(0.0)
+        doc.setDefaultFont(self.font())
+        opt = doc.defaultTextOption()
+        opt.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        doc.setDefaultTextOption(opt)
+        if self.textFormat() == Qt.TextFormat.RichText:
+            doc.setHtml(self.text())
+        else:
+            doc.setPlainText(self.text())
+        doc.setTextWidth(text_width)
+        return doc
+
+    def hasHeightForWidth(self) -> bool:
+        return self.wordWrap()
+
+    def heightForWidth(self, width: int) -> int:
+        self._enforce_wrap()
+        if not self.wordWrap():
+            return super().heightForWidth(width)
+        m = self.contentsMargins()
+        margin = self.margin()
+        pad_x = m.left() + m.right() + 2 * margin
+        pad_y = m.top() + m.bottom() + 2 * margin
+        avail = max(1, width - pad_x)
+        h = math.ceil(self._measure_doc(float(avail)).size().height())
+        return max(self.fontMetrics().height(), h) + pad_y
+
+    def sizeHint(self) -> QSize:
+        self._enforce_wrap()
+        if not self.wordWrap():
+            return super().sizeHint()
+        m = self.contentsMargins()
+        margin = self.margin()
+        pad_x = m.left() + m.right() + 2 * margin
+        pad_y = m.top() + m.bottom() + 2 * margin
+        doc = self._measure_doc(-1.0)
+        w = math.ceil(doc.idealWidth()) + pad_x
+        h = max(self.fontMetrics().height(), math.ceil(doc.size().height())) + pad_y
+        return QSize(w, h)
+
+    def minimumSizeHint(self) -> QSize:
+        if not self.wordWrap():
+            return super().minimumSizeHint()
+        m = self.contentsMargins()
+        margin = self.margin()
+        pad_y = m.top() + m.bottom() + 2 * margin
+        return QSize(0, self.fontMetrics().height() + pad_y)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self._enforce_wrap()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._enforce_wrap()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        self._enforce_wrap()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        self._enforce_wrap()
+        super().paintEvent(event)
+
+
+def paint_cover_thumb(
+    painter: QPainter,
+    rect: QRectF,
+    pixmap: QPixmap | None,
+    tokens: theme.Tokens,
+    *,
+    radius: float = 8.0,
+    extra_count: int = 0,
+    fallback_icon: str = "document",
+) -> None:
+    """Vẽ ảnh thu nhỏ bo góc cắt giữa lấp đầy khung vuông, kèm lớp phủ `+N` khi cần."""
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    clip = QPainterPath()
+    clip.addRoundedRect(rect, radius, radius)
+    painter.fillPath(clip, tokens.surface)
+    if pixmap is not None and not pixmap.isNull():
+        painter.save()
+        painter.setClipPath(clip)
+        dpr = max(1.0, float(pixmap.devicePixelRatioF()))
+        pw = float(pixmap.width()) / dpr
+        ph = float(pixmap.height()) / dpr
+        if pw > 0.0 and ph > 0.0:
+            scale = max(rect.width() / pw, rect.height() / ph)
+            dw, dh = pw * scale, ph * scale
+            dx = rect.x() + (rect.width() - dw) / 2.0
+            dy = rect.y() + (rect.height() - dh) / 2.0
+            painter.drawPixmap(QRectF(dx, dy, dw, dh), pixmap, QRectF(pixmap.rect()))
+        painter.restore()
+    else:
+        ico_sz = 20
+        ico_pix = icons.pixmap(fallback_icon, ico_sz, tokens.text_muted)
+        ix = rect.x() + (rect.width() - ico_sz) / 2.0
+        iy = rect.y() + (rect.height() - ico_sz) / 2.0
+        painter.drawPixmap(int(ix), int(iy), ico_pix)
+    if extra_count > 0:
+        painter.save()
+        painter.setClipPath(clip)
+        scrim = QColor(tokens.text)
+        scrim.setAlpha(155)
+        painter.fillRect(rect, scrim)
+        painter.setPen(tokens.surface_raised)
+        font = painter.font()
+        font.setBold(True)
+        font.setPointSizeF(max(11.0, font.pointSizeF() + 2.0))
+        painter.setFont(font)
+        painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), f"+{extra_count}")
+        painter.restore()
+    painter.setPen(QPen(tokens.border, 1.0))
+    painter.drawPath(clip)
+
+
 class _ThumbLabel(QLabel):
-    """Nhãn ảnh thu nhỏ trong bong bóng: nháy tay trỏ và phát `clicked` khi bấm chuột trái."""
+    """Nhãn ảnh thu nhỏ vuông bo góc cắt giữa trong bong bóng; bấm chuột trái để xem nhanh."""
 
     clicked = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._cover_pixmap: QPixmap | None = None
+        self.setFixedSize(THUMB_SINGLE_SIZE, THUMB_SINGLE_SIZE)
+
+    def setPixmap(self, pixmap: QPixmap | QImage) -> None:
+        pix = QPixmap.fromImage(pixmap) if isinstance(pixmap, QImage) else pixmap
+        self._cover_pixmap = pix if not pix.isNull() else None
+        super().setPixmap(pix)
+        self.update()
+
+    def clear(self) -> None:
+        self._cover_pixmap = None
+        super().clear()
+        self.update()
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        try:
+            rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            paint_cover_thumb(painter, rect, self._cover_pixmap, theme.tokens_for(self), radius=8.0)
+        finally:
+            painter.end()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if (
@@ -559,6 +735,104 @@ class TimeSeparator(QLabel):
 # ---- Nền chung của bong bóng ------------------------------------------------------------------
 
 
+class _ThumbTile(QLabel):
+    """Một ô ảnh nhỏ vuông bo góc cắt giữa trong dải ảnh; hỗ trợ lớp phủ `+N` ở ô thứ tư."""
+
+    clicked = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setFixedSize(THUMB_GRID_SIZE, THUMB_GRID_SIZE)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._cover_pixmap: QPixmap | None = None
+        self._extra_count = 0
+
+    def setPixmap(self, pixmap: QPixmap | QImage) -> None:
+        pix = QPixmap.fromImage(pixmap) if isinstance(pixmap, QImage) else pixmap
+        self._cover_pixmap = pix if not pix.isNull() else None
+        super().setPixmap(pix)
+        self.update()
+
+    def set_extra_count(self, count: int) -> None:
+        self._extra_count = max(0, count)
+        self.update()
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        try:
+            rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            paint_cover_thumb(
+                painter,
+                rect,
+                self._cover_pixmap,
+                theme.tokens_for(self),
+                radius=8.0,
+                extra_count=self._extra_count,
+            )
+        finally:
+            painter.end()
+
+
+class _ThumbGrid(QWidget):
+    """Dải thu nhỏ gọn 1 hàng tối đa 4 ô vuông (`56×56`) cho lượt gửi/nhận nhiều ảnh (+ `+N`)."""
+
+    tile_clicked = Signal(Path)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("bubbleThumbGrid")
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(0, theme.SPACING[1], 0, 0)
+        self._grid.setSpacing(6)
+        self._tiles: list[_ThumbTile] = []
+        self._paths: list[Path] = []
+        self._path_keys: set[str] = set()
+        self._total = 0
+
+    def clear_grid(self) -> None:
+        for tile in self._tiles:
+            self._grid.removeWidget(tile)
+            tile.deleteLater()
+        self._tiles.clear()
+        self._paths.clear()
+        self._path_keys.clear()
+        self._total = 0
+        self.setVisible(False)
+
+    def has_path(self, path: Path) -> bool:
+        return os.path.normcase(os.fspath(path)) in self._path_keys
+
+    def set_total(self, total: int) -> None:
+        self._total = max(0, total)
+        self._sync_extra()
+
+    def add_tile(self, pixmap: QPixmap, path: Path) -> None:
+        key = os.path.normcase(os.fspath(path))
+        if key in self._path_keys or len(self._tiles) >= 4 or pixmap.isNull():
+            return
+        idx = len(self._tiles)
+        tile = _ThumbTile(self)
+        tile.setPixmap(pixmap)
+        tile.clicked.connect(lambda p=path: self.tile_clicked.emit(p))
+        self._grid.addWidget(tile, 0, idx)
+        self._tiles.append(tile)
+        self._paths.append(path)
+        self._path_keys.add(key)
+        self._sync_extra()
+        self.setVisible(len(self._tiles) >= 2)
+
+    def _sync_extra(self) -> None:
+        for i, tile in enumerate(self._tiles):
+            tile.set_extra_count(max(0, self._total - 4) if i == 3 else 0)
+
+
 class _Bubble(ChatBubble):
     """Phần chung: dòng 1 (icon, tên, cỡ, chỗ nút), vòng tiêu điểm, vẽ lại chữ khi đổi ngôn ngữ, móc
     vẽ chuyển động (`motion`: `ThreadMotion` của luồng, `ui.chat` gán)."""
@@ -571,6 +845,7 @@ class _Bubble(ChatBubble):
         super().__init__(side, parent)
         self.at = at
         self._thumb_path: Path | None = None
+        self._drag_origin: QPoint | None = None
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMinimumWidth(BUBBLE_MIN_WIDTH)
         self.icon_label = _IconLabel(_ICON)
@@ -580,6 +855,9 @@ class _Bubble(ChatBubble):
         self.thumb_label.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.thumb_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.thumb_label.clicked.connect(self._on_thumb_clicked)
+        self.thumb_grid = _ThumbGrid(self)
+        self.thumb_grid.setVisible(False)
+        self.thumb_grid.tile_clicked.connect(self.thumbnail_clicked)
         self.title_label = _ElidedLabel()
         title_font = self.title_label.font()
         title_font.setWeight(QFont.Weight.DemiBold)
@@ -596,22 +874,63 @@ class _Bubble(ChatBubble):
 
         names = QVBoxLayout()
         names.setContentsMargins(0, 0, 0, 0)
-        names.setSpacing(0)
+        names.setSpacing(2)
         names.addWidget(self.title_label)
         names.addWidget(self.size_label)
         self.head = QHBoxLayout()
         self.head.setContentsMargins(0, 0, 0, 0)
-        self.head.setSpacing(theme.SPACING[1])
-        self.head.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignTop)
-        self.head.addWidget(self.thumb_label, 0, Qt.AlignmentFlag.AlignTop)
+        self.head.setSpacing(theme.SPACING[2])
+        self.head.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.head.addWidget(self.thumb_label, 0, Qt.AlignmentFlag.AlignVCenter)
         self.head.addLayout(names, 1)
-        self.status_row = QHBoxLayout()
+        self._status_bar = QWidget(self)
+        self._status_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.status_row = QHBoxLayout(self._status_bar)
         self.status_row.setContentsMargins(0, 0, 0, 0)
         self.status_row.setSpacing(theme.SPACING[0])
-        self.status_row.addWidget(self.status_icon, 0, Qt.AlignmentFlag.AlignTop)
-        self.status_row.addWidget(self.status_label, 0, Qt.AlignmentFlag.AlignTop)
+        self.status_row.addWidget(self.status_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.status_row.addWidget(self.status_label, 0, Qt.AlignmentFlag.AlignVCenter)
         self.status_row.addStretch(1)
         self.body().addLayout(self.head)
+        self.body().addWidget(self.thumb_grid, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def add_grid_thumbnail(self, pixmap: QPixmap | None, path: Path, total: int) -> None:
+        """Thêm một ô ảnh vào lưới 2×2 (lượt nhiều ảnh)."""
+        if pixmap is None or pixmap.isNull():
+            return
+        self.thumb_grid.set_total(total)
+        self.thumb_grid.add_tile(pixmap, path)
+
+    def _drag_paths(self) -> Sequence[Path]:
+        """Danh sách file cục bộ có thể kéo ra ngoài từ bong bóng này (lớp con ghi đè)."""
+        return ()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_origin = event.position().toPoint()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if (
+            self._drag_origin is not None
+            and event.buttons() & Qt.MouseButton.LeftButton
+            and (event.position().toPoint() - self._drag_origin).manhattanLength()
+            >= QApplication.startDragDistance()
+        ):
+            paths = [p for p in self._drag_paths() if p.exists()]
+            self._drag_origin = None
+            if paths:
+                mime = QMimeData()
+                mime.setUrls([QUrl.fromLocalFile(str(p)) for p in paths])
+                drag = QDrag(self)
+                drag.setMimeData(mime)
+                drag.exec(Qt.DropAction.CopyAction)
+                return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        self._drag_origin = None
+        super().mouseReleaseEvent(event)
 
     def set_thumbnail(self, pixmap: QPixmap | None, path: Path | None = None) -> None:
         """Hiện ảnh thu nhỏ ở đầu bong bóng khi có pixmap hợp lệ, ngược lại giữ icon loại file."""

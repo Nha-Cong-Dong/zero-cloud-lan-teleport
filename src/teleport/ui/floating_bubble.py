@@ -339,6 +339,9 @@ class FloatingBubble(QWidget):
     open_requested = Signal()
     hide_requested = Signal()
     position_changed = Signal(int, int)
+    switch_device_requested = Signal(str)
+    pause_receiving_toggled = Signal(bool)
+    always_visible_toggled = Signal(bool)
 
     def __init__(
         self,
@@ -380,6 +383,22 @@ class FloatingBubble(QWidget):
         self._hide_action = QAction(self._menu)
         self._hide_action.triggered.connect(self.hide_requested)
         self._menu.addAction(self._hide_action)
+        self._menu.addSeparator()
+        self._open_action = QAction(self._menu)
+        self._open_action.triggered.connect(self.open_requested)
+        self._menu.addAction(self._open_action)
+        self._switch_menu = QMenu(self._menu)
+        theme.style_menu(self._switch_menu)
+        self._switch_menu_action = self._menu.addMenu(self._switch_menu)
+        self._pause_action = QAction(self._menu)
+        self._pause_action.setCheckable(True)
+        self._pause_action.triggered.connect(self.pause_receiving_toggled)
+        self._menu.addAction(self._pause_action)
+        self._always_visible_action = QAction(self._menu)
+        self._always_visible_action.setCheckable(True)
+        self._always_visible_action.triggered.connect(self.always_visible_toggled)
+        self._menu.addAction(self._always_visible_action)
+        self._targets_provider: Callable[[], list[tuple[str, str]]] | None = None
 
         self.retranslate()
 
@@ -421,7 +440,7 @@ class FloatingBubble(QWidget):
 
     def context_actions(self) -> list[QAction]:
         """Các mục menu ngữ cảnh của bong bóng theo thứ tự hiển thị."""
-        return [self._hide_action]
+        return list(self._menu.actions())
 
     def show_bubble(self, pos: tuple[int, int] | None = None) -> None:
         """Hiện bong bóng tại vị trí đã lưu (hút mép hiện tại) hoặc góc dưới phải màn hình chính."""
@@ -454,6 +473,33 @@ class FloatingBubble(QWidget):
             self._show_name_tag(animate=False)
         self.update()
 
+    def set_targets_provider(self, provider: Callable[[], list[tuple[str, str]]] | None) -> None:
+        self._targets_provider = provider
+
+    def set_menu_flags(
+        self, *, receiving_paused: bool | None = None, always_visible: bool | None = None
+    ) -> None:
+        if receiving_paused is not None:
+            self._pause_action.setChecked(bool(receiving_paused))
+        if always_visible is not None:
+            self._always_visible_action.setChecked(bool(always_visible))
+
+    def _rebuild_switch_menu(self) -> None:
+        self._switch_menu.clear()
+        targets = self._targets_provider() if self._targets_provider is not None else []
+        if not targets:
+            empty_label = QCoreApplication.translate("FloatingBubble", "Chưa có thiết bị đã ghép đôi")
+            empty = QAction(empty_label, self._switch_menu)
+            empty.setEnabled(False)
+            self._switch_menu.addAction(empty)
+            return
+        for dev_id, label in targets:
+            act = QAction(label, self._switch_menu)
+            act.setCheckable(True)
+            act.setChecked(dev_id == self._device_id)
+            act.triggered.connect(lambda _=False, i=dev_id: self.switch_device_requested.emit(i))
+            self._switch_menu.addAction(act)
+
     def retranslate(self) -> None:
         """Cập nhật chữ theo ngôn ngữ hiện tại."""
         t = QCoreApplication.translate
@@ -462,6 +508,10 @@ class FloatingBubble(QWidget):
             t("FloatingBubble", "Kéo thả file vào đây để gửi nhanh qua mạng nội bộ")
         )
         self._hide_action.setText(t("FloatingBubble", "Ẩn bong bóng"))
+        self._open_action.setText(t("FloatingBubble", "Mở cửa sổ chính"))
+        self._switch_menu.setTitle(t("FloatingBubble", "Chuyển thiết bị gắn"))
+        self._pause_action.setText(t("FloatingBubble", "Tạm dừng nhận"))
+        self._always_visible_action.setText(t("FloatingBubble", "Luôn hiện bong bóng"))
         self._update_tooltip()
         if not self._disposed and self._name_tag_visible():
             self._show_name_tag(animate=False)
@@ -535,6 +585,7 @@ class FloatingBubble(QWidget):
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         self._hide_name_tag()
+        self._rebuild_switch_menu()
         self._menu.popup(event.globalPos())
         event.accept()
 

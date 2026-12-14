@@ -89,6 +89,7 @@ from teleport.app.node import (
 )
 from teleport.app.pairing import PairingFinished, PairingPrompt
 from teleport.app.transfers import TransferUpdate
+from teleport.app.watch import WatchPortalEvent
 from teleport.lock import NodeLockedError
 from teleport.trust.identity import IdentityError
 from teleport.trust.store import TrustStoreError
@@ -276,6 +277,7 @@ class NodeHost(QObject):
     pairing_prompt = Signal(object)  # PairingPrompt
     pairing_finished = Signal(object)  # PairingFinished
     clipboard_event = Signal(object)  # ClipboardEvent
+    watch_event = Signal(object)  # WatchPortalEvent
     stopped = Signal()
 
     _relay = Signal(object)  # hàm không tham số, chạy trên thread Qt
@@ -325,6 +327,16 @@ class NodeHost(QObject):
         """Tên thiết bị của node (`Node.name`), có sau `started`; chưa qua `display_name`."""
         self._check_thread()
         return self._node_name
+
+    def take_clipboard_payload(self, clip_id: str | None) -> str | bytes | None:
+        """Lấy nội dung clipboard đầy đủ vừa nhận theo `clip_id` (an toàn đa luồng, bộ đệm RAM giới hạn)."""
+        if not clip_id:
+            return None
+        node = self._node
+        clip = None if node is None else node.clipboard
+        if clip is None:
+            return None
+        return clip.take_received_payload(clip_id)
 
     @property
     def receive_dir(self) -> Path | None:
@@ -519,6 +531,7 @@ class NodeHost(QObject):
                 save_args=opts.save_args,
                 clipboard=opts.clipboard,
                 on_clipboard_event=self._clipboard_callback,
+                on_watch_event=self._watch_callback,
                 enable_ipc=opts.enable_ipc,
                 suspend_sends=opts.suspend_sends,
             )
@@ -647,6 +660,9 @@ class NodeHost(QObject):
 
     def _clipboard_callback(self, event: ClipboardEvent) -> None:
         self._post(functools.partial(self.clipboard_event.emit, event))
+
+    def _watch_callback(self, event: WatchPortalEvent) -> None:
+        self._post(functools.partial(self.watch_event.emit, event))
 
     def _pairing_prompt_callback(self, prompt: PairingPrompt) -> None:
         """`on_prompt` của lõi: chỉ chuyển về thread Qt, không raise (raise → PROMPT_FAILED)."""

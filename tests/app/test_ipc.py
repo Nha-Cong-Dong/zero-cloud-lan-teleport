@@ -152,3 +152,163 @@ async def test_ipc_server_close_does_not_hang_with_open_client(tmp_path: Path, m
         assert not (tmp_path / IPC_INFO_FILE).exists()
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_ipc_send_streams_real_transfer_progress_and_filters_direction(tmp_path: Path):
+    from teleport.app.transfers import (
+        Direction,
+        TransferFinished,
+        TransferInfo,
+        TransferKey,
+        TransferProgress,
+        TransferResult,
+        TransferStatus,
+    )
+    from teleport.core.messages import FileEntry
+
+    listeners: list = []
+
+    class _DummyTransfers:
+        rate_limit: int | None = None
+
+        def transfers(self):
+            return []
+
+        def add_event_listener(self, cb):
+            listeners.append(cb)
+
+        def remove_event_listener(self, cb):
+            listeners.remove(cb)
+
+        async def send(self, device_id, paths, **kwargs):
+            return await fake_send(device_id, paths, **kwargs)
+
+    node = MagicMock()
+    node.identity.device_id = "11" * 16
+    node.name = "SenderPC"
+    node.port = 47474
+    node.devices.return_value = []
+    node.transfers = _DummyTransfers()
+
+    peer_id = "22" * 16
+    tid_send = "aa" * 16
+    tid_recv = "bb" * 16
+    send_key = TransferKey(peer_id, Direction.SEND, tid_send)
+    recv_key = TransferKey(peer_id, Direction.RECEIVE, tid_recv)
+    entry = FileEntry("demo.bin", 1000, 0)
+    send_info = TransferInfo(
+        key=send_key,
+        status=TransferStatus.TRANSFERRING,
+        files=(entry,),
+        names=("demo.bin",),
+        file_index=0,
+        done_bytes=500,
+        unsynced_bytes=0,
+        total_bytes=1000,
+    )
+    recv_info = TransferInfo(
+        key=recv_key,
+        status=TransferStatus.TRANSFERRING,
+        files=(entry,),
+        names=("demo.bin",),
+        file_index=0,
+        done_bytes=1000,
+        unsynced_bytes=0,
+        total_bytes=1000,
+    )
+
+    async def fake_send(device_id, paths, **kwargs):
+        assert kwargs.get("use_delta") is False
+
+        async def _emit_later():
+            await asyncio.sleep(0.02)
+            # Lượt RECEIVE cùng peer không được kết thúc nhầm lệnh send
+            for cb in list(listeners):
+                cb(TransferFinished(recv_info, TransferResult.DONE, False, None, None, None))
+                cb(
+                    TransferProgress(
+                        info=send_info,
+                        bytes_per_second=12345.0,
+                        eta=0.1,
+                        shown_bytes=600,
+                        idle_seconds=0.0,
+                    )
+                )
+                cb(TransferFinished(send_info, TransferResult.DONE, False, None, None, None))
+
+        bg_task = asyncio.create_task(_emit_later())
+        bg_task.add_done_callback(lambda _t: None)
+        return send_key
+
+    sample = tmp_path / "demo.bin"
+    sample.write_bytes(b"x" * 100)
+
+    server = IpcServer(tmp_path, node)
+    await server.start()
+    events: list[dict] = []
+    try:
+        client = await try_connect_ipc(tmp_path)
+        assert client is not None
+        try:
+            ok = await client.send(
+                [sample],
+                [peer_id],
+                rate_limit=128 * 1024,
+                on_event=events.append,
+                use_delta=False,
+                address=("192.168.1.9", 47474),
+            )
+            assert ok is True
+        finally:
+            await client.close()
+    finally:
+        await server.close()
+
+    node.connect_hint.assert_called_once_with(peer_id, ["192.168.1.9"], 47474)
+    assert node.transfers.rate_limit is None  # đã khôi phục sau khi kết thúc
+    assert listeners == []  # đã gỡ sạch listener
+    prog = [e for e in events if e.get("event") == "progress"]
+    assert len(prog) == 1
+    assert prog[0]["bytes_sent"] == 600
+    assert prog[0]["total_bytes"] == 1000
+    assert prog[0]["speed"] == 12345.0
+    fin = [e for e in events if e.get("event") == "finished"]
+    assert len(fin) == 1
+    assert fin[0]["transfer_id"] == tid_send
+
+
+@pytest.mark.asyncio
+async def test_ipc_unpair_resolves_device_name_and_prefix(tmp_path: Path):
+    from teleport.app.devices import DeviceView
+
+    peer_id = "aa" * 16
+    node = MagicMock()
+    node.identity.device_id = "11" * 16
+    node.name = "Host"
+    node.port = 47474
+    node.devices.return_value = [
+        DeviceView(peer_id, "May-Khach", "windows", True, True, True, ("127.0.0.1",), 47474)
+    ]
+
+    async def fake_unpair(did: str):
+        assert did == peer_id
+        return type("TD", (), {"device_id": peer_id, "name": "May-Khach"})()
+
+    node.unpair.side_effect = fake_unpair
+
+    server = IpcServer(tmp_path, node)
+    await server.start()
+    try:
+        client = await try_connect_ipc(tmp_path)
+        assert client is not None
+        try:
+            res = await client.unpair("May-Khach")
+            assert res["status"] == "ok"
+            assert res["device_id"] == peer_id
+            missing = await client.unpair("khong-ton-tai")
+            assert missing["error"] == "device_not_found"
+        finally:
+            await client.close()
+    finally:
+        await server.close()

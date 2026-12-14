@@ -154,9 +154,11 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QFrame,
+    QLabel,
     QLineEdit,
     QListView,
     QMenu,
+    QPushButton,
     QSizePolicy,
     QStyle,
     QStyledItemDelegate,
@@ -210,6 +212,9 @@ PRESENCE_ROLE = Qt.ItemDataRole.UserRole + 20  # widgets.Presence của chấm a
 STATUS_ROLE = Qt.ItemDataRole.UserRole + 21  # chữ dòng phụ
 TONE_ROLE = Qt.ItemDataRole.UserRole + 22  # StatusTone của dòng phụ
 TIME_ROLE = Qt.ItemDataRole.UserRole + 23  # chữ giờ (rỗng nếu chưa có hoạt động)
+UNREAD_ROLE = Qt.ItemDataRole.UserRole + 24  # số tin nhắn chưa đọc (int)
+PINNED_ROLE = Qt.ItemDataRole.UserRole + 25  # máy có được ghim lên đầu không (bool)
+NICKNAME_ROLE = Qt.ItemDataRole.UserRole + 26  # biệt danh cục bộ (str | None)
 
 MIN_ROW_HEIGHT = 64  # px, nền của một hàng (chưa tính khe giữa hai hàng)
 ROW_GAP = 2  # px, khe giữa hai hàng, nằm trong sizeHint (nền chừa 1 px trên, 1 px dưới)
@@ -321,6 +326,8 @@ def _active_text(view_active: ActiveTransfer) -> str:
         if percent is None:
             return t("Conversations", "Đang nối lại")
         return texts.fill(t("Conversations", "Đang nối lại · {percent}"), percent=percent)
+    if status is TransferStatus.PAUSED:
+        return t("Conversations", "Đã tạm dừng")
     if status is TransferStatus.WAITING:
         return (
             t("Conversations", "Đang chờ trả lời") if sending else t("Conversations", "Đang chờ bạn trả lời")
@@ -425,6 +432,9 @@ class ConversationModel(QSortFilterProxyModel):
         else:
             super().__init__(source if parent is None else parent)
         self._activity: dict[str, DeviceActivity] = {}
+        self._unread: dict[str, int] = {}
+        self._pinned: dict[str, bool] = {}
+        self._nicknames: dict[str, str] = {}
         self._filter_text = ""
         self.setDynamicSortFilter(True)
         if isinstance(source, DeviceListModel):
@@ -465,7 +475,52 @@ class ConversationModel(QSortFilterProxyModel):
     def clear_activity(self) -> None:
         """Quên mọi hoạt động (host mới)."""
         self._activity.clear()
+        self._unread.clear()
         self.invalidate()
+
+    def unread_count(self, device_id: str) -> int:
+        return self._unread.get(device_id, 0)
+
+    def increment_unread(self, device_id: str) -> None:
+        self._unread[device_id] = self._unread.get(device_id, 0) + 1
+        row = self.row_of(device_id)
+        if row >= 0:
+            idx = self.index(row, 0)
+            self.dataChanged.emit(idx, idx)
+
+    def clear_unread(self, device_id: str) -> None:
+        if self._unread.pop(device_id, 0):
+            row = self.row_of(device_id)
+            if row >= 0:
+                idx = self.index(row, 0)
+                self.dataChanged.emit(idx, idx)
+
+    def is_pinned(self, device_id: str) -> bool:
+        return bool(self._pinned.get(device_id, False))
+
+    def nickname(self, device_id: str) -> str | None:
+        return self._nicknames.get(device_id)
+
+    def set_device_meta(
+        self,
+        *,
+        pinned: dict[str, bool] | None = None,
+        nicknames: dict[str, str | None] | None = None,
+    ) -> None:
+        changed = False
+        if pinned is not None:
+            norm_p = {k: bool(v) for k, v in pinned.items() if v}
+            if norm_p != self._pinned:
+                self._pinned = norm_p
+                changed = True
+        if nicknames is not None:
+            norm_n = {k: v for k, v in nicknames.items() if isinstance(v, str) and v.strip()}
+            if norm_n != self._nicknames:
+                self._nicknames = norm_n
+                changed = True
+        if changed:
+            self.invalidate()
+            self.refresh()
 
     def device(self, device_id: str) -> DeviceView | None:
         """View của máy nếu đang có trong danh sách (đã ghép đôi), không thì None."""
@@ -528,15 +583,26 @@ class ConversationModel(QSortFilterProxyModel):
         if not self._filter_text:
             return True
         label = texts.peer_label(view.name, view.device_id).casefold()
-        return self._filter_text in label or self._filter_text in view.device_id.casefold()
+        nick = (self._nicknames.get(view.device_id) or "").casefold()
+        return (
+            self._filter_text in label
+            or (bool(nick) and self._filter_text in nick)
+            or self._filter_text in view.device_id.casefold()
+        )
 
     def lessThan(self, source_left: _Index, source_right: _Index) -> bool:
         left, right = source_left.data(DEVICE_ROLE), source_right.data(DEVICE_ROLE)
         if not isinstance(left, DeviceView) or not isinstance(right, DeviceView):
             return False
-        return conversation_sort_key(left, self.activity(left.device_id)) < conversation_sort_key(
-            right, self.activity(right.device_id)
+        left_key = (
+            not self._pinned.get(left.device_id, False),
+            conversation_sort_key(left, self.activity(left.device_id)),
         )
+        right_key = (
+            not self._pinned.get(right.device_id, False),
+            conversation_sort_key(right, self.activity(right.device_id)),
+        )
+        return left_key < right_key
 
     def data(self, index: _Index, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
         if not index.isValid():
@@ -548,7 +614,14 @@ class ConversationModel(QSortFilterProxyModel):
         view = super().data(index, DEVICE_ROLE)
         if not isinstance(view, DeviceView):
             return None
-        name = texts.peer_label(view.name, view.device_id)
+        if role == UNREAD_ROLE:
+            return self._unread.get(view.device_id, 0)
+        if role == PINNED_ROLE:
+            return bool(self._pinned.get(view.device_id, False))
+        if role == NICKNAME_ROLE:
+            return self._nicknames.get(view.device_id)
+        nick = self._nicknames.get(view.device_id)
+        name = nick if nick else texts.peer_label(view.name, view.device_id)
         if role == Qt.ItemDataRole.DisplayRole:
             return name
         activity = self.activity(view.device_id)
@@ -751,6 +824,13 @@ class ConversationDelegate(QStyledItemDelegate):
     # -- Bên trong ------------------------------------------------------------------------------
 
     @staticmethod
+    def _avatar_kind_for(index: _Index) -> AvatarKind:
+        view = index.data(DEVICE_ROLE)
+        if isinstance(view, DeviceView) and (view.os or "").lower() == "android":
+            return AvatarKind.PHONE
+        return AvatarKind.DESKTOP
+
+    @staticmethod
     def _avatar(
         painter: QPainter,
         rect: QRectF,
@@ -760,11 +840,12 @@ class ConversationDelegate(QStyledItemDelegate):
         dpr: float,
         previous: Presence | None = None,
         progress: float = 1.0,
+        kind: AvatarKind = AvatarKind.DESKTOP,
     ) -> None:
         paint_avatar(
             painter,
             rect,
-            kind=AvatarKind.DESKTOP,
+            kind=kind,
             presence=presence,
             emphasis=False,
             ring=ring,
@@ -795,7 +876,17 @@ class ConversationDelegate(QStyledItemDelegate):
         progress: float = 1.0,
     ) -> None:
         avatar = QRectF(rect.left() + _PADDING, rect.center().y() - AVATAR_SIZE / 2, AVATAR_SIZE, AVATAR_SIZE)
-        self._avatar(painter, avatar, presence, ring, t, dpr, previous, progress)
+        self._avatar(
+            painter,
+            avatar,
+            presence,
+            ring,
+            t,
+            dpr,
+            previous,
+            progress,
+            kind=self._avatar_kind_for(index),
+        )
 
         painter.save()
         if presence is Presence.OFFLINE and not drop_count:
@@ -822,6 +913,17 @@ class ConversationDelegate(QStyledItemDelegate):
                 when,
             )
             name_right = right - width - _TIME_GAP
+        pinned = bool(index.data(PINNED_ROLE))
+        if pinned and name_right - left > 18:
+            # Dấu ghim nét đơn tối giản (không dùng emoji)
+            px = name_right - 9.0
+            py = top + name_h / 2.0
+            painter.save()
+            painter.setPen(QPen(t.accent_text, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(int(px - 3), int(py - 4), int(px + 3), int(py - 4))
+            painter.drawLine(int(px), int(py - 4), int(px), int(py + 4))
+            painter.restore()
+            name_right -= 14.0
         name = index.data(Qt.ItemDataRole.DisplayRole)
         name = name if isinstance(name, str) else ""
         name_width = max(0.0, name_right - left)
@@ -852,6 +954,22 @@ class ConversationDelegate(QStyledItemDelegate):
             icon = QRectF(line.left(), line.center().y() - _WARNING_ICON / 2, _WARNING_ICON, _WARNING_ICON)
             self._warning_icon(painter, icon, icon_color, dpr)
             line.setLeft(line.left() + _WARNING_ICON + 4)
+        unread_raw = index.data(UNREAD_ROLE)
+        unread = int(unread_raw) if isinstance(unread_raw, int) and unread_raw > 0 else 0
+        if unread and not drop_count and line.width() > 36:
+            badge_text = "99+" if unread > 99 else str(unread)
+            badge_w = max(18.0, float(caption_metrics.horizontalAdvance(badge_text) + 10))
+            badge_h = 18.0
+            badge_rect = QRectF(line.right() - badge_w, line.center().y() - badge_h / 2.0, badge_w, badge_h)
+            painter.save()
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(t.accent)
+            painter.drawRoundedRect(badge_rect, badge_h / 2.0, badge_h / 2.0)
+            painter.setPen(t.accent_text)
+            painter.setFont(self._caption_font)
+            painter.drawText(badge_rect, int(Qt.AlignmentFlag.AlignCenter), badge_text)
+            painter.restore()
+            line.setRight(badge_rect.left() - 6.0)
         painter.setFont(self._caption_font)
         painter.setPen(color)
         painter.drawText(
@@ -889,7 +1007,26 @@ class ConversationDelegate(QStyledItemDelegate):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(avatar.adjusted(-2, -2, 2, 2))
             painter.restore()
-        self._avatar(painter, avatar, presence, ring, t, dpr, previous, progress)
+        self._avatar(
+            painter,
+            avatar,
+            presence,
+            ring,
+            t,
+            dpr,
+            previous,
+            progress,
+            kind=self._avatar_kind_for(index),
+        )
+        unread_raw = index.data(UNREAD_ROLE)
+        unread = int(unread_raw) if isinstance(unread_raw, int) and unread_raw > 0 else 0
+        if unread:
+            dot = QRectF(cell.right() - 10, cell.top() + 2, 8, 8)
+            painter.save()
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(t.accent_strong)
+            painter.drawEllipse(dot)
+            painter.restore()
         tone = _role_tone(index)
         if tone in (StatusTone.WARNING, StatusTone.DANGER):
             color = t.danger if tone is StatusTone.DANGER else t.warning
@@ -1402,6 +1539,8 @@ class ConversationList(QWidget):
     open_requested = Signal(str)  # Enter, bấm đúp: mở cuộc trò chuyện (tiêu điểm vào thanh gửi)
     drop_hint_requested = Signal(str)  # thả chỗ không có máy: radar.drop_hint_text()
     unpair_requested = Signal(str)
+    pin_toggled = Signal(str, bool)  # device_id, pinned
+    nickname_requested = Signal(str)  # device_id
     add_device_requested = Signal()  # “＋ Ghép đôi máy mới”
     current_changed = Signal(object)  # device_id đang chọn (str) hay None; phát khi đổi thật
 
@@ -1461,6 +1600,24 @@ class ConversationList(QWidget):
         self._layout.setSpacing(_LIST_SPACING)
         self._layout.addWidget(self.filter_edit)
         self._layout.addWidget(self.list_view)
+        self.filter_empty_box = QWidget(self)
+        self.filter_empty_box.setObjectName("conversationsFilterEmpty")
+        empty_box_layout = QVBoxLayout(self.filter_empty_box)
+        m = theme.SPACING[2]
+        empty_box_layout.setContentsMargins(m, m, m, m)
+        empty_box_layout.setSpacing(theme.SPACING[1])
+        self.filter_empty_label = QLabel(self.filter_empty_box)
+        self.filter_empty_label.setObjectName("conversationsFilterEmptyLabel")
+        self.filter_empty_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.filter_empty_label.setWordWrap(True)
+        self.filter_empty_label.setProperty(theme.TONE_PROPERTY, "muted")
+        self.filter_clear_button = QPushButton(self.filter_empty_box)
+        self.filter_clear_button.setObjectName("conversationsFilterClearButton")
+        self.filter_clear_button.clicked.connect(self.filter_edit.clear)
+        empty_box_layout.addWidget(self.filter_empty_label)
+        empty_box_layout.addWidget(self.filter_clear_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.filter_empty_box.setVisible(False)
+        self._layout.addWidget(self.filter_empty_box)
         self._layout.addWidget(self.add_button)
         self._layout.addStretch(1)
         QWidget.setTabOrder(self.filter_edit, self.list_view)
@@ -1565,6 +1722,16 @@ class ConversationList(QWidget):
             multi_action.triggered.connect(self.send_multi_requested)
             menu.addAction(multi_action)
         if view.paired:
+            is_pin = self.model.is_pinned(view.device_id)
+            pin_label = t("Conversations", "Bỏ ghim") if is_pin else t("Conversations", "Ghim lên đầu")
+            pin_action = QAction(pin_label, menu)
+            pin_action.triggered.connect(
+                lambda _=False, i=view.device_id, nxt=not is_pin: self.pin_toggled.emit(i, nxt)
+            )
+            menu.addAction(pin_action)
+            nick_action = QAction(t("Conversations", "Đặt biệt danh…"), menu)
+            nick_action.triggered.connect(lambda _=False, i=view.device_id: self.nickname_requested.emit(i))
+            menu.addAction(nick_action)
             action = QAction(t("Conversations", "Hủy ghép đôi…"), menu)
             action.triggered.connect(lambda _=False, i=view.device_id: self._request_unpair(i))
             menu.addAction(action)
@@ -1639,6 +1806,8 @@ class ConversationList(QWidget):
             )
         )
         self.add_button.set_label(t("Conversations", "Ghép đôi máy mới"))
+        self.filter_empty_label.setText(t("Conversations", "Không tìm thấy thiết bị phù hợp."))
+        self.filter_clear_button.setText(t("Conversations", "Xóa bộ lọc"))
         self.model.refresh()
 
     # ---- Kéo thả vào phần còn lại ----------------------------------------------------------------
@@ -1701,6 +1870,13 @@ class ConversationList(QWidget):
         self._update_filter_visibility()
         rows = self.model.rowCount()
         self.list_view.setVisible(rows > 0)
+        filter_empty = (
+            rows == 0
+            and not self._compact
+            and self.model.unfiltered_count() > 0
+            and bool(self.filter_edit.text().strip())
+        )
+        self.filter_empty_box.setVisible(filter_empty)
         # Khi chưa có máy đã ghép đôi nào, màn rỗng trung tâm đã có nút “Tìm máy mới” nổi bật.
         self.add_button.setVisible(self.model.unfiltered_count() > 0)
         self._update_height()

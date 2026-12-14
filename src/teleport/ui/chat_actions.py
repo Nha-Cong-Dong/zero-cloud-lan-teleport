@@ -164,6 +164,21 @@ def drop_paths(self: ChatView, paths: list[Path]) -> bool:
     return True
 
 
+def stage_drop_paths(self: ChatView, paths: list[Path]) -> bool:
+    """Xếp chờ các file/thư mục vừa thả vào khay đính kèm để gửi gộp 1 lượt khi bấm Gửi."""
+    if not paths:
+        return False
+    device_id = self._device_id
+    if device_id is None:
+        self.drop_hint_requested.emit(drop_hint_text())
+        return False
+    view = self._devices.device(device_id)
+    if view is not None and not can_receive_files(view):
+        return False
+    self.stage_paths(device_id, paths)
+    return True
+
+
 # ---- Dán file -------------------------------------------------------------------------------
 
 
@@ -200,9 +215,29 @@ def _cancel_clicked(self: ChatView, bubble: TransferBubble) -> None:
         self.cancel_requested.emit(bubble.key)
 
 
+def _pause_clicked(self: ChatView, bubble: TransferBubble) -> None:
+    if not bubble.finished and bubble.offer_panel is None and self._bubbles.get(bubble.key) is bubble:
+        self.pause_requested.emit(bubble.key)
+
+
+def _resume_clicked(self: ChatView, bubble: TransferBubble) -> None:
+    if not bubble.finished and bubble.offer_panel is None and self._bubbles.get(bubble.key) is bubble:
+        self.resume_requested.emit(bubble.key)
+
+
+def _prioritize_clicked(self: ChatView, bubble: TransferBubble) -> None:
+    if not bubble.finished and self._bubbles.get(bubble.key) is bubble:
+        self.prioritize_requested.emit(bubble.key)
+
+
 def _resend_clicked(self: ChatView, bubble: TransferBubble) -> None:
     if self._bubbles.get(bubble.key) is bubble:
         self.resend_requested.emit(bubble.key)
+
+
+def _resend_history_clicked(self: ChatView, device_id: str, paths: list[Path]) -> None:
+    if paths:
+        self.send_files_requested.emit(device_id, paths)
 
 
 def _open_transfer(self: ChatView, bubble: TransferBubble) -> None:
@@ -258,6 +293,26 @@ def _request_bubble_thumb(self: ChatView, bubble: TransferBubble | HistoryBubble
     )
 
 
+def _request_bubble_grid_thumbs(
+    self: ChatView, bubble: TransferBubble | HistoryBubble, paths: Sequence[Path]
+) -> None:
+    imgs = [p for p in paths if p.is_absolute() and is_thumbnailable(p)]
+    if len(imgs) < 2:
+        return
+    dpr = float(self.devicePixelRatioF() or 1.0)
+    total = len(imgs)
+    bubble.thumb_grid.set_total(total)
+    for img_path in imgs[:4]:
+        if bubble.thumb_grid.has_path(img_path):
+            continue
+
+        def _on_tile(pix: QPixmap | None, p: Path = img_path, tot: int = total) -> None:
+            if isValid(bubble):
+                bubble.add_grid_thumbnail(pix, p, tot)
+
+        self._thumbs.request(img_path, _on_tile, size=72, dpr=dpr)
+
+
 def _collect_preview_gallery(self: ChatView) -> list[Path]:
     """Thu thập danh sách ảnh hiện có trong luồng đang mở (theo thứ tự cũ → mới)."""
     thread = self._threads.get(self._device_id) if self._device_id is not None else None
@@ -265,8 +320,14 @@ def _collect_preview_gallery(self: ChatView) -> list[Path]:
     gallery: list[Path] = []
     for b in source_bubbles:
         if isinstance(b, HistoryBubble):
-            saved = b.entry.saved_path
-            cands = [Path(saved)] if saved else []
+            if b.entry.saved_paths:
+                cands = [Path(s) for s in b.entry.saved_paths]
+            elif b.entry.saved_path:
+                cands = [Path(b.entry.saved_path)]
+            elif b.entry.source_paths:
+                cands = [Path(s) for s in b.entry.source_paths]
+            else:
+                cands = []
         elif isinstance(b, TransferBubble):
             cands = list(b.saved_paths) if b.saved_paths else ([b.last_path] if b.last_path else [])
         else:
@@ -336,15 +397,17 @@ def _on_panel_unpair(self: ChatView) -> None:
 
 
 def _sync_info_panel(self: ChatView) -> None:
+    narrow = self.width() < self._MANUAL_PANEL_MIN_WIDTH
     if not (self._quick_actions_available and self._device_id is not None):
         shown = False
     elif self._info_user_pref is not None:
-        shown = self._info_user_pref and self.width() >= self._MANUAL_PANEL_MIN_WIDTH
+        shown = self._info_user_pref and not narrow
     else:
         # Mặc định đóng ngăn thông tin để dành trọn không gian cho luồng gửi/nhận chính.
         shown = False
     if self.info_panel.isHidden() == shown:
         self.info_panel.setVisible(shown)
+    self.header.set_narrow_more_visible(narrow)
     self.header.set_info_active(shown)
 
 
@@ -551,7 +614,13 @@ def _update_header(self: ChatView) -> None:
     view = self._devices.device(device_id)
     name = self._peer(device_id, None)
     status, presence = self._header_status(view)
-    self.header.set_device(name, status, presence, key=device_id)
+    self.header.set_device(
+        name,
+        status,
+        presence,
+        key=device_id,
+        os_name=None if view is None else view.os,
+    )
     self.info_panel.set_floating_bubble(
         self._floating_bubble_device is not None and device_id == self._floating_bubble_device
     )
@@ -618,9 +687,14 @@ def _request_push_clipboard(self: ChatView) -> None:
 def _request_send_text(self: ChatView) -> None:
     if self._device_id is None:
         return
+    device_id = self._device_id
+    staged = list(self.staged_paths(device_id))
     text = self.composer.text_input.text().strip()
+    if staged:
+        self.clear_staged(device_id)
+        self.send_files_requested.emit(device_id, staged)
     if text:
-        self.send_text_requested.emit(self._device_id, text)
+        self.send_text_requested.emit(device_id, text)
 
 
 def _on_pick_shortcut(self: ChatView) -> None:
@@ -628,32 +702,79 @@ def _on_pick_shortcut(self: ChatView) -> None:
         self.pick_files_requested.emit(self._device_id)
 
 
-def _paste_media_or_files(self: ChatView) -> bool:
+def _paste_media_or_files(
+    self: ChatView,
+    *,
+    stage: bool = True,
+    mime: QMimeData | None = None,
+) -> bool:
     import teleport.ui.chat as _chat
 
-    mime = _chat._clipboard_mime()
-    if mime is None:
+    data = _chat._clipboard_mime() if mime is None else mime
+    if data is None:
         return False
-    paths = send.clipboard_paths(mime)
+    paths = send.clipboard_paths(data)
     if paths:
         if self._device_id is None:
             self.drop_hint_requested.emit(paste_no_device_text())
             return True
-        self.drop_paths(paths)
+        view = self._devices.device(self._device_id)
+        if view is not None and not can_receive_files(view):
+            return True
+        if stage:
+            self.stage_paths(self._device_id, paths)
+        else:
+            self.drop_paths(paths)
         return True
-    if mime.hasImage():
-        img_path = _chat.save_clipboard_image(mime)
+    if data.hasImage():
+        img_path = _chat.save_clipboard_image(data)
         if img_path is not None:
             if self._device_id is None:
                 self.drop_hint_requested.emit(paste_no_device_text())
                 return True
-            self.drop_paths([img_path])
+            view = self._devices.device(self._device_id)
+            if view is not None and not can_receive_files(view):
+                return True
+            if stage:
+                self.stage_paths(self._device_id, [img_path])
+            else:
+                self.drop_paths([img_path])
             return True
     return False
 
 
+def _handle_text_input_paste(self: ChatView, source: QMimeData) -> bool:
+    return self._paste_media_or_files(stage=True, mime=source)
+
+
+def insert_text_into_composer(self: ChatView, text: str) -> None:
+    if not text:
+        return
+    self.composer.text_input.insertPlainText(text)
+    self.composer.text_input.setFocus(Qt.FocusReason.OtherFocusReason)
+
+
+def paste_clipboard_into_composer(self: ChatView) -> bool:
+    """Dán ảnh, file (vào khay xếp chờ) hoặc chữ (vào ô nhập) từ clipboard hiện tại."""
+    import teleport.ui.chat as _chat
+
+    if self._paste_media_or_files(stage=True):
+        return True
+    mime = _chat._clipboard_mime()
+    if mime is not None and mime.hasText():
+        txt = mime.text()
+        if txt.strip():
+            self.insert_text_into_composer(txt)
+            return True
+    self.show_notice(
+        lambda: QCoreApplication.translate("Chat", "Bộ nhớ tạm hiện đang trống."),
+        level=InfoLevel.INFO,
+    )
+    return False
+
+
 def _on_paste_shortcut(self: ChatView) -> None:
-    if self.isVisible() and self._paste_media_or_files():
+    if self.isVisible() and self._paste_media_or_files(stage=True):
         return
     self.paste_from_clipboard()
 

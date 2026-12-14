@@ -999,7 +999,7 @@ def test_chat_bubble_body_margins_and_content(qtbot):
     b = ChatBubble(Direction.OUT)
     body = b.body()
     assert isinstance(body, QVBoxLayout)
-    assert body.contentsMargins() == QMargins(14, 10, 14, 10)
+    assert body.contentsMargins() == QMargins(10, 8, 10, 8)
     assert body.spacing() == 6
     label = QLabel("phim-4k.mkv")
     body.addWidget(label)

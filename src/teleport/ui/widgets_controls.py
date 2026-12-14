@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QObject, QPoint, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFontMetrics,
     QHideEvent,
     QKeyEvent,
+    QKeySequence,
     QPainter,
     QPaintEvent,
     QPalette,
@@ -600,6 +601,7 @@ class ChatInputEdit(QPlainTextEdit):
         self._min_lines = max(1, min_lines)
         self._max_lines = max(self._min_lines, max_lines)
         self._last_height = 0
+        self._paste_handler: Callable[[QMimeData], bool] | None = None
         self.setProperty(theme.CHAT_INPUT_PROPERTY, "true")
         self.setTabChangesFocus(True)
         self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
@@ -618,6 +620,30 @@ class ChatInputEdit(QPlainTextEdit):
     def setText(self, value: str) -> None:
         """Đặt toàn bộ văn bản thuần trong ô nhập (tương thích `QLineEdit.setText()`)."""
         self.setPlainText(value)
+
+    def set_paste_handler(self, handler: Callable[[QMimeData], bool] | None) -> None:
+        """Gắn hàm chặn dán ảnh/file (trả True nếu đã đưa vào khay xếp chờ)."""
+        self._paste_handler = handler
+
+    def event(self, event: QEvent) -> bool:
+        if (
+            event.type() == QEvent.Type.ShortcutOverride
+            and isinstance(event, QKeyEvent)
+            and event.matches(QKeySequence.StandardKey.Paste)
+        ):
+            event.accept()
+            return True
+        return super().event(event)
+
+    def canInsertFromMimeData(self, source: QMimeData) -> bool:
+        if self._paste_handler is not None and (source.hasImage() or source.hasUrls()):
+            return True
+        return super().canInsertFromMimeData(source)
+
+    def insertFromMimeData(self, source: QMimeData) -> None:
+        if self._paste_handler is not None and self._paste_handler(source):
+            return
+        super().insertFromMimeData(source)
 
     def _sync_height(self, *_args: object) -> None:
         if not self.toPlainText():

@@ -45,6 +45,7 @@ from teleport.core.routing import (
     RoutingRule,
     parse_patterns,
     routing_rule_to_dict,
+    test_routing_rules,
 )
 from teleport.core.watch import MAX_WATCH_PORTALS, WatchPortalRule, watch_portal_to_dict
 from teleport.lock import NodeLock, NodeLockedError
@@ -58,6 +59,7 @@ _TRANSFER_STATE_LABELS = {
     "transferring": "đang truyền",
     "verifying": "đang kiểm tra",
     "reconnecting": "đang nối lại",
+    "paused": "đang tạm dừng",
     "pending": "đang tạm dừng",
 }
 
@@ -372,6 +374,17 @@ async def run_guest(args: argparse.Namespace, stdout: Any = sys.stdout, stderr: 
         else:
             stop_event.set()
 
+    font_bytes: bytes | None = None
+    try:
+        from importlib import resources as _res
+
+        font_pkg = _res.files("teleport.ui.assets.fonts")
+        font_file = font_pkg.joinpath("BricolageGrotesque.ttf")
+        if font_file.is_file():
+            font_bytes = font_file.read_bytes()
+    except Exception:
+        font_bytes = None
+
     manager = WebGuestManager(
         receive_dir=recv_dir,
         inactivity_timeout=args.timeout,
@@ -379,6 +392,7 @@ async def run_guest(args: argparse.Namespace, stdout: Any = sys.stdout, stderr: 
         on_upload_complete=on_upload_complete,
         on_session_timeout=on_session_timeout,
         on_text_received=on_text_received,
+        font_bytes=font_bytes,
     )
 
     try:
@@ -609,21 +623,80 @@ def _remove_by_prefix[T: (RoutingRule, WatchPortalRule)](
     return items, None, matches
 
 
+def _try_ipc_call(
+    directory: Path, fn_name: str, *call_args: Any, **call_kwargs: Any
+) -> tuple[bool, dict[str, Any]]:
+    """Thử gọi một lệnh IPC tới daemon đang chạy; trả `(used_ipc, response)`."""
+    import teleport.cli as _cli
+
+    async def _run() -> tuple[bool, dict[str, Any]]:
+        client = await _cli.try_connect_ipc(directory)
+        if client is None:
+            return False, {}
+        try:
+            method = getattr(client, fn_name)
+            return True, await method(*call_args, **call_kwargs)
+        finally:
+            await client.close()
+
+    try:
+        return asyncio.run(_run())
+    except (OSError, IpcClientError, IpcProtocolError):
+        return False, {}
+
+
 def cmd_routing_list(args: argparse.Namespace) -> int:
     directory = _config(args)
-    settings = Settings.load(directory)
-    items = [routing_rule_to_dict(r) for r in settings.routing_rules]
+    used_ipc, res = _try_ipc_call(directory, "routing_list")
+    if used_ipc and res.get("status") == "ok":
+        items = list(res.get("routing_rules", []))
+    else:
+        settings = Settings.load(directory)
+        items = [routing_rule_to_dict(r) for r in settings.routing_rules]
     if getattr(args, "json", False):
         print(json.dumps({"routing_rules": items}, ensure_ascii=False))
         return 0
-    if not settings.routing_rules:
+    if not items:
         print("Chưa có quy tắc phân loại thư mục nhận nào.")
         return 0
-    for r in settings.routing_rules:
-        pats = ", ".join(r.patterns) if r.patterns else "*"
-        src = r.device_id[:8] if r.device_id else "mọi máy"
-        state = "bật" if r.enabled else "tắt"
-        print(f"{r.id}  {r.name}  [{pats}]  ({src}) -> {r.destination}  [{state}]")
+    for r in items:
+        pats = ", ".join(r.get("patterns", [])) if r.get("patterns") else "*"
+        excl_list = r.get("exclude_patterns", [])
+        excl = f" trừ: {', '.join(excl_list)}" if excl_list else ""
+        src = str(r.get("device_id"))[:8] if r.get("device_id") else "mọi máy"
+        state = "bật" if r.get("enabled", True) else "tắt"
+        print(f"{r['id']}  {r['name']}  [{pats}{excl}]  ({src}) -> {r['destination']}  [{state}]")
+    return 0
+
+
+def cmd_routing_test(args: argparse.Namespace) -> int:
+    output = _Output(sys.stdout, sys.stderr, bool(getattr(args, "json", False)))
+    directory = _config(args)
+    from_query = getattr(args, "from_device", None)
+    device_id: str | None = None
+    if from_query is not None:
+        try:
+            device_id = find_trusted(directory, from_query).device_id
+        except (ConfigDirError, TrustStoreError, DeviceNotFound, AmbiguousDevice) as e:
+            output.error("device_lookup_error", str(e))
+            return 1
+    settings = Settings.load(directory)
+    matched = test_routing_rules(settings.routing_rules, filename=args.filename, device_id=device_id)
+    if output.json:
+        print(
+            json.dumps(
+                {
+                    "filename": args.filename,
+                    "matched": routing_rule_to_dict(matched) if matched is not None else None,
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    if matched is None:
+        print(f"{args.filename} -> thư mục nhận mặc định (không khớp quy tắc nào).")
+    else:
+        print(f"{args.filename} -> [{matched.id}] {matched.name} ({matched.destination})")
     return 0
 
 
@@ -648,6 +721,7 @@ def cmd_routing_add(args: argparse.Namespace) -> int:
 
     try:
         patterns = _collect_cli_patterns(getattr(args, "pattern", None))
+        exclude_patterns = _collect_cli_patterns(getattr(args, "exclude", None))
         dest = os.path.abspath(os.path.expanduser(args.dest))
         rule = RoutingRule(
             id=secrets.token_hex(4),
@@ -655,10 +729,24 @@ def cmd_routing_add(args: argparse.Namespace) -> int:
             destination=dest,
             device_id=device_id,
             patterns=patterns,
+            exclude_patterns=exclude_patterns,
         )
     except (ValueError, TypeError) as e:
         output.error("invalid_argument", str(e))
         return 2
+
+    used_ipc, ipc_res = _try_ipc_call(directory, "routing_add", routing_rule_to_dict(rule))
+    if used_ipc:
+        if ipc_res.get("status") != "ok":
+            err_msg = str(ipc_res.get("detail", "Không thêm được quy tắc."))
+            output.error(str(ipc_res.get("error", "ipc_error")), err_msg)
+            return 1
+        if output.json:
+            added_obj = ipc_res.get("added", routing_rule_to_dict(rule))
+            print(json.dumps({"added": added_obj}, ensure_ascii=False))
+        else:
+            print(f"Đã thêm quy tắc {rule.id}: “{rule.name}” -> {rule.destination}")
+        return 0
 
     try:
         directory.mkdir(parents=True, exist_ok=True)
@@ -693,6 +781,20 @@ def cmd_routing_add(args: argparse.Namespace) -> int:
 def cmd_routing_remove(args: argparse.Namespace) -> int:
     output = _Output(sys.stdout, sys.stderr, bool(getattr(args, "json", False)))
     directory = _config(args)
+    used_ipc, ipc_res = _try_ipc_call(directory, "routing_remove", args.rule_id)
+    if used_ipc:
+        if ipc_res.get("status") != "ok":
+            err = str(ipc_res.get("error", "not_found"))
+            output.error(err, f"Không xóa được quy tắc “{args.rule_id}” ({err}).")
+            return 1
+        removed_dict = ipc_res.get("removed", {})
+        if output.json:
+            print(json.dumps({"removed": removed_dict}, ensure_ascii=False))
+        else:
+            rid = removed_dict.get("id", args.rule_id)
+            rname = removed_dict.get("name", "")
+            print(f"Đã xóa quy tắc {rid}: “{rname}”.")
+        return 0
     if not directory.exists():
         output.error("not_found", f"Không tìm thấy quy tắc “{args.rule_id}”.")
         return 1
@@ -727,19 +829,28 @@ def cmd_routing_remove(args: argparse.Namespace) -> int:
 
 def cmd_watch_list(args: argparse.Namespace) -> int:
     directory = _config(args)
-    settings = Settings.load(directory)
-    items = [watch_portal_to_dict(w) for w in settings.watch_portals]
+    used_ipc, res = _try_ipc_call(directory, "watch_list")
+    if used_ipc and res.get("status") == "ok":
+        items = list(res.get("watch_portals", []))
+    else:
+        settings = Settings.load(directory)
+        items = [watch_portal_to_dict(w) for w in settings.watch_portals]
     if getattr(args, "json", False):
         print(json.dumps({"watch_portals": items}, ensure_ascii=False))
         return 0
-    if not settings.watch_portals:
+    if not items:
         print("Chưa có cổng đẩy tự động nào.")
         return 0
-    for w in settings.watch_portals:
-        pats = ", ".join(w.patterns) if w.patterns else "*"
-        rec_note = ", đệ quy" if w.recursive else ""
-        state = "bật" if w.enabled else "tắt"
-        print(f"{w.id}  {w.name}  {w.source_dir}  [{pats}{rec_note}] -> {w.device_id[:8]}  [{state}]")
+    for w in items:
+        pats = ", ".join(w.get("patterns", [])) if w.get("patterns") else "*"
+        excl_list = w.get("exclude_patterns", [])
+        excl = f" trừ: {', '.join(excl_list)}" if excl_list else ""
+        rec_note = ", đệ quy" if w.get("recursive") else ""
+        state = "bật" if w.get("enabled", True) else "tắt"
+        dev_short = str(w["device_id"])[:8]
+        print(
+            f"{w['id']}  {w['name']}  {w['source_dir']}  [{pats}{excl}{rec_note}] -> {dev_short}  [{state}]"
+        )
     return 0
 
 
@@ -760,6 +871,7 @@ def cmd_watch_add(args: argparse.Namespace) -> int:
 
     try:
         patterns = _collect_cli_patterns(getattr(args, "pattern", None))
+        exclude_patterns = _collect_cli_patterns(getattr(args, "exclude", None))
         source_dir = os.path.abspath(os.path.expanduser(args.dir))
         rule = WatchPortalRule(
             id=secrets.token_hex(4),
@@ -767,11 +879,26 @@ def cmd_watch_add(args: argparse.Namespace) -> int:
             source_dir=source_dir,
             device_id=dev.device_id,
             patterns=patterns,
+            exclude_patterns=exclude_patterns,
             recursive=bool(getattr(args, "recursive", False)),
+            persist_state=bool(getattr(args, "persist_state", False)),
         )
     except (ValueError, TypeError) as e:
         output.error("invalid_argument", str(e))
         return 2
+
+    used_ipc, ipc_res = _try_ipc_call(directory, "watch_add", watch_portal_to_dict(rule))
+    if used_ipc:
+        if ipc_res.get("status") != "ok":
+            err_msg = str(ipc_res.get("detail", "Không thêm được cổng đẩy."))
+            output.error(str(ipc_res.get("error", "ipc_error")), err_msg)
+            return 1
+        if output.json:
+            added_obj = ipc_res.get("added", watch_portal_to_dict(rule))
+            print(json.dumps({"added": added_obj}, ensure_ascii=False))
+        else:
+            print(f"Đã thêm cổng đẩy {rule.id}: {rule.source_dir} -> {_name_label(dev.name)}")
+        return 0
 
     try:
         directory.mkdir(parents=True, exist_ok=True)
@@ -806,6 +933,20 @@ def cmd_watch_add(args: argparse.Namespace) -> int:
 def cmd_watch_remove(args: argparse.Namespace) -> int:
     output = _Output(sys.stdout, sys.stderr, bool(getattr(args, "json", False)))
     directory = _config(args)
+    used_ipc, ipc_res = _try_ipc_call(directory, "watch_remove", args.portal_id)
+    if used_ipc:
+        if ipc_res.get("status") != "ok":
+            err = str(ipc_res.get("error", "not_found"))
+            output.error(err, f"Không xóa được cổng đẩy “{args.portal_id}” ({err}).")
+            return 1
+        removed_dict = ipc_res.get("removed", {})
+        if output.json:
+            print(json.dumps({"removed": removed_dict}, ensure_ascii=False))
+        else:
+            pid = removed_dict.get("id", args.portal_id)
+            pname = removed_dict.get("name", "")
+            print(f"Đã xóa cổng đẩy {pid}: “{pname}”.")
+        return 0
     if not directory.exists():
         output.error("not_found", f"Không tìm thấy cổng đẩy “{args.portal_id}”.")
         return 1
@@ -835,4 +976,153 @@ def cmd_watch_remove(args: argparse.Namespace) -> int:
         print(json.dumps({"removed": watch_portal_to_dict(removed)}, ensure_ascii=False))
     else:
         print(f"Đã xóa cổng đẩy {removed.id}: “{removed.name}”.")
+    return 0
+
+
+def _cmd_transfer_pause_resume(args: argparse.Namespace, *, pause: bool) -> int:
+    output = _Output(sys.stdout, sys.stderr, bool(getattr(args, "json", False)))
+    query = str(args.transfer).strip().lower()
+    if not _TRANSFER_QUERY_RE.fullmatch(query):
+        return _cli_syntax_error(args, "mã lượt truyền phải gồm 4–32 ký tự thập lục phân.")
+    directory = _config(args)
+    fn_name = "pause_transfer" if pause else "resume_transfer"
+    used_ipc, res = _try_ipc_call(directory, fn_name, query)
+    if not used_ipc:
+        output.error(
+            "not_running", "Teleport chưa chạy nền nên không có lượt truyền nào để tạm dừng/tiếp tục."
+        )
+        return 1
+    if res.get("status") != "ok":
+        output.error(str(res.get("error", "ipc_error")), f"Không xử lý được lượt truyền “{args.transfer}”.")
+        return 1
+    if output.json:
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        tid = str(res.get("transfer_id", query))[:8]
+        verb = "Đã tạm dừng" if pause else "Đã tiếp tục"
+        print(f"{verb} lượt truyền {tid}.")
+    return 0
+
+
+def cmd_transfers_pause(args: argparse.Namespace) -> int:
+    return _cmd_transfer_pause_resume(args, pause=True)
+
+
+def cmd_transfers_resume(args: argparse.Namespace) -> int:
+    return _cmd_transfer_pause_resume(args, pause=False)
+
+
+def cmd_chat_send(args: argparse.Namespace) -> int:
+    output = _Output(sys.stdout, sys.stderr, bool(getattr(args, "json", False)))
+    directory = _config(args)
+    used_ipc, res = _try_ipc_call(directory, "chat_send", args.to, args.text)
+    if not used_ipc:
+        output.error(
+            "not_running", "Teleport cần đang chạy (giao diện hoặc `teleport listen`) để gửi tin nhắn."
+        )
+        return 1
+    if res.get("status") != "ok":
+        err_msg = str(res.get("detail", "Không gửi được tin nhắn."))
+        output.error(str(res.get("error", "chat_send_failed")), err_msg)
+        return 1
+    if output.json:
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        status_note = "đã xếp hàng chờ máy trực tuyến" if res.get("delivery") == "queued" else "đã gửi"
+        print(f"Tin nhắn ({status_note}) tới {str(res.get('device_id', ''))[:8]}.")
+    return 0
+
+
+def cmd_history_list(args: argparse.Namespace) -> int:
+    from teleport.app import history as app_history
+
+    directory = _config(args)
+    limit = max(1, int(getattr(args, "limit", 30)))
+    used_ipc, res = _try_ipc_call(directory, "history_list", limit)
+    if used_ipc and res.get("status") == "ok":
+        items = list(res.get("entries", []))
+    else:
+        loaded = app_history.load(directory)
+        items = [
+            {
+                "transfer_id": e.transfer_id,
+                "device_id": e.device_id,
+                "device_name": e.device_name,
+                "direction": e.direction,
+                "result": e.result,
+                "total_bytes": e.total_bytes,
+                "file_count": e.file_count,
+                "files": list(e.names),
+                "finished_at": e.finished_at.isoformat(),
+            }
+            for e in loaded.entries[:limit]
+        ]
+    if getattr(args, "json", False):
+        print(json.dumps({"entries": items}, ensure_ascii=False))
+        return 0
+    if not items:
+        print("Chưa có lịch sử truyền file.")
+        return 0
+    for item in items:
+        arrow = "->" if item["direction"] == "send" else "<-"
+        sz = format_size(int(item["total_bytes"]))
+        ts = str(item["finished_at"])[:19]
+        print(f"{ts}  {arrow} {item['device_name']}  ({len(item['files'])} file, {sz})  [{item['result']}]")
+    return 0
+
+
+def cmd_history_clear(args: argparse.Namespace) -> int:
+    from teleport.app import chat_history as app_chat_history
+    from teleport.app import history as app_history
+
+    output = _Output(sys.stdout, sys.stderr, bool(getattr(args, "json", False)))
+    directory = _config(args)
+    used_ipc, res = _try_ipc_call(directory, "history_clear")
+    if used_ipc:
+        if res.get("status") != "ok":
+            err_msg = str(res.get("detail", "Không xóa được lịch sử."))
+            output.error(str(res.get("error", "history_clear_failed")), err_msg)
+            return 1
+        if output.json:
+            print(json.dumps({"status": "ok"}))
+        else:
+            print("Đã xóa toàn bộ lịch sử truyền và tin nhắn.")
+        return 0
+    lock = NodeLock(directory)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        lock.acquire(timeout=app_node.LOCK_TIMEOUT)
+    except OSError as e:
+        _config_dir_error(output, directory, e)
+        return 1
+    except NodeLockedError:
+        output.error("node_locked", "Teleport đang chạy với thư mục cấu hình này.", extra=[_NODE_LOCKED_HINT])
+        return 1
+    try:
+        app_history.save(directory, ())
+        app_chat_history.save(directory, ())
+    finally:
+        lock.release()
+    if output.json:
+        print(json.dumps({"status": "ok"}))
+    else:
+        print("Đã xóa toàn bộ lịch sử truyền và tin nhắn.")
+    return 0
+
+
+def cmd_clipboard_push(args: argparse.Namespace) -> int:
+    output = _Output(sys.stdout, sys.stderr, bool(getattr(args, "json", False)))
+    directory = _config(args)
+    used_ipc, res = _try_ipc_call(directory, "clipboard_push", args.to)
+    if not used_ipc:
+        output.error("not_running", "Teleport cần đang chạy giao diện để đẩy clipboard.")
+        return 1
+    if res.get("status") != "ok":
+        err_msg = str(res.get("detail", "Không gửi được clipboard."))
+        output.error(str(res.get("error", "clipboard_push_failed")), err_msg)
+        return 1
+    if output.json:
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        print(f"Kết quả đẩy clipboard tới {str(res.get('device_id', ''))[:8]}: {res.get('result')}.")
     return 0

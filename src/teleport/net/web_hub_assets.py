@@ -638,7 +638,7 @@ header .brand h1{font-size:1.06rem;font-weight:700;letter-spacing:-0.015em;displ
 .hub-feed{flex:1;min-height:0;overflow-y:auto;padding:18px 24px;display:flex;flex-direction:column;gap:10px;}
 .hub-feed>:first-child{margin-top:auto;}
 .hub-feed .empty-state{margin:auto;}
-.hub-text-bubble{max-width:62%;display:flex;align-items:flex-start;gap:8px;padding:10px 13px;border-radius:var(--radius-bubble);border:1px solid var(--border);word-break:break-word;}
+.hub-text-bubble{max-width:62%;display:flex;align-items:flex-start;gap:8px;padding:10px 13px;border-radius:var(--radius-bubble);border:1px solid var(--border);word-break:break-word;overflow-wrap:anywhere;}
 .hub-text-bubble.mine{align-self:flex-end;background:var(--bubble-out);border-bottom-right-radius:var(--radius-tail);}
 .hub-text-bubble.theirs{align-self:flex-start;background:var(--bubble-in);border-bottom-left-radius:var(--radius-tail);}
 .hub-text-bubble .text-body{flex:1;min-width:0;line-height:1.42;padding:2px 0;font-size:0.96rem;white-space:pre-wrap;}
@@ -646,13 +646,25 @@ header .brand h1{font-size:1.06rem;font-weight:700;letter-spacing:-0.015em;displ
 .hub-copy-ico{width:32px;height:32px;padding:0;border-radius:var(--radius-control);background:transparent;border:1px solid transparent;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:background-color 0.12s,color 0.12s;}
 .hub-copy-ico:hover{background:var(--selected);color:var(--text);}
 .hub-copy-ico.copied{color:var(--accent-strong);}
-.hub-bubble-file{max-width:440px;width:100%;background:var(--bubble-in);border:1px solid var(--border);border-radius:var(--radius-bubble);padding:11px 13px;display:flex;align-items:center;gap:11px;}
+.hub-bubble-file{max-width:440px;width:100%;background:var(--bubble-in);border:1px solid var(--border);border-radius:var(--radius-bubble);padding:9px 11px;display:flex;align-items:center;gap:10px;}
 .hub-bubble-file.mine{align-self:flex-end;background:var(--bubble-out);border-bottom-right-radius:var(--radius-tail);}
 .hub-bubble-file.theirs{align-self:flex-start;border-bottom-left-radius:var(--radius-tail);}
 .hub-bubble-file.error{border-color:var(--danger);background:var(--danger-bg);}
 .hub-bubble-file.error .file-meta{color:var(--danger);}
 .hub-file-ico{width:38px;height:38px;border-radius:var(--radius-card);background:var(--surface);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--accent-text);}
-.hub-composer{min-height:56px;border-top:1px solid var(--border);background:var(--surface);padding:9px 16px;display:flex;align-items:flex-end;gap:8px;flex-shrink:0;}
+.hub-composer{min-height:56px;border-top:1px solid var(--border);background:var(--surface);padding:9px 16px;display:flex;flex-direction:column;gap:6px;flex-shrink:0;}
+.hub-composer-row{display:flex;align-items:flex-end;gap:8px;width:100%;}
+.hub-staging-tray{display:flex;align-items:flex-end;gap:8px;overflow-x:auto;padding:4px 2px 2px;scrollbar-width:thin;}
+.hub-stage-add{width:52px;height:52px;flex-shrink:0;border-radius:10px;border:1px solid var(--border);background:var(--raised);color:var(--text);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background-color 0.12s,border-color 0.12s;}
+.hub-stage-add:hover{background:var(--selected);border-color:var(--border-strong);}
+.hub-stage-item{position:relative;width:58px;height:58px;flex-shrink:0;display:flex;align-items:flex-end;}
+.hub-stage-card{width:52px;height:52px;border-radius:10px;border:1px solid var(--border);background:var(--raised);overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:0;}
+.hub-stage-card.is-file{padding:5px 4px;color:var(--muted);}
+.hub-stage-card img{width:100%;height:100%;object-fit:cover;display:block;}
+.hub-stage-name{width:100%;font-size:0.64rem;color:var(--text);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.hub-stage-rm{position:absolute;top:0;right:0;width:20px;height:20px;padding:0;border-radius:50%;border:1px solid var(--border-strong);background:var(--raised);color:var(--text);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background-color 0.12s,color 0.12s;}
+.hub-stage-rm:hover{background:var(--danger);color:var(--danger-bg);border-color:var(--danger);}
+.hub-stage-rm .zcl-ico{width:11px;height:11px;}
 .hub-composer textarea{flex:1;min-width:0;padding:8px 12px;border:1px solid var(--border-strong);border-radius:var(--radius-card);background:var(--raised);color:var(--text);font-family:inherit;font-size:0.96rem;line-height:1.35;resize:none;overflow-y:hidden;min-height:38px;height:38px;max-height:148px;box-sizing:border-box;}
 .hub-composer textarea:focus{outline:2px solid var(--accent-strong);outline-offset:-1px;}
 .hub-attach-btn{width:38px;height:38px;border-radius:var(--radius-control);background:transparent;border:1px solid transparent;color:var(--text);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:background-color 0.12s;}
@@ -668,10 +680,10 @@ header .brand h1{font-size:1.06rem;font-weight:700;letter-spacing:-0.015em;displ
 .hub-bubble-group.error{border-color:var(--danger);background:var(--danger-bg);}
 .hub-bubble-group.error .file-meta{color:var(--danger);}
 .hub-group-head{display:flex;align-items:center;gap:10px;}
-.hub-group-thumbs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;}
-.hub-group-thumb{position:relative;aspect-ratio:1/1;border-radius:var(--radius-card);overflow:hidden;border:1px solid var(--border);background:var(--surface);cursor:pointer;}
+.hub-group-thumbs{display:flex;flex-wrap:nowrap;gap:6px;}
+.hub-group-thumb{position:relative;width:56px;height:56px;flex-shrink:0;border-radius:var(--radius-control);overflow:hidden;border:1px solid var(--border);background:var(--surface);cursor:pointer;}
 .hub-group-thumb img{width:100%;height:100%;object-fit:cover;display:block;}
-.hub-thumb-more{position:absolute;inset:0;background:rgba(15,15,17,0.62);color:#fff;font-weight:700;font-size:1rem;display:flex;align-items:center;justify-content:center;}
+.hub-thumb-more{position:absolute;inset:0;background:rgba(15,15,17,0.62);color:#fff;font-weight:700;font-size:0.92rem;display:flex;align-items:center;justify-content:center;}
 .hub-group-items{display:flex;flex-direction:column;gap:8px;max-height:220px;overflow-y:auto;padding-top:8px;border-top:1px solid var(--border);}
 .hub-group-item{display:flex;align-items:center;gap:8px;font-size:0.86rem;}
 .hub-group-item .file-details{min-width:0;flex:1;}
@@ -706,6 +718,7 @@ header .brand h1{font-size:1.06rem;font-weight:700;letter-spacing:-0.015em;displ
   .btn-mini{min-height:36px;padding:6px 12px;}
   #btnHostFolder{display:none!important;}
   .hub-composer{padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));gap:6px;min-height:54px;background:var(--raised);}
+  .hub-composer-row{gap:6px;}
   .hub-attach-btn{width:40px;height:40px;border-radius:var(--radius-card);}
   .hub-composer textarea{min-height:40px;height:40px;max-height:112px;border-radius:var(--radius-card);padding:9px 12px;font-size:0.95rem;line-height:1.35;}
   .hub-composer .btn-action{padding:8px 14px;min-height:40px;}
@@ -727,11 +740,32 @@ header .brand h1{font-size:1.06rem;font-weight:700;letter-spacing:-0.015em;displ
   .app-shell:not(.single-host){grid-template-columns:340px 1fr;}
   .app-shell.single-host.show-sidebar{grid-template-columns:340px 1fr;}
 }
+.hub-session-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 14px;background:var(--warning-bg,rgba(217,119,6,0.12));border-bottom:1px solid var(--border);font-size:0.86rem;color:var(--text);}
+.hub-toast-banner{position:fixed;left:12px;right:12px;top:12px;z-index:120;background:var(--surface-raised);border:1px solid var(--accent-strong);border-radius:var(--radius-card);padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 8px 24px rgba(0,0,0,0.18);}
+.hub-modal-backdrop{position:fixed;inset:0;z-index:140;background:rgba(0,0,0,0.62);display:flex;align-items:center;justify-content:center;padding:16px;}
+.hub-modal{width:100%;max-width:540px;max-height:82vh;background:var(--surface-raised);border:1px solid var(--border);border-radius:var(--radius-card);display:flex;flex-direction:column;overflow:hidden;}
+.hub-modal-head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);font-weight:600;}
+.hub-modal-body{overflow:auto;padding:10px 14px;display:flex;flex-direction:column;gap:8px;}
+.hub-tree-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--surface);}
+.hub-tree-meta{min-width:0;flex:1;}
+.hub-tree-name{font-size:0.9rem;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.hub-tree-sub{font-size:0.78rem;color:var(--text-muted);}
+.hub-gal-backdrop{position:fixed;inset:0;z-index:160;background:rgba(12,12,14,0.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;color:#fff;}
+.hub-gal-stage{flex:1;width:100%;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden;}
+.hub-gal-stage img,.hub-gal-stage video{max-width:92vw;max-height:78vh;border-radius:8px;transition:transform 0.16s ease;}
+.hub-gal-stage audio{width:min(420px,88vw);}
+.hub-gal-nav{position:absolute;top:50%;transform:translateY(-50%);background:rgba(255,255,255,0.16);color:#fff;border:none;border-radius:999px;width:40px;height:40px;font-size:1.2rem;cursor:pointer;}
+.hub-gal-nav.prev{left:8px;}
+.hub-gal-nav.next{right:8px;}
+.hub-gal-bar{width:100%;max-width:720px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:10px;font-size:0.9rem;}
+.hub-gal-cap{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}
 """
 
 WEB_HUB_JS = r"""(function(){
   const ICO = __WEB_SVG_ICONS_JSON__;
   const ICO_CAMERA = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
+  const ICO_CLIP = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>';
+  const ICO_ADD = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>';
   const ICO_EDIT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path></svg>';
 
   const L = {
@@ -788,6 +822,29 @@ WEB_HUB_JS = r"""(function(){
       copy: 'Sao chép',
       copied: 'Đã chép',
       previewAlt: 'Xem trước ảnh',
+      sessionWarn: 'Phiên sắp hết hạn sau {sec}s',
+      extendBtn: 'Gia hạn +10 phút',
+      browseBtn: 'Mở thư mục',
+      previewBtn: 'Xem trước',
+      reofferBtn: 'Xin gửi lại',
+      reofferSent: 'Đã gửi yêu cầu gửi lại tới máy gửi',
+      reofferNotice: '{name} muốn nhận lại file {file}',
+      cancelPairBtn: 'Hủy yêu cầu',
+      pairRejected: '{name} đã từ chối yêu cầu ghép đôi',
+      pairExpired: 'Yêu cầu ghép đôi đã hết hạn',
+      slowConnErr: 'Kết nối tải quá chậm, bấm Xin gửi lại để thử lại',
+      groupProgress: 'Đã nhận {done}/{total} máy',
+      dlOriginal: 'Tải về',
+      closeBtn: 'Đóng',
+      emptyFolder: 'Thư mục này không có file nào',
+      loading: 'Đang tải...',
+      chooseRecipientsTitle: 'Chọn máy nhận file',
+      sendSelectedBtn: 'Gửi tới máy đã chọn',
+      addMoreFilesTip: 'Thêm ảnh hoặc file vào lượt gửi',
+      removeStagedTip: 'Bỏ khỏi lượt gửi',
+      pasteClipTip: 'Dán ảnh hoặc chữ từ clipboard',
+      pasteClipHint: 'Nhấn Ctrl+V để dán ảnh hoặc file từ clipboard.',
+      pasteClipEmpty: 'Bộ nhớ tạm hiện đang trống.',
     },
     en: {
       devicesSec: 'Devices ({n})',
@@ -842,6 +899,29 @@ WEB_HUB_JS = r"""(function(){
       copy: 'Copy',
       copied: 'Copied',
       previewAlt: 'Image preview',
+      sessionWarn: 'Session expires in {sec}s',
+      extendBtn: 'Extend +10 min',
+      browseBtn: 'Browse',
+      previewBtn: 'Preview',
+      reofferBtn: 'Request resend',
+      reofferSent: 'Resend request sent to sender',
+      reofferNotice: '{name} requested {file} again',
+      cancelPairBtn: 'Cancel request',
+      pairRejected: '{name} declined the pairing request',
+      pairExpired: 'Pairing request expired',
+      slowConnErr: 'Download was too slow — tap Request resend',
+      groupProgress: '{done}/{total} devices received',
+      dlOriginal: 'Download',
+      closeBtn: 'Close',
+      emptyFolder: 'This folder has no files',
+      loading: 'Loading...',
+      chooseRecipientsTitle: 'Choose recipients',
+      sendSelectedBtn: 'Send to selected',
+      addMoreFilesTip: 'Add more photos or files',
+      removeStagedTip: 'Remove from batch',
+      pasteClipTip: 'Paste photo or text from clipboard',
+      pasteClipHint: 'Press Ctrl+V to paste photos or files from clipboard.',
+      pasteClipEmpty: 'Clipboard is currently empty.',
     }
   };
 
@@ -885,15 +965,275 @@ WEB_HUB_JS = r"""(function(){
     _hostSeq: 0,
     expandedBatches: {},
     thumbUrls: {},
+    stagedFiles: {},
+    stageSeq: 0,
     editingName: false,
     confirmUnpairId: '',
     composerError: '',
     feeds: {},
+    _peerFeedSig: {},
     relays: {},
     unread: {},
     flashUntil: {},
     _flashTimers: {},
+    expiresAt: null,
+    sessionWarnSec: 0,
+    _sessionTick: null,
   };
+
+  function _feedStorageKey(){ return 'zcl_hub_feeds_' + (tok() || 'default'); }
+  function saveFeedsToSession(){
+    try {
+      const compact = {};
+      Object.keys(st.feeds).forEach((pid) => {
+        const list = (st.feeds[pid] || []).filter((x) => x.kind === 'text').slice(-100);
+        if (list.length) compact[pid] = list;
+      });
+      sessionStorage.setItem(_feedStorageKey(), JSON.stringify(compact));
+    } catch (_) {}
+  }
+  function loadFeedsFromSession(){
+    try {
+      const raw = sessionStorage.getItem(_feedStorageKey());
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        Object.keys(parsed).forEach((pid) => {
+          if (Array.isArray(parsed[pid]) && !st.feeds[pid]) st.feeds[pid] = parsed[pid];
+        });
+      }
+    } catch (_) {}
+  }
+  loadFeedsFromSession();
+
+  function openGalleryLightbox(items, startIdx){
+    if (!Array.isArray(items) || !items.length) return;
+    let idx = Math.max(0, Math.min(startIdx || 0, items.length - 1));
+    let zoomed = false;
+    let lastTap = 0;
+    let touchX = null;
+    const t = tr();
+    const old = document.getElementById('hubGalleryLightbox');
+    if (old) old.remove();
+    const wrap = document.createElement('div');
+    wrap.id = 'hubGalleryLightbox';
+    wrap.className = 'hub-gal-backdrop';
+    const stage = document.createElement('div');
+    stage.className = 'hub-gal-stage';
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'hub-gal-nav prev';
+    prevBtn.innerText = '‹';
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'hub-gal-nav next';
+    nextBtn.innerText = '›';
+    const bar = document.createElement('div');
+    bar.className = 'hub-gal-bar';
+    const cap = document.createElement('span');
+    cap.className = 'hub-gal-cap';
+    const dlA = document.createElement('a');
+    dlA.className = 'btn-mini';
+    dlA.innerText = t.dlOriginal;
+    const closeB = document.createElement('button');
+    closeB.type = 'button';
+    closeB.className = 'btn-mini';
+    closeB.innerText = t.closeBtn;
+    const close = () => { document.removeEventListener('keydown', onKey); wrap.remove(); };
+    closeB.onclick = close;
+    wrap.onclick = (e) => { if (e.target === wrap || e.target === stage) close(); };
+    const renderItem = () => {
+      zoomed = false;
+      stage.querySelectorAll('img,video,audio').forEach((n) => n.remove());
+      const cur = items[idx];
+      const mime = String(cur.mime || '').toLowerCase();
+      if (mime.startsWith('video/') || /\.(mp4|webm)(\?|$)/i.test(cur.url)) {
+        const v = document.createElement('video');
+        v.src = cur.url;
+        v.controls = true;
+        v.playsInline = true;
+        stage.insertBefore(v, prevBtn);
+      } else if (mime.startsWith('audio/') || /\.(mp3|ogg|wav|m4a|aac)(\?|$)/i.test(cur.url)) {
+        const a = document.createElement('audio');
+        a.src = cur.url;
+        a.controls = true;
+        stage.insertBefore(a, prevBtn);
+      } else {
+        const img = document.createElement('img');
+        img.src = cur.url;
+        img.alt = cur.name || '';
+        img.onclick = (e) => {
+          e.stopPropagation();
+          const now = Date.now();
+          if (now - lastTap < 350) { zoomed = !zoomed; img.style.transform = zoomed ? 'scale(1.85)' : ''; }
+          lastTap = now;
+        };
+        img.ondblclick = (e) => { e.stopPropagation(); zoomed = !zoomed; img.style.transform = zoomed ? 'scale(1.85)' : ''; };
+        stage.insertBefore(img, prevBtn);
+      }
+      prevBtn.classList.toggle('hidden', items.length < 2);
+      nextBtn.classList.toggle('hidden', items.length < 2);
+      cap.innerText = (items.length > 1 ? ((idx + 1) + '/' + items.length + ' · ') : '') + (cur.name || '');
+      dlA.href = cur.dlUrl || cur.url.replace('&inline=1', '');
+      dlA.setAttribute('download', cur.name || 'file');
+    };
+    const step = (d) => { idx = (idx + d + items.length) % items.length; renderItem(); };
+    prevBtn.onclick = (e) => { e.stopPropagation(); step(-1); };
+    nextBtn.onclick = (e) => { e.stopPropagation(); step(1); };
+    stage.addEventListener('touchstart', (e) => { if (e.touches && e.touches.length === 1) touchX = e.touches[0].clientX; }, { passive: true });
+    stage.addEventListener('touchend', (e) => {
+      if (touchX === null || !e.changedTouches || !e.changedTouches.length) return;
+      const dx = e.changedTouches[0].clientX - touchX;
+      touchX = null;
+      if (items.length > 1 && Math.abs(dx) > 45) step(dx < 0 ? 1 : -1);
+    }, { passive: true });
+    const onKey = (e) => {
+      if (e.key === 'Escape') close();
+      else if (items.length > 1 && e.key === 'ArrowLeft') step(-1);
+      else if (items.length > 1 && e.key === 'ArrowRight') step(1);
+    };
+    document.addEventListener('keydown', onKey);
+    stage.append(prevBtn, nextBtn);
+    bar.append(cap, dlA, closeB);
+    wrap.append(stage, bar);
+    document.body.appendChild(wrap);
+    renderItem();
+  }
+
+  async function openFolderModal(fileId, folderName){
+    const t = tr();
+    const old = document.getElementById('hubFolderModal');
+    if (old) old.remove();
+    const back = document.createElement('div');
+    back.id = 'hubFolderModal';
+    back.className = 'hub-modal-backdrop';
+    const box = document.createElement('div');
+    box.className = 'hub-modal';
+    const head = document.createElement('div');
+    head.className = 'hub-modal-head';
+    const title = document.createElement('span');
+    title.innerText = folderName;
+    const cls = document.createElement('button');
+    cls.type = 'button';
+    cls.className = 'btn-mini';
+    cls.innerText = t.closeBtn;
+    cls.onclick = () => back.remove();
+    head.append(title, cls);
+    const body = document.createElement('div');
+    body.className = 'hub-modal-body';
+    body.innerText = t.loading;
+    box.append(head, body);
+    back.appendChild(box);
+    back.onclick = (e) => { if (e.target === back) back.remove(); };
+    document.body.appendChild(back);
+    try {
+      const r = await fetch('/api/shared/' + encodeURIComponent(fileId) + '/tree?token=' + encodeURIComponent(tok()));
+      const d = r.ok ? await r.json() : null;
+      body.innerHTML = '';
+      const files = (d && Array.isArray(d.files)) ? d.files : [];
+      if (!files.length) { body.innerText = t.emptyFolder; return; }
+      const gallery = files.filter((x) => x.is_image || x.is_media).map((x) => ({
+        url: '/api/download/' + encodeURIComponent(fileId) + '?token=' + encodeURIComponent(tok()) + '&subpath=' + encodeURIComponent(x.rel_path) + '&inline=1',
+        dlUrl: '/api/download/' + encodeURIComponent(fileId) + '?token=' + encodeURIComponent(tok()) + '&subpath=' + encodeURIComponent(x.rel_path),
+        name: x.name,
+        mime: x.mime || '',
+      }));
+      files.forEach((f) => {
+        const row = document.createElement('div');
+        row.className = 'hub-tree-row';
+        const meta = document.createElement('div');
+        meta.className = 'hub-tree-meta';
+        const nm = document.createElement('div');
+        nm.className = 'hub-tree-name';
+        nm.title = f.rel_path;
+        nm.innerText = f.rel_path;
+        const sub = document.createElement('div');
+        sub.className = 'hub-tree-sub';
+        sub.innerText = fmtB(f.size || 0);
+        meta.append(nm, sub);
+        const acts = document.createElement('div');
+        acts.className = 'file-actions';
+        const dlUrl = '/api/download/' + encodeURIComponent(fileId) + '?token=' + encodeURIComponent(tok()) + '&subpath=' + encodeURIComponent(f.rel_path);
+        if (f.is_image || f.is_media) {
+          const pv = document.createElement('button');
+          pv.type = 'button';
+          pv.className = 'btn-mini';
+          pv.innerText = t.previewBtn;
+          const gIdx = gallery.findIndex((g) => g.dlUrl === dlUrl);
+          pv.onclick = () => openGalleryLightbox(gallery, gIdx >= 0 ? gIdx : 0);
+          acts.appendChild(pv);
+        }
+        const dl = document.createElement('a');
+        dl.className = 'btn-action';
+        dl.href = dlUrl;
+        dl.setAttribute('download', f.name);
+        dl.innerText = t.dlBtn;
+        acts.appendChild(dl);
+        row.append(meta, acts);
+        body.appendChild(row);
+      });
+    } catch (_) {
+      body.innerText = t.err;
+    }
+  }
+
+  function showPairToast(p){
+    if (!p || !p.from_id) return;
+    const t = tr();
+    const old = document.getElementById('hubPairToast');
+    if (old) old.remove();
+    const bar = document.createElement('div');
+    bar.id = 'hubPairToast';
+    bar.className = 'hub-toast-banner';
+    const msg = document.createElement('span');
+    msg.innerText = t.incomingPair.replace('{name}', p.from_name || '') + ' ' + fmtCode(p.code || '');
+    const acts = document.createElement('div');
+    acts.className = 'file-actions';
+    const acc = document.createElement('button');
+    acc.type = 'button';
+    acc.className = 'btn-action';
+    acc.innerText = t.accept;
+    acc.onclick = () => { bar.remove(); apiPost('/api/peers/pair-respond', { request_id: p.request_id, accept: true }); };
+    const rej = document.createElement('button');
+    rej.type = 'button';
+    rej.className = 'btn-mini';
+    rej.innerText = t.reject;
+    rej.onclick = () => { bar.remove(); apiPost('/api/peers/pair-respond', { request_id: p.request_id, accept: false }); };
+    acts.append(acc, rej);
+    bar.append(msg, acts);
+    document.body.appendChild(bar);
+    setTimeout(() => { if (bar.parentNode) bar.remove(); }, 30000);
+  }
+
+  function renderSessionWarnBar(){
+    const old = document.getElementById('hubSessionWarnBar');
+    if (!st.sessionWarnSec || st.sessionWarnSec <= 0) {
+      if (old) old.remove();
+      return;
+    }
+    const t = tr();
+    let bar = old;
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'hubSessionWarnBar';
+      bar.className = 'hub-session-bar';
+      const sec = document.getElementById('peerSection');
+      if (sec && sec.parentNode) sec.parentNode.insertBefore(bar, sec);
+      else document.body.prepend(bar);
+    }
+    bar.innerHTML = '';
+    const txt = document.createElement('span');
+    txt.innerText = t.sessionWarn.replace('{sec}', String(Math.max(1, Math.round(st.sessionWarnSec))));
+    const ext = document.createElement('button');
+    ext.type = 'button';
+    ext.className = 'btn-mini';
+    ext.innerText = t.extendBtn;
+    ext.onclick = async () => {
+      const r = await apiPost('/api/session/extend', {});
+      if (r.ok) { st.sessionWarnSec = 0; renderSessionWarnBar(); }
+    };
+    bar.append(txt, ext);
+  }
 
   function guessDeviceName(){
     const ua = navigator.userAgent || '';
@@ -1296,7 +1636,7 @@ WEB_HUB_JS = r"""(function(){
 
   function relayStatusText(r){
     const t = tr();
-    if (r.status === 'done') return fmtB(r.size) + ' · ' + (r.from_id === st.myId ? t.done : t.doneRecv);
+    if (r.status === 'done') return fmtB(r.size);
     if (r.status === 'error') return fmtB(r.size) + ' · ' + (r.reason || t.err);
     if (r.status === 'uploading') return fmtB(r.size) + ' · ' + t.sending.replace('{p}', String(r.pct || 0));
     if (r.status === 'ready') return fmtB(r.size) + ' · ' + (r.from_id === st.myId ? t.waitRecv : t.readyDl);
@@ -1305,20 +1645,193 @@ WEB_HUB_JS = r"""(function(){
     return fmtB(r.size);
   }
 
+  function isImageFile(f){
+    if (!f) return false;
+    const tp = String(f.type || '').toLowerCase();
+    const nm = String(f.name || '').toLowerCase();
+    if (tp === 'image/svg+xml' || /\.svg$/.test(nm)) return false;
+    return tp.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|ico)$/.test(nm);
+  }
+
+  function stageFilesFor(targetKey, fileList){
+    const list = Array.from(fileList || []);
+    if (!list.length) return;
+    const bucket = st.stagedFiles[targetKey] || (st.stagedFiles[targetKey] = []);
+    list.forEach((f) => {
+      const dup = bucket.some((it) => it.file && it.file.name === f.name && it.file.size === f.size && it.file.lastModified === f.lastModified);
+      if (dup) return;
+      const img = isImageFile(f);
+      let url = '';
+      if (img) {
+        try { url = URL.createObjectURL(f); } catch (_) { url = ''; }
+      }
+      bucket.push({ id: ++st.stageSeq, file: f, url, isImage: img });
+    });
+    refreshCurrentStagingTray();
+  }
+
+  async function pasteClipboardFor(targetKey, msgInp){
+    const t = tr();
+    const g = window.ZclGuest || {};
+    const nameFn = g.pasteFilename || ((f) => f);
+    showComposerError('');
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
+        const items = await navigator.clipboard.read();
+        const files = [];
+        let pastedText = '';
+        for (let i = 0; i < items.length; i++) {
+          const types = items[i].types || [];
+          const imgType = types.find((tp) => tp.startsWith('image/'));
+          if (imgType) {
+            const blob = await items[i].getType(imgType);
+            const ext = imgType.split('/')[1] ? imgType.split('/')[1].replace(/[^a-z0-9]/gi, '') : 'png';
+            const f = nameFn(new File([blob], 'image.' + (ext || 'png'), { type: imgType }));
+            files.push(f);
+          } else if (!pastedText && types.includes('text/plain')) {
+            const tb = await items[i].getType('text/plain');
+            pastedText = (await tb.text()) || '';
+          }
+        }
+        if (files.length) {
+          stageFilesFor(targetKey, files);
+          return;
+        }
+        if (pastedText.trim() && msgInp) {
+          const cur = msgInp.value;
+          msgInp.value = cur ? (cur + (cur.endsWith('\n') ? '' : '\n') + pastedText) : pastedText;
+          msgInp.dispatchEvent(new Event('input', { bubbles: true }));
+          msgInp.focus();
+          return;
+        }
+        showComposerError(t.pasteClipEmpty);
+        return;
+      }
+      if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+        const txt = await navigator.clipboard.readText();
+        if (txt && txt.trim() && msgInp) {
+          const cur = msgInp.value;
+          msgInp.value = cur ? (cur + (cur.endsWith('\n') ? '' : '\n') + txt) : txt;
+          msgInp.dispatchEvent(new Event('input', { bubbles: true }));
+          msgInp.focus();
+          return;
+        }
+      }
+    } catch (_) {}
+    if (msgInp) msgInp.focus();
+    showComposerError(t.pasteClipHint);
+  }
+
+  function removeStagedItem(targetKey, itemId){
+    const bucket = st.stagedFiles[targetKey];
+    if (!bucket) return;
+    const idx = bucket.findIndex((x) => x.id === itemId);
+    if (idx < 0) return;
+    const [rm] = bucket.splice(idx, 1);
+    if (rm && rm.url) { try { URL.revokeObjectURL(rm.url); } catch (_) {} }
+    if (bucket.length === 0) delete st.stagedFiles[targetKey];
+    refreshCurrentStagingTray();
+  }
+
+  function takeStagedFiles(targetKey){
+    const bucket = st.stagedFiles[targetKey];
+    if (!bucket || !bucket.length) return [];
+    const files = bucket.map((x) => x.file);
+    bucket.forEach((x) => { if (x.url) { try { URL.revokeObjectURL(x.url); } catch (_) {} } });
+    delete st.stagedFiles[targetKey];
+    refreshCurrentStagingTray();
+    return files;
+  }
+
+  function refreshCurrentStagingTray(){
+    const tray = document.getElementById('hubStagingTray');
+    if (!tray) return;
+    const targetKey = st.selected || 'host';
+    const items = st.stagedFiles[targetKey] || [];
+    tray.innerHTML = '';
+    tray.classList.toggle('hidden', items.length === 0);
+    if (items.length === 0) return;
+    const t = tr();
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'hub-stage-add';
+    addBtn.title = t.addMoreFilesTip;
+    addBtn.setAttribute('aria-label', t.addMoreFilesTip);
+    addBtn.innerHTML = ICO_ADD;
+    addBtn.onclick = () => {
+      if (targetKey === 'host') {
+        const g = window.ZclGuest;
+        if (g && g.openFilePicker) g.openFilePicker();
+      } else {
+        const p = document.getElementById('hubPeerFilePicker');
+        if (p) p.click();
+      }
+    };
+    tray.appendChild(addBtn);
+    items.forEach((it) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'hub-stage-item';
+      const card = document.createElement('div');
+      card.className = 'hub-stage-card' + (it.isImage ? '' : ' is-file');
+      card.title = it.file.name || '';
+      if (it.isImage && it.url) {
+        const im = document.createElement('img');
+        im.src = it.url;
+        im.alt = it.file.name || t.previewAlt;
+        card.appendChild(im);
+      } else {
+        const ic = document.createElement('span');
+        ic.innerHTML = fileIcon(false, it.file.name);
+        const nm = document.createElement('span');
+        nm.className = 'hub-stage-name';
+        nm.innerText = it.file.name || '';
+        card.append(ic, nm);
+      }
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'hub-stage-rm';
+      rm.title = t.removeStagedTip;
+      rm.setAttribute('aria-label', t.removeStagedTip);
+      rm.innerHTML = ICO.dismiss;
+      rm.onclick = () => removeStagedItem(targetKey, it.id);
+      wrap.append(card, rm);
+      tray.appendChild(wrap);
+    });
+  }
+
   function buildRelayCard(r){
     const t = tr();
     const row = document.createElement('div');
     row.className = 'hub-bubble-file ' + (r.from_id === st.myId ? 'mine' : 'theirs');
     row.dataset.relayId = r.relay_id;
 
-    const ico = document.createElement('div');
-    ico.className = 'hub-file-ico';
-    ico.innerHTML = fileIcon(false, r.filename);
+    let thumbEl = null;
+    if (r.file && isImageFile(r.file)) {
+      const tk = 'r:' + r.relay_id;
+      if (!st.thumbUrls[tk]) {
+        try { st.thumbUrls[tk] = URL.createObjectURL(r.file); } catch (_) {}
+      }
+      if (st.thumbUrls[tk]) {
+        const th = document.createElement('img');
+        th.className = 'file-thumb';
+        th.src = st.thumbUrls[tk];
+        th.alt = t.previewAlt;
+        th.onclick = () => openGalleryLightbox([{ url: st.thumbUrls[tk], dlUrl: st.thumbUrls[tk], name: r.filename }], 0);
+        thumbEl = th;
+      }
+    }
+    if (!thumbEl) {
+      const ico = document.createElement('div');
+      ico.className = 'hub-file-ico';
+      ico.innerHTML = fileIcon(false, r.filename);
+      thumbEl = ico;
+    }
 
     const det = document.createElement('div');
     det.className = 'file-details';
     const fn = document.createElement('div');
     fn.className = 'file-name';
+    fn.title = r.filename;
     fn.innerText = r.filename;
     const meta = document.createElement('div');
     meta.className = 'file-meta';
@@ -1337,7 +1850,7 @@ WEB_HUB_JS = r"""(function(){
     act.className = 'file-actions';
     act.dataset.role = 'act';
 
-    row.append(ico, det, act);
+    row.append(thumbEl, det, act);
     syncRelayCard(row, r, t);
     return row;
   }
@@ -1365,6 +1878,19 @@ WEB_HUB_JS = r"""(function(){
         dl.innerText = t.dlBtn;
         act.appendChild(dl);
       }
+      if (r.status === 'error' && r.to_id === st.myId && r.reoffer_available && r.from_id) {
+        const ro = document.createElement('button');
+        ro.type = 'button';
+        ro.className = 'btn-mini';
+        ro.innerText = t.reofferBtn;
+        ro.onclick = async () => {
+          ro.disabled = true;
+          const res = await apiPost('/api/relay/reoffer', { from_id: r.from_id, filename: r.filename });
+          if (res.ok) ro.innerText = t.reofferSent;
+          else ro.disabled = false;
+        };
+        act.appendChild(ro);
+      }
       if (r.status !== 'done' && r.status !== 'error') {
         const cb = document.createElement('button');
         cb.type = 'button';
@@ -1386,8 +1912,19 @@ WEB_HUB_JS = r"""(function(){
     const feed = document.getElementById('hubPeerFeed');
     if (!feed) return;
     const t = tr();
-    feed.innerHTML = '';
     const items = st.feeds[peer.id] || [];
+    const sig = items.map((it) => {
+      if (it.kind === 'relay') {
+        const r = st.relays[it.relay_id] || it;
+        return it.uid + ':' + (r.status || '') + ':' + (r.done_count || 0);
+      }
+      return it.uid;
+    }).join('|');
+    if (st._peerFeedSig[peer.id] === sig && feed.childElementCount > 0) return;
+    const wasPinned = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) <= 48 || feed.childElementCount === 0;
+    const prevTop = feed.scrollTop;
+    st._peerFeedSig[peer.id] = sig;
+    feed.innerHTML = '';
     if (items.length === 0) {
       const em = document.createElement('div');
       em.className = 'empty-state';
@@ -1409,7 +1946,8 @@ WEB_HUB_JS = r"""(function(){
       if (it.kind === 'text') feed.appendChild(buildTextBubble(it.text || '', it.from_id === st.myId, t));
       else if (it.kind === 'relay') feed.appendChild(buildRelayCard(st.relays[it.relay_id] || it));
     });
-    feed.scrollTop = feed.scrollHeight;
+    if (wasPinned) feed.scrollTop = feed.scrollHeight;
+    else feed.scrollTop = prevTop;
   }
 
   function syncHostUploadRow(row, u){
@@ -1636,6 +2174,24 @@ WEB_HUB_JS = r"""(function(){
       return row;
     }
 
+    const sharedImgGallery = files
+      .filter((f) => f && f.is_image && !f.is_dir)
+      .map((f) => ({
+        id: f.id,
+        url: '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()) + '&inline=1',
+        dlUrl: '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()),
+        name: f.name,
+      }));
+    const uploadImgGallery = uploads
+      .map((u) => ({ u, url: getUploadThumbUrl(u) }))
+      .filter((x) => !!x.url)
+      .map((x) => ({
+        uid: x.u.uid,
+        url: x.url,
+        dlUrl: x.url,
+        name: x.u.relPath || (x.u.file && x.u.file.name) || '',
+      }));
+
     timeline.forEach((entry) => {
       if (entry.kind === 'file') {
         const f = entry.item;
@@ -1648,7 +2204,8 @@ WEB_HUB_JS = r"""(function(){
           thumb.loading = 'lazy';
           thumb.alt = t.previewAlt;
           thumb.src = inlineUrl;
-          thumb.onclick = () => g.openLightbox && g.openLightbox(inlineUrl, f.name);
+          const sIdx = sharedImgGallery.findIndex((x) => x.id === f.id);
+          thumb.onclick = () => openGalleryLightbox(sharedImgGallery, sIdx >= 0 ? sIdx : 0);
           thumb.onerror = () => thumb.classList.add('hidden');
           row.appendChild(thumb);
         } else {
@@ -1669,6 +2226,21 @@ WEB_HUB_JS = r"""(function(){
         det.append(fn, meta);
         const act = document.createElement('div');
         act.className = 'file-actions';
+        if (f.is_dir) {
+          const br = document.createElement('button');
+          br.type = 'button';
+          br.className = 'btn-mini';
+          br.innerText = t.browseBtn;
+          br.onclick = () => openFolderModal(f.id, f.name);
+          act.appendChild(br);
+        } else if (f.is_media) {
+          const pv = document.createElement('button');
+          pv.type = 'button';
+          pv.className = 'btn-mini';
+          pv.innerText = t.previewBtn;
+          pv.onclick = () => openGalleryLightbox([{ url: inlineUrl, dlUrl: '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()), name: f.name }], 0);
+          act.appendChild(pv);
+        }
         const dl = document.createElement('a');
         dl.className = 'btn-action';
         dl.href = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok());
@@ -1717,7 +2289,7 @@ WEB_HUB_JS = r"""(function(){
         if (imgItems.length > 0) {
           const grid = document.createElement('div');
           grid.className = 'hub-group-thumbs';
-          const showMax = Math.min(6, imgItems.length);
+          const showMax = Math.min(4, imgItems.length);
           for (let i = 0; i < showMax; i++) {
             const cell = document.createElement('div');
             cell.className = 'hub-group-thumb';
@@ -1726,12 +2298,12 @@ WEB_HUB_JS = r"""(function(){
             im.alt = t.previewAlt;
             im.loading = 'lazy';
             cell.appendChild(im);
-            const cap = (imgItems[i].u.file && imgItems[i].u.file.name) || '';
-            cell.onclick = () => g.openLightbox && g.openLightbox(imgItems[i].url, cap);
-            if (i === 5 && imgItems.length > 6) {
+            const batchGal = imgItems.map((x) => ({ url: x.url, dlUrl: x.url, name: (x.u.file && x.u.file.name) || '' }));
+            cell.onclick = () => openGalleryLightbox(batchGal, i);
+            if (i === 3 && imgItems.length > 4) {
               const ov = document.createElement('div');
               ov.className = 'hub-thumb-more';
-              ov.innerText = '+' + (imgItems.length - 5);
+              ov.innerText = '+' + (imgItems.length - 4);
               cell.appendChild(ov);
             }
             grid.appendChild(cell);
@@ -1801,7 +2373,8 @@ WEB_HUB_JS = r"""(function(){
           thumb.className = 'file-thumb';
           thumb.src = thumbUrl;
           thumb.alt = t.previewAlt;
-          thumb.onclick = () => g.openLightbox && g.openLightbox(thumbUrl, fname);
+          const uIdx = uploadImgGallery.findIndex((x) => x.uid === u.uid);
+          thumb.onclick = () => openGalleryLightbox(uploadImgGallery, uIdx >= 0 ? uIdx : 0);
           row.appendChild(thumb);
         } else {
           const ico = document.createElement('div');
@@ -1953,6 +2526,13 @@ WEB_HUB_JS = r"""(function(){
         const comp = document.createElement('div');
         comp.className = 'hub-composer';
 
+        const tray = document.createElement('div');
+        tray.id = 'hubStagingTray';
+        tray.className = 'hub-staging-tray hidden';
+
+        const compRow = document.createElement('div');
+        compRow.className = 'hub-composer-row';
+
         const attFile = document.createElement('button');
         attFile.type = 'button';
         attFile.className = 'hub-attach-btn';
@@ -1983,6 +2563,15 @@ WEB_HUB_JS = r"""(function(){
         msgInp.id = 'hubHostMsgInput';
         msgInp.placeholder = t.msgPh;
 
+        const attClip = document.createElement('button');
+        attClip.type = 'button';
+        attClip.id = 'btnHostPasteClip';
+        attClip.className = 'hub-attach-btn';
+        attClip.title = t.pasteClipTip;
+        attClip.setAttribute('aria-label', t.pasteClipTip);
+        attClip.innerHTML = ICO_CLIP;
+        attClip.onclick = () => pasteClipboardFor('host', msgInp);
+
         const sendBtn = document.createElement('button');
         sendBtn.type = 'button';
         sendBtn.id = 'hubHostSendBtn';
@@ -1992,7 +2581,11 @@ WEB_HUB_JS = r"""(function(){
 
         let resetInput = () => { msgInp.value = ''; };
         const doSendHost = async () => {
+          const staged = takeStagedFiles('host');
           const val = msgInp.value.trim();
+          if (staged.length && g && g.uploadFiles) {
+            g.uploadFiles(staged);
+          }
           if (!val || !g || !g.sendHostText) return;
           showComposerError('');
           const res = await g.sendHostText(val);
@@ -2002,12 +2595,14 @@ WEB_HUB_JS = r"""(function(){
         resetInput = setupAutoGrowTextarea(msgInp, 'hubHostFeed', doSendHost);
         sendBtn.onclick = doSendHost;
 
-        comp.append(attFile, attDir, attCam, msgInp, sendBtn);
+        compRow.append(attFile, attDir, attCam, attClip, msgInp, sendBtn);
+        comp.append(tray, compRow);
         sec.appendChild(comp);
       }
     }
     const sb = document.getElementById('hubHostSendBtn');
     if (sb) sb.disabled = !!hs.expired;
+    refreshCurrentStagingTray();
     renderHostFeed(hs);
   }
 
@@ -2092,7 +2687,12 @@ WEB_HUB_JS = r"""(function(){
         const code = document.createElement('div');
         code.className = 'hub-code';
         code.innerText = fmtCode(peer.pending_out.code);
-        box.append(msg, code);
+        const cancelPair = document.createElement('button');
+        cancelPair.type = 'button';
+        cancelPair.className = 'btn-select-secondary';
+        cancelPair.innerText = t.cancelPairBtn;
+        cancelPair.onclick = () => apiPost('/api/peers/pair-cancel', { request_id: peer.pending_out.request_id });
+        box.append(msg, code, cancelPair);
       } else {
         const h = document.createElement('div');
         h.className = 'hub-pair-title';
@@ -2123,7 +2723,7 @@ WEB_HUB_JS = r"""(function(){
       inpFile.type = 'file';
       inpFile.multiple = true;
       inpFile.className = 'hidden';
-      inpFile.onchange = () => { const files = Array.from(inpFile.files || []); inpFile.value = ''; if (files.length) sendFiles(files); };
+      inpFile.onchange = () => { const files = Array.from(inpFile.files || []); inpFile.value = ''; if (files.length) stageFilesFor(peer.id, files); };
 
       const feed = document.createElement('div');
       feed.className = 'hub-feed';
@@ -2131,6 +2731,11 @@ WEB_HUB_JS = r"""(function(){
 
       const comp = document.createElement('div');
       comp.className = 'hub-composer';
+      const tray = document.createElement('div');
+      tray.id = 'hubStagingTray';
+      tray.className = 'hub-staging-tray hidden';
+      const compRow = document.createElement('div');
+      compRow.className = 'hub-composer-row';
       const att = document.createElement('button');
       att.type = 'button';
       att.className = 'hub-attach-btn';
@@ -2159,6 +2764,15 @@ WEB_HUB_JS = r"""(function(){
       msgInp.id = 'hubMsgInput';
       msgInp.placeholder = t.msgPh;
 
+      const clipBtn = document.createElement('button');
+      clipBtn.type = 'button';
+      clipBtn.id = 'hubPeerPasteClipBtn';
+      clipBtn.className = 'hub-attach-btn';
+      clipBtn.title = t.pasteClipTip;
+      clipBtn.setAttribute('aria-label', t.pasteClipTip);
+      clipBtn.innerHTML = ICO_CLIP;
+      clipBtn.onclick = () => pasteClipboardFor(peer.id, msgInp);
+
       const sendBtn = document.createElement('button');
       sendBtn.type = 'button';
       sendBtn.className = 'btn-action';
@@ -2166,7 +2780,11 @@ WEB_HUB_JS = r"""(function(){
 
       let resetInput = () => { msgInp.value = ''; };
       const doSendMsg = async () => {
+        const staged = takeStagedFiles(peer.id);
         const val = msgInp.value.trim();
+        if (staged.length) {
+          sendFiles(staged);
+        }
         if (!val) return;
         showComposerError('');
         try {
@@ -2182,9 +2800,11 @@ WEB_HUB_JS = r"""(function(){
       resetInput = setupAutoGrowTextarea(msgInp, 'hubPeerFeed', doSendMsg);
       sendBtn.onclick = doSendMsg;
 
-      comp.append(inpFile, inpGroup, att, grpBtn, msgInp, sendBtn);
+      compRow.append(inpFile, inpGroup, att, grpBtn, clipBtn, msgInp, sendBtn);
+      comp.append(tray, compRow);
       sec.append(feed, buildComposerErrBar(), comp);
     }
+    refreshCurrentStagingTray();
     renderUnpairConfirmBar(peer, t);
     renderPeerFeed(peer);
   }
@@ -2236,7 +2856,7 @@ WEB_HUB_JS = r"""(function(){
         updateRelayInDom(relayId);
       };
       xhr.onerror = () => {
-        if (r.status !== 'canceled' && !retried) {
+        if (r.status !== 'canceled' && !retried && r.mode !== 'stream') {
           retried = true;
           r.pct = 0;
           setTimeout(sendAttempt, 350);
@@ -2313,11 +2933,79 @@ WEB_HUB_JS = r"""(function(){
     }
   }
 
+  function pickGroupTargets(peers){
+    return new Promise((resolve) => {
+      const t = tr();
+      const old = document.getElementById('hubGroupPickerModal');
+      if (old) old.remove();
+      const bg = document.createElement('div');
+      bg.id = 'hubGroupPickerModal';
+      bg.className = 'hub-modal-backdrop';
+      const box = document.createElement('div');
+      box.className = 'hub-modal-box';
+      const hd = document.createElement('div');
+      hd.className = 'hub-modal-head';
+      const title = document.createElement('span');
+      title.innerText = t.chooseRecipientsTitle;
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'btn-mini';
+      closeBtn.innerText = t.cancel;
+      closeBtn.onclick = () => { bg.remove(); resolve(null); };
+      hd.append(title, closeBtn);
+      const body = document.createElement('div');
+      body.className = 'hub-modal-body';
+      const checks = [];
+      peers.forEach((p) => {
+        const row = document.createElement('label');
+        row.className = 'hub-folder-row';
+        row.style.cursor = 'pointer';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = true;
+        cb.value = p.id;
+        checks.push(cb);
+        const nm = document.createElement('span');
+        nm.className = 'hub-folder-name';
+        nm.innerText = p.name || p.id.slice(0, 8);
+        row.append(cb, nm);
+        body.appendChild(row);
+      });
+      const foot = document.createElement('div');
+      foot.className = 'hub-modal-head';
+      foot.style.borderTop = '1px solid var(--border)';
+      foot.style.borderBottom = 'none';
+      foot.style.justifyContent = 'flex-end';
+      const sendBtn = document.createElement('button');
+      sendBtn.type = 'button';
+      sendBtn.className = 'btn-action';
+      sendBtn.innerText = t.sendSelectedBtn;
+      sendBtn.onclick = () => {
+        const chosen = checks.filter((c) => c.checked).map((c) => c.value);
+        bg.remove();
+        resolve(chosen);
+      };
+      foot.appendChild(sendBtn);
+      box.append(hd, body, foot);
+      bg.appendChild(box);
+      bg.onclick = (e) => { if (e.target === bg) { bg.remove(); resolve(null); } };
+      document.body.appendChild(bg);
+    });
+  }
+
   async function sendFilesToGroup(files){
     const list = Array.from(files || []);
     if (!list.length) return;
-    const targets = st.peers.filter((p) => p.paired && p.online !== false).map((p) => p.id);
-    if (targets.length < 2) { await sendFiles(list); return; }
+    const onlinePaired = st.peers.filter((p) => p.paired && p.online !== false);
+    if (onlinePaired.length < 2) { await sendFiles(list); return; }
+    const targets = await pickGroupTargets(onlinePaired);
+    if (!targets || targets.length === 0) return;
+    if (targets.length === 1) {
+      const prevSel = st.selected;
+      st.selected = targets[0];
+      try { await sendFiles(list); } finally { st.selected = prevSel; }
+      return;
+    }
     const preBlobs = prepareRelayBlobs(list);
     const t = tr();
     for (let i = 0; i < list.length; i++) {
@@ -2372,16 +3060,30 @@ WEB_HUB_JS = r"""(function(){
       if (st.selected !== 'host') renderPeerSection(false);
     } else if (type === 'pair_request') {
       sfx('msg');
-      if (st.selected !== p.from_id) st.unread[p.from_id] = (st.unread[p.from_id] || 0) + 1;
+      if (st.selected !== p.from_id) {
+        st.unread[p.from_id] = (st.unread[p.from_id] || 0) + 1;
+        showPairToast(p);
+      }
       flashPeer(p.from_id);
       renderSidebar();
       if (st.selected === p.from_id) renderPeerSection(true);
     } else if (type === 'pair_updated') {
+      if (p.rejected) {
+        const pObj = st.peers.find((x) => x.id === p.peer_id);
+        showComposerError(tr().pairRejected.replace('{name}', (pObj && pObj.name) || ''));
+      }
       if (st.selected === p.peer_id) renderPeerSection(true);
+    } else if (type === 'pair_cancelled' || type === 'pair_expired') {
+      const toast = document.getElementById('hubPairToast');
+      if (toast) toast.remove();
+      if (type === 'pair_expired') showComposerError(tr().pairExpired);
+      renderSidebar();
+      if (st.selected !== 'host') renderPeerSection(true);
     } else if (type === 'peer_text' && p.item) {
       const m = p.item;
       const other = m.from_id === st.myId ? m.to_id : m.from_id;
       pushFeed(other, { uid: 'txt:' + m.id, kind: 'text', from_id: m.from_id, text: m.text });
+      saveFeedsToSession();
       if (m.from_id !== st.myId) {
         sfx('msg');
         if (st.selected !== other) st.unread[other] = (st.unread[other] || 0) + 1;
@@ -2389,6 +3091,28 @@ WEB_HUB_JS = r"""(function(){
       }
       renderSidebar();
       if (st.selected === other) renderPeerSection(false);
+    } else if (type === 'relay_group_progress') {
+      const r = st.relays[p.relay_id || p.group_id];
+      if (r) {
+        r.done_count = p.done_count || 0;
+        r.total_count = p.total_count || 0;
+        r.reason = tr().groupProgress.replace('{done}', String(r.done_count)).replace('{total}', String(r.total_count));
+        updateRelayInDom(r.relay_id);
+      }
+    } else if (type === 'relay_reoffer_request') {
+      showComposerError(tr().reofferNotice.replace('{name}', p.from_name || '').replace('{file}', p.filename || ''));
+    } else if (type === 'session_warning') {
+      st.sessionWarnSec = Number(p.remaining || 120);
+      renderSessionWarnBar();
+      if (st._sessionTick) clearInterval(st._sessionTick);
+      st._sessionTick = setInterval(() => {
+        if (st.sessionWarnSec > 0) { st.sessionWarnSec -= 1; renderSessionWarnBar(); }
+        else { clearInterval(st._sessionTick); st._sessionTick = null; }
+      }, 1000);
+    } else if (type === 'session_extended') {
+      st.sessionWarnSec = 0;
+      if (st._sessionTick) { clearInterval(st._sessionTick); st._sessionTick = null; }
+      renderSessionWarnBar();
     } else if (type === 'relay_offer') {
       const other = p.from_id === st.myId ? p.to_id : p.from_id;
       if (!st.relays[p.relay_id]) {
@@ -2420,7 +3144,13 @@ WEB_HUB_JS = r"""(function(){
       if (r) { r.status = 'done'; r.pct = 100; sfx('done'); updateRelayInDom(p.relay_id); }
     } else if (type === 'relay_error') {
       const r = st.relays[p.relay_id];
-      if (r) { r.status = 'error'; r.reason = p.reason || ''; sfx('err'); updateRelayInDom(p.relay_id); }
+      if (r) {
+        r.status = 'error';
+        r.reoffer_available = !!p.reoffer_available;
+        r.reason = p.error_code === 'slow_connection' ? tr().slowConnErr : (p.reason || '');
+        sfx('err');
+        updateRelayInDom(p.relay_id);
+      }
     }
   }
 
@@ -2433,6 +3163,10 @@ WEB_HUB_JS = r"""(function(){
   window.addEventListener('pagehide', () => {
     Object.values(st.thumbUrls).forEach((url) => { try { URL.revokeObjectURL(url); } catch (_) {} });
     st.thumbUrls = {};
+    Object.values(st.stagedFiles).forEach((list) => {
+      (list || []).forEach((it) => { if (it.url) { try { URL.revokeObjectURL(it.url); } catch (_) {} } });
+    });
+    st.stagedFiles = {};
   });
 
   window.ZclHub = {
@@ -2442,6 +3176,8 @@ WEB_HUB_JS = r"""(function(){
     toggleDrawer,
     closeDrawer,
     sendFiles,
+    stageHostFiles: (files) => stageFilesFor('host', files),
+    stagePeerFiles: (files) => { if (st.selected && st.selected !== 'host') stageFilesFor(st.selected, files); },
     initFromInfo,
     onHostUpdate: () => {
       syncHeader();

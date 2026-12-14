@@ -258,6 +258,42 @@ def set_device_receive_dir(self: Node, device_id: str, path: str | os.PathLike[s
     return norm
 
 
+def set_device_pinned(self: Node, device_id: str, pinned: bool) -> bool:
+    """Ghim hoặc bỏ ghim một thiết bị tin cậy lên đầu danh sách trò chuyện."""
+    self._check_running()
+    assert self._settings is not None and self._store is not None
+    validate_device_id(device_id)
+    if type(pinned) is not bool:
+        raise TypeError("pinned phải là bool")
+    if self._store.get(device_id) is None:
+        raise KeyError(device_id)
+    current = self._settings.device(device_id)
+    value = dataclasses.replace(current, pinned=pinned)
+    self._save_settings(self._settings.with_device(device_id, value))
+    return pinned
+
+
+def set_device_nickname(self: Node, device_id: str, nickname: str | None) -> str | None:
+    """Đặt hoặc xóa (`None`/chuỗi rỗng) biệt danh cục bộ cho thiết bị tin cậy."""
+    self._check_running()
+    assert self._settings is not None and self._store is not None
+    validate_device_id(device_id)
+    if self._store.get(device_id) is None:
+        raise KeyError(device_id)
+    clean: str | None
+    if nickname is None:
+        clean = None
+    else:
+        if not isinstance(nickname, str):
+            raise TypeError("nickname phải là chuỗi hoặc None")
+        stripped = nickname.strip()
+        clean = None if not stripped else validate_device_name(stripped)
+    current = self._settings.device(device_id)
+    value = dataclasses.replace(current, nickname=clean)
+    self._save_settings(self._settings.with_device(device_id, value))
+    return clean
+
+
 def set_visible(self: Node, visible: bool) -> None:
     """Bật/tắt chế độ ẩn (F10) và lưu; không phải bool → TypeError.
 

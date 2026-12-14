@@ -31,7 +31,8 @@ RAM_BUFFER_TTL_SECONDS = 300.0  # 5 phút tự hủy bộ đệm chưa tải
 STREAM_CHUNK_SIZE = 256 * 1024  # 256 KiB mỗi khung luồng
 STREAM_QUEUE_MAXSIZE = 4  # tối đa ~1 MiB RAM đang chờ trên mỗi luồng
 STREAM_RING_MAX_BYTES = 8 * 1024 * 1024  # 8 MiB trần vòng đệm cho phát 1→N trực tiếp
-STREAM_SLOW_DROP_TIMEOUT = 2.0  # giây chờ máy chậm đọc trước khi ngắt khỏi vòng đệm nhóm
+STREAM_SLOW_DROP_TIMEOUT = 15.0  # giây chờ máy chậm đọc trước khi ngắt khỏi vòng đệm nhóm
+PAIR_REQUEST_TTL = 60.0  # giây hết hạn một yêu cầu ghép đôi giữa hai thiết bị trình duyệt
 MAX_CONCURRENT_STREAMS = 3  # tối đa 3 luồng tệp lớn đồng thời chống nghẽn Wi-Fi
 STREAM_WAIT_TIMEOUT = 30.0  # chờ bên kia kết nối luồng trước khi hủy
 
@@ -363,8 +364,28 @@ class WebHubState:
     # Ghép đôi 2 chiều & nhắn tin văn bản giữa hai máy khách
     # ------------------------------------------------------------------
 
+    def _prune_pair_requests(self) -> None:
+        now = time.monotonic()
+        expired = [
+            rid for rid, req in self._pair_requests.items() if (now - req.created_at) >= PAIR_REQUEST_TTL
+        ]
+        for rid in expired:
+            req = self._pair_requests.pop(rid, None)
+            if req is not None:
+                self.send_to_peer(
+                    req.from_peer,
+                    "pair_expired",
+                    {"request_id": rid, "peer_id": req.to_peer},
+                )
+                self.send_to_peer(
+                    req.to_peer,
+                    "pair_expired",
+                    {"request_id": rid, "peer_id": req.from_peer},
+                )
+
     def create_pair_request(self, from_peer: str, to_peer: str) -> PairRequest:
         """Khởi tạo yêu cầu ghép đôi kèm mã đối chiếu 6 chữ số."""
+        self._prune_pair_requests()
         if not from_peer or not to_peer or from_peer == to_peer:
             raise ValueError("Thiết bị đích không hợp lệ")
         src = self._peers.get(from_peer)
@@ -407,6 +428,7 @@ class WebHubState:
         accept: bool,
     ) -> dict[str, Any]:
         """Chấp nhận hoặc từ chối một yêu cầu ghép đôi."""
+        self._prune_pair_requests()
         req = self._pair_requests.get(request_id)
         if req is None:
             raise KeyError("Yêu cầu ghép đôi không tồn tại hoặc đã hết hạn")
@@ -439,12 +461,34 @@ class WebHubState:
         self.broadcast_peers()
         return {"ok": True, "paired": bool(accept), "peer_id": req.from_peer}
 
+    def cancel_pair_request(self, from_peer: str, request_id: str) -> dict[str, Any]:
+        """Bên gửi chủ động hủy một yêu cầu ghép đôi đang chờ phản hồi."""
+        self._prune_pair_requests()
+        req = self._pair_requests.get(request_id)
+        if req is None:
+            raise KeyError("Yêu cầu ghép đôi không tồn tại hoặc đã hết hạn")
+        if req.from_peer != from_peer:
+            raise PermissionError("Không có quyền hủy yêu cầu ghép đôi này")
+        del self._pair_requests[request_id]
+        self.send_to_peer(
+            req.to_peer,
+            "pair_cancelled",
+            {"request_id": request_id, "from_id": from_peer},
+        )
+        self.broadcast_peers()
+        return {"ok": True, "request_id": request_id}
+
     def unpair(self, peer_a: str, peer_b: str) -> None:
-        """Hủy ghép đôi giữa hai thiết bị và hủy các lượt truyền đang dở giữa chúng."""
+        """Hủy ghép đôi giữa hai thiết bị và hủy các lượt truyền 1-1 lẫn nhóm đang dở giữa chúng."""
         self._paired_edges.discard(frozenset((peer_a, peer_b)))
         for relay_id, entry in list(self._relays.items()):
             if {entry.from_peer, entry.to_peer} == {peer_a, peer_b}:
                 self.cancel_relay(relay_id, actor_peer=peer_a, reason="Đã hủy ghép đôi")
+        for group_id, group in list(self._groups.items()):
+            if group.from_peer == peer_a and peer_b in group.downloaders:
+                self._cancel_group_relay(group_id, actor_peer=peer_b, reason="Đã hủy ghép đôi")
+            elif group.from_peer == peer_b and peer_a in group.downloaders:
+                self._cancel_group_relay(group_id, actor_peer=peer_a, reason="Đã hủy ghép đôi")
         self.send_to_peer(peer_a, "pair_updated", {"peer_id": peer_b, "paired": False})
         self.send_to_peer(peer_b, "pair_updated", {"peer_id": peer_a, "paired": False})
         self.broadcast_peers()
@@ -811,6 +855,18 @@ class WebHubState:
         group.pending_peers.discard(to_peer)
         done_payload = {"relay_id": group_id, "group_id": group_id, "bytes": len(data)}
         self.send_to_peer(to_peer, "relay_done", done_payload)
+        done_count = sum(1 for d in group.downloaders.values() if d.done)
+        self.send_to_peer(
+            group.from_peer,
+            "relay_group_progress",
+            {
+                "relay_id": group_id,
+                "group_id": group_id,
+                "done_count": done_count,
+                "total_count": len(group.downloaders),
+                "peer_id": to_peer,
+            },
+        )
         if not group.pending_peers:
             from_p = group.from_peer
             self._discard_group(group_id)
@@ -844,6 +900,10 @@ class WebHubState:
                 {
                     "relay_id": group.group_id,
                     "group_id": group.group_id,
+                    "error_code": "slow_connection",
+                    "reoffer_available": True,
+                    "from_id": group.from_peer,
+                    "filename": group.filename,
                     "reason": "Kết nối tải quá chậm, vui lòng thử tải lại",
                 },
             )
@@ -968,6 +1028,10 @@ class WebHubState:
                         {
                             "relay_id": group_id,
                             "group_id": group_id,
+                            "error_code": "slow_connection",
+                            "reoffer_available": True,
+                            "from_id": group.from_peer,
+                            "filename": group.filename,
                             "reason": "Kết nối tải quá chậm, vui lòng thử tải lại",
                         },
                     )
@@ -1001,6 +1065,18 @@ class WebHubState:
             group.pending_peers.discard(to_peer)
             done_payload = {"relay_id": group_id, "group_id": group_id, "bytes": transferred}
             self.send_to_peer(to_peer, "relay_done", done_payload)
+            done_count = sum(1 for d in group.downloaders.values() if d.done)
+            self.send_to_peer(
+                group.from_peer,
+                "relay_group_progress",
+                {
+                    "relay_id": group_id,
+                    "group_id": group_id,
+                    "done_count": done_count,
+                    "total_count": len(group.downloaders),
+                    "peer_id": to_peer,
+                },
+            )
             if not group.pending_peers:
                 from_p = group.from_peer
                 self._discard_group(group_id)
@@ -1021,6 +1097,22 @@ class WebHubState:
                 with contextlib.suppress(Exception):
                     writer.close()
             raise
+
+    def request_reoffer(self, peer_id: str, target_sender: str, filename: str) -> dict[str, Any]:
+        """Gửi yêu cầu xin gửi lại file tới máy gửi gốc (sau khi rớt luồng nhóm)."""
+        if not self.is_paired(peer_id, target_sender):
+            raise PermissionError("Chưa ghép đôi với thiết bị gửi")
+        requester = self._peers.get(peer_id)
+        self.send_to_peer(
+            target_sender,
+            "relay_reoffer_request",
+            {
+                "from_id": peer_id,
+                "from_name": requester.name if requester is not None else peer_id[:8],
+                "filename": filename,
+            },
+        )
+        return {"ok": True}
 
     def store_buffered_upload(self, relay_id: str, from_peer: str, data: bytes) -> RelayEntry:
         """Lưu dữ liệu tệp nhỏ vào bộ đệm RAM và báo sẵn sàng tải về cho bên nhận."""

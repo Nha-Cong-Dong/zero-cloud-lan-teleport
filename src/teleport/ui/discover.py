@@ -196,7 +196,7 @@ WAVE_TOTAL_MS = 4800  # mỗi lần chạy (hai chu kỳ) rồi tự dừng
 _WAVE_COUNT = 3
 _WAVE_ALPHA = 0.45
 _ADDRESS_MAX_LENGTH = 64
-_ADDRESS_WIDTH = 220  # px, ô “Nhập IP…”
+_ADDRESS_WIDTH = 180  # px, ô “Nhập IP…”
 _PALETTE_EVENTS = (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange)
 _ENTER_KEYS = (Qt.Key.Key_Return, Qt.Key.Key_Enter)
 _PLAIN_MODIFIERS = (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier)
@@ -1023,9 +1023,14 @@ class DiscoverProxyModel(QSortFilterProxyModel):
 
 
 class _DiscoverList(QListView):
-    """Danh sách máy; Enter/Return (không tính tự lặp) trên hàng hiện hành phát `row_entered`."""
+    """Danh sách máy; Enter/Return phát `row_entered`; kéo thả file lên hàng phát `files_dropped`."""
 
     row_entered = Signal(QModelIndex)
+    files_dropped = Signal(QModelIndex, list)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setAcceptDrops(True)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() in _ENTER_KEYS and self.currentIndex().isValid():
@@ -1034,6 +1039,31 @@ class _DiscoverList(QListView):
             event.accept()
             return
         super().keyPressEvent(event)
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        mime = event.mimeData()
+        if mime is not None and mime.hasUrls() and send.local_paths(mime.urls()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragMoveEvent(self, event: QDragMoveEvent) -> None:
+        mime = event.mimeData()
+        idx = self.indexAt(event.position().toPoint())
+        if idx.isValid() and mime is not None and mime.hasUrls() and send.local_paths(mime.urls()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        mime = event.mimeData()
+        paths = send.local_paths(mime.urls()) if mime is not None and mime.hasUrls() else []
+        idx = self.indexAt(event.position().toPoint())
+        if not idx.isValid() or not paths:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        self.files_dropped.emit(idx, paths)
 
 
 # ---- Ô nhập IP ---------------------------------------------------------------------------------
@@ -1127,7 +1157,7 @@ class DiscoverPage(QWidget):
         self.manual_ip_button.toggled.connect(self._set_manual_address_visible)
         self.address_edit = _AddressField(self.header)
         self.address_edit.setObjectName("discoverAddress")
-        self.address_edit.setMinimumWidth(140)
+        self.address_edit.setMinimumWidth(104)
         self.address_edit.setMaximumWidth(_ADDRESS_WIDTH)
         self.address_edit.setVisible(False)
         self.address_submit = AnimatedButton("", self.header, primary=True)
@@ -1225,6 +1255,7 @@ class DiscoverPage(QWidget):
         self.canvas.rescan_requested.connect(self._on_rescan)
         self.list_view.clicked.connect(self._on_list_index)
         self.list_view.row_entered.connect(self._on_list_index)
+        self.list_view.files_dropped.connect(self._on_list_files_dropped)
         for signal in (
             model.modelReset,
             model.rowsInserted,
@@ -1513,6 +1544,11 @@ class DiscoverPage(QWidget):
         device_id = index.data(DEVICE_ID_ROLE) if index.isValid() else None
         if isinstance(device_id, str):
             self._activate(device_id)
+
+    def _on_list_files_dropped(self, index: QModelIndex, paths: object) -> None:
+        device_id = index.data(DEVICE_ID_ROLE) if index.isValid() else None
+        if isinstance(device_id, str):
+            self._on_bubble_files_dropped(device_id, paths)
 
     def _on_view_button(self) -> None:
         if self._mode is ViewMode.RADAR:

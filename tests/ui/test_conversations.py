@@ -917,7 +917,7 @@ def test_context_menu_items_and_accessible_name(conv):
     conv.widget.send_multi_requested.connect(lambda: multis.append(1))
     menu = conv.widget.context_menu_for(a.device_id)
     assert menu is not None
-    assert menu_items(menu) == [SEND_FILES, SEND_FOLDER, SEND_MULTI, UNPAIR]
+    assert menu_items(menu) == [SEND_FILES, SEND_FOLDER, SEND_MULTI, "Ghim lên đầu", "Đặt biệt danh…", UNPAIR]
     assert menu.accessibleName() == MENU_NAME.replace("{name}", peer("PC-Nha", a.device_id))
     menu_action(menu, SEND_FILES).trigger()
     assert conv.picks == [a.device_id] and conv.unpairs == []
@@ -964,7 +964,7 @@ def test_menu_opens_by_mouse_menu_key_and_shift_f10(conv, qtbot, menus, how):
     assert menus, f"{how}: không mở menu"
     menu = conv.widget.last_menu
     assert menu is not None
-    assert menu_items(menu) == [SEND_FILES, SEND_FOLDER, SEND_MULTI, UNPAIR]
+    assert menu_items(menu) == [SEND_FILES, SEND_FOLDER, SEND_MULTI, "Ghim lên đầu", "Đặt biệt danh…", UNPAIR]
     assert menu.accessibleName() == MENU_NAME.replace("{name}", "May-B")
     assert conv.picks == [] and conv.unpairs == [], "chỉ mở menu thì không phát gì"
 

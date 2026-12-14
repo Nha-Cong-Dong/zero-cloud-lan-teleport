@@ -113,6 +113,7 @@ def test_constants(storage):
 
 LAYOUT_GOOD = [
     "transfer.json",
+    "verified.log",
     "0.part",
     "0.state",
     "9.part",

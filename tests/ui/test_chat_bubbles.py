@@ -333,7 +333,10 @@ def test_bubble_has_spec_attributes_and_cancel_but_no_pause(view):
     visible = [
         plain(x.text() or x.accessibleName()) for x in b.findChildren(QAbstractButton) if shown(x, view)
     ]
-    assert all("dừng" not in t.lower() and "⏸" not in t for t in visible), visible  # 8.7, 9b.23
+    assert isinstance(b.pause_button, IconButton) and b.pause_button.icon_name == "pause"
+    assert shown(b.pause_button, view)
+    assert all("⏸" not in t for t in visible), visible  # không dùng emoji
+    assert "Tạm dừng" in visible and CANCEL in visible, visible
     b.cancel_button.click()
     assert view.cancels == [k]
 
@@ -847,9 +850,13 @@ def test_delta_savings_and_routed_subfolder_in_done_bubble(view, tmp_path):
         )
     )
     b = view.row(k)
-    text = bubble_text(b)
-    assert "HinhAnh" in text
-    assert "20" in text and ("MiB" in text or "MB" in text)
+    detail = b.detail_label.text()
+    assert "HinhAnh" in detail
+    assert "20" in detail and ("MiB" in detail or "MB" in detail)
+    assert "HinhAnh" in b.toolTip()
+    # Thẻ hoàn tất giữ gọn như bản Web: ẩn dòng “Đã lưu” và dòng chi tiết kỹ thuật.
+    assert b.status_label.isHidden()
+    assert b.detail_label.isHidden()
 
 
 @pytest.mark.parametrize(

@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import contextlib
+import functools
+from collections.abc import Sequence
 from enum import StrEnum
+from pathlib import Path
 
 from PySide6.QtCore import (
     QCoreApplication,
     QEvent,
     QObject,
+    QRectF,
     QSignalBlocker,
     Qt,
     Signal,
@@ -18,26 +22,38 @@ from PySide6.QtGui import (
     QCursor,
     QKeyEvent,
     QPainter,
+    QPainterPath,
     QPaintEvent,
+    QPen,
+    QPixmap,
 )
 from PySide6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMenu,
+    QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
+from teleport.core.messages import MAX_CHAT_TEXT_BYTES
 from teleport.ui import icons, shortcuts, texts, theme
 from teleport.ui.buttons import AnimatedButton
+from teleport.ui.chat_bubbles_base import paint_cover_thumb
 from teleport.ui.shortcuts import Shortcut
+from teleport.ui.thumbnails import ThumbnailLoader, is_thumbnailable
 from teleport.ui.widgets import (
+    AvatarKind,
     ChatInputEdit,
     DeviceAvatar,
     IconButton,
     Presence,
+    safe_tooltip,
 )
 
 _AVATAR = 40  # px, avatar ở đầu luồng
@@ -162,6 +178,7 @@ class ChatHeader(QWidget):
         layout.addWidget(self.avatar, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(column, 1)
         layout.addLayout(self.action_row)
+        self._narrow_more = False
         self.retranslate()
 
     def _sync_action_visibility(self) -> None:
@@ -169,8 +186,8 @@ class ChatHeader(QWidget):
             (self.clipboard_button, False),
             (self.auto_accept_button, False),
             (self.search_button, self._quick_available),
-            (self.info_button, self._quick_available),
-            (self.more_button, False),
+            (self.info_button, self._quick_available and not self._narrow_more),
+            (self.more_button, self._quick_available and self._narrow_more),
         ):
             if shown:
                 if self.action_row.indexOf(btn) < 0:
@@ -180,6 +197,12 @@ class ChatHeader(QWidget):
                 btn.setVisible(False)
                 if self.action_row.indexOf(btn) >= 0:
                     self.action_row.removeWidget(btn)
+
+    def set_narrow_more_visible(self, narrow: bool) -> None:
+        flag = bool(narrow)
+        if self._narrow_more != flag:
+            self._narrow_more = flag
+            self._sync_action_visibility()
 
     def set_quick_actions_available(self, available: bool) -> None:
         self._quick_available = bool(available)
@@ -238,13 +261,22 @@ class ChatHeader(QWidget):
         )
         menu.popup(pos)
 
-    def set_device(self, name: str, status: str, presence: Presence, *, key: str | None = None) -> None:
+    def set_device(
+        self,
+        name: str,
+        status: str,
+        presence: Presence,
+        *,
+        key: str | None = None,
+        os_name: str | None = None,
+    ) -> None:
         """Đổi máy hiện ở đầu luồng; chấm chỉ chuyển màu dần khi `key` trùng lần trước (cùng máy)."""
         same = key is not None and key == self._key
         self._key = key
         self.name_label.setText(name)
         self.status_label.setText(status)
         self.status_label.setVisible(bool(status))
+        self.avatar.set_kind(AvatarKind.PHONE if (os_name or "").lower() == "android" else AvatarKind.DESKTOP)
         self.avatar.set_presence(presence, animate=same)
         self.setAccessibleName(f"{name}. {status}" if status else name)
 
@@ -332,14 +364,249 @@ class ChatSearchBar(QWidget):
             self.retranslate()
 
 
+_STAGING_BOX = 60  # px tổng ô (gồm nút xóa góc trên phải)
+_STAGING_CARD = 52  # px khung ảnh/file bo góc
+_STAGING_REMOVE = 20  # px nút xóa tròn
+
+
+class _StagingAddTile(QPushButton):
+    """Ô `+` ở đầu khay đính kèm để chọn thêm ảnh hoặc file vào cùng lượt gửi."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__("", parent)
+        self.setObjectName("stagingAddButton")
+        self.setFixedSize(_STAGING_BOX, _STAGING_BOX)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFlat(True)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        tok = theme.tokens_for(self)
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            card = QRectF(
+                0.5, float(_STAGING_BOX - _STAGING_CARD) - 0.5, float(_STAGING_CARD), float(_STAGING_CARD)
+            )
+            path = QPainterPath()
+            path.addRoundedRect(card, 10.0, 10.0)
+            fill = tok.selected if self.underMouse() else tok.surface_raised
+            painter.fillPath(path, fill)
+            painter.setPen(QPen(tok.border_strong if self.underMouse() else tok.border, 1.0))
+            painter.drawPath(path)
+            ico_sz = 20
+            pix = icons.pixmap("add", ico_sz, tok.text, self.devicePixelRatioF())
+            ix = card.x() + (card.width() - ico_sz) / 2.0
+            iy = card.y() + (card.height() - ico_sz) / 2.0
+            painter.drawPixmap(int(ix), int(iy), pix)
+        finally:
+            painter.end()
+
+
+class _StagingRemoveBadge(QPushButton):
+    """Nút tròn `×` ở góc trên phải mỗi ô đính kèm chờ gửi."""
+
+    def __init__(self, label: str, parent: QWidget | None = None) -> None:
+        super().__init__("", parent)
+        self.setObjectName("stagingRemoveButton")
+        self.setFixedSize(_STAGING_REMOVE, _STAGING_REMOVE)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFlat(True)
+        self.setToolTip(safe_tooltip(label))
+        self.setAccessibleName(label)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        tok = theme.tokens_for(self)
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            bg = tok.danger if self.underMouse() else tok.surface_raised
+            fg = tok.surface_raised if self.underMouse() else tok.text
+            painter.setBrush(bg)
+            painter.setPen(QPen(tok.border_strong, 1.0))
+            painter.drawEllipse(rect)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            pix = icons.pixmap("dismiss", 20, fg, self.devicePixelRatioF())
+            target = QRectF((self.width() - 10.0) / 2.0, (self.height() - 10.0) / 2.0, 10.0, 10.0)
+            painter.drawPixmap(target, pix, QRectF(pix.rect()))
+        finally:
+            painter.end()
+
+
+class _StagingItemTile(QWidget):
+    """Một ô ảnh/file đang xếp chờ trong khay đính kèm của thanh nhập."""
+
+    remove_clicked = Signal(Path)
+
+    def __init__(self, path: Path, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("stagingItemTile")
+        self.path = path
+        self._pixmap: QPixmap | None = None
+        self._is_image = is_thumbnailable(path)
+        self._is_dir = not self._is_image and not path.suffix
+        self.setFixedSize(_STAGING_BOX, _STAGING_BOX)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setToolTip(safe_tooltip(path.name or str(path)))
+        rm_label = texts.fill(
+            QCoreApplication.translate("Chat", "Bỏ {name} khỏi lượt gửi"),
+            name=path.name or str(path),
+        )
+        self.remove_button = _StagingRemoveBadge(rm_label, self)
+        self.remove_button.move(_STAGING_BOX - _STAGING_REMOVE, 0)
+        self.remove_button.clicked.connect(lambda: self.remove_clicked.emit(self.path))
+
+    def set_pixmap(self, pixmap: QPixmap | None) -> None:
+        self._pixmap = pixmap if (pixmap is not None and not pixmap.isNull()) else None
+        self.update()
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        tok = theme.tokens_for(self)
+        painter = QPainter(self)
+        try:
+            card = QRectF(
+                0.5, float(_STAGING_BOX - _STAGING_CARD) - 0.5, float(_STAGING_CARD), float(_STAGING_CARD)
+            )
+            if self._is_image:
+                paint_cover_thumb(painter, card, self._pixmap, tok, radius=10.0)
+                return
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            clip = QPainterPath()
+            clip.addRoundedRect(card, 10.0, 10.0)
+            painter.fillPath(clip, tok.surface_raised)
+            ico_name = "folder" if self._is_dir else "document"
+            ico_sz = 18.0
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            pix = icons.pixmap(ico_name, 20, tok.text_muted, self.devicePixelRatioF())
+            ix = card.x() + (card.width() - ico_sz) / 2.0
+            iy = card.y() + 8.0
+            painter.drawPixmap(QRectF(ix, iy, ico_sz, ico_sz), pix, QRectF(pix.rect()))
+            font = theme.font_for(theme.TextStyle.CAPTION, self.font())
+            font.setPointSizeF(max(7.5, font.pointSizeF() - 1.5))
+            painter.setFont(font)
+            painter.setPen(tok.text)
+            text_rect = QRectF(card.x() + 4.0, card.y() + 28.0, card.width() - 8.0, 18.0)
+            elided = painter.fontMetrics().elidedText(
+                self.path.name or str(self.path),
+                Qt.TextElideMode.ElideMiddle,
+                int(text_rect.width()),
+            )
+            painter.drawText(text_rect, int(Qt.AlignmentFlag.AlignCenter), elided)
+            painter.setPen(QPen(tok.border, 1.0))
+            painter.drawPath(clip)
+        finally:
+            painter.end()
+
+
+class AttachmentStagingTray(QWidget):
+    """Khay xếp chờ ảnh/file ngay phía trên ô nhập tin nhắn để gửi gộp trong một lượt."""
+
+    add_clicked = Signal()
+    remove_clicked = Signal(Path)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("attachmentStagingTray")
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._thumbs: ThumbnailLoader | None = None
+        self._paths: list[Path] = []
+        self._tiles: list[_StagingItemTile] = []
+
+        self._scroll = QScrollArea(self)
+        self._scroll.setObjectName("attachmentStagingScroll")
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        self._scroll.viewport().setStyleSheet("background: transparent;")
+
+        self._body = QWidget(self._scroll)
+        self._body.setStyleSheet("background: transparent;")
+        self._row = QHBoxLayout(self._body)
+        self._row.setContentsMargins(0, 2, 0, 2)
+        self._row.setSpacing(8)
+        self.add_button = _StagingAddTile(self._body)
+        self.add_button.clicked.connect(self.add_clicked)
+        self._row.addWidget(self.add_button, 0, Qt.AlignmentFlag.AlignBottom)
+        self._row.addStretch(1)
+        self._scroll.setWidget(self._body)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._scroll)
+        self.setFixedHeight(_STAGING_BOX + 8)
+        self.setVisible(False)
+        self.retranslate()
+
+    def set_thumbnail_loader(self, loader: ThumbnailLoader | None) -> None:
+        self._thumbs = loader
+
+    def paths(self) -> tuple[Path, ...]:
+        return tuple(self._paths)
+
+    def has_items(self) -> bool:
+        return bool(self._paths)
+
+    def set_paths(self, paths: Sequence[Path]) -> None:
+        new_paths = list(paths)
+        if new_paths == self._paths:
+            self.setVisible(bool(new_paths))
+            return
+        self._paths = new_paths
+        for tile in self._tiles:
+            self._row.removeWidget(tile)
+            tile.deleteLater()
+        self._tiles.clear()
+        for idx, p in enumerate(self._paths):
+            tile = _StagingItemTile(p, self._body)
+            tile.remove_clicked.connect(self.remove_clicked)
+            self._row.insertWidget(idx + 1, tile, 0, Qt.AlignmentFlag.AlignBottom)
+            self._tiles.append(tile)
+            if self._thumbs is not None and tile._is_image:
+                req = p if p.is_absolute() else p.resolve()
+                self._thumbs.request(
+                    req,
+                    functools.partial(self._apply_tile_pixmap, tile),
+                    size=_STAGING_CARD,
+                    dpr=self.devicePixelRatioF(),
+                )
+        self.setVisible(bool(self._paths))
+
+    @staticmethod
+    def _apply_tile_pixmap(tile: _StagingItemTile, pixmap: QPixmap | None) -> None:
+        if isValid(tile):
+            tile.set_pixmap(pixmap)
+
+    def retranslate(self) -> None:
+        tip = QCoreApplication.translate("Chat", "Thêm ảnh hoặc file vào lượt gửi")
+        self.add_button.setToolTip(safe_tooltip(tip))
+        self.add_button.setAccessibleName(tip)
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() in _PALETTE_EVENTS:
+            self.update()
+        elif event.type() == QEvent.Type.LanguageChange:
+            self.retranslate()
+
+
 class ChatComposer(QWidget):
-    """Thanh dưới luồng: các nút gửi (file, thư mục, nhiều máy) và câu gợi ý; đường kẻ trên 1 px
+    """Thanh dưới luồng: khay xếp chờ ảnh/file, các nút gửi và ô nhập tin nhắn; đường kẻ trên 1 px
     `border`."""
+
+    paste_clipboard_requested = Signal()
+    clipboard_picker_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("chatComposer")
         t = QCoreApplication.translate
+        self.staging_tray = AttachmentStagingTray(self)
         self.send_button = IconButton(
             "attach",
             t("Chat", "Gửi file"),
@@ -389,6 +656,14 @@ class ChatComposer(QWidget):
         self.send_text_button = AnimatedButton(t("Chat", "Gửi"), self, primary=True)
         self.send_text_button.setObjectName("chatSendTextButton")
         self.send_text_button.setAccessibleName(t("Chat", "Gửi tin nhắn"))
+        self.byte_counter = QLabel(self)
+        self.byte_counter.setObjectName("chatByteCounter")
+        self.byte_counter.setTextFormat(Qt.TextFormat.PlainText)
+        self.byte_counter.setProperty(theme.TONE_PROPERTY, "muted")
+        self.byte_counter.setFont(theme.font_for(theme.TextStyle.CAPTION, self.byte_counter.font()))
+        self.byte_counter.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.byte_counter.setVisible(False)
+        self.text_input.textChanged.connect(self._update_byte_counter)
         self.hint_icon = QLabel(self)
         self.hint_icon.setFixedSize(_ICON, _ICON)
         self.hint_icon.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -401,15 +676,21 @@ class ChatComposer(QWidget):
         self.hint_label.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.hint_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._offline = False
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(20, 12, 20, 12)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(20, 10, 20, 12)
+        outer.setSpacing(6)
+        outer.addWidget(self.staging_tray)
+        layout = QHBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
         layout.addWidget(self.send_button, 0, Qt.AlignmentFlag.AlignBottom)
         layout.addWidget(self.more_send_button, 0, Qt.AlignmentFlag.AlignBottom)
         layout.addWidget(self.text_input, 1, Qt.AlignmentFlag.AlignBottom)
+        layout.addWidget(self.byte_counter, 0, Qt.AlignmentFlag.AlignBottom)
         layout.addWidget(self.send_text_button, 0, Qt.AlignmentFlag.AlignBottom)
         layout.addWidget(self.hint_icon, 0, Qt.AlignmentFlag.AlignBottom)
         layout.addWidget(self.hint_label, 0, Qt.AlignmentFlag.AlignBottom)
+        outer.addLayout(layout)
 
     def _open_send_menu(self) -> None:
         old, self._send_menu = self._send_menu, None
@@ -421,8 +702,17 @@ class ChatComposer(QWidget):
         menu = QMenu(self)
         menu.setObjectName("chatMoreSendMenu")
         theme.style_menu(menu)
+        paste_act = QAction(t("Chat", "Dán từ clipboard"), menu)
+        paste_act.setEnabled(self.send_button.isEnabled())
+        paste_act.triggered.connect(self.paste_clipboard_requested.emit)
+        menu.addAction(paste_act)
+        pick_clip_act = QAction(t("Chat", "Chọn từ clipboard…"), menu)
+        pick_clip_act.setEnabled(self.send_button.isEnabled())
+        pick_clip_act.triggered.connect(self.clipboard_picker_requested.emit)
+        menu.addAction(pick_clip_act)
+        menu.addSeparator()
         for text, btn in (
-            (t("Chat", "Gửi thư mục…"), self.send_folder_button),
+            (t("Chat", "Chọn thư mục…"), self.send_folder_button),
             (t("Chat", "Gửi tới nhiều máy…"), self.send_multi_button),
             (t("Chat", "Gửi nội dung clipboard"), self.push_clipboard_button),
         ):
@@ -433,6 +723,20 @@ class ChatComposer(QWidget):
         self._send_menu = menu
         pos = self.more_send_button.mapToGlobal(self.more_send_button.rect().topLeft())
         menu.popup(pos)
+
+    def _update_byte_counter(self) -> None:
+        raw = self.text_input.toPlainText().strip()
+        used = len(raw.encode("utf-8")) if raw else 0
+        warn_at = int(MAX_CHAT_TEXT_BYTES * 0.8)
+        if used < warn_at:
+            self.byte_counter.setVisible(False)
+            return
+        over = used > MAX_CHAT_TEXT_BYTES
+        self.byte_counter.setText(f"{used / 1024:.1f} / {MAX_CHAT_TEXT_BYTES // 1024} KiB")
+        self.byte_counter.setProperty(theme.TONE_PROPERTY, "danger" if over else "muted")
+        self.byte_counter.style().unpolish(self.byte_counter)
+        self.byte_counter.style().polish(self.byte_counter)
+        self.byte_counter.setVisible(True)
 
     @property
     def offline(self) -> bool:

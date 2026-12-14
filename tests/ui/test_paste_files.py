@@ -391,6 +391,9 @@ def test_s4_ctrl_v_in_standalone_view_sends_once(qtbot, monkeypatch, tmp_path):
     harness.before.setFocus()
     settle()
     press(harness.before, paste_key())
+    assert harness.sends == []
+    assert list(harness.view.staged_paths()) == files
+    harness.view.composer.send_text_button.click()
     assert harness.sends == [(PEER_ID, files)]
     assert harness.view._paste_action.autoRepeat() is False
 
@@ -619,20 +622,26 @@ def test_s4_ctrl_v_in_window_sends_once(win, monkeypatch):
     win.window.conversations.list_view.setFocus(Qt.FocusReason.OtherFocusReason)
     settle()
     press(QApplication.focusWidget(), paste_key())
+    assert win.sends == []
+    assert list(win.view.staged_paths()) == files
+    win.view.composer.send_text_button.click()
     assert win.sends == [(PEER_ID, files)]
     assert reads == [1]
     assert win.view.notice_text() == ""
 
 
 def test_s4_every_platform_paste_key_sends(win, monkeypatch):
-    """H11: mọi phím Paste của nền (Windows: Ctrl+V và Shift+Ins) đều gửi, mỗi lần bấm một lần."""
+    """H11: mọi phím Paste của nền (Windows: Ctrl+V và Shift+Ins) đều xếp chờ file vào khay."""
     files = [win.tmp / "a.txt"]
     use_clipboard(monkeypatch, file_mime(*files))
     bindings = QKeySequence.keyBindings(QKeySequence.StandardKey.Paste)
     win.window.conversations.list_view.setFocus(Qt.FocusReason.OtherFocusReason)
     settle()
     for seq in bindings:
+        win.view.clear_staged()
         press(QApplication.focusWidget(), seq)
+        assert list(win.view.staged_paths()) == files
+        win.view.composer.send_text_button.click()
     assert win.sends == [(PEER_ID, files)] * len(bindings)
 
 

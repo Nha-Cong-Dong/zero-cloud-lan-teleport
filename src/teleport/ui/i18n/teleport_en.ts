@@ -143,6 +143,16 @@
         </translation>
     </message>
     <message>
+        <location filename="../chat_chrome.py"/>
+        <source>Bỏ {name} khỏi lượt gửi</source>
+        <translation>Remove {name} from batch</translation>
+    </message>
+    <message>
+        <location filename="../chat_actions.py"/>
+        <source>Bộ nhớ tạm hiện đang trống.</source>
+        <translation>Clipboard is currently empty.</translation>
+    </message>
+    <message>
         <location filename="../chat_bubbles_items.py"/>
         <source>Chép lại</source>
         <translation>Copy</translation>
@@ -156,6 +166,16 @@
         <location filename="../chat_actions.py"/>
         <source>Chọn thư mục nhận cho máy này</source>
         <translation>Choose receive folder for this device</translation>
+    </message>
+    <message>
+        <location filename="../chat_chrome.py"/>
+        <source>Chọn thư mục…</source>
+        <translation>Choose folder…</translation>
+    </message>
+    <message>
+        <location filename="../chat_chrome.py"/>
+        <source>Chọn từ clipboard…</source>
+        <translation>Pick from clipboard…</translation>
     </message>
     <message>
         <location filename="../chat_bubbles_items.py"/>
@@ -197,6 +217,11 @@
     </message>
     <message>
         <location filename="../chat_chrome.py"/>
+        <source>Dán từ clipboard</source>
+        <translation>Paste from clipboard</translation>
+    </message>
+    <message>
+        <location filename="../chat_chrome.py"/>
         <source>Ghép đôi một máy trước ({discover_key}), rồi nhấn {key} để gửi file đã chép.</source>
         <translation>Pair a device first ({discover_key}), then press {key} to send copied files.</translation>
     </message>
@@ -219,6 +244,7 @@
         <translation>Send files</translation>
     </message>
     <message>
+        <location filename="../chat_bubbles_items.py"/>
         <location filename="../chat_bubbles_transfer.py"/>
         <source>Gửi lại</source>
         <translation>Resend</translation>
@@ -235,9 +261,9 @@
         <translation>Send folder</translation>
     </message>
     <message>
-        <location filename="../chat_chrome.py"/>
-        <source>Gửi thư mục…</source>
-        <translation>Send folder…</translation>
+        <location filename="../chat_bubbles_items.py"/>
+        <source>Gửi thất bại</source>
+        <translation>Send failed</translation>
     </message>
     <message>
         <location filename="../chat.py"/>
@@ -416,6 +442,11 @@
         <translation>Zoom out</translation>
     </message>
     <message>
+        <location filename="../chat_chrome.py"/>
+        <source>Thêm ảnh hoặc file vào lượt gửi</source>
+        <translation>Add photos or files to batch</translation>
+    </message>
+    <message>
         <location filename="../chat_actions.py"/>
         <source>Thông báo</source>
         <translation>Notification</translation>
@@ -441,6 +472,11 @@
     </message>
     <message>
         <location filename="../chat_bubbles_items.py"/>
+        <source>Thử lại</source>
+        <translation>Retry</translation>
+    </message>
+    <message>
+        <location filename="../chat_bubbles_items.py"/>
         <source>Tin nhắn tới {name}</source>
         <translation>Message to {name}</translation>
     </message>
@@ -453,6 +489,11 @@
         <location filename="../chat_bubbles_transfer.py"/>
         <source>Tiến độ</source>
         <translation>Progress</translation>
+    </message>
+    <message>
+        <location filename="../chat_bubbles_transfer.py"/>
+        <source>Tiếp tục</source>
+        <translation>Resume</translation>
     </message>
     <message>
         <location filename="../thumbnails.py"/>
@@ -479,6 +520,11 @@
         <location filename="../chat_chrome.py"/>
         <source>Tùy chọn gửi khác</source>
         <translation>More send options</translation>
+    </message>
+    <message>
+        <location filename="../chat_bubbles_transfer.py"/>
+        <source>Tạm dừng</source>
+        <translation>Pause</translation>
     </message>
     <message>
         <location filename="../chat_bubbles_items.py"/>
@@ -511,6 +557,11 @@
         <translation>Export receipt…</translation>
     </message>
     <message>
+        <location filename="../chat.py"/>
+        <source>Xuống cuối</source>
+        <translation>Jump to bottom</translation>
+    </message>
+    <message>
         <location filename="../chat_chrome.py"/>
         <source>Xóa lịch sử với máy này…</source>
         <translation>Clear history with this device…</translation>
@@ -526,6 +577,11 @@
         <translation>d MMM yyyy</translation>
     </message>
     <message>
+        <location filename="../chat_bubbles_transfer.py"/>
+        <source>file {index}/{total} · {name}</source>
+        <translation>file {index}/{total} · {name}</translation>
+    </message>
+    <message>
         <location filename="../chat_bubbles_base.py"/>
         <source>{date} {time}</source>
         <translation>{date} {time}</translation>
@@ -539,6 +595,11 @@
         <location filename="../chat_bubbles_items.py"/>
         <source>Đang chuẩn bị…</source>
         <translation>Preparing…</translation>
+    </message>
+    <message>
+        <location filename="../chat_bubbles_items.py"/>
+        <source>Đang chờ gửi khi kết nối lại</source>
+        <translation>Queued to send once back online</translation>
     </message>
     <message>
         <location filename="../chat_bubbles_items.py"/>
@@ -578,6 +639,11 @@
         <translation>Change receive folder</translation>
     </message>
     <message>
+        <location filename="../chat_bubbles_transfer.py"/>
+        <source>Ưu tiên gửi trước</source>
+        <translation>Send first</translation>
+    </message>
+    <message>
         <location filename="../thumbnails.py"/>
         <source>Ảnh sau</source>
         <translation>Next image</translation>
@@ -613,6 +679,87 @@
     </message>
 </context>
 <context>
+    <name>ClipboardHistory</name>
+    <message numerus="yes">
+        <location filename="../clipboard_history.py"/>
+        <source>%n file đã chép</source>
+        <translation>
+            <numerusform>%n copied file</numerusform>
+            <numerusform>%n copied files</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../clipboard_history.py"/>
+        <source>Chép lại</source>
+        <translation>Copy again</translation>
+    </message>
+    <message>
+        <location filename="../clipboard_history.py"/>
+        <source>Chưa có mục clipboard nào trong phiên này.</source>
+        <translation>No clipboard items in this session yet.</translation>
+    </message>
+    <message>
+        <location filename="../clipboard_history.py"/>
+        <source>Chỉ giữ tạm trong RAM (tối đa 25 mục / 32 MiB), tự xóa khi tắt ứng dụng.</source>
+        <translation>Kept in RAM only (up to 25 items / 32 MiB) and cleared when the app closes.</translation>
+    </message>
+    <message>
+        <location filename="../clipboard_history.py"/>
+        <source>Clipboard hiện tại</source>
+        <translation>Current clipboard</translation>
+    </message>
+    <message>
+        <location filename="../clipboard_history.py"/>
+        <source>Gửi tới {name}</source>
+        <translation>Sent to {name}</translation>
+    </message>
+    <message>
+        <location filename="../clipboard_history.py"/>
+        <source>Không tìm thấy mục nào khớp.</source>
+        <translation>No matching items found.</translation>
+    </message>
+    <message>
+        <location filename="../clipboard_history.py"/>
+        <source>Lịch sử clipboard</source>
+        <translation>Clipboard history</translation>
+    </message>
+    <message>
+        <location filename="../clipboard_history.py"/>
+        <source>Nhận từ {name}</source>
+        <translation>Received from {name}</translation>
+    </message>
+    <message>
+        <location filename="../clipboard_history.py"/>
+        <source>Tìm theo nội dung hoặc tên máy…</source>
+        <translation>Search by content or device name…</translation>
+    </message>
+    <message>
+        <location filename="../clipboard_history.py"/>
+        <source>Xóa tất cả</source>
+        <translation>Clear all</translation>
+    </message>
+    <message>
+        <location filename="../clipboard_history.py"/>
+        <source>Đã chép</source>
+        <translation>Copied</translation>
+    </message>
+    <message>
+        <location filename="../clipboard_history.py"/>
+        <source>Đóng</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <location filename="../clipboard_history.py"/>
+        <source>Đưa vào chat</source>
+        <translation>Add to chat</translation>
+    </message>
+    <message>
+        <location filename="../clipboard_history.py"/>
+        <source>Ảnh PNG</source>
+        <translation>PNG image</translation>
+    </message>
+</context>
+<context>
     <name>Conversations</name>
     <message numerus="yes">
         <location filename="../conversations.py"/>
@@ -634,8 +781,18 @@
     </message>
     <message>
         <location filename="../conversations.py"/>
+        <source>Bỏ ghim</source>
+        <translation>Unpin</translation>
+    </message>
+    <message>
+        <location filename="../conversations.py"/>
         <source>Danh tính đã đổi</source>
         <translation>Identity changed</translation>
+    </message>
+    <message>
+        <location filename="../conversations.py"/>
+        <source>Ghim lên đầu</source>
+        <translation>Pin to top</translation>
     </message>
     <message>
         <location filename="../conversations.py"/>
@@ -684,6 +841,11 @@
     </message>
     <message>
         <location filename="../conversations.py"/>
+        <source>Không tìm thấy thiết bị phù hợp.</source>
+        <translation>No matching devices found.</translation>
+    </message>
+    <message>
+        <location filename="../conversations.py"/>
         <source>Lỗi khi gửi · {what}</source>
         <translation>Send failed · {what}</translation>
     </message>
@@ -729,6 +891,11 @@
         <location filename="../conversations.py"/>
         <source>Tìm thiết bị…</source>
         <translation>Search devices…</translation>
+    </message>
+    <message>
+        <location filename="../conversations.py"/>
+        <source>Xóa bộ lọc</source>
+        <translation>Clear filter</translation>
     </message>
     <message>
         <location filename="../conversations.py"/>
@@ -815,8 +982,18 @@
     </message>
     <message>
         <location filename="../conversations.py"/>
+        <source>Đã tạm dừng</source>
+        <translation>Paused</translation>
+    </message>
+    <message>
+        <location filename="../conversations.py"/>
         <source>Đã từ chối · {what}</source>
         <translation>Declined · {what}</translation>
+    </message>
+    <message>
+        <location filename="../conversations.py"/>
+        <source>Đặt biệt danh…</source>
+        <translation>Set nickname…</translation>
     </message>
 </context>
 <context>
@@ -1352,8 +1529,33 @@
     <name>FloatingBubble</name>
     <message>
         <location filename="../floating_bubble.py"/>
+        <source>Chuyển thiết bị gắn</source>
+        <translation>Switch pinned device</translation>
+    </message>
+    <message>
+        <location filename="../floating_bubble.py"/>
+        <source>Chưa có thiết bị đã ghép đôi</source>
+        <translation>No paired devices yet</translation>
+    </message>
+    <message>
+        <location filename="../floating_bubble.py"/>
         <source>Kéo thả file vào đây để gửi nhanh qua mạng nội bộ</source>
         <translation>Drop files here to quickly send over your local network</translation>
+    </message>
+    <message>
+        <location filename="../floating_bubble.py"/>
+        <source>Luôn hiện bong bóng</source>
+        <translation>Always show bubble</translation>
+    </message>
+    <message>
+        <location filename="../floating_bubble.py"/>
+        <source>Mở cửa sổ chính</source>
+        <translation>Open main window</translation>
+    </message>
+    <message>
+        <location filename="../floating_bubble.py"/>
+        <source>Tạm dừng nhận</source>
+        <translation>Pause receiving</translation>
     </message>
     <message>
         <location filename="../floating_bubble.py"/>
@@ -1377,6 +1579,11 @@
         <location filename="../app_actions.py"/>
         <source>Biên lai Teleport (*.teleport-receipt.json);;Tất cả (*.*)</source>
         <translation>Teleport receipt (*.teleport-receipt.json);;All files (*.*)</translation>
+    </message>
+    <message>
+        <location filename="../app_actions.py"/>
+        <source>Biệt danh cục bộ cho {name} (để trống để dùng tên gốc):</source>
+        <translation>Local nickname for {name} (leave blank for original name):</translation>
     </message>
     <message>
         <location filename="../app_instance.py"/>
@@ -1437,6 +1644,22 @@
         <location filename="../app.py"/>
         <source>Có mục đã ghép đôi cũ trùng tên “{name}” ({id}). Nếu máy đó vừa cài lại, bạn có thể xóa mục cũ để tránh nhầm.</source>
         <translation>There is an older paired entry named “{name}” ({id}). If that device was reinstalled, you can remove the old entry to avoid confusion.</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../app.py"/>
+        <source>Cổng đẩy tự động không gửi được %n file tới {name}.</source>
+        <translation>
+            <numerusform>Watch portal failed to send %n file to {name}.</numerusform>
+            <numerusform>Watch portal failed to send %n files to {name}.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../app.py"/>
+        <source>Cổng đẩy tự động đã gửi %n file tới {name}.</source>
+        <translation>
+            <numerusform>Watch portal sent %n file to {name}.</numerusform>
+            <numerusform>Watch portal sent %n files to {name}.</numerusform>
+        </translation>
     </message>
     <message>
         <location filename="../app_bubble.py"/>
@@ -1500,6 +1723,11 @@
     </message>
     <message>
         <location filename="../app_actions.py"/>
+        <source>Lưu</source>
+        <translation>Save</translation>
+    </message>
+    <message>
+        <location filename="../app_actions.py"/>
         <source>Lượt này chưa có biên lai ký số để xuất.</source>
         <translation>This transfer does not have a signed receipt to export.</translation>
     </message>
@@ -1517,6 +1745,11 @@
         <location filename="../app.py"/>
         <source>Thoát Teleport?</source>
         <translation>Exit Teleport?</translation>
+    </message>
+    <message>
+        <location filename="../app_clipboard.py"/>
+        <source>Tin nhắn quá dài (tối đa {limit} KiB UTF-8). Hãy rút gọn hoặc gửi dạng file.</source>
+        <translation>Message is too long (max {limit} KiB UTF-8). Shorten it or send it as a file.</translation>
     </message>
     <message>
         <location filename="../app_actions.py"/>
@@ -1575,6 +1808,11 @@
         <location filename="../app_actions.py"/>
         <source>Đã xóa lịch sử truyền với {name}.</source>
         <translation>Cleared transfer history with {name}.</translation>
+    </message>
+    <message>
+        <location filename="../app_actions.py"/>
+        <source>Đặt biệt danh</source>
+        <translation>Set nickname</translation>
     </message>
     <message>
         <location filename="../app_clipboard.py"/>
@@ -2211,6 +2449,102 @@
     </message>
 </context>
 <context>
+    <name>ReceiptDialog</name>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Biên lai không hợp lệ hoặc đã bị sửa</source>
+        <translation>Receipt is invalid or has been modified</translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Biên lai:</source>
+        <translation>Receipt:</translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Chi tiết biên lai truyền file</source>
+        <translation>Transfer receipt details</translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Chữ ký số hợp lệ · Máy ký chưa ghép đôi</source>
+        <translation>Valid signature · Unpaired signer</translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Chữ ký số hợp lệ · Máy ký đáng tin cậy</source>
+        <translation>Valid signature · Trusted signer</translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Gửi tới</source>
+        <translation>Sent to</translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Khớp toàn vẹn {ok}/{total} file trong thư mục đã chọn.</source>
+        <translation>Verified integrity for {ok}/{total} file(s) in the selected folder.</translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Kích thước</source>
+        <translation>Size</translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Mã băm (Merkle / SHA-256)</source>
+        <translation>Hash (Merkle / SHA-256)</translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Mã lượt: {tid} · Hoàn tất lúc: {ts}</source>
+        <translation>Transfer ID: {tid} · Completed at: {ts}</translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Người ký: {signer} · Vân tay: {fp}</source>
+        <translation>Signer: {signer} · Fingerprint: {fp}</translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Nhận từ</source>
+        <translation>Received from</translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Tên file</source>
+        <translation>Filename</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../receipt_dialog.py"/>
+        <source>{direction} {peer} · Tổng dung lượng: {size} (%n file)</source>
+        <translation>
+            <numerusform>{direction} {peer} · Total size: {size} (%n file)</numerusform>
+            <numerusform>{direction} {peer} · Total size: {size} (%n files)</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Đang tính mã băm đối chiếu file…</source>
+        <translation>Computing hashes to verify files…</translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Đóng</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Đối chiếu với thư mục…</source>
+        <translation>Verify against folder…</translation>
+    </message>
+    <message>
+        <location filename="../receipt_dialog.py"/>
+        <source>Đối chiếu: {ok}/{total} file khớp. {detail}</source>
+        <translation>Verified: {ok}/{total} file(s) match. {detail}</translation>
+    </message>
+</context>
+<context>
     <name>ReceiveDir</name>
     <message>
         <location filename="../receive_dir.py"/>
@@ -2343,6 +2677,11 @@
     </message>
     <message>
         <location filename="../send_picker.py"/>
+        <source>Bỏ mục chọn</source>
+        <translation>Remove selected</translation>
+    </message>
+    <message>
+        <location filename="../send_picker.py"/>
         <source>Chưa ghép đôi với máy nào. Hãy ghép đôi một máy rồi gửi lại từ File Explorer.</source>
         <translation>No paired devices yet. Pair a device, then send again from File Explorer.</translation>
     </message>
@@ -2350,6 +2689,11 @@
         <location filename="../send_picker.py"/>
         <source>Chọn một hoặc nhiều máy nhận (có thể bấm để bật/tắt từng máy).</source>
         <translation>Choose one or more devices (click to toggle each device).</translation>
+    </message>
+    <message>
+        <location filename="../send_picker.py"/>
+        <source>Chọn thêm file</source>
+        <translation>Add more files</translation>
     </message>
     <message>
         <location filename="../send_picker.py"/>
@@ -2401,6 +2745,11 @@
         <location filename="../send_picker.py"/>
         <source>Teleport chỉ gửi khi bạn chọn máy và bấm Gửi. Nếu bạn không tự chọn các file này, hãy bấm Hủy.</source>
         <translation>Teleport sends only after you choose a device and click Send. If you didn't select these files yourself, click Cancel.</translation>
+    </message>
+    <message>
+        <location filename="../send_picker.py"/>
+        <source>Thêm file…</source>
+        <translation>Add files…</translation>
     </message>
     <message>
         <location filename="../send_picker.py"/>
@@ -2608,6 +2957,7 @@
     </message>
     <message>
         <location filename="../settings_controller.py"/>
+        <location filename="../settings_sync.py"/>
         <source>Cài đặt ngay</source>
         <translation>Install now</translation>
     </message>
@@ -2707,6 +3057,11 @@
         <translation>Cancel all pending or incomplete receives and delete partial files from this device?</translation>
     </message>
     <message>
+        <location filename="../settings_sync.py"/>
+        <source>Hủy tải</source>
+        <translation>Cancel download</translation>
+    </message>
+    <message>
         <location filename="../settings_controller.py"/>
         <location filename="../settings_rules.py"/>
         <source>Hủy tất cả</source>
@@ -2795,6 +3150,16 @@
     </message>
     <message>
         <location filename="../settings_rules.py"/>
+        <source>Loại trừ</source>
+        <translation>Exclude</translation>
+    </message>
+    <message>
+        <location filename="../settings_rules.py"/>
+        <source>Loại trừ mẫu tên file</source>
+        <translation>Exclude filename patterns</translation>
+    </message>
+    <message>
+        <location filename="../settings_rules.py"/>
         <source>Lưu</source>
         <translation>Save</translation>
     </message>
@@ -2855,6 +3220,11 @@
         <translation>Open</translation>
     </message>
     <message>
+        <location filename="../settings_rules.py"/>
+        <source>Mở cuộc trò chuyện với {name}</source>
+        <translation>Open chat with {name}</translation>
+    </message>
+    <message>
         <location filename="../settings_controller.py"/>
         <source>Mở thư mục</source>
         <translation>Open folder</translation>
@@ -2865,9 +3235,24 @@
         <translation>Open receive folder</translation>
     </message>
     <message>
+        <location filename="../settings_rules.py"/>
+        <source>Mở trò chuyện</source>
+        <translation>Open chat</translation>
+    </message>
+    <message>
         <location filename="../settings_widgets.py"/>
         <source>Nhạc</source>
         <translation>Audio</translation>
+    </message>
+    <message>
+        <location filename="../settings_rules.py"/>
+        <source>Nhập tên file mẫu để xem trước thư mục đích.</source>
+        <translation>Enter a sample filename to preview the destination folder.</translation>
+    </message>
+    <message>
+        <location filename="../settings_rules.py"/>
+        <source>Nhớ file đã gửi sau khi mở lại ứng dụng</source>
+        <translation>Remember sent files after restarting the app</translation>
     </message>
     <message>
         <location filename="../settings_widgets.py"/>
@@ -3006,6 +3391,11 @@
         <translation>Receive folder</translation>
     </message>
     <message>
+        <location filename="../settings_widgets.py"/>
+        <source>Thư mục riêng: {path}</source>
+        <translation>Custom folder: {path}</translation>
+    </message>
+    <message>
         <location filename="../settings_rules.py"/>
         <source>Thư mục theo dõi</source>
         <translation>Watched folder</translation>
@@ -3019,6 +3409,11 @@
         <location filename="../settings_sync.py"/>
         <source>Thử lại</source>
         <translation>Try again</translation>
+    </message>
+    <message>
+        <location filename="../settings_rules.py"/>
+        <source>Thử tên file (ví dụ: video.mp4, anh.jpg)…</source>
+        <translation>Test filename (e.g. video.mp4, photo.jpg)…</translation>
     </message>
     <message>
         <location filename="../settings_rules.py"/>
@@ -3059,6 +3454,11 @@
         <location filename="../settings_sync.py"/>
         <source>Tìm máy mới</source>
         <translation>Find devices</translation>
+    </message>
+    <message>
+        <location filename="../settings_rules.py"/>
+        <source>Tùy chọn loại trừ; ví dụ: *.tmp, *.bak</source>
+        <translation>Optional exclusions; e.g. *.tmp, *.bak</translation>
     </message>
     <message>
         <location filename="../settings_rules.py"/>
@@ -3134,6 +3534,11 @@
         <location filename="../settings_sync.py"/>
         <source>Xem bảng phím tắt</source>
         <translation>View keyboard shortcuts</translation>
+    </message>
+    <message>
+        <location filename="../settings_sync.py"/>
+        <source>Xem chi tiết</source>
+        <translation>View details</translation>
     </message>
     <message>
         <location filename="../settings_sync.py"/>
@@ -3214,6 +3619,11 @@
         <location filename="../settings_widgets.py"/>
         <source>không thấy trong mạng</source>
         <translation>not on the network</translation>
+    </message>
+    <message>
+        <location filename="../settings_rules.py"/>
+        <source>trừ</source>
+        <translation>exclude</translation>
     </message>
     <message>
         <location filename="../settings_widgets.py"/>
@@ -3389,6 +3799,11 @@
         <location filename="../settings_widgets.py"/>
         <source>Ảnh</source>
         <translation>Images</translation>
+    </message>
+    <message>
+        <location filename="../settings_rules.py"/>
+        <source>→ Thư mục nhận mặc định</source>
+        <translation>→ Default receive folder</translation>
     </message>
 </context>
 <context>
@@ -4048,6 +4463,16 @@
     </message>
     <message>
         <location filename="../transfers_view.py"/>
+        <source>Đã tạm dừng</source>
+        <translation>Paused</translation>
+    </message>
+    <message>
+        <location filename="../transfers_view.py"/>
+        <source>Đã tạm dừng — bấm Tiếp tục để truyền tiếp</source>
+        <translation>Paused — click Resume to continue</translation>
+    </message>
+    <message>
+        <location filename="../transfers_view.py"/>
         <source>Đã từ chối</source>
         <translation>Declined</translation>
     </message>
@@ -4257,6 +4682,21 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>10 phút</source>
+        <translation>10 minutes</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>30 phút</source>
+        <translation>30 minutes</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>60 phút</source>
+        <translation>60 minutes</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Bắt đầu phiên mới</source>
         <translation>Start new session</translation>
     </message>
@@ -4277,13 +4717,18 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
-        <source>Chia sẻ qua trình duyệt</source>
-        <translation>Share via browser</translation>
+        <source>Chia sẻ chung</source>
+        <translation>Shared broadcast</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
-        <source>Chưa chọn thiết bị</source>
-        <translation>No device selected</translation>
+        <source>Chia sẻ file và tin nhắn chung cho mọi máy khách</source>
+        <translation>Share files and messages to all connected browsers</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Chia sẻ qua trình duyệt</source>
+        <translation>Share via browser</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -4332,8 +4777,33 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Chọn từ clipboard…</source>
+        <translation>Pick from clipboard…</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Chọn địa chỉ mạng LAN</source>
+        <translation>Select LAN network address</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Chờ xác nhận</source>
         <translation>Waiting for approval</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Còn {mm}:{ss}</source>
+        <translation>{mm}:{ss} left</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Dán hoặc chọn từ clipboard</source>
+        <translation>Paste or pick from clipboard</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Dán từ clipboard</source>
+        <translation>Paste from clipboard</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -4347,6 +4817,11 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Gia hạn +10 phút</source>
+        <translation>Extend +10 min</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Gửi</source>
         <translation>Send</translation>
     </message>
@@ -4357,13 +4832,33 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Hiện mật khẩu</source>
+        <translation>Show password</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Hiện trong thư mục</source>
         <translation>Show in folder</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Hiện/ẩn bảng mã QR</source>
+        <translation>Show/hide QR panel</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Không thể khởi động phiên khách: </source>
         <translation>Failed to start guest session: </translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Không tự tắt</source>
+        <translation>Never auto-close</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Mạng ẩn (Hidden SSID)</source>
+        <translation>Hidden network (SSID)</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -4422,6 +4917,11 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Sao chép mã PIN</source>
+        <translation>Copy PIN</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Sao chép địa chỉ</source>
         <translation>Copy address</translation>
     </message>
@@ -4465,6 +4965,11 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Thời hạn tự tắt phiên</source>
+        <translation>Session inactivity timeout</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Trình duyệt</source>
         <translation>Browser</translation>
     </message>
@@ -4500,8 +5005,18 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Tất cả trình duyệt</source>
+        <translation>All browsers</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Từ chối</source>
         <translation>Decline</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Tự tắt khi không dùng:</source>
+        <translation>Auto-close when idle:</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -4629,6 +5144,11 @@
         <location filename="../web_guest_page.py"/>
         <source>Đổi…</source>
         <translation>Change…</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Ẩn mật khẩu</source>
+        <translation>Hide password</translation>
     </message>
 </context>
 <context>

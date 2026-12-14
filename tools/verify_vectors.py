@@ -135,6 +135,8 @@ from teleport.core.messages import (
     SwarmPull,
     SwarmPullReject,
     SwarmState,
+    TransferPause,
+    TransferResume,
     UnknownMessageType,
     Verified,
     WrongConnectionKind,
@@ -363,6 +365,8 @@ def _build_messages_vectors() -> dict[str, Any]:
             None,
         ),
         ("chat_text", ChatText(_ID_3, "Đã nhận đủ tệp."), "control", None),
+        ("transfer_pause", TransferPause(_TID_1), "control", None),
+        ("transfer_resume", TransferResume(_TID_1), "control", None),
     ]
 
     valid: list[dict[str, Any]] = []

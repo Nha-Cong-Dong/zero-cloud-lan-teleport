@@ -50,6 +50,62 @@ if TYPE_CHECKING:
 log = logging.getLogger("teleport.app.storage")
 
 
+class _MemoryResumeLog:
+    """Nhật ký trong RAM cho file nhỏ 1 khối (`<= BLOCK_SIZE`) bỏ tạo/fsync/xóa `<i >.state` trên đĩa."""
+
+    def __init__(self, temp: TransferTemp, file_index: int, size: int, count: int) -> None:
+        self._temp = temp
+        self._file_index = file_index
+        self._size = size
+        self._count = count
+        self._name = f"{file_index}.state"
+        self._identity: tuple[int, int] | None = None
+        self._length = HEADER_SIZE
+        self._name_records = 0
+        self._target: str | None = None
+        self._reserved: str | None = None
+        self._closed = False
+
+    @property
+    def length(self) -> int:
+        return self._length
+
+    @property
+    def name_records(self) -> int:
+        return self._name_records
+
+    @property
+    def target(self) -> str | None:
+        return self._target
+
+    @property
+    def reserved(self) -> str | None:
+        return self._reserved
+
+    def _make_room(self, _rec_type: int) -> None:
+        return
+
+    def append(self, record: bytes | bytearray | memoryview) -> None:
+        if self._closed:
+            raise ValueError("ResumeLog đã đóng")
+        self._length += len(record)
+
+    def sync(self) -> None:
+        if self._closed:
+            raise ValueError("ResumeLog đã đóng")
+
+    def rewrite_header(self, *, target: str | None = None) -> None:
+        self._length = HEADER_SIZE
+        self._target = target
+        self._reserved = target
+
+    def close(self) -> None:
+        self._closed = True
+
+    def _close_quietly(self) -> None:
+        self._closed = True
+
+
 class ResumeLog:
     """Nhật ký `<file_index>.state` của một file (architecture mục 4), mở để nối thêm. Lấy qua `PartFile.log`.
 

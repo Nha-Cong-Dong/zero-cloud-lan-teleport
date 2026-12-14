@@ -102,7 +102,9 @@ class WatchPortalRule:
     source_dir: str
     device_id: str
     patterns: tuple[str, ...] = ()
+    exclude_patterns: tuple[str, ...] = ()
     recursive: bool = False
+    persist_state: bool = False
     enabled: bool = True
 
     def __post_init__(self) -> None:
@@ -115,8 +117,11 @@ class WatchPortalRule:
             raise ValueError(str(e)) from None
         object.__setattr__(self, "device_id", checked_dev)
         object.__setattr__(self, "patterns", _check_patterns(self.patterns))
+        object.__setattr__(self, "exclude_patterns", _check_patterns(self.exclude_patterns))
         if type(self.recursive) is not bool:
             raise ValueError("recursive phải là bool")
+        if type(self.persist_state) is not bool:
+            raise ValueError("persist_state phải là bool")
         if type(self.enabled) is not bool:
             raise ValueError("enabled phải là bool")
 
@@ -131,8 +136,12 @@ def watch_portal_to_dict(rule: WatchPortalRule) -> dict[str, object]:
     }
     if rule.patterns:
         data["patterns"] = list(rule.patterns)
+    if rule.exclude_patterns:
+        data["exclude_patterns"] = list(rule.exclude_patterns)
     if rule.recursive:
         data["recursive"] = True
+    if rule.persist_state:
+        data["persist_state"] = True
     if not rule.enabled:
         data["enabled"] = False
     return data
@@ -148,7 +157,9 @@ def watch_portal_from_dict(obj: object) -> WatchPortalRule:
         source_dir=obj.get("source_dir"),  # type: ignore[arg-type]
         device_id=obj.get("device_id"),  # type: ignore[arg-type]
         patterns=obj.get("patterns", ()),
+        exclude_patterns=obj.get("exclude_patterns", ()),
         recursive=obj.get("recursive", False),
+        persist_state=obj.get("persist_state", False),
         enabled=obj.get("enabled", True),
     )
 
@@ -180,7 +191,9 @@ class WatchTracker:
                 and prev.rule.source_dir == rule.source_dir
                 and prev.rule.device_id == rule.device_id
                 and prev.rule.patterns == rule.patterns
+                and prev.rule.exclude_patterns == rule.exclude_patterns
                 and prev.rule.recursive == rule.recursive
+                and prev.rule.persist_state == rule.persist_state
             ):
                 prev.rule = rule
                 next_states[rule.id] = prev
@@ -188,15 +201,51 @@ class WatchTracker:
                 next_states[rule.id] = _RuleState(rule=rule)
         self._states = next_states
 
+    def export_state(self) -> dict[str, dict[str, list[int]]]:
+        """Xuất chữ ký tệp đã biết của các cổng đẩy có `persist_state=True` để lưu `watch_state.json`."""
+        out: dict[str, dict[str, list[int]]] = {}
+        for rid, st in self._states.items():
+            if not st.rule.persist_state or not st.seeded:
+                continue
+            out[rid] = {rel: [sig[0], sig[1]] for rel, sig in st.sent.items()}
+        return out
+
+    def load_state(self, data: Mapping[str, object]) -> None:
+        """Khôi phục trạng thái đã gửi từ `watch_state.json` cho các cổng đẩy có `persist_state=True`."""
+        for rid, raw_entries in data.items():
+            st = self._states.get(rid)
+            if st is None or not st.rule.persist_state or not isinstance(raw_entries, Mapping):
+                continue
+            st.sent.clear()
+            for rel, sig in raw_entries.items():
+                if (
+                    isinstance(rel, str)
+                    and isinstance(sig, Sequence)
+                    and not isinstance(sig, str | bytes)
+                    and len(sig) == 2
+                    and isinstance(sig[0], int)
+                    and isinstance(sig[1], int)
+                    and sig[0] >= 0
+                    and sig[1] >= 0
+                ):
+                    st.sent[rel] = (sig[0], sig[1])
+                    while len(st.sent) > MAX_TRACKED_FILES:
+                        st.sent.popitem(last=False)
+            st.seeded = True
+
     @staticmethod
     def matches_rule(rule: WatchPortalRule, rel_path: str) -> bool:
         """True nếu `rel_path` hợp lệ (không phải tên tạm/ẩn) và khớp bộ lọc mẫu của `rule`."""
         parts = [p for p in rel_path.replace("\\", "/").split("/") if p]
         if not parts or any(is_ignored_watch_name(part) for part in parts):
             return False
+        leaf_cf = parts[-1].casefold()
+        if rule.exclude_patterns and any(
+            fnmatch.fnmatchcase(leaf_cf, pat.casefold()) for pat in rule.exclude_patterns
+        ):
+            return False
         if not rule.patterns:
             return True
-        leaf_cf = parts[-1].casefold()
         return any(fnmatch.fnmatchcase(leaf_cf, pat.casefold()) for pat in rule.patterns)
 
     def scan(
@@ -216,7 +265,7 @@ class WatchTracker:
         for raw_rel, sig in entries.items():
             rel = raw_rel.replace("\\", "/").strip("/")
             size, mtime_ns = sig
-            if size <= 0 or mtime_ns < 0:
+            if size < 0 or mtime_ns < 0:
                 continue
             if self.matches_rule(rule, rel):
                 filtered[rel] = (size, mtime_ns)

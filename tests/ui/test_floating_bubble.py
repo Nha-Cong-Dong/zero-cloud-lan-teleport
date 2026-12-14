@@ -191,7 +191,7 @@ def test_bubble_click_and_context_menu_popup_actions(qtbot, monkeypatch):
     assert popup_calls == [QPoint(100, 100)]
 
     actions = bubble.context_actions()
-    assert len(actions) == 1
+    assert len(actions) >= 5
     actions[0].trigger()
     assert opened == ["open", "hide"]
 

@@ -147,7 +147,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from PySide6.QtCore import QCoreApplication, QEvent, QMetaMethod, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
@@ -379,9 +379,12 @@ class TransfersController(QObject):
         conversations.current_changed.connect(self.diagnose.set_device)
         conversations.open_requested.connect(self.view.focus_composer)
         self.view.cancel_requested.connect(self.cancel)
+        self.view.pause_requested.connect(self.pause_transfer)
+        self.view.resume_requested.connect(self.resume_transfer)
+        self.view.prioritize_requested.connect(self.prioritize_queued)
         self.view.resend_requested.connect(self.resend)
-        self.view.pick_files_requested.connect(self.pick_and_send)
-        self.view.pick_folder_requested.connect(self.pick_folder_and_send)
+        self.view.pick_files_requested.connect(self.pick_and_stage)
+        self.view.pick_folder_requested.connect(self.pick_folder_and_stage)
         self.view.send_files_requested.connect(self.request_send)
         window.drop_files_requested.connect(self.request_send)
         self.view.drop_hint_requested.connect(self.view.show_notice)
@@ -708,13 +711,21 @@ class TransfersController(QObject):
 
     def pick_and_send(self, device_id: str) -> None:
         """“Gửi file…”: mở hộp chọn nhiều file (không chặn), chọn xong thì `request_send`."""
-        self._open_pick_dialog(device_id, folders=False)
+        self._open_pick_dialog(device_id, folders=False, stage=False)
 
     def pick_folder_and_send(self, device_id: str) -> None:
         """“Gửi thư mục…”: mở hộp chọn thư mục (không chặn), chọn xong thì `request_send`."""
-        self._open_pick_dialog(device_id, folders=True)
+        self._open_pick_dialog(device_id, folders=True, stage=False)
 
-    def _open_pick_dialog(self, device_id: str, *, folders: bool) -> None:
+    def pick_and_stage(self, device_id: str) -> None:
+        """Chọn file từ thanh nhập: xếp chờ vào khay đính kèm để gửi gộp 1 lượt khi bấm Gửi."""
+        self._open_pick_dialog(device_id, folders=False, stage=True)
+
+    def pick_folder_and_stage(self, device_id: str) -> None:
+        """Chọn thư mục từ thanh nhập: xếp chờ vào khay đính kèm để gửi gộp 1 lượt khi bấm Gửi."""
+        self._open_pick_dialog(device_id, folders=True, stage=True)
+
+    def _open_pick_dialog(self, device_id: str, *, folders: bool, stage: bool = False) -> None:
         old, self._dialog = self._dialog, None
         if old is not None:
             old.close()
@@ -722,29 +733,56 @@ class TransfersController(QObject):
         view = self._window.devices.device(device_id)
         peer = self._peer(device_id, view)
         dialog = file_dialog_factory(self._window)
+        deliver = self.view.stage_paths if stage else self.request_send
         if folders:
             dialog.setFileMode(QFileDialog.FileMode.Directory)
             dialog.setOption(QFileDialog.Option.ShowDirsOnly, True)
             dialog.setWindowTitle(pick_folder_title(peer))
             dialog.fileSelected.connect(
-                lambda folder, i=device_id: self.request_send(i, [Path(folder)]) if folder else None
+                lambda folder, i=device_id, fn=deliver: fn(i, [Path(folder)]) if folder else None
             )
         else:
             dialog.setFileMode(QFileDialog.FileMode.ExistingFiles)
             dialog.setWindowTitle(pick_title(peer))
             dialog.filesSelected.connect(
-                lambda files, i=device_id: self.request_send(i, [Path(f) for f in files if f])
+                lambda files, i=device_id, fn=deliver: fn(i, [Path(f) for f in files if f])
             )
         dialog.finished.connect(lambda _result, d=dialog: self._dialog_finished(d))
         self._dialog = dialog
         dialog.open()
 
     def resend(self, key: TransferKey) -> None:
-        """“Gửi lại” của bong bóng `key`: gửi lại đúng các đường dẫn đã nhớ, một lần."""
-        paths = self._sources.pop(key, None)
-        self.view.set_resendable(key, False)
+        """“Gửi lại” của bong bóng `key`: gửi lại đúng các đường dẫn đã nhớ."""
+        paths = self._sources.get(key)
         if paths is not None:
             self.request_send(key.device_id, list(paths))
+
+    def pause_transfer(self, key: TransferKey) -> None:
+        """Tạm dừng thủ công lượt truyền `key`."""
+        host = self._host
+        if host is not None:
+            host.call(
+                lambda node: node.transfers.pause_transfer(key),
+                functools.partial(self._log_error, "tạm dừng lượt"),
+            )
+
+    def resume_transfer(self, key: TransferKey) -> None:
+        """Tiếp tục lượt truyền `key` đang tạm dừng."""
+        host = self._host
+        if host is not None:
+            host.call(
+                lambda node: node.transfers.resume_transfer(key),
+                functools.partial(self._log_error, "tiếp tục lượt"),
+            )
+
+    def prioritize_queued(self, key: TransferKey) -> None:
+        """Ưu tiên gửi trước một lượt đang xếp hàng."""
+        host = self._host
+        if host is not None:
+            host.call(
+                lambda node: node.transfers.prioritize_queued(key),
+                functools.partial(self._log_error, "ưu tiên lượt"),
+            )
 
     # ---- Hủy, trả lời lời mời ------------------------------------------------------------------
 
@@ -1025,6 +1063,8 @@ class TransfersController(QObject):
             return
         if len(paths) == 1 and is_thumbnailable(paths[0]):
             self.view.request_thumbnail_for(key, paths[0])
+        elif len(paths) > 1:
+            self.view.request_thumbnails_for(key, paths)
         if bubble.result is not None and bubble.result.result in _NO_RESEND:
             return
         self._remember_sources(key, paths)
@@ -1053,8 +1093,14 @@ class TransfersController(QObject):
         self._load_thread_history(host, device_id)
 
     def _load_thread_history(self, host: NodeHost, device_id: str) -> None:
+        def _read(node: Any) -> tuple[object, object]:
+            hist = node.transfers.history(device_id)
+            chat_fn = getattr(node, "chat_history", None)
+            chats = chat_fn(device_id) if callable(chat_fn) else ()
+            return (hist, chats)
+
         host.call(
-            lambda node: node.transfers.history(device_id),
+            _read,
             functools.partial(self._on_thread_history, host, device_id),
         )
 
@@ -1066,8 +1112,17 @@ class TransfersController(QObject):
             log.warning("không đọc được lịch sử với một máy: %s", type(result).__name__)
             self.view.history_failed(device_id)
             return
-        entries = result if isinstance(result, tuple) else ()
-        self.view.load_history(device_id, entries)
+        if (
+            isinstance(result, tuple)
+            and len(result) == 2
+            and isinstance(result[0], tuple)
+            and isinstance(result[1], tuple)
+        ):
+            entries, chat_entries = result
+        else:
+            entries = result if isinstance(result, tuple) else ()
+            chat_entries = ()
+        self.view.load_history(device_id, entries, chat_entries)
 
     def _on_snapshot(self, host: NodeHost, result: object) -> None:
         """Ảnh chụp lúc `started`: tên máy, trạng thái kết nối, các lượt chưa kết thúc."""

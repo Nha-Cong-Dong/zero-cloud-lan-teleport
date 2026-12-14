@@ -129,7 +129,19 @@ from teleport.cli.commands import (
     _transfers_list_ipc as _transfers_list_ipc,
 )
 from teleport.cli.commands import (
+    cmd_chat_send as cmd_chat_send,
+)
+from teleport.cli.commands import (
+    cmd_clipboard_push as cmd_clipboard_push,
+)
+from teleport.cli.commands import (
     cmd_guest as cmd_guest,
+)
+from teleport.cli.commands import (
+    cmd_history_clear as cmd_history_clear,
+)
+from teleport.cli.commands import (
+    cmd_history_list as cmd_history_list,
 )
 from teleport.cli.commands import (
     cmd_receipt_list as cmd_receipt_list,
@@ -147,10 +159,19 @@ from teleport.cli.commands import (
     cmd_routing_remove as cmd_routing_remove,
 )
 from teleport.cli.commands import (
+    cmd_routing_test as cmd_routing_test,
+)
+from teleport.cli.commands import (
     cmd_transfers_cancel as cmd_transfers_cancel,
 )
 from teleport.cli.commands import (
     cmd_transfers_list as cmd_transfers_list,
+)
+from teleport.cli.commands import (
+    cmd_transfers_pause as cmd_transfers_pause,
+)
+from teleport.cli.commands import (
+    cmd_transfers_resume as cmd_transfers_resume,
 )
 from teleport.cli.commands import (
     cmd_watch_add as cmd_watch_add,

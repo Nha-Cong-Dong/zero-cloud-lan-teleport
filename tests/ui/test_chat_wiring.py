@@ -375,7 +375,7 @@ def test_w2_failed_send_resend_submits_same_paths_once(env, order):
     b.resend_button.click()
     assert len(env.host.submits) == 2
     assert env.host.sent() == [(PEER_ID, ps), (PEER_ID, ps)]
-    assert not resend_shown(env, k), "bấm được một lần"
+    assert resend_shown(env, k), "cho phép bấm Gửi lại nhiều lần khi nguồn còn nhớ"
 
 
 @pytest.mark.parametrize(

@@ -40,6 +40,8 @@ from teleport.trust.store import TrustStore, TrustStoreError
 
 RECEIPTS_DIR = "receipts"
 RECEIPT_EXT = ".teleport-receipt.json"
+MAX_RECEIPT_FILES = 500
+MAX_RECEIPT_DIR_BYTES = 20 * 1024 * 1024  # 20 MiB trần thư mục biên lai
 
 _READ_FLAGS = (
     os.O_RDONLY
@@ -189,12 +191,53 @@ def create_receipt(
     )
 
 
+def prune_receipts(
+    config_dir: Path,
+    *,
+    max_files: int = MAX_RECEIPT_FILES,
+    max_bytes: int = MAX_RECEIPT_DIR_BYTES,
+) -> int:
+    """Dọn các tệp biên lai cũ nhất khi vượt quá `max_files` hoặc `max_bytes`. Trả số tệp đã xóa."""
+    folder = receipts_dir(config_dir)
+    if not folder.is_dir():
+        return 0
+    items: list[tuple[float, str, int, Path]] = []
+    try:
+        for entry in folder.iterdir():
+            if not entry.name.endswith(RECEIPT_EXT):
+                continue
+            try:
+                st = entry.lstat()
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            items.append((st.st_mtime, entry.name, st.st_size, entry))
+    except OSError:
+        return 0
+    items.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    kept_files = 0
+    kept_bytes = 0
+    removed = 0
+    for _mtime, _name, size, path in items:
+        if kept_files < max_files and kept_bytes + size <= max_bytes:
+            kept_files += 1
+            kept_bytes += size
+            continue
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
+            removed += 1
+    return removed
+
+
 def save_receipt(path: Path, receipt: TransferReceipt) -> Path:
-    """Ghi nguyên tử biên lai ra đĩa (`atomic.write_atomic`)."""
+    """Ghi nguyên tử biên lai ra đĩa (`atomic.write_atomic`) và dọn nếu vượt trần thư mục."""
     encoded = encode_receipt(receipt)
     dest = Path(path)
     dest.parent.mkdir(parents=True, exist_ok=True)
     atomic.write_atomic(dest, encoded)
+    if dest.parent.name == RECEIPTS_DIR:
+        prune_receipts(dest.parent.parent)
     return dest
 
 

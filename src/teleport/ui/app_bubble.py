@@ -33,7 +33,8 @@ def _sync_floating_bubble_visibility(self: GuiApp, *, window_shown: bool | None 
     if self._quitting:
         return
     shown = self._main_window_shown() if window_shown is None else bool(window_shown)
-    if self._floating_bubble_enabled and not shown:
+    always = bool(getattr(self, "_floating_bubble_always_visible", False))
+    if self._floating_bubble_enabled and (always or not shown):
         self._sync_floating_bubble_device()
         self.floating_bubble.show_bubble(self._floating_bubble_pos)
     else:
@@ -71,12 +72,14 @@ def _sync_floating_bubble_device(self: GuiApp, *_args: object) -> None:
             self._on_floating_bubble_toggled(False)
         return
     presence = Presence.ONLINE if (view.online or view.connected) else Presence.OFFLINE
-    label = texts.peer_label(view.name, view.device_id)
+    nick = self.window.conversations.model.nickname(view.device_id)
+    label = nick if nick else texts.peer_label(view.name, view.device_id)
+    kind = AvatarKind.PHONE if (view.os or "").lower() == "android" else AvatarKind.DESKTOP
     self.floating_bubble.set_device(
         view.device_id,
         label,
         presence,
-        kind=AvatarKind.DESKTOP,
+        kind=kind,
     )
 
 
@@ -137,6 +140,27 @@ def _on_header_floating_bubble_toggled(self: GuiApp, device_id: str, enabled: bo
 
 def _on_floating_bubble_hide_requested(self: GuiApp) -> None:
     self._on_floating_bubble_toggled(False)
+
+
+def _on_bubble_switch_device(self: GuiApp, device_id: str) -> None:
+    self._floating_bubble_device = device_id
+    self._apply_floating_bubble(True)
+    self._save_bubble_prefs(enabled=True, device_id=device_id, save_device=True)
+
+
+def _on_bubble_always_visible_toggled(self: GuiApp, always: bool) -> None:
+    self._floating_bubble_always_visible = bool(always)
+    self.floating_bubble.set_menu_flags(always_visible=self._floating_bubble_always_visible)
+    self._sync_floating_bubble_visibility()
+
+
+def _bubble_targets(self: GuiApp) -> list[tuple[str, str]]:
+    model = self.window.conversations.model
+    out: list[tuple[str, str]] = []
+    for view in model.devices():
+        nick = model.nickname(view.device_id)
+        out.append((view.device_id, nick if nick else texts.peer_label(view.name, view.device_id)))
+    return out
 
 
 def _on_bubble_open_requested(self: GuiApp) -> None:

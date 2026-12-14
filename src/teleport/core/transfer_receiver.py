@@ -266,7 +266,7 @@ def synced(
         t.have_bytes += length
         t.pending.discard(index)
         t.pending_bytes -= length
-    if t.want_resume and not t.batches and peer.control is not None and t.created:
+    if t.want_resume and not t.paused and not t.batches and peer.control is not None and t.created:
         # `resume` đã được xin (đồng bộ lại, khối sai…) nhưng phải chờ `fsync`: gửi ở `synced`
         # cuối cùng, kể cả khi đủ bit (protocol §6.3: bên nhận gửi `resume` trên kết nối mới, để
         # `cancel` của bên gửi bị mất được trả lại). Đủ bit thì không mở kết nối dữ liệu.
@@ -694,6 +694,8 @@ def _request_resume(self: TransferEngine, peer: _Peer, t: _Recv, now: float) -> 
     dữ liệu của `resume` cũ bị từ chối, nên không có khối mới tới và `resume` mới không xin lại
     khối đã ghi (protocol §4.1, §4.3).
     """
+    if t.paused:
+        return
     t.resume_at = None
     t.open_wait_at = None
     t.last_resume = None

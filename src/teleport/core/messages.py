@@ -37,6 +37,7 @@ from teleport.core.pairing_code import PROOF_SIGNATURE_SIZE
 
 PROTOCOL_VERSION = 1
 CAP_SWARM_V1 = "swarm-v1"
+CAP_PAUSE_V1 = "pause-v1"
 MAX_CAPABILITIES = 16
 MAX_CAPABILITY_LEN = 32
 MAX_SWARM_PEERS = 32
@@ -1083,6 +1084,30 @@ class ChatText:
             object.__setattr__(self, "text", str.__str__(text))
 
 
+@dataclass(frozen=True, slots=True)
+class TransferPause:
+    """Báo máy kia tạm dừng một lượt truyền đang chạy (`CAP_PAUSE_V1`)."""
+
+    TYPE: ClassVar[str] = "transfer_pause"
+
+    transfer_id: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "transfer_id", validate_transfer_id(self.transfer_id))
+
+
+@dataclass(frozen=True, slots=True)
+class TransferResume:
+    """Báo máy kia tiếp tục một lượt truyền đã tạm dừng (`CAP_PAUSE_V1`)."""
+
+    TYPE: ClassVar[str] = "transfer_resume"
+
+    transfer_id: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "transfer_id", validate_transfer_id(self.transfer_id))
+
+
 Message = (
     Hello
     | PairRequest
@@ -1114,6 +1139,8 @@ Message = (
     | SwarmPullReject
     | Clipboard
     | ChatText
+    | TransferPause
+    | TransferResume
 )
 
 _MESSAGE_TYPES: dict[str, type[Message]] = {
@@ -1149,6 +1176,8 @@ _MESSAGE_TYPES: dict[str, type[Message]] = {
         SwarmPullReject,
         Clipboard,
         ChatText,
+        TransferPause,
+        TransferResume,
     )
 }
 
@@ -1261,6 +1290,8 @@ _ALLOWED_TYPES: dict[ConnectionKind, frozenset[str]] = {
             SwarmPullReject,
             Clipboard,
             ChatText,
+            TransferPause,
+            TransferResume,
         )
     ),
     # Sau `data_open` / `swarm_data_open` chỉ có khung khối nhị phân (protocol.md mục 4.2).

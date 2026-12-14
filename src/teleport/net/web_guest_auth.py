@@ -83,7 +83,7 @@ def _record_auth_failure(self: WebGuestHttpServer, client_ip: str) -> int:
             oldest = next(iter(self._failed_auth))
             del self._failed_auth[oldest]
     self._failed_auth[client_ip] = (fails, unlock_at)
-    return 429 if fails > self.max_failed_attempts else 403
+    return 429 if fails >= self.max_failed_attempts else 403
 
 
 def _verify_client_auth(self: WebGuestHttpServer, client_ip: str, req_token: str) -> int | None:
@@ -116,14 +116,23 @@ async def _handle_post_auth(
         )
         return
     if self._is_ip_locked(client_ip):
+        entry = self._failed_auth.get(client_ip)
+        retry_after = (
+            max(1, int(entry[1] - time.monotonic())) if entry is not None else int(self.auth_lockout_seconds)
+        )
         await self._send_response(
             writer,
             429,
             "application/json; charset=utf-8",
             json.dumps(
-                {"ok": False, "error": "Nhập sai mã quá nhiều lần. Vui lòng thử lại sau."},
+                {
+                    "ok": False,
+                    "error": "Nhập sai mã quá nhiều lần. Vui lòng thử lại sau.",
+                    "retry_after": retry_after,
+                },
                 ensure_ascii=False,
             ).encode("utf-8"),
+            extra_headers={"Retry-After": str(retry_after)},
         )
         return
 
@@ -197,12 +206,31 @@ async def _handle_post_auth(
         return
 
     err_code = self._record_auth_failure(client_ip)
-    msg = "Nhập sai mã quá nhiều lần. Vui lòng thử lại sau." if err_code == 429 else "Mã PIN không chính xác."
+    fails, unlock_at = self._failed_auth.get(client_ip, (0, 0.0))
+    if err_code == 429:
+        retry_after = (
+            max(1, int(unlock_at - time.monotonic())) if unlock_at > 0 else int(self.auth_lockout_seconds)
+        )
+        payload_err: dict[str, Any] = {
+            "ok": False,
+            "error": "Nhập sai mã quá nhiều lần. Vui lòng thử lại sau.",
+            "retry_after": retry_after,
+        }
+        extra = {"Retry-After": str(retry_after)}
+    else:
+        remaining = max(0, self.max_failed_attempts - fails)
+        payload_err = {
+            "ok": False,
+            "error": "Mã PIN không chính xác.",
+            "remaining_attempts": remaining,
+        }
+        extra = None
     await self._send_response(
         writer,
         err_code,
         "application/json; charset=utf-8",
-        json.dumps({"ok": False, "error": msg}, ensure_ascii=False).encode("utf-8"),
+        json.dumps(payload_err, ensure_ascii=False).encode("utf-8"),
+        extra_headers=extra,
     )
 
 

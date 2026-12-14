@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime
 import functools
 import logging
 import ssl
@@ -20,6 +21,7 @@ from teleport.app.node_types import (
     _CONNECT_RESULTS,
     _TASK_NAME,
     ChatTextReceived,
+    ChatTextStatusChanged,
     ConnectFailed,
     DeviceConnected,
     DeviceDisconnected,
@@ -28,6 +30,7 @@ from teleport.app.node_types import (
 )
 from teleport.app.pairing import PairingFinished, PairingOutcome
 from teleport.app.settings import SettingsSaveError
+from teleport.core.chat_history import ChatDeliveryStatus, ChatDirection, ChatMessageEntry
 from teleport.core.links import (
     CancelConnect,
     CloseConnection,
@@ -83,25 +86,152 @@ def control_connection(self: Node, device_id: str) -> Connection | None:
     return None if conn_id is None else self._conns.get(conn_id)
 
 
-async def send_chat_text(self: Node, device_id: str, text: str) -> str | None:
-    """Gửi một tin nhắn văn bản trực tiếp tới thiết bị đã ghép đôi đang kết nối.
+async def send_chat_text(
+    self: Node,
+    device_id: str,
+    text: str,
+    *,
+    queue_if_offline: bool = False,
+    msg_id: str | None = None,
+) -> str | None:
+    """Gửi một tin nhắn văn bản trực tiếp tới thiết bị đã ghép đôi.
 
-    Trả `msg_id` nếu gửi được qua kênh điều khiển, `None` nếu máy chưa kết nối hoặc
-    mất kết nối khi gửi. Chuỗi rỗng hoặc vượt `MAX_CHAT_TEXT_BYTES` → `ValueError`.
+    - Khi đang kết nối: gửi qua kênh điều khiển, lưu trạng thái `SENT` vào `chat_history.json`
+      và trả `msg_id`.
+    - Khi chưa kết nối (hoặc rớt mạng giữa chừng):
+      - `queue_if_offline=False` (mặc định): trả `None` như trước.
+      - `queue_if_offline=True`: lưu trạng thái `QUEUED` vào `chat_history.json`, tự gửi lại
+        khi kết nối (`LinkUp`) và trả `msg_id`.
+    Chuỗi rỗng hoặc vượt `MAX_CHAT_TEXT_BYTES` → `ValueError`.
     """
     if not isinstance(text, str) or not text:
         raise ValueError("tin nhắn phải là chuỗi không rỗng")
     if len(text.encode("utf-8")) > MAX_CHAT_TEXT_BYTES:
         raise ValueError(f"tin nhắn vượt quá giới hạn {MAX_CHAT_TEXT_BYTES} byte UTF-8")
+    validate_device_id(device_id)
+    mid = msg_id or uuid4().hex
+    now = datetime.datetime.now(datetime.UTC)
     conn = self.control_connection(device_id)
     if conn is None:
-        return None
-    msg = ChatText(msg_id=uuid4().hex, text=text)
+        if not queue_if_offline:
+            return None
+        if self._chat_history is not None:
+            self._chat_history.record(
+                ChatMessageEntry(
+                    msg_id=mid,
+                    device_id=device_id,
+                    direction=ChatDirection.SEND,
+                    text=text,
+                    created_at=now,
+                    status=ChatDeliveryStatus.QUEUED,
+                )
+            )
+        return mid
+    msg = ChatText(msg_id=mid, text=text)
     try:
         await conn.send(msg)
     except ConnectionLostError:
-        return None
+        if not queue_if_offline:
+            return None
+        if self._chat_history is not None:
+            self._chat_history.record(
+                ChatMessageEntry(
+                    msg_id=mid,
+                    device_id=device_id,
+                    direction=ChatDirection.SEND,
+                    text=text,
+                    created_at=now,
+                    status=ChatDeliveryStatus.QUEUED,
+                )
+            )
+        return mid
+    if self._chat_history is not None:
+        self._chat_history.record(
+            ChatMessageEntry(
+                msg_id=mid,
+                device_id=device_id,
+                direction=ChatDirection.SEND,
+                text=text,
+                created_at=now,
+                status=ChatDeliveryStatus.SENT,
+            )
+        )
     return msg.msg_id
+
+
+async def retry_chat_text(self: Node, device_id: str, msg_id: str) -> bool:
+    """Thử gửi lại một tin nhắn `QUEUED`/`FAILED` trong lịch sử chat."""
+    if self._chat_history is None:
+        return False
+    target = next(
+        (
+            e
+            for e in self._chat_history.entries(device_id)
+            if e.direction is ChatDirection.SEND and e.msg_id == msg_id
+        ),
+        None,
+    )
+    if target is None:
+        return False
+    conn = self.control_connection(device_id)
+    if conn is None:
+        self._chat_history.mark_status(device_id, msg_id, ChatDirection.SEND, ChatDeliveryStatus.QUEUED)
+        self._emit(
+            ChatTextStatusChanged(
+                device_id=device_id,
+                msg_id=msg_id,
+                status=ChatDeliveryStatus.QUEUED.value,
+            )
+        )
+        return False
+    try:
+        await conn.send(ChatText(msg_id=target.msg_id, text=target.text))
+    except ConnectionLostError:
+        self._chat_history.mark_status(device_id, msg_id, ChatDirection.SEND, ChatDeliveryStatus.FAILED)
+        self._emit(
+            ChatTextStatusChanged(
+                device_id=device_id,
+                msg_id=msg_id,
+                status=ChatDeliveryStatus.FAILED.value,
+            )
+        )
+        return False
+    self._chat_history.mark_status(device_id, msg_id, ChatDirection.SEND, ChatDeliveryStatus.SENT)
+    self._emit(
+        ChatTextStatusChanged(
+            device_id=device_id,
+            msg_id=msg_id,
+            status=ChatDeliveryStatus.SENT.value,
+        )
+    )
+    return True
+
+
+async def _flush_queued_chat(self: Node, device_id: str) -> None:
+    """Gửi lần lượt các tin nhắn ngoại tuyến đang chờ cho `device_id` khi kết nối trở lại."""
+    if self._chat_history is None or self._closing:
+        return
+    queued = self._chat_history.queued_for(device_id)
+    if not queued:
+        return
+    for entry in queued:
+        if self._closing:
+            return
+        conn = self.control_connection(device_id)
+        if conn is None:
+            return
+        try:
+            await conn.send(ChatText(msg_id=entry.msg_id, text=entry.text))
+        except ConnectionLostError:
+            return
+        self._chat_history.mark_status(device_id, entry.msg_id, ChatDirection.SEND, ChatDeliveryStatus.SENT)
+        self._emit(
+            ChatTextStatusChanged(
+                device_id=device_id,
+                msg_id=entry.msg_id,
+                status=ChatDeliveryStatus.SENT.value,
+            )
+        )
 
 
 async def local_addresses(self: Node) -> tuple[str, ...]:
@@ -357,6 +487,8 @@ async def unpair(self: Node, device_id: str, *, clear_history: bool = False) -> 
         self._transfers.forget_device(device.device_id)
         if clear_history:  # sau `forget_device`: các mục `UNPAIRED` của nó cũng bị xóa
             self._transfers.clear_history(device.device_id)
+    if clear_history and self._chat_history is not None:
+        self._chat_history.clear(device.device_id)
     if self._clipboard is not None:
         self._clipboard.forget_device(device.device_id)
     if closes:
@@ -483,7 +615,20 @@ def _on_control_message(self: Node, device_id: str, conn_id: int, msg: object) -
         return
     if isinstance(msg, ChatText):
         if self._links is not None and self._links.connected().get(device_id) == conn_id:
-            self._emit(ChatTextReceived(device_id=device_id, msg_id=msg.msg_id, text=msg.text))
+            should_emit = True
+            if self._chat_history is not None:
+                should_emit = self._chat_history.record(
+                    ChatMessageEntry(
+                        msg_id=msg.msg_id,
+                        device_id=device_id,
+                        direction=ChatDirection.RECEIVE,
+                        text=msg.text,
+                        created_at=datetime.datetime.now(datetime.UTC),
+                        status=ChatDeliveryStatus.RECEIVED,
+                    )
+                )
+            if should_emit:
+                self._emit(ChatTextReceived(device_id=device_id, msg_id=msg.msg_id, text=msg.text))
         return
     if self._transfers is None:
         return
@@ -651,6 +796,8 @@ def _notify(self: Node, event: LinkEvent) -> None:
         self._clipboard_link_up(event.device_id, event.conn_id)
         if self._watch_portals is not None:
             self._watch_portals.on_peer_connected(event.device_id)
+        if self._chat_history is not None and self._chat_history.queued_for(event.device_id):
+            self._spawn(self._flush_queued_chat(event.device_id), f"{_TASK_NAME}.chat-flush")
         registry.set_connected(event.device_id, True)
         log.info("đã kết nối với %s", event.device_id[:8])
         view = registry.get(event.device_id)

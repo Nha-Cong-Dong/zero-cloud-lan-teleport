@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
+import json
 import logging
 import os
 import stat
@@ -20,12 +22,15 @@ from typing import Any
 
 from teleport.app.diskio import DiskExecutor
 from teleport.app.sources import SourceError, SourceErrorKind
+from teleport.atomic import write_atomic
 from teleport.core.watch import STABILITY_SECONDS, WatchPortalRule, WatchTracker, is_ignored_watch_name
 
 log = logging.getLogger(__name__)
 
 SCAN_INTERVAL = 1.5  # giây giữa hai lần quét thư mục (test vá được)
 MAX_WATCH_BATCH = 64  # số tệp tối đa mỗi lần gọi `send_files`
+MAX_WATCH_RETRIES = 3  # số lần thử lại tối đa khi đẩy lỗi tạm thời
+_WATCH_RETRY_BASE = 2.0  # giây backoff cơ sở (2s, 4s, 8s)
 _SCAN_TIMEOUT = 10.0
 
 
@@ -95,25 +100,41 @@ class WatchPortalService:
         executor: DiskExecutor,
         is_trusted: Callable[[str], bool],
         is_connected: Callable[[str], bool],
-        send_files: Callable[[str, Sequence[Path]], Coroutine[Any, Any, Any]],
+        send_files: Callable[..., Coroutine[Any, Any, Any]],
         on_event: Callable[[WatchPortalEvent], None] | None = None,
         stability: float | None = None,
+        state_path: Path | None = None,
     ) -> None:
         self._loop = asyncio.get_running_loop()
         self._executor = executor
         self._is_trusted = is_trusted
         self._is_connected = is_connected
         self._send_files = send_files
+        self._send_accepts_base_dir = self._check_base_dir_param(send_files)
         self._on_event = on_event
         self._stability = stability
+        self._state_path = Path(state_path) if state_path is not None else None
+        self._last_saved_state: bytes = b""
         self._rules: tuple[WatchPortalRule, ...] = ()
         self._tracker = WatchTracker()
         self._pending: dict[tuple[str, str], deque[Path]] = {}
+        self._retry_counts: dict[tuple[str, str, Path], int] = {}
+        self._retry_after: dict[tuple[str, str], float] = {}
         self._task: asyncio.Task[None] | None = None
         self._wake = asyncio.Event()
         self._closed = False
         self._started = False
         self._paused = False
+
+    @staticmethod
+    def _check_base_dir_param(fn: Callable[..., Any]) -> bool:
+        try:
+            sig = inspect.signature(fn)
+        except (TypeError, ValueError):
+            return False
+        if "base_dir" in sig.parameters:
+            return True
+        return any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
 
     @property
     def paused(self) -> bool:
@@ -139,11 +160,40 @@ class WatchPortalService:
         """Cập nhật danh sách quy tắc; bật/tắt tác vụ quét tương ứng."""
         self._rules = tuple(rules)
         self._tracker.set_rules(self._rules)
+        if self._state_path is not None and any(r.enabled and r.persist_state for r in self._rules):
+            self._load_persisted_state()
         valid_keys = {(r.id, r.device_id) for r in self._rules if r.enabled}
         for key in [k for k in self._pending if k not in valid_keys]:
             del self._pending[key]
         self._sync_task()
         self._wake.set()
+
+    def _load_persisted_state(self) -> None:
+        if self._state_path is None or not self._state_path.is_file():
+            return
+        try:
+            raw = self._state_path.read_bytes()
+            data = json.loads(raw.decode("utf-8"))
+            if isinstance(data, dict):
+                self._tracker.load_state(data)
+                self._last_saved_state = raw
+        except Exception as e:
+            log.debug("không đọc được watch_state.json: %s", type(e).__name__)
+
+    def _save_persisted_state(self) -> None:
+        if self._state_path is None:
+            return
+        if not any(r.enabled and r.persist_state for r in self._rules):
+            return
+        exported = self._tracker.export_state()
+        raw = json.dumps(exported, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        if raw == self._last_saved_state:
+            return
+        try:
+            write_atomic(self._state_path, raw)
+            self._last_saved_state = raw
+        except OSError as e:
+            log.debug("không lưu được watch_state.json: %s", type(e).__name__)
 
     def on_peer_connected(self, device_id: str) -> None:
         """Đẩy ngay các tệp đã sẵn sàng đang chờ `device_id` khi kết nối điều khiển lên."""
@@ -180,6 +230,7 @@ class WatchPortalService:
                 q = self._pending.setdefault((rule.id, rule.device_id), deque())
                 for rel in ready:
                     q.append(source_dir / Path(*rel.split("/")))
+        self._save_persisted_state()
         await self._flush_ready()
 
     async def close(self) -> None:
@@ -191,6 +242,7 @@ class WatchPortalService:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+        self._save_persisted_state()
         self._pending.clear()
 
     def _sync_task(self) -> None:
@@ -214,13 +266,22 @@ class WatchPortalService:
         except asyncio.CancelledError:
             return
 
+    async def _dispatch_batch(self, rule: WatchPortalRule, batch: list[Path]) -> Any:
+        if self._send_accepts_base_dir and rule.recursive:
+            return await self._send_files(rule.device_id, batch, base_dir=Path(rule.source_dir))
+        return await self._send_files(rule.device_id, batch)
+
     async def _flush_ready(self) -> None:
+        now = self._loop.time()
         for rule in list(self._rules):
             if not rule.enabled or self._closed:
                 continue
             key = (rule.id, rule.device_id)
             q = self._pending.get(key)
             if not q or not self._is_trusted(rule.device_id) or not self._is_connected(rule.device_id):
+                continue
+            retry_at = self._retry_after.get(key, 0.0)
+            if retry_at > now:
                 continue
             while q and not self._closed:
                 batch: list[Path] = []
@@ -230,17 +291,61 @@ class WatchPortalService:
                 if not batch:
                     break
                 try:
-                    result_key = await self._send_files(rule.device_id, batch)
+                    result_key = await self._dispatch_batch(rule, batch)
                 except SourceError as e:
+                    if len(batch) > 1:
+                        # Cô lập từng tệp hỏng để không làm rơi các tệp hợp lệ còn lại trong lô.
+                        for single in batch:
+                            if self._closed:
+                                break
+                            try:
+                                single_res = await self._dispatch_batch(rule, [single])
+                            except SourceError as se:
+                                if se.kind is SourceErrorKind.NOT_FOUND:
+                                    continue
+                                self._emit(
+                                    WatchPortalEvent(rule.id, rule.device_id, (single,), None, se.kind.value)
+                                )
+                            except Exception:
+                                q.appendleft(single)
+                                break
+                            else:
+                                self._retry_counts.pop((rule.id, rule.device_id, single), None)
+                                single_tid = getattr(single_res, "transfer_id", None)
+                                self._emit(WatchPortalEvent(rule.id, rule.device_id, (single,), single_tid))
+                        continue
                     if e.kind is SourceErrorKind.NOT_FOUND:
                         continue
                     self._emit(WatchPortalEvent(rule.id, rule.device_id, tuple(batch), None, e.kind.value))
                     continue
                 except Exception as e:
                     log.debug("watch portal đẩy tới %s lỗi: %s", rule.device_id[:8], type(e).__name__)
-                    for path in reversed(batch):
+                    requeued: list[Path] = []
+                    dropped: list[Path] = []
+                    max_attempts = 0
+                    for path in batch:
+                        rk = (rule.id, rule.device_id, path)
+                        attempts = self._retry_counts.get(rk, 0) + 1
+                        if attempts <= MAX_WATCH_RETRIES:
+                            self._retry_counts[rk] = attempts
+                            requeued.append(path)
+                            max_attempts = max(max_attempts, attempts)
+                        else:
+                            self._retry_counts.pop(rk, None)
+                            dropped.append(path)
+                    for path in reversed(requeued):
                         q.appendleft(path)
+                    if requeued:
+                        backoff = _WATCH_RETRY_BASE * (2 ** max(0, max_attempts - 1))
+                        self._retry_after[key] = self._loop.time() + backoff
+                    if dropped:
+                        self._emit(
+                            WatchPortalEvent(rule.id, rule.device_id, tuple(dropped), None, type(e).__name__)
+                        )
                     break
+                for path in batch:
+                    self._retry_counts.pop((rule.id, rule.device_id, path), None)
+                self._retry_after.pop(key, None)
                 tid = getattr(result_key, "transfer_id", None)
                 self._emit(WatchPortalEvent(rule.id, rule.device_id, tuple(batch), tid))
             if key in self._pending and not self._pending[key]:

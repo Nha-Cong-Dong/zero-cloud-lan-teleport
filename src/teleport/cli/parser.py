@@ -209,6 +209,20 @@ def build_parser() -> argparse.ArgumentParser:
     transfers_cancel.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
     transfers_cancel.set_defaults(handler=_cli.cmd_transfers_cancel, _parser=transfers_cancel)
 
+    transfers_pause = transfers_sub.add_parser("pause", help="tạm dừng một lượt truyền đang chạy")
+    transfers_pause.add_argument(
+        "transfer", metavar="<mã lượt>", help="tiền tố mã lượt truyền (≥ 4 ký tự hex)"
+    )
+    transfers_pause.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    transfers_pause.set_defaults(handler=_cli.cmd_transfers_pause, _parser=transfers_pause)
+
+    transfers_resume = transfers_sub.add_parser("resume", help="tiếp tục một lượt truyền đang tạm dừng")
+    transfers_resume.add_argument(
+        "transfer", metavar="<mã lượt>", help="tiền tố mã lượt truyền (≥ 4 ký tự hex)"
+    )
+    transfers_resume.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    transfers_resume.set_defaults(handler=_cli.cmd_transfers_resume, _parser=transfers_resume)
+
     guest = sub.add_parser("guest", help="mở chế độ khách chia sẻ tệp qua trình duyệt (Web QR)")
     guest.add_argument(
         "files",
@@ -297,8 +311,20 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="<mẫu>",
         help="mẫu tên tệp (ví dụ *.mp4, *.pdf); lặp lại hoặc cách nhau bằng dấu phẩy",
     )
+    routing_add.add_argument(
+        "--exclude",
+        action="append",
+        metavar="<mẫu>",
+        help="mẫu tên tệp cần loại trừ (ví dụ *.tmp, *.bak)",
+    )
     routing_add.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
     routing_add.set_defaults(handler=_cli.cmd_routing_add)
+
+    routing_test = routing_sub.add_parser("test", help="chạy thử quy tắc phân loại cho một tên file")
+    routing_test.add_argument("filename", metavar="<tên file>", help="tên file mẫu cần kiểm tra")
+    routing_test.add_argument("--from", dest="from_device", default=None, metavar="<thiết bị>")
+    routing_test.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    routing_test.set_defaults(handler=_cli.cmd_routing_test)
 
     routing_remove = routing_sub.add_parser("remove", help="xóa một quy tắc phân loại theo mã")
     routing_remove.add_argument("rule_id", metavar="<mã>", help="mã hoặc tiền tố mã quy tắc")
@@ -322,7 +348,18 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="<mẫu>",
         help="lọc theo mẫu tên tệp (ví dụ *.mp4, *.apk); bỏ trống để gửi mọi tệp mới",
     )
+    watch_add.add_argument(
+        "--exclude",
+        action="append",
+        metavar="<mẫu>",
+        help="mẫu tên tệp cần loại trừ (ví dụ *.tmp, *.bak)",
+    )
     watch_add.add_argument("--recursive", action="store_true", help="theo dõi cả thư mục con bên trong")
+    watch_add.add_argument(
+        "--persist-state",
+        action="store_true",
+        help="lưu danh sách tệp đã gửi vào watch_state.json để nhớ qua lần mở lại",
+    )
     watch_add.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
     watch_add.set_defaults(handler=_cli.cmd_watch_add)
 
@@ -330,5 +367,32 @@ def build_parser() -> argparse.ArgumentParser:
     watch_remove.add_argument("portal_id", metavar="<mã>", help="mã hoặc tiền tố mã cổng đẩy")
     watch_remove.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
     watch_remove.set_defaults(handler=_cli.cmd_watch_remove)
+
+    chat_p = sub.add_parser("chat", help="gửi tin nhắn văn bản nhanh qua Teleport đang chạy")
+    chat_sub = chat_p.add_subparsers(dest="chat_command", required=True, metavar="<thao tác>")
+    chat_send = chat_sub.add_parser("send", help="gửi tin nhắn văn bản tới thiết bị đã ghép đôi")
+    chat_send.add_argument("--to", required=True, metavar="<thiết bị>", help="tên hoặc tiền tố mã thiết bị")
+    chat_send.add_argument("text", metavar="<nội dung>", help="nội dung tin nhắn cần gửi")
+    chat_send.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    chat_send.set_defaults(handler=_cli.cmd_chat_send)
+
+    history_p = sub.add_parser("history", help="xem hoặc xóa lịch sử truyền file")
+    history_sub = history_p.add_subparsers(dest="history_command", required=True, metavar="<thao tác>")
+    history_list = history_sub.add_parser("list", help="liệt kê lịch sử truyền gần nhất")
+    history_list.add_argument(
+        "--limit", type=int, default=30, metavar="N", help="số mục tối đa (mặc định 30)"
+    )
+    history_list.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    history_list.set_defaults(handler=_cli.cmd_history_list)
+    history_clear = history_sub.add_parser("clear", help="xóa toàn bộ lịch sử truyền và tin nhắn")
+    history_clear.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    history_clear.set_defaults(handler=_cli.cmd_history_clear)
+
+    clip_p = sub.add_parser("clipboard", help="đẩy nội dung clipboard sang thiết bị đang kết nối")
+    clip_sub = clip_p.add_subparsers(dest="clipboard_command", required=True, metavar="<thao tác>")
+    clip_push = clip_sub.add_parser("push", help="gửi ngay clipboard hiện tại tới thiết bị đã ghép đôi")
+    clip_push.add_argument("--to", required=True, metavar="<thiết bị>", help="tên hoặc tiền tố mã thiết bị")
+    clip_push.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    clip_push.set_defaults(handler=_cli.cmd_clipboard_push)
 
     return parser

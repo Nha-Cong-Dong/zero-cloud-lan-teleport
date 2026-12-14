@@ -156,7 +156,13 @@ def local_ipv4_addresses() -> tuple[str, ...]:
 
     Hàm chặn (đọc bảng card mạng); trong event loop hãy gọi qua `asyncio.to_thread`.
     """
+    return tuple(ip for _, ip in local_ipv4_interfaces())
+
+
+def local_ipv4_interfaces() -> tuple[tuple[str, str], ...]:
+    """Danh sách `(tên card mạng, IPv4)` theo đúng thứ tự ưu tiên của `select_local_addresses`."""
     interfaces = []
+    label_by_ip: dict[str, str] = {}
     for adapter in ifaddr.get_adapters():
         for ip in adapter.ips:
             if isinstance(ip.ip, str):  # IPv4; IPv6 là tuple (ip, flowinfo, scope_id)
@@ -164,7 +170,20 @@ def local_ipv4_addresses() -> tuple[str, ...]:
                     n for n in (adapter.name, adapter.nice_name, ip.nice_name) if isinstance(n, str)
                 )
                 interfaces.append(InterfaceAddress(ip.ip, names))
-    return select_local_addresses(interfaces, _preferred_source())
+                if ip.ip not in label_by_ip:
+                    fallback = (
+                        ip.nice_name
+                        if isinstance(ip.nice_name, str) and ip.nice_name.strip()
+                        else adapter.name
+                    )
+                    nice = (
+                        adapter.nice_name
+                        if isinstance(adapter.nice_name, str) and adapter.nice_name.strip()
+                        else fallback
+                    )
+                    label_by_ip[ip.ip] = str(nice or ip.ip)
+    selected = select_local_addresses(interfaces, _preferred_source())
+    return tuple((label_by_ip.get(addr, addr), addr) for addr in selected)
 
 
 def _check_seconds(name: str, value: object) -> float:

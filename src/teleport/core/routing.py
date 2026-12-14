@@ -93,6 +93,7 @@ class RoutingRule:
     destination: str
     device_id: str | None = None
     patterns: tuple[str, ...] = ()
+    exclude_patterns: tuple[str, ...] = ()
     enabled: bool = True
 
     def __post_init__(self) -> None:
@@ -106,6 +107,7 @@ class RoutingRule:
                 raise ValueError(str(e)) from None
             object.__setattr__(self, "device_id", checked_dev)
         object.__setattr__(self, "patterns", _check_patterns(self.patterns))
+        object.__setattr__(self, "exclude_patterns", _check_patterns(self.exclude_patterns))
         if type(self.enabled) is not bool:
             raise ValueError("enabled phải là bool")
 
@@ -125,9 +127,29 @@ def match_routing_rule(
             continue
         if rule.device_id is not None and rule.device_id != device_id:
             continue
+        if rule.exclude_patterns and any(
+            fnmatch.fnmatchcase(leaf_cf, pat.casefold()) for pat in rule.exclude_patterns
+        ):
+            continue
         if not rule.patterns or any(fnmatch.fnmatchcase(leaf_cf, pat.casefold()) for pat in rule.patterns):
             return rule
     return None
+
+
+def test_routing_rules(
+    rules: Sequence[RoutingRule],
+    *,
+    filename: str,
+    device_id: str | None = None,
+    rel_path: str = "",
+) -> RoutingRule | None:
+    """Chạy thử (dry-run) bộ quy tắc cho `filename` và tùy chọn `device_id`; không chạm đĩa."""
+    return match_routing_rule(
+        rules,
+        device_id=device_id or "",
+        filename=filename,
+        rel_path=rel_path,
+    )
 
 
 def routing_rule_to_dict(rule: RoutingRule) -> dict[str, object]:
@@ -141,6 +163,8 @@ def routing_rule_to_dict(rule: RoutingRule) -> dict[str, object]:
         data["device_id"] = rule.device_id
     if rule.patterns:
         data["patterns"] = list(rule.patterns)
+    if rule.exclude_patterns:
+        data["exclude_patterns"] = list(rule.exclude_patterns)
     if not rule.enabled:
         data["enabled"] = False
     return data
@@ -155,6 +179,7 @@ def routing_rule_from_dict(obj: object) -> RoutingRule:
     destination = obj.get("destination")
     device_id = obj.get("device_id")
     patterns = obj.get("patterns", ())
+    exclude_patterns = obj.get("exclude_patterns", ())
     enabled = obj.get("enabled", True)
     return RoutingRule(
         id=rule_id,  # type: ignore[arg-type]
@@ -162,6 +187,7 @@ def routing_rule_from_dict(obj: object) -> RoutingRule:
         destination=destination,  # type: ignore[arg-type]
         device_id=device_id,
         patterns=patterns,
+        exclude_patterns=exclude_patterns,
         enabled=enabled,
     )
 
@@ -176,4 +202,5 @@ __all__ = [
     "parse_patterns",
     "routing_rule_from_dict",
     "routing_rule_to_dict",
+    "test_routing_rules",
 ]

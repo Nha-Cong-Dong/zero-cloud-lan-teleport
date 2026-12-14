@@ -88,6 +88,7 @@ from teleport.app import receipts as app_receipts
 from teleport.app import storage
 from teleport.app import tombstones as tombstones
 from teleport.app import transfers as app_transfers
+from teleport.app.chat_history import ChatHistoryStore
 from teleport.app.clipboard import ClipboardBackend, ClipboardEvent, ClipboardSync
 from teleport.app.devices import DeviceNotFound as DeviceNotFound
 from teleport.app.devices import DeviceRegistry
@@ -192,6 +193,9 @@ from teleport.app.node_types import (
     ChatTextReceived as ChatTextReceived,
 )
 from teleport.app.node_types import (
+    ChatTextStatusChanged as ChatTextStatusChanged,
+)
+from teleport.app.node_types import (
     ConfigDirError as ConfigDirError,
 )
 from teleport.app.node_types import (
@@ -281,6 +285,7 @@ from teleport.app.transfers import ReceiveDirBusy as ReceiveDirBusy
 from teleport.app.transfers import TransferManager, TransferUpdate
 from teleport.app.watch import WatchPortalEvent, WatchPortalService
 from teleport.app.web_guest import GuestSessionInfo, WebGuestManager
+from teleport.core.chat_history import ChatMessageEntry
 from teleport.core.discovery import PROBE_INTERVAL as PROBE_INTERVAL
 from teleport.core.discovery import RESOLVE_TIMEOUT as RESOLVE_TIMEOUT
 from teleport.core.discovery import DeviceAdded as DeviceAdded
@@ -304,6 +309,7 @@ from teleport.core.links import Notify as Notify
 from teleport.core.links import check_endpoint as check_endpoint
 from teleport.core.links import is_saveable as is_saveable
 from teleport.core.messages import (
+    CAP_PAUSE_V1,
     CAP_SWARM_V1,
     PROTOCOL_VERSION,
     Hello,
@@ -509,6 +515,7 @@ class Node:
         self._on_watch_event = on_watch_event
         self._ipc: Any = None
         self._watch_portals: WatchPortalService | None = None
+        self._chat_history: ChatHistoryStore | None = None
 
         self._started = False  # start() đã được gọi (thành công hay không)
         self._running = False  # start() thành công, close() chưa xong
@@ -618,7 +625,7 @@ class Node:
                 name,
                 teleport.__version__,
                 _node.device_os(),
-                capabilities=(CAP_SWARM_V1,) if self._swarm_enabled else (),
+                capabilities=(CAP_SWARM_V1, CAP_PAUSE_V1) if self._swarm_enabled else (CAP_PAUSE_V1,),
             )
             pairing = _node.PairingService(
                 identity=identity,
@@ -686,6 +693,9 @@ class Node:
                     control_idle=transfers.control_idle,
                 )
                 self._clipboard.start()
+            chat_history = ChatHistoryStore(executor=disk, config_dir=self._config_dir)
+            await chat_history.load()
+            self._chat_history = chat_history
             # Khôi phục lượt nhận dở, bia mộ, lượt đã xong trước khi mở cổng (lời gọi engine đầu tiên).
             await transfers.restore()
             if self._close_done is not None:
@@ -710,8 +720,11 @@ class Node:
                 executor=disk,
                 is_trusted=lambda d: self._store is not None and self._store.get(d) is not None,
                 is_connected=lambda d: self._links is not None and d in self._links.connected(),
-                send_files=lambda d, p: transfers.send(d, p, allow_dirs=False),
+                send_files=lambda d, p, base_dir=None: transfers.send(
+                    d, p, allow_dirs=False, base_dir=base_dir
+                ),
                 on_event=self._on_watch_event,
+                state_path=self._config_dir / "watch_state.json",
             )
             watch.set_rules(settings.watch_portals)
             watch.start()
@@ -737,6 +750,7 @@ class Node:
                 self._links = self._registry = None
                 self._transfers = self._disk = None
                 self._clipboard = None
+                self._chat_history = None
                 lock.release()
             raise
         self._lock = lock
@@ -953,6 +967,9 @@ class Node:
             if self._guest_manager is not None:
                 with contextlib.suppress(Exception):
                     await self._guest_manager.stop_session()
+            if self._chat_history is not None:
+                with contextlib.suppress(Exception):
+                    await self._chat_history.flush(app_transfers.TOMBSTONE_FLUSH_TIMEOUT)
             if transfers is not None:
                 # Task dữ liệu, hàng đĩa (≤ CLOSE_DISK_WAIT), bia mộ và lịch sử (song song,
                 # ≤ TOMBSTONE_FLUSH_TIMEOUT), thư mục nhận.
@@ -1205,6 +1222,22 @@ class Node:
     device_settings = _settings.device_settings
     _check_running = _settings._check_running
     _save_settings = _settings._save_settings
+
+    def chat_history(self, device_id: str | None = None) -> tuple[ChatMessageEntry, ...]:
+        """Lịch sử tin nhắn văn bản trực tiếp (mới nhất trước), lọc tùy chọn theo `device_id`."""
+        if device_id is not None:
+            device_id = validate_device_id(device_id)
+        if self._chat_history is None:
+            return ()
+        return self._chat_history.entries(device_id)
+
+    def clear_chat_history(self, device_id: str | None = None) -> None:
+        """Xóa lịch sử tin nhắn văn bản (một máy hoặc toàn bộ)."""
+        if device_id is not None:
+            device_id = validate_device_id(device_id)
+        if self._chat_history is not None:
+            self._chat_history.clear(device_id)
+
     set_name = _settings.set_name
     set_receive_dir = _settings.set_receive_dir
     start_guest_session = _settings.start_guest_session
@@ -1212,6 +1245,8 @@ class Node:
     set_ask_before_receive = _settings.set_ask_before_receive
     set_clipboard = _settings.set_clipboard
     set_device_receive_dir = _settings.set_device_receive_dir
+    set_device_pinned = _settings.set_device_pinned
+    set_device_nickname = _settings.set_device_nickname
     set_visible = _settings.set_visible
     set_stealth = _settings.set_stealth
     set_create_subfolder = _settings.set_create_subfolder
@@ -1233,6 +1268,8 @@ class Node:
     devices = _links.devices
     control_connection = _links.control_connection
     send_chat_text = _links.send_chat_text
+    retry_chat_text = _links.retry_chat_text
+    _flush_queued_chat = _links._flush_queued_chat
     local_addresses = _links.local_addresses
     connect_hint = _links.connect_hint
     connect_address = _links.connect_address

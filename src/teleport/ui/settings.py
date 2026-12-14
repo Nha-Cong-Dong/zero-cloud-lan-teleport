@@ -131,6 +131,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidgetItem,
     QPushButton,
     QScrollArea,
@@ -501,6 +502,7 @@ class SettingsPage(QWidget):
     watch_portals_paused_toggled = Signal(bool)
     cancel_pending_requested = Signal(str, str)  # device_id, transfer_id
     cancel_all_pending_requested = Signal()
+    open_pending_chat_requested = Signal(str)  # device_id
     ask_toggled = Signal(str, bool)
     clipboard_toggled = Signal(str, bool)  # device_id, bật “Đồng bộ clipboard”
     unpair_requested = Signal(str)
@@ -509,6 +511,8 @@ class SettingsPage(QWidget):
     verify_receipt_requested = Signal()
     check_update_requested = Signal()
     download_update_requested = Signal()
+    cancel_update_requested = Signal()
+    open_release_notes_requested = Signal()
     open_receive_dir_requested = Signal(object)  # Path
     change_receive_dir_requested = Signal()
     discover_requested = Signal()
@@ -559,6 +563,9 @@ class SettingsPage(QWidget):
         add_routing_button: QPushButton
         routing_list: QWidget
         _routing_layout: QVBoxLayout
+        routing_test_bar: QFrame
+        routing_test_input: QLineEdit
+        routing_test_result: QLabel
         watch_row: SettingsRow
         watch_pause_button: QPushButton
         add_watch_button: QPushButton
@@ -575,7 +582,10 @@ class SettingsPage(QWidget):
         update_row: SettingsRow
         check_update_button: QPushButton
         download_update_button: QPushButton
+        cancel_update_button: QPushButton
+        open_release_button: QPushButton
         update_status_label: QLabel
+        update_notes_label: QLabel
         verify_receipt_row: SettingsRow
         verify_receipt_button: QPushButton
 
@@ -731,6 +741,9 @@ class SettingsPage(QWidget):
     def _clipboard_of(self, device_id: str) -> bool:
         return self._device_settings.get(device_id, DeviceSettings()).clipboard
 
+    def _receive_dir_of(self, device_id: str) -> str | None:
+        return self._device_settings.get(device_id, DeviceSettings()).receive_dir
+
     def set_clipboard_background_limited(self, limited: bool) -> None:
         """Hiện/ẩn ghi chú khi hệ thống hiển thị giới hạn đọc clipboard ở nền."""
         self._clipboard_background_limited = bool(limited)
@@ -755,6 +768,7 @@ class SettingsPage(QWidget):
             self.delta_row,
             self.routing_row,
             self.routing_list,
+            self.routing_test_bar,
             self.watch_row,
             self.watch_list,
         ):
@@ -926,6 +940,7 @@ class SettingsPage(QWidget):
         for device_id, row in self._rows.items():
             row.set_ask(self._ask_of(device_id))
             row.set_clipboard(self._clipboard_of(device_id))
+            row.set_receive_dir(self._receive_dir_of(device_id))
 
     def set_receive_dir(
         self, path: Path | None, unavailable: Path | None = None, pending: Path | None = None
@@ -1078,6 +1093,7 @@ class SettingsPage(QWidget):
     _clear_rule_cards = _rules._clear_rule_cards
     _add_rule_card = _rules._add_rule_card
     _rebuild_routing_rules = _rules._rebuild_routing_rules
+    _update_routing_dry_run = _rules._update_routing_dry_run
     _rebuild_watch_portals = _rules._rebuild_watch_portals
     _toggle_routing_rule = _rules._toggle_routing_rule
     _remove_routing_rule = _rules._remove_routing_rule

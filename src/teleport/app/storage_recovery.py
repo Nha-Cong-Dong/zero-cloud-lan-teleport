@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import stat
+import struct
 import sys
 import threading
 import time
@@ -27,6 +29,7 @@ from teleport.app.storage_fs import (
     _refused,
     _retry_on_permission,
     _same_identity,
+    _write_atomic_in,
 )
 from teleport.app.storage_part import (
     PartFile,
@@ -46,7 +49,9 @@ from teleport.app.storage_types import (
     _PRIVATE,
     _READ_FLAGS,
     _STATE_NAME_RE,
+    MAX_VERIFIED_LOG_BYTES,
     TRANSFER_RECORD_NAME,
+    VERIFIED_LOG_NAME,
     NotResumableError,
     ResumeHandle,
     ResumeMode,
@@ -72,6 +77,7 @@ from teleport.core.resume_state import (
     compact_length_for,
     decode_transfer_record,
     encode_clear,
+    encode_transfer_record,
     max_state_length,
     needs_compaction,
     recover_target,
@@ -105,6 +111,7 @@ def remove_temp(self: ReceiveDir, temp: TransferTemp, *, keep_record: bool = Fal
         raise ValueError("TransferTemp đã đóng")
     for part in temp._parts.values():
         part._close_quietly()
+    temp._close_verified_log()
     for part in temp._parts.values():
         if not part._finalized and part._own_part:
             self._remove_part(temp, part)
@@ -443,9 +450,53 @@ def _read_record(self: ReceiveDir, ref: _DirRef, transfer_id: str) -> tuple[Tran
     if len(data) > MAX_TRANSFER_RECORD:
         return None, True
     try:
-        return decode_transfer_record(data, dir_name=transfer_id), False
+        record = decode_transfer_record(data, dir_name=transfer_id)
     except StateError:
         return None, True
+    if record.done_at is None:
+        logged = _read_verified_log(ref, len(record.offer.files))
+        if logged > record.verified:
+            record = TransferRecord(
+                receiver=record.receiver,
+                sender=record.sender,
+                offer=record.offer,
+                verified=logged,
+                done_at=None,
+            )
+    return record, False
+
+
+def _read_verified_log(ref: _DirRef, total_files: int) -> int:
+    """Đọc `verified.log` (các mốc 4-byte uint32 big-endian), bỏ phần cụt cuối file; lỗi → 0."""
+    try:
+        st = ref.lstat(VERIFIED_LOG_NAME)
+    except OSError:
+        return 0
+    if not _is_plain_file(st) or st.st_size < 4 or st.st_size > MAX_VERIFIED_LOG_BYTES:
+        return 0
+    try:
+        fd = ref.open(VERIFIED_LOG_NAME, _READ_FLAGS)
+    except OSError:
+        return 0
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode) or not _same_identity(_identity(st), fst):
+            return 0
+        raw = _read_limited(fd, MAX_VERIFIED_LOG_BYTES)
+    except OSError:
+        return 0
+    finally:
+        _close_quietly(fd)
+    usable = len(raw) - (len(raw) % 4)
+    if usable <= 0:
+        return 0
+    best = 0
+    max_valid = max(0, total_files - 1)
+    for off in range(0, usable, 4):
+        val = struct.unpack_from(">I", raw, off)[0]
+        if best < val <= max_valid:
+            best = val
+    return best
 
 
 def _inspect(
@@ -482,7 +533,7 @@ def _last_activity(sub: _TempDir, running: TransferRecord | None, wall_now: floa
     allowed: set[str] | None = None
     if running is not None:
         current = running.verified
-        allowed = {TRANSFER_RECORD_NAME, f"{current}.state", f"{current}.part"}
+        allowed = {TRANSFER_RECORD_NAME, VERIFIED_LOG_NAME, f"{current}.state", f"{current}.part"}
     best: float | None = None
     try:
         for entry in sub.ref.listdir():
@@ -643,6 +694,17 @@ def _resume_in(
     # ---- Pha 2: sửa đĩa ----
     temp._check_dir()
     self._remove_stale(ref, index)
+    try:
+        vst = ref.lstat(VERIFIED_LOG_NAME)
+    except FileNotFoundError:
+        vst = None
+    except OSError:
+        vst = None
+    if vst is not None and _is_plain_file(vst):
+        temp._record_identity = _write_atomic_in(temp, TRANSFER_RECORD_NAME, [encode_transfer_record(record)])
+        temp._record = record
+        with contextlib.suppress(OSError):
+            ref.unlink(VERIFIED_LOG_NAME)
     keep_part = part_exists and recovery in (TargetRecovery.NEW_NAME, TargetRecovery.REUSE_PLACEHOLDER)
     restart = recovery is not TargetRecovery.VERIFY_TARGET and not keep_part
     if restart:

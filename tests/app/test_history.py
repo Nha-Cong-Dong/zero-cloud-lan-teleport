@@ -248,6 +248,7 @@ def test_module_load_corrupt_file_is_empty_but_writable_and_logs_only_error_kind
     (config / "history.json").write_bytes(content)
     got = HM.load(config)
     assert got.entries == [] and got.writable is True
+    assert (config / HM.HISTORY_BACKUP_NAME).is_file()
     assert warnings_of(caplog), "phải có WARNING khi history.json hỏng"
     for r in caplog.records:
         msg = r.getMessage()
@@ -333,7 +334,8 @@ async def test_store_corrupt_file_is_overwritten_on_next_record(HM, executor, co
     assert obj["version"] == 1
     assert [e["transfer_id"] for e in obj["entries"]] == [TIDS[1]]
     assert SECRET.encode() not in (config / "history.json").read_bytes()
-    assert not [p.name for p in config.iterdir() if p.name != "history.json"], "không giữ bản sao"
+    extra = sorted(p.name for p in config.iterdir() if p.name != "history.json")
+    assert extra == [HM.HISTORY_BACKUP_NAME], "sao lưu bản hỏng sang history.json.bak"
 
 
 @leakcheck

@@ -116,3 +116,48 @@ async def test_node_watch_portal_auto_pushes_stable_file(transfer_nodes, monkeyp
     assert (net.receive_dir / "auto-send.txt").read_bytes() == b"portal-payload-123"
     assert not (net.receive_dir / "existing.txt").exists()
     assert fin_b.result is TransferResult.DONE
+
+
+async def test_watch_portal_preserves_rel_path_when_recursive(tmp_path: Path) -> None:
+    drop = tmp_path / "drop"
+    sub = drop / "sub" / "nested"
+    sub.mkdir(parents=True)
+    executor = DiskExecutor()
+    sent_calls: list[tuple[str, tuple[Path, ...], Path | None]] = []
+
+    async def fake_send(device_id: str, paths: list[Path], *, base_dir: Path | None = None):
+        sent_calls.append((device_id, tuple(paths), base_dir))
+        return type("K", (), {"transfer_id": "c" * 32})()
+
+    svc = WatchPortalService(
+        executor=executor,
+        is_trusted=lambda d: True,
+        is_connected=lambda d: True,
+        send_files=fake_send,
+        stability=0.02,
+    )
+    svc.start()
+    svc.set_rules(
+        [
+            WatchPortalRule(
+                id="w-rec",
+                name="Recursive",
+                source_dir=str(drop),
+                device_id="b" * 32,
+                patterns=("*.txt",),
+                recursive=True,
+            )
+        ]
+    )
+    await svc.scan_once()
+    f = sub / "deep.txt"
+    f.write_bytes(b"nested-payload")
+    await svc.scan_once()
+    await asyncio.sleep(0.05)
+    await svc.scan_once()
+
+    assert len(sent_calls) == 1
+    assert sent_calls[0] == ("b" * 32, (f,), drop)
+
+    await svc.close()
+    executor.shutdown()

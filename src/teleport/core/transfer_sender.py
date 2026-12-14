@@ -487,7 +487,26 @@ def _on_resume(self: TransferEngine, peer: _Peer, msg: Resume, now: float) -> No
             return
     latest = _Latest(index, seq, have, full)
     t.latest = latest
-    if full:
+    if t.paused:
+        return
+    _serve_latest(self, peer, t, state, latest)
+
+
+def _resume_send_now(self: TransferEngine, peer: _Peer, t: _Send) -> None:
+    """Nối lại phục vụ ngay cho lượt gửi vừa gỡ `paused` (dùng khi peer không hỗ trợ `pause-v1`)."""
+    latest = t.latest
+    if latest is None or peer.control is None:
+        return
+    state = t.states.get(latest.file_index)
+    if state is None:
+        return
+    _serve_latest(self, peer, t, state, latest)
+
+
+def _serve_latest(self: TransferEngine, peer: _Peer, t: _Send, state: _SendFile, latest: _Latest) -> None:
+    transfer_id = t.key.transfer_id
+    index, seq = latest.file_index, latest.seq
+    if latest.full:
         if state.root is not None:
             self._send(peer, Complete(transfer_id, index, state.root.hex()))
         elif state.sent_count == state.n and not state.checking:
