@@ -49,7 +49,7 @@ def retry_delay(k: int) -> float:
 
 
 def test_constants_have_spec_values():
-    assert transfer.SYNC_EVERY == 16
+    assert transfer.SYNC_EVERY == 24
     assert transfer.MAX_BAD_BLOCKS == 3
     assert transfer.MAX_VERIFY_FAILURES == 3
     assert transfer.MAX_QUEUED_OFFERS == 8

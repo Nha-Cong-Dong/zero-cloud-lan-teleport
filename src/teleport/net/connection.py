@@ -47,15 +47,20 @@ from teleport.core.blocks import (
     BLOCK_HEADER,
     BLOCK_SIZE,
     MAX_FILE_SIZE,
+    STREAM_BLOCK_HEADER,
     SWARM_BLOCK_HEADER,
     BlockError,
     BlockHeader,
+    StreamBlockHeader,
     SwarmBlockHeader,
     check_block,
+    check_stream_block,
     check_swarm_block,
     pack_header,
+    pack_stream_header,
     pack_swarm_header,
     parse_header,
+    parse_stream_header,
     parse_swarm_header,
 )
 from teleport.core.framing import (
@@ -74,6 +79,7 @@ from teleport.core.messages import (
     ConnectionKind,
     ControlOpen,
     DataOpen,
+    DataStreamOpen,
     Message,
     PairRequest,
     SwarmDataOpen,
@@ -156,6 +162,7 @@ from teleport.net.connection_types import (
     _abort,
     _byte_view,
     _check_before_chunk,
+    _check_on_bytes,
     _idle_timeout,
     _max_size,
 )
@@ -176,6 +183,9 @@ from teleport.net.connection_types import (
 )
 from teleport.net.connection_types import (
     IdleTimeout as IdleTimeout,
+)
+from teleport.net.connection_types import (
+    OnBytes as OnBytes,
 )
 from teleport.net.connection_types import (
     PeerInfo as PeerInfo,
@@ -216,6 +226,8 @@ CLOSE_TIMEOUT = 5.0  # đóng gọn (TLS close_notify) tối đa 5 s, quá thì 
 IDLE_TIMEOUT = 30.0  # protocol §2.3: kết nối dữ liệu đang chờ đọc mà không nhận byte nào → cắt
 _SEND_CHUNK = 64 * 1024  # đoạn ghi; trên kết nối dữ liệu bằng đoạn 64 KiB của protocol §4.2
 _READ_CHUNK = 64 * 1024
+_DATA_SEND_CHUNK = 256 * 1024  # đoạn ghi lớn cho nhánh không giới hạn tốc độ
+_DATA_READ_CHUNK = 256 * 1024  # đoạn đọc lớn khi StreamReader đã nới limit cho DATA
 _MAX_ADDRESSES = 16  # số địa chỉ tối đa cho mỗi lần mở kết nối (bằng số địa chỉ mDNS quảng bá)
 
 # Trần tổng số byte đọc bỏ sau close_notify của ta, cho mỗi lần đóng gọn
@@ -253,7 +265,7 @@ class Connection:
         kind: ConnectionKind,
         peer: PeerInfo,
         is_server: bool,
-        opening: PairRequest | ControlOpen | DataOpen | SwarmDataOpen | None,
+        opening: PairRequest | ControlOpen | DataOpen | DataStreamOpen | SwarmDataOpen | None,
         opened_at: float,
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
@@ -305,7 +317,7 @@ class Connection:
         return self._is_server
 
     @property
-    def opening(self) -> PairRequest | ControlOpen | DataOpen | SwarmDataOpen | None:
+    def opening(self) -> PairRequest | ControlOpen | DataOpen | DataStreamOpen | SwarmDataOpen | None:
         """Phía server: message mở đầu client gửi (`PairRequest`/`ControlOpen`/`DataOpen`/`SwarmDataOpen`).
 
         Phía client: None (kể cả kết nối do `open_data` mở).
@@ -504,7 +516,11 @@ class Connection:
             )
 
     async def write_raw(
-        self, data: bytes | bytearray | memoryview, *, before_chunk: BeforeChunk | None = None
+        self,
+        data: bytes | bytearray | memoryview,
+        *,
+        before_chunk: BeforeChunk | None = None,
+        on_bytes: OnBytes | None = None,
     ) -> None:
         """Ghi byte thô lên kết nối dữ liệu, theo đoạn ≤ `_SEND_CHUNK`.
 
@@ -515,12 +531,14 @@ class Connection:
         """
         self._require_data("write_raw")
         _check_before_chunk(before_chunk)
+        _check_on_bytes(on_bytes)
         view = _byte_view(data, "data")
+        immutable = data if type(data) is bytes else None
         try:
             if self._closed:
                 raise ConnectionLostError("kết nối đã đóng")
             if view.nbytes:
-                await self._write_frame(None, view, before_chunk)
+                await self._write_frame(None, view, before_chunk, on_bytes, immutable_src=immutable)
         finally:
             view.release()
 
@@ -531,6 +549,7 @@ class Connection:
         payload: bytes | bytearray | memoryview,
         *,
         before_chunk: BeforeChunk | None = None,
+        on_bytes: OnBytes | None = None,
     ) -> None:
         """Ghi một khung khối: header 41 byte rồi payload (protocol mục 4.2).
 
@@ -568,12 +587,38 @@ class Connection:
         """
         self._require_data("write_block")
         _check_before_chunk(before_chunk)
+        _check_on_bytes(on_bytes)
         view = _byte_view(payload, "payload")
+        immutable = payload if type(payload) is bytes else None
         try:
             header = pack_header(index, view.nbytes, sha256)  # tham số sai → ValueError
             if self._closed:
                 raise ConnectionLostError("kết nối đã đóng")
-            await self._write_frame(header, view, before_chunk)
+            await self._write_frame(header, view, before_chunk, on_bytes, immutable_src=immutable)
+        finally:
+            view.release()
+
+    async def write_stream_block(
+        self,
+        file_index: int,
+        index: int,
+        sha256: bytes,
+        payload: bytes | bytearray | memoryview,
+        *,
+        before_chunk: BeforeChunk | None = None,
+        on_bytes: OnBytes | None = None,
+    ) -> None:
+        """Ghi một khung khối trên luồng bền vững `DataStreamOpen` (`0x04`)."""
+        self._require_data("write_stream_block")
+        _check_before_chunk(before_chunk)
+        _check_on_bytes(on_bytes)
+        view = _byte_view(payload, "payload")
+        immutable = payload if type(payload) is bytes else None
+        try:
+            header = pack_stream_header(file_index, index, view.nbytes, sha256)
+            if self._closed:
+                raise ConnectionLostError("kết nối đã đóng")
+            await self._write_frame(header, view, before_chunk, on_bytes, immutable_src=immutable)
         finally:
             view.release()
 
@@ -585,21 +630,30 @@ class Connection:
         payload: bytes | bytearray | memoryview,
         *,
         before_chunk: BeforeChunk | None = None,
+        on_bytes: OnBytes | None = None,
     ) -> None:
         """Ghi một khung khối swarm (`file_index`, `index`, `length`, `sha256`)."""
         self._require_data("write_swarm_block")
         _check_before_chunk(before_chunk)
+        _check_on_bytes(on_bytes)
         view = _byte_view(payload, "payload")
+        immutable = payload if type(payload) is bytes else None
         try:
             header = pack_swarm_header(file_index, index, view.nbytes, sha256)
             if self._closed:
                 raise ConnectionLostError("kết nối đã đóng")
-            await self._write_frame(header, view, before_chunk)
+            await self._write_frame(header, view, before_chunk, on_bytes, immutable_src=immutable)
         finally:
             view.release()
 
     async def _write_frame(
-        self, header: bytes | None, view: memoryview, before_chunk: BeforeChunk | None
+        self,
+        header: bytes | None,
+        view: memoryview,
+        before_chunk: BeforeChunk | None,
+        on_bytes: OnBytes | None = None,
+        *,
+        immutable_src: bytes | None = None,
     ) -> None:
         """Vòng ghi một khung của kết nối dữ liệu (xem `write_block`); tham số đã kiểm."""
         async with self._send_lock:
@@ -607,17 +661,28 @@ class Connection:
             if self._closed:
                 raise ConnectionLostError("kết nối đã đóng")
             written = False  # đã đưa ít nhất một byte của khung xuống writer
+            # Khi không có móc giới hạn tốc độ và không bị test vá `_SEND_CHUNK`, dùng đoạn 256 KiB
+            # để giảm số lần copy và số lần gọi `drain()` trên đường truyền Wi-Fi.
+            fast_path = before_chunk is None and _SEND_CHUNK == 64 * 1024
+            chunk_size = _DATA_SEND_CHUNK if fast_path else _SEND_CHUNK
             try:
                 if header is not None:
                     written = True
                     self._put(header)
                 start, total = 0, view.nbytes
                 while start < total:
-                    end = min(total, start + _SEND_CHUNK)
+                    end = min(total, start + chunk_size)
+                    n = end - start
                     if before_chunk is not None:
-                        await before_chunk(end - start)
+                        await before_chunk(n)
+                    elif on_bytes is not None:
+                        on_bytes(n)
                     written = True
-                    self._put(bytes(view[start:end]))  # chép: không giữ buffer của bên gọi
+                    if immutable_src is not None:
+                        chunk = immutable_src if (start == 0 and end == total) else immutable_src[start:end]
+                    else:
+                        chunk = bytes(view[start:end])  # chép: không giữ buffer của bên gọi
+                    self._put(chunk)
                     await self._drain_data()
                     start = end
             except BaseException:
@@ -749,6 +814,30 @@ class Connection:
 
         return await self._read_checked_block(SWARM_BLOCK_HEADER.size, _parse_and_check, idle_timeout)
 
+    async def read_stream_block(
+        self,
+        *,
+        file_sizes: Sequence[int],
+        idle_timeout: float | None = None,
+    ) -> tuple[StreamBlockHeader, bytearray] | None:
+        """Đọc một khung khối `0x04` trên luồng bền vững `DataStreamOpen`."""
+        self._require_data("read_stream_block")
+        if isinstance(file_sizes, (str, bytes, bytearray)) or not isinstance(file_sizes, Sequence):
+            raise ValueError("file_sizes phải là danh sách kích thước file")
+        sizes = list(file_sizes)
+        if not sizes:
+            raise ValueError("file_sizes không được rỗng")
+        for s in sizes:
+            if type(s) is not int or not 0 <= s <= MAX_FILE_SIZE:
+                raise ValueError(f"size phải là số nguyên 0…{MAX_FILE_SIZE}")
+
+        def _parse_and_check(raw: bytearray) -> tuple[StreamBlockHeader, int]:
+            header = parse_stream_header(raw)
+            check_stream_block(header, sizes)
+            return header, header.length
+
+        return await self._read_checked_block(STREAM_BLOCK_HEADER.size, _parse_and_check, idle_timeout)
+
     async def _read_checked_block(
         self,
         header_size: int,
@@ -799,10 +888,16 @@ class Connection:
         mỗi đoạn. EOF: xem `read_raw`.
         """
         loop = asyncio.get_running_loop()
+        reader_limit = getattr(self._reader, "_limit", 0)
+        read_chunk = (
+            _DATA_READ_CHUNK
+            if (not at_boundary and _READ_CHUNK == 64 * 1024 and reader_limit >= _DATA_READ_CHUNK)
+            else _READ_CHUNK
+        )
         buf = bytearray()  # lớn dần theo byte thực nhận, không cấp sẵn `n` byte
         while len(buf) < n:
             try:
-                chunk = await self._reader.read(min(n - len(buf), _READ_CHUNK))
+                chunk = await self._reader.read(min(n - len(buf), read_chunk))
             except OSError as e:  # gồm ssl.SSLError, ConnectionResetError
                 self._abort()
                 raise ConnectionLostError(f"đọc thất bại: {type(e).__name__}") from e

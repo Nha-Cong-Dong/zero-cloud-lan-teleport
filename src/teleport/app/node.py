@@ -309,7 +309,9 @@ from teleport.core.links import Notify as Notify
 from teleport.core.links import check_endpoint as check_endpoint
 from teleport.core.links import is_saveable as is_saveable
 from teleport.core.messages import (
+    CAP_MULTI_STREAM_V1,
     CAP_PAUSE_V1,
+    CAP_STREAM_V1,
     CAP_SWARM_V1,
     PROTOCOL_VERSION,
     Hello,
@@ -533,6 +535,8 @@ class Node:
         self._transfers: TransferManager | None = None
         self._clipboard: ClipboardSync | None = None  # chỉ khi có `clipboard` backend
         self._conns: dict[int, Connection] = {}  # conn_id → kết nối điều khiển đang chạy (vào lẫn ra)
+        self._channels: dict[int, ControlChannel] = {}  # conn_id → kênh keepalive + đo RTT
+        self._wired_ips: tuple[str, ...] = ()  # IPv4 card dây LAN nội bộ để ưu tiên khi gọi peer
         self._next_conn_id = 1
         self._attempts: dict[int, asyncio.Task] = {}  # attempt_id → task của lần thử đang chạy
         self._link_tasks: set[asyncio.Task] = set()  # task `link-out` (thử rồi chạy kết nối ra)
@@ -619,13 +623,18 @@ class Node:
                 # Lần chạy đầu: lưu tên người dùng chọn trước khi quảng bá nó.
                 self._save_settings(dataclasses.replace(self._settings, name=self._name_arg))
             name = self._name_arg or self._settings.name or default_device_name(identity)
+            caps = (
+                (CAP_SWARM_V1, CAP_PAUSE_V1, CAP_STREAM_V1, CAP_MULTI_STREAM_V1)
+                if self._swarm_enabled
+                else (CAP_PAUSE_V1, CAP_STREAM_V1, CAP_MULTI_STREAM_V1)
+            )
             hello = Hello(
                 PROTOCOL_VERSION,
                 identity.device_id,
                 name,
                 teleport.__version__,
                 _node.device_os(),
-                capabilities=(CAP_SWARM_V1, CAP_PAUSE_V1) if self._swarm_enabled else (CAP_PAUSE_V1,),
+                capabilities=caps,
             )
             pairing = _node.PairingService(
                 identity=identity,
@@ -1267,6 +1276,7 @@ class Node:
     connected_devices = _links.connected_devices
     devices = _links.devices
     control_connection = _links.control_connection
+    peer_rtt_ms = _links.peer_rtt_ms
     send_chat_text = _links.send_chat_text
     retry_chat_text = _links.retry_chat_text
     _flush_queued_chat = _links._flush_queued_chat

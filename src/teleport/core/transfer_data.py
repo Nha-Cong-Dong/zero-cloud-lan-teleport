@@ -9,6 +9,7 @@ from teleport.core.messages import Cancel, CancelReason, DataOpen, validate_devi
 from teleport.core.transfer_types import (
     CheckSource,
     CloseData,
+    CloseDataStreams,
     DataUnreachable,
     Direction,
     ReceiveBlocks,
@@ -307,6 +308,12 @@ def _drop_data(self: TransferEngine, peer: _Peer) -> None:
     for t in peer.transfers.values():
         if t.conn is not None:
             self._close_conn(t.conn)
+        if t.stream_mode:
+            t.stream_seq = 0
+            t.stream_retry_msg = None
+            if isinstance(t, _Send):
+                t.stream_files_sent.clear()
+            self._emit(CloseDataStreams(peer.device_id, t.key.transfer_id))
         if isinstance(t, _Send):
             t.retry_at = None
             t.retry_msg = None

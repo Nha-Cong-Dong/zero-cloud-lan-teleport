@@ -38,6 +38,9 @@ from teleport.core.pairing_code import PROOF_SIGNATURE_SIZE
 PROTOCOL_VERSION = 1
 CAP_SWARM_V1 = "swarm-v1"
 CAP_PAUSE_V1 = "pause-v1"
+CAP_STREAM_V1 = "stream-v1"
+CAP_MULTI_STREAM_V1 = "multi-stream-v1"
+MAX_DATA_STREAMS = 4
 MAX_CAPABILITIES = 16
 MAX_CAPABILITY_LEN = 32
 MAX_SWARM_PEERS = 32
@@ -481,6 +484,26 @@ class DataOpen:
 
 
 @dataclass(frozen=True, slots=True)
+class DataStreamOpen:
+    """Client mở đầu kết nối dữ liệu bền vững cho cả lượt (`stream-v1` / `multi-stream-v1`).
+
+    `stream_id` ∈ 0…`MAX_DATA_STREAMS - 1` (luồng 0 dùng cho truyền đa file bền vững; luồng 1..3
+    mở song song khi kích hoạt `multi-stream-v1`). `seq` đơn điệu trên kênh điều khiển.
+    """
+
+    TYPE: ClassVar[str] = "data_stream_open"
+
+    transfer_id: str
+    stream_id: int
+    seq: int
+
+    def __post_init__(self) -> None:
+        _validate_transfer_id(self.transfer_id)
+        _validate_int(self.stream_id, "stream_id", 0, MAX_DATA_STREAMS - 1)
+        _validate_int(self.seq, "seq", 1, MAX_SAFE_INTEGER)
+
+
+@dataclass(frozen=True, slots=True)
 class FileEntry:
     """Một file trong `offer`. Không phải message: chỉ nằm trong `Offer.files`.
 
@@ -690,11 +713,13 @@ class Resume:
     file_index: int
     seq: int
     bitfield: str
+    streams: int = 1
 
     def __post_init__(self) -> None:
         _validate_transfer_id(self.transfer_id)
         _validate_file_index(self.file_index)
         _validate_int(self.seq, "seq", 1, MAX_SAFE_INTEGER)
+        _validate_int(self.streams, "streams", 1, MAX_DATA_STREAMS)
         if not isinstance(self.bitfield, str):
             raise MessageError("bitfield phải là chuỗi base64")
         # Chặn độ dài chuỗi trước khi giải mã (rẻ), rồi chặn số byte sau khi giải mã:
@@ -1120,6 +1145,7 @@ Message = (
     | Ping
     | Pong
     | DataOpen
+    | DataStreamOpen
     | SwarmDataOpen
     | Offer
     | Accept
@@ -1157,6 +1183,7 @@ _MESSAGE_TYPES: dict[str, type[Message]] = {
         Ping,
         Pong,
         DataOpen,
+        DataStreamOpen,
         SwarmDataOpen,
         Offer,
         Accept,
@@ -1242,6 +1269,8 @@ def to_dict(msg: Message) -> dict:
             continue
         if isinstance(msg, SwarmPull) and f.name == "urgent" and value is False:
             continue
+        if isinstance(msg, Resume) and f.name == "streams" and value == 1:
+            continue
         result[f.name] = _wire_value(value)
     return result
 
@@ -1318,7 +1347,7 @@ def opening_kind(msg: Message, *, has_client_cert: bool) -> ConnectionKind:
         return ConnectionKind.PAIRING
     if isinstance(msg, ControlOpen) and has_client_cert:
         return ConnectionKind.CONTROL
-    if isinstance(msg, DataOpen | SwarmDataOpen) and has_client_cert:
+    if isinstance(msg, DataOpen | DataStreamOpen | SwarmDataOpen) and has_client_cert:
         return ConnectionKind.DATA
     msg_type = getattr(msg, "TYPE", type(msg).__name__)
     cert_note = "có" if has_client_cert else "không có"

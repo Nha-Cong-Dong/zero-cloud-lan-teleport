@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from teleport.core import transfer_stream as _stream
 from teleport.core.bitfield import Bitfield
 from teleport.core.blocks import DIGEST_SIZE, MAX_BLOCKS, block_count
 from teleport.core.messages import (
@@ -187,7 +188,9 @@ def temp_created(self: TransferEngine, device_id: str, transfer_id: str, now: fl
     t.created = True
     if peer.control is not None:
         self._send(peer, Accept(transfer_id))
-        if not t.delta_pending and (not t.swarm_active or t.n_f == 0 or t.have_count == t.n_f):
+        if t.stream_mode:
+            _stream.stream_fill_pipeline(self, peer, t, now)
+        elif not t.delta_pending and (not t.swarm_active or t.n_f == 0 or t.have_count == t.n_f):
             self._request_resume(peer, t, now)
     return self._finish()
 
@@ -223,6 +226,9 @@ def delta_done(
     if found is None:
         return []
     peer, t = found
+    if t.stream_mode:
+        _stream.stream_delta_done(self, peer, t, file_index, pairs, part_blocks, now)
+        return self._finish()
     if not t.delta_pending or t.file_index != file_index:
         return []
     if part_blocks > t.n_f:
@@ -257,6 +263,9 @@ def synced(
     if found is None:
         return []
     peer, t = found
+    if t.stream_mode:
+        _stream.stream_synced(self, peer, t, file_index, token, now)
+        return self._finish()
     if file_index != t.file_index or token not in t.batches:
         return []
     for index, _digest in t.batches.pop(token):
@@ -301,6 +310,10 @@ def reread_done(
             raise ValueError("bad khác rỗng thì root phải là None")
     now = self._check_now(now)
     found = self._running_recv(device_id, transfer_id)
+    if found is not None and found[1].stream_mode:
+        self._accept_now(now)
+        _stream.stream_reread_done(self, found[0], found[1], file_index, bad_blocks, root, now)
+        return self._finish()
     if found is None or file_index != found[1].file_index or not found[1].rereading:
         self._accept_now(now)
         return []
@@ -424,6 +437,9 @@ def finalized(
     now = self._check_now(now)
     self._accept_now(now)
     found = self._running_recv(device_id, transfer_id)
+    if found is not None and found[1].stream_mode:
+        _stream.stream_finalized(self, found[0], found[1], file_index, name, now)
+        return self._finish()
     if found is None or file_index != found[1].file_index or not found[1].finalizing:
         return []
     peer, t = found
@@ -568,7 +584,10 @@ def _accept_offer(self: TransferEngine, peer: _Peer, t: _Recv, now: float) -> No
     peer.running = t
     t.owns_temp = True
     self._emit(CreateTemp(peer.device_id, t.key.transfer_id, t.offer))
-    self._start_file(peer, t, 0, now)  # `accept` và `resume` chờ `temp_created`
+    if not t.swarm_active and _stream.peer_supports_stream(self, peer):
+        _stream.stream_init_recv(self, peer, t, now)
+    else:
+        self._start_file(peer, t, 0, now)  # `accept` và `resume` chờ `temp_created`
 
 
 def _advance_queue(self: TransferEngine, peer: _Peer) -> None:
@@ -605,6 +624,9 @@ def _on_complete(self: TransferEngine, peer: _Peer, msg: Complete, now: float) -
         return
     if not isinstance(t, _Recv):
         self._send(peer, Cancel(transfer_id, CancelReason.UNKNOWN_TRANSFER))
+        return
+    if t.stream_mode:
+        _stream.stream_on_complete(self, peer, t, msg, now)
         return
     if index < t.file_index:
         self._send(peer, Verified(transfer_id, index))
@@ -643,12 +665,12 @@ def _on_delta_probe(self: TransferEngine, peer: _Peer, msg: DeltaProbe, now: flo
 
 def _on_delta_match(self: TransferEngine, peer: _Peer, msg: DeltaMatch) -> None:
     t = peer.transfers.get((Direction.RECEIVE, msg.transfer_id))
-    if (
-        not isinstance(t, _Recv)
-        or t.phase is not _Phase.RUNNING
-        or not t.delta_pending
-        or t.file_index != msg.file_index
-    ):
+    if not isinstance(t, _Recv) or t.phase is not _Phase.RUNNING:
+        return
+    if t.stream_mode:
+        _stream.stream_on_delta_match(self, peer, t, msg.file_index, msg.seq, msg.matched)
+        return
+    if not t.delta_pending or t.file_index != msg.file_index:
         return
     self._emit(DeltaMatched(peer.device_id, msg.transfer_id, msg.file_index, msg.seq, msg.matched))
 
@@ -678,7 +700,9 @@ def _start_file(self: TransferEngine, peer: _Peer, t: _Recv, index: int, now: fl
     t.idle_rounds = 0
     t.rereading = False
     t.finalizing = False
-    if self._delta_enabled and t.offer.delta and size > 0 and not entry.is_dir:
+    import teleport.core.transfer as _transfer
+
+    if self._delta_enabled and t.offer.delta and size >= _transfer.DELTA_MIN_FILE_SIZE and not entry.is_dir:
         t.delta_pending = True
         self._emit(PrepareDelta(peer.device_id, t.key.transfer_id, index, entry))
     else:

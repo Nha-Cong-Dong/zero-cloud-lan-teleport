@@ -312,8 +312,13 @@ class TeleportListener(
     ): TeleportConnection {
         val ctx = synchronized(stateLock) { currentContext }
         val remotePort = rawSocket.port
+        runCatching {
+            rawSocket.tcpNoDelay = true
+            rawSocket.keepAlive = true
+        }
         val deadlineNanos = System.nanoTime() + openingTimeoutMs.toLong() * NANOS_PER_MILLI
         val sslSocket = ctx.socketFactory.createSocket(rawSocket, ticket.ip, remotePort, true) as SSLSocket
+        runCatching { sslSocket.tcpNoDelay = true }
         TlsConfig.configureSocket(sslSocket, isClient = false, wantClientAuth = true)
         applyRemainingSocketTimeout(sslSocket, deadlineNanos)
         sslSocket.startHandshake()

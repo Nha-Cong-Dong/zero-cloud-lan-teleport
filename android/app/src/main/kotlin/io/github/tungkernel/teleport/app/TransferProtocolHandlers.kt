@@ -14,7 +14,6 @@ import io.github.tungkernel.teleport.core.TransferPause
 import io.github.tungkernel.teleport.core.TransferResume
 import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.core.toHexLower
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.withLock
 
 internal suspend fun replyUnknownTransferSafely(
@@ -48,6 +47,10 @@ internal suspend fun pauseTransferLocal(
         transfer.dataJob = null
         transfer.activeDataConn?.abort()
         transfer.activeDataConn = null
+        transfer.streamSend?.close()
+        transfer.streamSend = null
+        transfer.streamRecv?.close()
+        transfer.streamRecv = null
         val session = transfer.stagingSession
         if (session != null) {
             config.diskExecutor.submit { session.flushPendingSync() }
@@ -113,6 +116,10 @@ internal suspend fun applyIncomingTransferPause(
             transfer.dataJob = null
             transfer.activeDataConn?.abort()
             transfer.activeDataConn = null
+            transfer.streamSend?.close()
+            transfer.streamSend = null
+            transfer.streamRecv?.close()
+            transfer.streamRecv = null
             val session = transfer.stagingSession
             if (session != null) {
                 config.diskExecutor.submit { session.flushPendingSync() }
@@ -249,16 +256,9 @@ private suspend fun resumeActiveTransferLocked(
         }
         setNote(transfer, TransferNoteKey.RECEIVING)
         publish()
-        try {
-            val seq = receiver.sendResumeForTransferLocked(transfer, fIdx, session.bitfield.toBase64())
-            receiver.maybeClientOpenDataForReceive(transfer, fIdx, seq)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            st.transitionTo(TransferStatus.RECONNECTING)
-            setNote(transfer, TransferNoteKey.RECONNECTING)
-            publish()
-        }
+        transfer.streamRecv?.close()
+        transfer.streamRecv = null
+        receiver.sendResumeAndMaybeOpenDataLocked(transfer, session, fIdx)
     } else {
         st.transitionTo(TransferStatus.TRANSFERRING)
         setNote(transfer, TransferNoteKey.WAITING_RESUME)

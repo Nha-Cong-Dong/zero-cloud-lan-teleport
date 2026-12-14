@@ -101,12 +101,15 @@ CANCEL_FLUSH_TIMEOUT = 0.5  # `Node.close`: chờ đẩy hết `cancel` ra kết
 CLOSE_DISK_WAIT = 2.0  # `Node.close`: chờ các hàng đĩa xong `RemoveTemp` / `SuspendTemp`
 TOMBSTONE_FLUSH_TIMEOUT = 2.0  # `Node.close`: chờ ghi nốt `tombstones.json`
 TOMBSTONE_MIN_INTERVAL = 1.0  # giây tối thiểu giữa hai lần ghi `tombstones.json`
+DELTA_INDEX_MIN_INTERVAL = (
+    2.0  # giây tối thiểu giữa hai lần ghi `delta_index.json` khi đang truyền nhiều file
+)
 CLEANUP_INTERVAL = 24 * 3600.0  # `Node`: nhịp hẹn giờ dọn tạm (`cleanup_temps`)
 MAX_LIMITED_SENDS = 8  # có giới hạn tốc độ: số `SendBlocks` chạy cùng lúc
 MIN_RATE_LIMIT = ratelimit.CHUNK_SIZE  # byte/giây: mỗi lần chờ một đoạn ≤ 1 s
 PROGRESS_INTERVAL = 1.0  # giây giữa hai lần báo tiến độ
 SPEED_WINDOW = 5.0  # tốc độ tính trên các mẫu trong 5 s gần nhất
-WRITE_QUEUE_BLOCKS = 8  # protocol §4.3: khối đã nhận chờ ghi đĩa tối đa
+WRITE_QUEUE_BLOCKS = 12  # protocol §4.3: khối đã nhận chờ ghi đĩa tối đa (hấp thụ trễ fsync trên Wi-Fi)
 DELTA_PROBE_TIMEOUT = 15.0  # giây chờ phản hồi `delta_match` cho mỗi lô dò delta
 SWARM_MIN_BYTES = 16 * 1024 * 1024  # kích hoạt Chuyền tay nội bộ khi tổng cỡ >= 16 MiB và >= 2 peer hỗ trợ
 

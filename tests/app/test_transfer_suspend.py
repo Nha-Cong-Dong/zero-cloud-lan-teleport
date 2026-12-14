@@ -365,6 +365,7 @@ async def test_suspend_runs_queued_writes_and_sync_then_only_closes_handles(
 
     read: list[int] = []  # chỉ số các khung A đã đọc được (mỗi khung → một `WriteBlock` xếp hàng)
     real_read = connection.Connection.read_block
+    real_stream_read = connection.Connection.read_stream_block
 
     async def read_block(self, *args, **kwargs):
         result = await real_read(self, *args, **kwargs)
@@ -372,7 +373,14 @@ async def test_suspend_runs_queued_writes_and_sync_then_only_closes_handles(
             read.append(result[0].index)
         return result
 
+    async def read_stream_block(self, *args, **kwargs):
+        result = await real_stream_read(self, *args, **kwargs)
+        if result is not None:
+            read.append(result[0].index)
+        return result
+
     monkeypatch.setattr(connection.Connection, "read_block", read_block)
+    monkeypatch.setattr(connection.Connection, "read_stream_block", read_stream_block)
     write_spy.hooks.append(hold_block_5)
     await wait_until(hit.is_set, 20, "chưa tới khối 5")
     await wait_until(lambda: max(read, default=0) >= 8, 10, "chưa có khối nào xếp sau khối 5")
@@ -471,13 +479,20 @@ class RawSender:
         return self.received(cls)[-1]
 
     async def open_data(self, seq: int):
+        from teleport.core.messages import CAP_STREAM_V1, DataStreamOpen
+
+        opening = (
+            DataStreamOpen(self.tid, 0, seq)
+            if CAP_STREAM_V1 in self.C.hello.capabilities
+            else DataOpen(self.tid, 0, seq)
+        )
         conn = await connection.open_data(
             LOCAL,
             self.A.port,
             self.C.identity,
             self.C.hello,
             self.A.identity.cert_pem(),
-            DataOpen(self.tid, 0, seq),
+            opening,
         )
         self.data_conns.append(conn)
         return conn
@@ -506,9 +521,16 @@ async def test_s1_complete_offer_and_data_open_during_close_do_not_cancel_suspen
     try:
         await cc.conn.send(sender.offer)
         resume = await sender.wait(Resume)
+        from teleport.core.messages import CAP_STREAM_V1
+
         data = await sender.open_data(resume.seq)
+        use_stream = CAP_STREAM_V1 in C.hello.capabilities
         for i in range(18):
-            await data.write_block(i, hashlib.sha256(sender.blocks[i]).digest(), sender.blocks[i])
+            digest = hashlib.sha256(sender.blocks[i]).digest()
+            if use_stream:
+                await data.write_stream_block(0, i, digest, sender.blocks[i])
+            else:
+                await data.write_block(i, digest, sender.blocks[i])
         await wait_until(lambda: write_spy.count(sender.tid, done=True) >= 17, 20, "A chưa ghi đủ khối")
 
         began, proceed = asyncio.Event(), asyncio.Event()

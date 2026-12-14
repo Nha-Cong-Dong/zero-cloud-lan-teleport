@@ -186,6 +186,24 @@ def local_ipv4_interfaces() -> tuple[tuple[str, str], ...]:
     return tuple((label_by_ip.get(addr, addr), addr) for addr in selected)
 
 
+def local_wired_ipv4_addresses() -> tuple[str, ...]:
+    """Các IPv4 vật lý thuộc card mạng dây (không ảo, không Wi-Fi) để ưu tiên khi gọi peer."""
+    from teleport.core.discovery import is_virtual_interface, is_wifi_interface
+
+    wired: list[str] = []
+    seen: set[str] = set()
+    for adapter in ifaddr.get_adapters():
+        for ip in adapter.ips:
+            if isinstance(ip.ip, str) and ip.ip not in seen:
+                names = tuple(
+                    n for n in (adapter.name, adapter.nice_name, ip.nice_name) if isinstance(n, str)
+                )
+                if not is_virtual_interface(names) and not is_wifi_interface(names):
+                    seen.add(ip.ip)
+                    wired.append(ip.ip)
+    return tuple(wired)
+
+
 def _check_seconds(name: str, value: object) -> float:
     """Tham số thời gian: số hữu hạn > 0 (giây)."""
     if isinstance(value, bool) or not isinstance(value, int | float):

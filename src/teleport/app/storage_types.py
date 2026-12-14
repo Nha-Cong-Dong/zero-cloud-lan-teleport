@@ -52,6 +52,7 @@ _LAYOUT_RE = re.compile(
 )
 _LAYOUT_TMP_RE = re.compile(r"(transfer\.json|(0|[1-9][0-9]{0,2})\.state)\.[0-9a-f]{16}\.tmp")
 _STATE_NAME_RE = re.compile(r"(0|[1-9][0-9]{0,2})\.state")
+_PART_NAME_RE = re.compile(r"(0|[1-9][0-9]{0,2})\.part")
 
 # Cờ nào hệ điều hành không có thì lấy 0. Windows bắt buộc O_BINARY.
 _O_BINARY = getattr(os, "O_BINARY", 0)

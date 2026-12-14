@@ -6,6 +6,7 @@ import io.github.tungkernel.teleport.core.Blocks
 import io.github.tungkernel.teleport.core.Cancel
 import io.github.tungkernel.teleport.core.Complete
 import io.github.tungkernel.teleport.core.DataOpen
+import io.github.tungkernel.teleport.core.DataStreamOpen
 import io.github.tungkernel.teleport.core.Merkle
 import io.github.tungkernel.teleport.core.MerkleStream
 import io.github.tungkernel.teleport.core.Resume
@@ -16,7 +17,10 @@ import io.github.tungkernel.teleport.net.ConnectionLostError
 import io.github.tungkernel.teleport.net.TeleportConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,6 +34,60 @@ internal class TransferSender(
     private val onProgress: (ActiveTransfer, TransferNoteKey) -> Unit,
     private val onSendFailed: suspend (ActiveTransfer, TransferFailureDetail?, TransferNoteKey) -> Unit,
 ) {
+    fun enqueueStreamResume(
+        transfer: ActiveTransfer,
+        endpoint: ConnectedPeerEndpoint,
+        resume: Resume,
+        missing: List<Int>,
+    ) {
+        var session = transfer.streamSend
+        if (session != null && resume.fileIndex in session.sentFiles) {
+            if (session.seq < resume.seq) {
+                session.close()
+                session = null
+                transfer.streamSend = null
+            } else {
+                session.sentFiles.clear()
+            }
+        }
+        if (session == null) {
+            session = createStreamSendSession(transfer)
+            transfer.streamSend = session
+        }
+        val multiEnabled = peerSupportsMultiStream(config.controlLink, transfer.state.peerDeviceId)
+        val effStreams = if (multiEnabled) resume.streams.coerceIn(1, ANDROID_MAX_DATA_STREAMS) else 1
+        session.enqueueFile(StreamSendFileReq(resume.fileIndex, missing), effStreams, resume.seq, endpoint)
+    }
+
+    suspend fun attachIncomingStreamSendConn(
+        transfer: ActiveTransfer,
+        conn: TeleportConnection,
+        opening: DataStreamOpen,
+    ) {
+        val session =
+            transfer.streamSend ?: createStreamSendSession(transfer).also {
+                transfer.streamSend = it
+            }
+        val done = session.attachConnection(opening, conn)
+        if (done == null) {
+            conn.abort()
+            return
+        }
+        done.await()
+    }
+
+    private fun createStreamSendSession(transfer: ActiveTransfer): AndroidStreamSendSession =
+        AndroidStreamSendSession(
+            config = config,
+            scope = scope,
+            transfer = transfer,
+            onProgress = onProgress,
+            onCompleteFile = { t, fIdx -> sendCompleteForFile(t, fIdx) },
+            onSourceChanged = { t -> handleSourceChangedFailure(t) },
+            onSourceReadError = { t -> handleSourceReadFailure(t) },
+            onGenericError = { t -> onSendFailed(t, null, TransferNoteKey.TRANSFER_FAILED) },
+        )
+
     fun launchClientSendDataJob(
         transfer: ActiveTransfer,
         endpoint: ConnectedPeerEndpoint,
@@ -185,41 +243,62 @@ internal class TransferSender(
         conn: TeleportConnection,
         fileIndex: Int,
         missing: List<Int>,
-    ) {
+    ) = coroutineScope {
         val src = transfer.sendSources[fileIndex]
         val unchangedAtStart = config.diskExecutor.submit { src.verifyUnchanged() }
         if (!unchangedAtStart) {
             throw SourceChangedException()
         }
+        if (missing.isEmpty()) {
+            return@coroutineScope
+        }
         val fileState = transfer.state.files[fileIndex]
-        val md = MessageDigest.getInstance("SHA-256")
         val digests = transfer.sentBlockDigests.getOrPut(fileIndex) { arrayOfNulls(fileState.blockCount) }
         var activeLimit = config.settingsProvider().speedLimitBytesPerSec
         var bucket = if (activeLimit > 0L) TokenBucket(rate = activeLimit.toDouble()) else null
-        for (idx in missing) {
-            val currentLimit = config.settingsProvider().speedLimitBytesPerSec
-            if (currentLimit != activeLimit) {
-                activeLimit = currentLimit
-                bucket = if (activeLimit > 0L) TokenBucket(rate = activeLimit.toDouble()) else null
+
+        fun launchReadAhead(blockIdx: Int): Deferred<Pair<ByteArray, ByteArray>> =
+            async {
+                val payload =
+                    try {
+                        config.diskExecutor.submit { src.readBlock(blockIdx, Blocks.BLOCK_SIZE) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        throw SourceReadException(e)
+                    }
+                val digest = MessageDigest.getInstance("SHA-256").digest(payload)
+                payload to digest
             }
-            val payload =
-                try {
-                    config.diskExecutor.submit { src.readBlock(idx, Blocks.BLOCK_SIZE) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    throw SourceReadException(e)
+
+        var nextRead: Deferred<Pair<ByteArray, ByteArray>>? = launchReadAhead(missing[0])
+        try {
+            for (pos in missing.indices) {
+                val idx = missing[pos]
+                val currentLimit = config.settingsProvider().speedLimitBytesPerSec
+                if (currentLimit != activeLimit) {
+                    activeLimit = currentLimit
+                    bucket = if (activeLimit > 0L) TokenBucket(rate = activeLimit.toDouble()) else null
                 }
-            val digest = md.digest(payload)
-            if (idx in digests.indices) {
-                digests[idx] = digest
+                val (payload, digest) = nextRead!!.await()
+                nextRead = if (pos + 1 < missing.size) launchReadAhead(missing[pos + 1]) else null
+                if (idx in digests.indices) {
+                    digests[idx] = digest
+                }
+                val header = BlockHeader(index = idx.toLong(), length = payload.size, sha256 = digest)
+                val activeBucket = bucket
+                val hook: (suspend (Int) -> Unit)? =
+                    if (activeBucket != null) {
+                        { chunkBytes -> applyRateLimit(activeBucket, chunkBytes) }
+                    } else {
+                        null
+                    }
+                conn.writeBlock(header, payload, beforeChunk = hook)
+                fileState.bitfield.set(idx)
+                onProgress(transfer, TransferNoteKey.SENDING)
             }
-            val header = BlockHeader(index = idx.toLong(), length = payload.size, sha256 = digest)
-            conn.writeBlock(header, payload) { chunkBytes ->
-                applyRateLimit(bucket, chunkBytes)
-            }
-            fileState.bitfield.set(idx)
-            onProgress(transfer, TransferNoteKey.SENDING)
+        } finally {
+            nextRead?.cancel()
         }
     }
 

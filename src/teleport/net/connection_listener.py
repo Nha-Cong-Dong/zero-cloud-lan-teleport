@@ -16,6 +16,7 @@ from teleport.core.messages import (
     ConnectionKind,
     ControlOpen,
     DataOpen,
+    DataStreamOpen,
     Hello,
     MessageError,
     PairRequest,
@@ -25,7 +26,15 @@ from teleport.core.messages import (
     to_dict,
 )
 from teleport.net import tls
-from teleport.net.connection_types import PeerInfo, _abort, _ssl_shutdown_timeout, _write_chunks
+from teleport.net.connection_types import (
+    LISTENER_READER_LIMIT,
+    PeerInfo,
+    _abort,
+    _configure_tcp_socket,
+    _ssl_shutdown_timeout,
+    _tune_data_transport,
+    _write_chunks,
+)
 from teleport.net.stream import read_message
 from teleport.trust.identity import Identity, InvalidCertificate, PeerCert, peer_cert_from_pem
 
@@ -184,7 +193,9 @@ class Listener:
         try:
             # start_serving=False: bind xong là trả về ngay, không có `await` nào giữa lúc bind
             # và lúc có tham chiếu tới server (bị hủy ở đó thì server rò, cổng mở tới hết tiến trình).
-            server = await asyncio.start_server(self._handle, host, port, start_serving=False)
+            server = await asyncio.start_server(
+                self._handle, host, port, start_serving=False, limit=LISTENER_READER_LIMIT
+            )
         except BaseException:
             self._starting = False  # cho phép thử lại (ví dụ với cổng khác)
             raise
@@ -404,6 +415,8 @@ class Listener:
             # on_connection: app ghi nhận được kết nối trước khi lệnh hủy ghép đôi nào chạy xen.
             loop = asyncio.get_running_loop()
             self._gate.finish(ticket, loop.time())
+            if kind is ConnectionKind.DATA:
+                _tune_data_transport(writer)
             conn = _conn.Connection(
                 kind=kind,
                 peer=PeerInfo(address=ip, port=port, hello=hello, cert=cert),
@@ -447,7 +460,12 @@ class Listener:
 
     async def _handshake(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, ticket: Ticket
-    ) -> tuple[ConnectionKind, PeerCert | None, Hello, PairRequest | ControlOpen | DataOpen | SwarmDataOpen]:
+    ) -> tuple[
+        ConnectionKind,
+        PeerCert | None,
+        Hello,
+        PairRequest | ControlOpen | DataOpen | DataStreamOpen | SwarmDataOpen,
+    ]:
         """Bắt tay TLS, trao `hello`, đọc message mở đầu.
 
         Kết nối không có chứng chỉ client còn tin cậy (ẩn danh, hay chứng chỉ vừa thôi tin cậy):
@@ -461,6 +479,7 @@ class Listener:
         # Await đầu tiên của kết nối (xem _handle). Context hiện tại lúc gọi. Chưa biết loại
         # kết nối, nên hạn tắt TLS phải đủ cho lần đóng gọn dài nhất (kết nối dữ liệu).
         await writer.start_tls(self._ctx, ssl_shutdown_timeout=_ssl_shutdown_timeout(None))
+        _configure_tcp_socket(writer.get_extra_info("socket"))
 
         ssl_object = writer.get_extra_info("ssl_object")
         der = ssl_object.getpeercert(binary_form=True) if ssl_object is not None else None
@@ -510,7 +529,12 @@ class Listener:
             # Bắt tay có thể đã dùng context cũ, trước khi máy này bị hủy ghép đôi (protocol mục 7).
             if not self._still_trusted(cert.fingerprint):
                 raise _Refused(f"{cert.fingerprint} không còn trong danh sách tin cậy")
-        return kind, cert, hello, cast(PairRequest | ControlOpen | DataOpen | SwarmDataOpen, opening)
+        return (
+            kind,
+            cert,
+            hello,
+            cast(PairRequest | ControlOpen | DataOpen | DataStreamOpen | SwarmDataOpen, opening),
+        )
 
     def _anonymous_allowed(self, ip: str) -> bool:
         """`allow_anonymous(ip)` là đúng `True`; None → True; raise → False (log DEBUG, tránh ngập log)."""

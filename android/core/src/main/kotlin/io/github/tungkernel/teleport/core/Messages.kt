@@ -169,6 +169,28 @@ data class DataOpen(
     }
 }
 
+data class DataStreamOpen(
+    val transferId: String,
+    val streamId: Int,
+    val seq: Long,
+) : WireMessage {
+    override val type: String = TYPE
+
+    init {
+        MessageRules.validateTransferId(transferId)
+        if (streamId !in 0 until MessageRules.MAX_DATA_STREAMS) {
+            throw MessageError("stream_id phải trong 0..${MessageRules.MAX_DATA_STREAMS - 1}")
+        }
+        if (seq !in 1L..MessageRules.MAX_SAFE_INTEGER) {
+            throw MessageError("seq phải trong 1..${MessageRules.MAX_SAFE_INTEGER}")
+        }
+    }
+
+    companion object {
+        const val TYPE: String = "data_stream_open"
+    }
+}
+
 data class SwarmDataOpen(
     val originId: String,
     val groupId: String,
@@ -334,6 +356,7 @@ data class Resume(
     val fileIndex: Int,
     val seq: Long,
     val bitfield: String,
+    val streams: Int = 1,
 ) : WireMessage {
     override val type: String = TYPE
 
@@ -356,6 +379,9 @@ data class Resume(
             }
         if (raw.size > Bitfield.MAX_BITFIELD_BYTES) {
             throw MessageError("bitfield dài quá bitfield của file lớn nhất")
+        }
+        if (streams !in 1..MessageRules.MAX_DATA_STREAMS) {
+            throw MessageError("streams phải trong 1..${MessageRules.MAX_DATA_STREAMS}")
         }
     }
 
@@ -849,7 +875,7 @@ object Messages {
         return when {
             msg is PairRequest && !hasClientCert -> ConnectionKind.PAIRING
             msg is ControlOpen && hasClientCert -> ConnectionKind.CONTROL
-            (msg is DataOpen || msg is SwarmDataOpen) && hasClientCert -> ConnectionKind.DATA
+            (msg is DataOpen || msg is DataStreamOpen || msg is SwarmDataOpen) && hasClientCert -> ConnectionKind.DATA
             else -> {
                 val certNote = if (hasClientCert) "có" else "không có"
                 val kindMsg = "${msg.type} không mở được kết nối khi client $certNote chứng chỉ"
@@ -903,6 +929,13 @@ object Messages {
                     resumeSeq = reqLong(obj, "resume_seq", DataOpen.TYPE, 1L, MessageRules.MAX_SAFE_INTEGER),
                 )
             },
+            DataStreamOpen.TYPE to { obj ->
+                DataStreamOpen(
+                    transferId = reqString(obj, "transfer_id", DataStreamOpen.TYPE),
+                    streamId = reqInt(obj, "stream_id", DataStreamOpen.TYPE, 0, MessageRules.MAX_DATA_STREAMS - 1),
+                    seq = reqLong(obj, "seq", DataStreamOpen.TYPE, 1L, MessageRules.MAX_SAFE_INTEGER),
+                )
+            },
             SwarmDataOpen.TYPE to { obj ->
                 SwarmDataOpen(
                     originId = reqString(obj, "origin_id", SwarmDataOpen.TYPE),
@@ -917,11 +950,24 @@ object Messages {
             },
             Reject.TYPE to ::parseReject,
             Resume.TYPE to { obj ->
+                val streamsEl = MessageRules.optionalField(obj, "streams", Resume.TYPE)
+                val streams =
+                    if (streamsEl == null) {
+                        1
+                    } else {
+                        MessageRules.requireIntInRange(
+                            streamsEl,
+                            "streams",
+                            1L,
+                            MessageRules.MAX_DATA_STREAMS.toLong(),
+                        ).toInt()
+                    }
                 Resume(
                     transferId = reqString(obj, "transfer_id", Resume.TYPE),
                     fileIndex = reqInt(obj, "file_index", Resume.TYPE, 0, MessageRules.MAX_OFFER_FILES - 1),
                     seq = reqLong(obj, "seq", Resume.TYPE, 1L, MessageRules.MAX_SAFE_INTEGER),
                     bitfield = reqString(obj, "bitfield", Resume.TYPE),
+                    streams = streams,
                 )
             },
             Complete.TYPE to { obj ->
@@ -1210,206 +1256,224 @@ object Messages {
             is Hello, is PairRequest, is PairCommit, is PairNonce, is PairReveal, PairConfirm, is PairAbort,
             ControlOpen, is Ping, is Pong, is Clipboard, is ChatText,
             -> appendSessionOrChatFields(msg)
-            is DataOpen, is Offer, is Accept, is Reject, is Resume, is Complete, is Verified, is Cancel,
-            is TransferPause, is TransferResume, is DeltaProbe, is DeltaMatch,
+            is DataOpen, is DataStreamOpen, is DeltaProbe, is DeltaMatch,
+            -> appendDataOrDeltaFields(msg)
+            is Offer, is Accept, is Reject, is Resume, is Complete,
+            is Verified, is Cancel, is TransferPause, is TransferResume,
             -> appendTransferFields(msg)
             is SwarmDataOpen, is SwarmJoin, is SwarmLeave, is SwarmHashes, is SwarmState, is SwarmHave,
             is SwarmPull, is SwarmPullReject,
             -> appendSwarmFields(msg)
         }
     }
+}
 
-    private fun JsonObjectBuilder.appendSessionOrChatFields(msg: WireMessage) {
-        when (msg) {
-            is Hello -> appendHello(msg)
-            is PairRequest -> put("cert", msg.cert)
-            is PairCommit -> put("commitment", msg.commitment)
-            is PairNonce -> {
-                put("nonce", msg.nonce)
-                put("signature", msg.signature)
-            }
-            is PairReveal -> put("nonce", msg.nonce)
-            is PairAbort -> put("reason", msg.reason)
-            is Ping -> put("t", msg.t)
-            is Pong -> put("t", msg.t)
-            is Clipboard -> appendClipboard(msg)
-            is ChatText -> {
-                put("msg_id", msg.msgId)
-                put("text", msg.text)
-            }
-            else -> Unit
+private fun JsonObjectBuilder.appendSessionOrChatFields(msg: WireMessage) {
+    when (msg) {
+        is Hello -> appendHello(msg)
+        is PairRequest -> put("cert", msg.cert)
+        is PairCommit -> put("commitment", msg.commitment)
+        is PairNonce -> {
+            put("nonce", msg.nonce)
+            put("signature", msg.signature)
         }
-    }
-
-    private fun JsonObjectBuilder.appendTransferFields(msg: WireMessage) {
-        when (msg) {
-            is DataOpen -> {
-                put("transfer_id", msg.transferId)
-                put("file_index", msg.fileIndex)
-                put("resume_seq", msg.resumeSeq)
-            }
-            is Offer -> appendOffer(msg)
-            is Accept -> put("transfer_id", msg.transferId)
-            is Reject -> appendReject(msg)
-            is Resume -> {
-                put("transfer_id", msg.transferId)
-                put("file_index", msg.fileIndex)
-                put("seq", msg.seq)
-                put("bitfield", msg.bitfield)
-            }
-            is Complete -> {
-                put("transfer_id", msg.transferId)
-                put("file_index", msg.fileIndex)
-                put("merkle_root", msg.merkleRoot)
-            }
-            is Verified -> {
-                put("transfer_id", msg.transferId)
-                put("file_index", msg.fileIndex)
-            }
-            is Cancel -> {
-                put("transfer_id", msg.transferId)
-                put("reason", msg.reason)
-            }
-            is TransferPause -> put("transfer_id", msg.transferId)
-            is TransferResume -> put("transfer_id", msg.transferId)
-            is DeltaProbe -> appendDeltaProbe(msg)
-            is DeltaMatch -> appendDeltaMatch(msg)
-            else -> Unit
+        is PairReveal -> put("nonce", msg.nonce)
+        is PairAbort -> put("reason", msg.reason)
+        is Ping -> put("t", msg.t)
+        is Pong -> put("t", msg.t)
+        is Clipboard -> appendClipboard(msg)
+        is ChatText -> {
+            put("msg_id", msg.msgId)
+            put("text", msg.text)
         }
+        else -> Unit
     }
+}
 
-    private fun JsonObjectBuilder.appendSwarmFields(msg: WireMessage) {
-        when (msg) {
-            is SwarmDataOpen -> {
-                put("origin_id", msg.originId)
-                put("group_id", msg.groupId)
-                put("puller_id", msg.pullerId)
-                put("seq", msg.seq)
-            }
-            is SwarmJoin -> {
-                put("origin_id", msg.originId)
-                put("group_id", msg.groupId)
-                put("transfer_id", msg.transferId)
-            }
-            is SwarmLeave -> {
-                put("origin_id", msg.originId)
-                put("group_id", msg.groupId)
-                put("reason", msg.reason)
-            }
-            is SwarmHashes -> {
-                put("group_id", msg.groupId)
-                put("transfer_id", msg.transferId)
-                put("file_index", msg.fileIndex)
-                put("start_block", msg.startBlock)
-                put("hashes", msg.hashes)
-            }
-            is SwarmState -> appendSwarmState(msg)
-            is SwarmHave -> appendSwarmHave(msg)
-            is SwarmPull -> appendSwarmPull(msg)
-            is SwarmPullReject -> appendSwarmPullReject(msg)
-            else -> Unit
+private fun JsonObjectBuilder.appendDataOrDeltaFields(msg: WireMessage) {
+    when (msg) {
+        is DataOpen -> {
+            put("transfer_id", msg.transferId)
+            put("file_index", msg.fileIndex)
+            put("resume_seq", msg.resumeSeq)
         }
-    }
-
-    private fun JsonObjectBuilder.appendHello(msg: Hello) {
-        put("protocol", msg.protocol)
-        put("device_id", msg.deviceId)
-        put("name", msg.name)
-        put("app_version", msg.appVersion)
-        put("os", msg.os)
-        if (msg.capabilities.isNotEmpty()) {
-            put("capabilities", buildJsonArray { msg.capabilities.forEach { add(JsonPrimitive(it)) } })
+        is DataStreamOpen -> {
+            put("transfer_id", msg.transferId)
+            put("stream_id", msg.streamId)
+            put("seq", msg.seq)
         }
+        is DeltaProbe -> appendDeltaProbe(msg)
+        is DeltaMatch -> appendDeltaMatch(msg)
+        else -> Unit
     }
+}
 
-    private fun JsonObjectBuilder.appendOffer(msg: Offer) {
-        put("transfer_id", msg.transferId)
-        put("block_size", msg.blockSize)
-        put("files", buildJsonArray { msg.files.forEach { add(it.toJsonObject()) } })
-        if (msg.delta) {
-            put("delta", true)
+private fun JsonObjectBuilder.appendTransferFields(msg: WireMessage) {
+    when (msg) {
+        is Offer -> appendOffer(msg)
+        is Accept -> put("transfer_id", msg.transferId)
+        is Reject -> appendReject(msg)
+        is Resume -> appendResume(msg)
+        is Complete -> {
+            put("transfer_id", msg.transferId)
+            put("file_index", msg.fileIndex)
+            put("merkle_root", msg.merkleRoot)
         }
-        msg.swarm?.let { put("swarm", it.toJsonObject()) }
+        is Verified -> {
+            put("transfer_id", msg.transferId)
+            put("file_index", msg.fileIndex)
+        }
+        is Cancel -> {
+            put("transfer_id", msg.transferId)
+            put("reason", msg.reason)
+        }
+        is TransferPause -> put("transfer_id", msg.transferId)
+        is TransferResume -> put("transfer_id", msg.transferId)
+        else -> Unit
     }
+}
 
-    private fun JsonObjectBuilder.appendReject(msg: Reject) {
-        put("transfer_id", msg.transferId)
-        put("reason", msg.reason)
-        msg.needed?.let { put("needed", it) }
-        msg.available?.let { put("available", it) }
-        msg.fileIndex?.let { put("file_index", it) }
-        msg.maxSize?.let { put("max_size", it) }
+private fun JsonObjectBuilder.appendResume(msg: Resume) {
+    put("transfer_id", msg.transferId)
+    put("file_index", msg.fileIndex)
+    put("seq", msg.seq)
+    put("bitfield", msg.bitfield)
+    if (msg.streams > 1) {
+        put("streams", msg.streams)
     }
+}
 
-    private fun JsonObjectBuilder.appendDeltaProbe(msg: DeltaProbe) {
-        put("transfer_id", msg.transferId)
-        put("file_index", msg.fileIndex)
-        put("seq", msg.seq)
-        val arr: JsonArray =
-            buildJsonArray {
-                msg.hashes.forEach { (idx, digest) ->
-                    add(
-                        buildJsonArray {
-                            add(JsonPrimitive(idx))
-                            add(JsonPrimitive(digest))
-                        },
-                    )
-                }
+private fun JsonObjectBuilder.appendSwarmFields(msg: WireMessage) {
+    when (msg) {
+        is SwarmDataOpen -> {
+            put("origin_id", msg.originId)
+            put("group_id", msg.groupId)
+            put("puller_id", msg.pullerId)
+            put("seq", msg.seq)
+        }
+        is SwarmJoin -> {
+            put("origin_id", msg.originId)
+            put("group_id", msg.groupId)
+            put("transfer_id", msg.transferId)
+        }
+        is SwarmLeave -> {
+            put("origin_id", msg.originId)
+            put("group_id", msg.groupId)
+            put("reason", msg.reason)
+        }
+        is SwarmHashes -> {
+            put("group_id", msg.groupId)
+            put("transfer_id", msg.transferId)
+            put("file_index", msg.fileIndex)
+            put("start_block", msg.startBlock)
+            put("hashes", msg.hashes)
+        }
+        is SwarmState -> appendSwarmState(msg)
+        is SwarmHave -> appendSwarmHave(msg)
+        is SwarmPull -> appendSwarmPull(msg)
+        is SwarmPullReject -> appendSwarmPullReject(msg)
+        else -> Unit
+    }
+}
+
+private fun JsonObjectBuilder.appendHello(msg: Hello) {
+    put("protocol", msg.protocol)
+    put("device_id", msg.deviceId)
+    put("name", msg.name)
+    put("app_version", msg.appVersion)
+    put("os", msg.os)
+    if (msg.capabilities.isNotEmpty()) {
+        put("capabilities", buildJsonArray { msg.capabilities.forEach { add(JsonPrimitive(it)) } })
+    }
+}
+
+private fun JsonObjectBuilder.appendOffer(msg: Offer) {
+    put("transfer_id", msg.transferId)
+    put("block_size", msg.blockSize)
+    put("files", buildJsonArray { msg.files.forEach { add(it.toJsonObject()) } })
+    if (msg.delta) {
+        put("delta", true)
+    }
+    msg.swarm?.let { put("swarm", it.toJsonObject()) }
+}
+
+private fun JsonObjectBuilder.appendReject(msg: Reject) {
+    put("transfer_id", msg.transferId)
+    put("reason", msg.reason)
+    msg.needed?.let { put("needed", it) }
+    msg.available?.let { put("available", it) }
+    msg.fileIndex?.let { put("file_index", it) }
+    msg.maxSize?.let { put("max_size", it) }
+}
+
+private fun JsonObjectBuilder.appendDeltaProbe(msg: DeltaProbe) {
+    put("transfer_id", msg.transferId)
+    put("file_index", msg.fileIndex)
+    put("seq", msg.seq)
+    val arr: JsonArray =
+        buildJsonArray {
+            msg.hashes.forEach { (idx, digest) ->
+                add(
+                    buildJsonArray {
+                        add(JsonPrimitive(idx))
+                        add(JsonPrimitive(digest))
+                    },
+                )
             }
-        put("hashes", arr)
-    }
-
-    private fun JsonObjectBuilder.appendDeltaMatch(msg: DeltaMatch) {
-        put("transfer_id", msg.transferId)
-        put("file_index", msg.fileIndex)
-        put("seq", msg.seq)
-        put("matched", buildJsonArray { msg.matched.forEach { add(JsonPrimitive(it)) } })
-    }
-
-    private fun JsonObjectBuilder.appendSwarmState(msg: SwarmState) {
-        put("origin_id", msg.originId)
-        put("group_id", msg.groupId)
-        put("file_index", msg.fileIndex)
-        put("contiguous_end", msg.contiguousEnd)
-        if (msg.extraBlocks.isNotEmpty()) {
-            put("extra_blocks", buildJsonArray { msg.extraBlocks.forEach { add(JsonPrimitive(it)) } })
         }
-    }
+    put("hashes", arr)
+}
 
-    private fun JsonObjectBuilder.appendSwarmHave(msg: SwarmHave) {
-        put("origin_id", msg.originId)
-        put("group_id", msg.groupId)
-        put("file_index", msg.fileIndex)
-        put("blocks", buildJsonArray { msg.blocks.forEach { add(JsonPrimitive(it)) } })
-    }
+private fun JsonObjectBuilder.appendDeltaMatch(msg: DeltaMatch) {
+    put("transfer_id", msg.transferId)
+    put("file_index", msg.fileIndex)
+    put("seq", msg.seq)
+    put("matched", buildJsonArray { msg.matched.forEach { add(JsonPrimitive(it)) } })
+}
 
-    private fun JsonObjectBuilder.appendSwarmPull(msg: SwarmPull) {
-        put("origin_id", msg.originId)
-        put("group_id", msg.groupId)
-        put("file_index", msg.fileIndex)
-        put("seq", msg.seq)
-        put("blocks", buildJsonArray { msg.blocks.forEach { add(JsonPrimitive(it)) } })
-        if (msg.urgent) {
-            put("urgent", true)
-        }
+private fun JsonObjectBuilder.appendSwarmState(msg: SwarmState) {
+    put("origin_id", msg.originId)
+    put("group_id", msg.groupId)
+    put("file_index", msg.fileIndex)
+    put("contiguous_end", msg.contiguousEnd)
+    if (msg.extraBlocks.isNotEmpty()) {
+        put("extra_blocks", buildJsonArray { msg.extraBlocks.forEach { add(JsonPrimitive(it)) } })
     }
+}
 
-    private fun JsonObjectBuilder.appendSwarmPullReject(msg: SwarmPullReject) {
-        put("origin_id", msg.originId)
-        put("group_id", msg.groupId)
-        put("file_index", msg.fileIndex)
-        put("seq", msg.seq)
-        put("blocks", buildJsonArray { msg.blocks.forEach { add(JsonPrimitive(it)) } })
-        put("reason", msg.reason)
-    }
+private fun JsonObjectBuilder.appendSwarmHave(msg: SwarmHave) {
+    put("origin_id", msg.originId)
+    put("group_id", msg.groupId)
+    put("file_index", msg.fileIndex)
+    put("blocks", buildJsonArray { msg.blocks.forEach { add(JsonPrimitive(it)) } })
+}
 
-    private fun JsonObjectBuilder.appendClipboard(msg: Clipboard) {
-        put("clip_id", msg.clipId)
-        put("kind", msg.kind)
-        put("sha256", msg.sha256)
-        put("total", msg.total)
-        put("index", msg.index)
-        put("count", msg.count)
-        put("data", msg.data)
+private fun JsonObjectBuilder.appendSwarmPull(msg: SwarmPull) {
+    put("origin_id", msg.originId)
+    put("group_id", msg.groupId)
+    put("file_index", msg.fileIndex)
+    put("seq", msg.seq)
+    put("blocks", buildJsonArray { msg.blocks.forEach { add(JsonPrimitive(it)) } })
+    if (msg.urgent) {
+        put("urgent", true)
     }
+}
+
+private fun JsonObjectBuilder.appendSwarmPullReject(msg: SwarmPullReject) {
+    put("origin_id", msg.originId)
+    put("group_id", msg.groupId)
+    put("file_index", msg.fileIndex)
+    put("seq", msg.seq)
+    put("blocks", buildJsonArray { msg.blocks.forEach { add(JsonPrimitive(it)) } })
+    put("reason", msg.reason)
+}
+
+private fun JsonObjectBuilder.appendClipboard(msg: Clipboard) {
+    put("clip_id", msg.clipId)
+    put("kind", msg.kind)
+    put("sha256", msg.sha256)
+    put("total", msg.total)
+    put("index", msg.index)
+    put("count", msg.count)
+    put("data", msg.data)
 }

@@ -26,6 +26,18 @@ import math
 # protocol §4.2: giới hạn tốc độ áp theo từng đoạn 64 KiB payload; burst bằng một đoạn.
 # Bằng cỡ đoạn ghi khung khối của `teleport.net.connection`.
 CHUNK_SIZE = 64 * 1024
+MAX_RECOMMENDED_BURST = 256 * 1024
+_BURST_WINDOW_SECONDS = 0.03
+
+
+def recommended_burst(rate: float) -> int:
+    """Cỡ burst khuyến nghị (byte) cho `rate` B/s để tránh khựng timer trên Windows.
+
+    Mức thấp giữ nguyên `CHUNK_SIZE` (64 KiB); mức cao (>= ~2.1 MiB/s) nới theo cửa sổ 30 ms
+    tối đa 256 KiB để độ phân giải ngủ ~15.6 ms không kéo tốc độ trung bình xuống thấp.
+    """
+    valid = _check_positive_number("rate", rate, 0.0, strict=True)
+    return min(MAX_RECOMMENDED_BURST, max(CHUNK_SIZE, int(valid * _BURST_WINDOW_SECONDS)))
 
 
 def _finite_number(name: str, value: object) -> float:

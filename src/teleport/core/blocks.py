@@ -18,11 +18,15 @@ from dataclasses import dataclass
 BLOCK_SIZE = 1 << 20  # 1 MiB, cũng là `block_size` duy nhất hợp lệ trong `offer`
 BLOCK_TYPE = 0x02
 SWARM_BLOCK_TYPE = 0x03
+STREAM_BLOCK_TYPE = 0x04
 # Không đặt tên `HEADER` để khỏi nhầm với `teleport.core.framing.HEADER` (khung message).
 BLOCK_HEADER = struct.Struct("!BII32s")  # 41 byte
 # Khung khối chuyền tay (45 byte): thêm `file_index` (uint32) để dùng chung 1 kết nối dữ liệu
 # cho toàn bộ các file trong lượt nhóm mà không phải mở lại bắt tay TLS mỗi file.
 SWARM_BLOCK_HEADER = struct.Struct("!BIII32s")
+# Khung khối luồng bền vững 1-1 / đa luồng (`stream-v1`, 45 byte): cùng bố cục với swarm,
+# mang `type = 0x04` để phân biệt rạch ròi với `SwarmDataOpen` (`0x03`).
+STREAM_BLOCK_HEADER = struct.Struct("!BIII32s")
 DIGEST_SIZE = 32  # SHA-256
 
 # Trần kích thước một file (4 TiB, protocol mục 3.3): `resume` của file lớn nhất có
@@ -150,6 +154,54 @@ def parse_swarm_header(data: bytes | bytearray | memoryview) -> SwarmBlockHeader
 
 def check_swarm_block(header: SwarmBlockHeader, file_sizes: Sequence[int]) -> None:
     """Kiểm `file_index`, `block_index` và `length` khớp danh sách kích thước file của nhóm."""
+    if not 0 <= header.file_index < len(file_sizes):
+        raise BlockError(f"file_index {header.file_index} ngoài phạm vi 0…{len(file_sizes) - 1}")
+    size = file_sizes[header.file_index]
+    count = block_count(size)
+    if not 0 <= header.index < count:
+        raise BlockError(f"block_index {header.index} ngoài phạm vi 0…{count - 1}")
+    expected = block_length(size, header.index)
+    if header.length != expected:
+        raise BlockError(f"khối {header.index} phải dài {expected} byte, header ghi {header.length}")
+
+
+@dataclass(frozen=True, slots=True)
+class StreamBlockHeader:
+    """Header 45 byte của một khung khối trên kết nối dữ liệu bền vững `DataStreamOpen` (`0x04`)."""
+
+    file_index: int
+    index: int
+    length: int
+    sha256: bytes
+
+
+def pack_stream_header(file_index: int, index: int, length: int, sha256: bytes) -> bytes:
+    """Mã hóa header 45 byte của khung khối luồng bền vững `(file_index, index)`."""
+    if type(file_index) is not int or not 0 <= file_index <= 0xFFFFFFFF:
+        raise ValueError("file_index phải là số nguyên 0…2³² − 1")
+    if type(index) is not int or not 0 <= index <= 0xFFFFFFFF:
+        raise ValueError("index phải là số nguyên 0…2³² − 1")
+    if type(length) is not int or not 1 <= length <= BLOCK_SIZE:
+        raise ValueError(f"length phải là số nguyên 1…{BLOCK_SIZE}")
+    if not isinstance(sha256, bytes) or len(sha256) != DIGEST_SIZE:
+        raise ValueError(f"sha256 phải là đúng {DIGEST_SIZE} byte")
+    return STREAM_BLOCK_HEADER.pack(STREAM_BLOCK_TYPE, file_index, index, length, sha256)
+
+
+def parse_stream_header(data: bytes | bytearray | memoryview) -> StreamBlockHeader:
+    """Giải mã header 45 byte của khung khối luồng bền vững; sai độ dài/type/length → BlockError."""
+    if len(data) != STREAM_BLOCK_HEADER.size:
+        raise BlockError(f"header khối luồng phải dài đúng {STREAM_BLOCK_HEADER.size} byte")
+    block_type, file_index, index, length, sha256 = STREAM_BLOCK_HEADER.unpack(data)
+    if block_type != STREAM_BLOCK_TYPE:
+        raise BlockError(f"type khối luồng lạ: 0x{block_type:02x}")
+    if not 1 <= length <= BLOCK_SIZE:
+        raise BlockError(f"length phải là 1…{BLOCK_SIZE}")
+    return StreamBlockHeader(file_index=file_index, index=index, length=length, sha256=sha256)
+
+
+def check_stream_block(header: StreamBlockHeader, file_sizes: Sequence[int]) -> None:
+    """Kiểm `file_index`, `block_index` và `length` khớp danh sách kích thước file của lượt."""
     if not 0 <= header.file_index < len(file_sizes):
         raise BlockError(f"file_index {header.file_index} ngoài phạm vi 0…{len(file_sizes) - 1}")
     size = file_sizes[header.file_index]

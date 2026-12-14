@@ -40,6 +40,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from teleport.core import transfer as core_transfer
 from teleport.lock import NodeLock
 from teleport.trust.identity import load_or_create_identity, peer_cert_from_pem
 from teleport.trust.store import TrustStore
@@ -307,7 +308,7 @@ def test_killed_receive_mid_transfer_then_restarted_finishes(pair_dirs, procs, t
     net = pair_dirs
     recv = procs(receive_cmd(net))
     proxy = tcp_proxy(recv.wait_json("receiving")["port"])
-    src = make_file(net.src, "lon.bin", 24 * MiB)
+    src = make_file(net.src, "lon.bin", (core_transfer.SYNC_EVERY + 8) * MiB)
     send = procs(send_cmd(net, [src], proxy.port, extra=["--limit-rate", "4M"]))
     tid = wait_status(recv, "transferring")["transfer_id"]
     # Có ít nhất một `MARK` bền (header `.state` 41 byte): một phần đã nhận sống qua lần giết.
@@ -604,7 +605,7 @@ def test_killed_send_then_new_send_receiver_drops_old_transfer_as_unknown(pair_d
     net = pair_dirs
     recv = procs(receive_cmd(net))
     port = recv.wait_json("receiving")["port"]
-    old = make_file(net.src, "cu.bin", 24 * MiB)
+    old = make_file(net.src, "cu.bin", (core_transfer.SYNC_EVERY + 8) * MiB)
     send1 = procs(send_cmd(net, [old], port, extra=["--limit-rate", "4M"]))
     tid = wait_status(recv, "transferring")["transfer_id"]
     poll(lambda: state_size(net, tid) > 41, 30, "chưa có MARK nào trong .state")
@@ -620,7 +621,7 @@ def test_send_killed_while_receive_restored_then_new_send_drops_old_transfer_as_
     net = pair_dirs
     recv = procs(receive_cmd(net))
     port = recv.wait_json("receiving")["port"]
-    old = make_file(net.src, "cu.bin", 24 * MiB)
+    old = make_file(net.src, "cu.bin", (core_transfer.SYNC_EVERY + 8) * MiB)
     send1 = procs(send_cmd(net, [old], port, extra=["--limit-rate", "4M"]))
     tid = wait_status(recv, "transferring")["transfer_id"]
     poll(lambda: state_size(net, tid) > 41, 30, "chưa có MARK nào trong .state")
@@ -649,7 +650,7 @@ def test_text_send_prints_not_reconnected_sentence_once_on_real_retry_schedule(p
     net = pair_dirs
     recv = procs(receive_cmd(net))
     proxy = tcp_proxy(recv.wait_json("receiving")["port"])
-    src = make_file(net.src, "lon.bin", 24 * MiB)
+    src = make_file(net.src, "lon.bin", (core_transfer.SYNC_EVERY + 8) * MiB)
     send = procs(send_cmd(net, [src], proxy.port, extra=["--limit-rate", "4M"], json_mode=False))
     tid = wait_status(recv, "transferring")["transfer_id"]
     poll(lambda: state_size(net, tid) > 41, 30, "chưa có MARK nào trong .state")

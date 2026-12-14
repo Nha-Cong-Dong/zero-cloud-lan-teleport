@@ -129,6 +129,21 @@ _TUNNEL_SUBSTRINGS = (
     "globalprotect",
     "pangp",
 )
+_WIFI_PREFIXES = (
+    "wl",
+    "wlan",
+    "wlp",
+    "wifi",
+    "wi-fi",
+)
+_WIFI_SUBSTRINGS = (
+    "wi-fi",
+    "wifi",
+    "wireless",
+    "wlan",
+    "802.11",
+    "airport",
+)
 _ZERO_NETWORK = ipaddress.IPv4Network("0.0.0.0/8")
 
 
@@ -392,6 +407,50 @@ def is_tunnel_interface(names: Iterable[str]) -> bool:
     return False
 
 
+def is_wifi_interface(names: Iterable[str]) -> bool:
+    """Card mạng có phải card không dây Wi-Fi không, đoán theo tên để ưu tiên dây LAN."""
+    for name in names:
+        if not isinstance(name, str):
+            continue
+        n = name.casefold().strip()
+        if n.startswith(_WIFI_PREFIXES) or any(s in n for s in _WIFI_SUBSTRINGS):
+            return True
+    return False
+
+
+def rank_peer_addresses(
+    addresses: Sequence[str], local_wired_ips: Sequence[str]
+) -> tuple[tuple[str, ...], bool]:
+    """Đưa địa chỉ ngang hàng cùng mạng `/24` với card dây Ethernet nội bộ lên đầu.
+
+    Trả `(danh sách đã sắp, có ưu tiên dây LAN hay không)`. Giữ nguyên thứ tự tương đối trong
+    từng nhóm; nếu mọi địa chỉ đều cùng hoặc không cùng `/24` dây LAN thì giữ nguyên (`False`).
+    """
+    if len(addresses) <= 1 or not local_wired_ips:
+        return tuple(addresses), False
+    wired_prefixes: set[tuple[int, int, int]] = set()
+    for ip in local_wired_ips:
+        parsed = _usable_ipv4(ip)
+        if parsed is not None:
+            octets = parsed.packed
+            wired_prefixes.add((octets[0], octets[1], octets[2]))
+    if not wired_prefixes:
+        return tuple(addresses), False
+    same_wired: list[str] = []
+    other: list[str] = []
+    for addr in addresses:
+        parsed = _usable_ipv4(addr)
+        if parsed is not None:
+            octets = parsed.packed
+            if (octets[0], octets[1], octets[2]) in wired_prefixes:
+                same_wired.append(addr)
+                continue
+        other.append(addr)
+    if not same_wired or not other:
+        return tuple(addresses), False
+    return tuple(same_wired + other), True
+
+
 def select_local_addresses(
     interfaces: Iterable[InterfaceAddress], preferred: str | None = None
 ) -> tuple[str, ...]:
@@ -405,17 +464,18 @@ def select_local_addresses(
     `preferred` là địa chỉ nguồn của tuyến ra ngoài LAN do `net` cung cấp. Nó được
     giữ dù card trông như card ảo vì máy ra ngoài qua chính card đó (Hyper-V External
     vSwitch, máy khách Hyper-V). Ngoại lệ này không áp cho card dạng đường hầm (VPN
-    full-tunnel chiếm tuyến ra ngoài LAN). `preferred` đứng đầu, còn lại tăng dần;
-    tối đa `MAX_ADDRESSES`. Thứ tự này chỉ ảnh hưởng gợi ý của `teleport listen` và
-    bên nhận sắp lại tăng dần qua `filter_addresses`.
+    full-tunnel chiếm tuyến ra ngoài LAN). `preferred` đứng đầu, tiếp đến card dây LAN
+    trước Wi-Fi, còn lại tăng dần; tối đa `MAX_ADDRESSES`.
     """
     real: dict[ipaddress.IPv4Address, bool] = {}
     is_tunnel: dict[ipaddress.IPv4Address, bool] = {}
+    is_wifi: dict[ipaddress.IPv4Address, bool] = {}
     for iface in interfaces:
         addr = _usable_ipv4(iface.ip)
         if addr is not None:
             real[addr] = real.get(addr, False) or not is_virtual_interface(iface.names)
             is_tunnel[addr] = is_tunnel.get(addr, True) and is_tunnel_interface(iface.names)
+            is_wifi[addr] = is_wifi.get(addr, True) and is_wifi_interface(iface.names)
     preferred_addr = _usable_ipv4(preferred)
     if preferred_addr not in real:
         preferred_addr = None
@@ -426,7 +486,7 @@ def select_local_addresses(
     ]
     if not kept:
         kept = list(real)
-    ordered = sorted(kept, key=lambda addr: (addr != preferred_addr, addr))
+    ordered = sorted(kept, key=lambda addr: (addr != preferred_addr, is_wifi.get(addr, False), addr))
     return tuple(str(addr) for addr in ordered[:MAX_ADDRESSES])
 
 

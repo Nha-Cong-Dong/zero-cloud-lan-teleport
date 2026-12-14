@@ -20,7 +20,7 @@ from teleport.core.transfer import SendBlocks, SendMessage, SyncPart, TransferEn
 ME = "e" * 32
 PEER = "a" * 32
 T = "1" * 32
-CHAIN = 2000
+CHAIN = 2016  # bội số chung của 16 và SYNC_EVERY (24)
 BIG = 1 << 20
 SMALL = 1 << 11
 

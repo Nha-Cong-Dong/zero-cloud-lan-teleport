@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 from teleport.net.web_guest_types import (
     _MAX_HUB_JSON_BYTES,
     _MAX_TRACKED_AUTH_IPS,
+    KEEP_ALIVE_MAX_REQUESTS,
+    KEEP_ALIVE_TIMEOUT,
     MAX_AUTH_BODY_BYTES,
 )
 from teleport.net.web_hub import STREAM_CHUNK_SIZE
@@ -347,8 +349,18 @@ async def _send_response(
         f"Content-Type: {content_type}",
         f"Content-Length: {len(body)}",
     ]
-    if not extra_headers or not any(k.lower() == "connection" for k in extra_headers):
-        lines.append("Connection: close")
+    has_conn = bool(extra_headers and any(k.lower() == "connection" for k in extra_headers))
+    if not has_conn:
+        if 200 <= status_code < 300 and writer in self._keep_alive_writers:
+            lines.append("Connection: keep-alive")
+            lines.append(f"Keep-Alive: timeout={int(KEEP_ALIVE_TIMEOUT)}, max={KEEP_ALIVE_MAX_REQUESTS}")
+        else:
+            self._keep_alive_writers.discard(writer)
+            lines.append("Connection: close")
+    elif extra_headers and any(
+        k.lower() == "connection" and "close" in v.lower() for k, v in extra_headers.items()
+    ):
+        self._keep_alive_writers.discard(writer)
     if extra_headers:
         for k, v in extra_headers.items():
             lines.append(f"{k}: {v}")

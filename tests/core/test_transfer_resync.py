@@ -129,15 +129,16 @@ def test_receiver_resync_sends_accept_then_resume_with_seq_one(tx, client):
 
 
 def test_receiver_resync_reports_progress_in_resume(tx):
-    r = tx.Recv(tx.entries(40))
+    s = tx.tr.SYNC_EVERY
+    r = tx.Recv(tx.entries(s + 24))
     r.accept()
     did, _ = r.open()
-    r.sync_all(r.feed(did, 0, range(16)))
+    r.sync_all(r.feed(did, 0, range(s)))
     r.lost()
     acts = r.up(cid=2)
     res = tx.one(tx.sent(acts, Resume), object)
     assert res.seq == 1
-    assert tx.bits_on(res.bitfield, 40) == set(range(16))
+    assert tx.bits_on(res.bitfield, s + 24) == set(range(s))
 
 
 def test_receiver_resync_ignores_offers_waiting_or_queued(tx):

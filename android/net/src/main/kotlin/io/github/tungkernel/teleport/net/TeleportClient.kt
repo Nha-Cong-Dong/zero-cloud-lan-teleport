@@ -347,9 +347,12 @@ object TeleportClient {
         val ip = parseStrictIpv4(address, "địa chỉ")
         try {
             socketBinder.bind(rawSocket, ip)
+            rawSocket.tcpNoDelay = true
+            rawSocket.keepAlive = true
             rawSocket.soTimeout = openingTimeoutMs
             rawSocket.connect(InetSocketAddress(ip, port), openingTimeoutMs)
             val sslSocket = sslContext.socketFactory.createSocket(rawSocket, address, port, true) as SSLSocket
+            sslSocket.tcpNoDelay = true
             TlsConfig.configureSocket(sslSocket, isClient = true)
             sslSocket.soTimeout = openingTimeoutMs
             sslSocket.startHandshake()

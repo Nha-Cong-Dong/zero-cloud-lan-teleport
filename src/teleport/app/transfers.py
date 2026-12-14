@@ -127,6 +127,9 @@ from teleport.app import (
     transfers_stores as _stores,
 )
 from teleport.app import (
+    transfers_stream as _stream,
+)
+from teleport.app import (
     transfers_swarm as _swarm,
 )
 from teleport.app.diskio import DiskExecutor as DiskExecutor
@@ -173,6 +176,9 @@ from teleport.app.transfers_types import (
 )
 from teleport.app.transfers_types import (
     CONTROL_SEND_QUEUE_MAX as CONTROL_SEND_QUEUE_MAX,
+)
+from teleport.app.transfers_types import (
+    DELTA_INDEX_MIN_INTERVAL as DELTA_INDEX_MIN_INTERVAL,
 )
 from teleport.app.transfers_types import (
     DELTA_PROBE_TIMEOUT as DELTA_PROBE_TIMEOUT,
@@ -342,10 +348,13 @@ from teleport.app.transfers_types import (
 from teleport.core import ratelimit as ratelimit
 from teleport.core.blocks import BLOCK_SIZE as BLOCK_SIZE
 from teleport.core.history import HistoryEntry as HistoryEntry
+from teleport.core.messages import CAP_MULTI_STREAM_V1 as CAP_MULTI_STREAM_V1
 from teleport.core.messages import CAP_PAUSE_V1 as CAP_PAUSE_V1
+from teleport.core.messages import CAP_STREAM_V1 as CAP_STREAM_V1
 from teleport.core.messages import CAP_SWARM_V1 as CAP_SWARM_V1
 from teleport.core.messages import Complete as Complete
 from teleport.core.messages import DataOpen as DataOpen
+from teleport.core.messages import DataStreamOpen as DataStreamOpen
 from teleport.core.messages import DeltaProbe as DeltaProbe
 from teleport.core.messages import FileEntry as FileEntry
 from teleport.core.messages import Hello as Hello
@@ -364,12 +373,14 @@ from teleport.core.transfer import CheckSource as CheckSource
 from teleport.core.transfer import CheckSpace as CheckSpace
 from teleport.core.transfer import ClearBlocks as ClearBlocks
 from teleport.core.transfer import CloseData as CloseData
+from teleport.core.transfer import CloseDataStreams as CloseDataStreams
 from teleport.core.transfer import CreateTemp as CreateTemp
 from teleport.core.transfer import DataUnreachable as DataUnreachable
 from teleport.core.transfer import DeltaMatched as DeltaMatched
 from teleport.core.transfer import Direction as Direction
 from teleport.core.transfer import Finalize as Finalize
 from teleport.core.transfer import OpenData as OpenData
+from teleport.core.transfer import OpenDataStream as OpenDataStream
 from teleport.core.transfer import OpenPart as OpenPart
 from teleport.core.transfer import PrepareDelta as PrepareDelta
 from teleport.core.transfer import ReceiveBlocks as ReceiveBlocks
@@ -378,6 +389,8 @@ from teleport.core.transfer import Report as Report
 from teleport.core.transfer import Reread as Reread
 from teleport.core.transfer import SendBlocks as SendBlocks
 from teleport.core.transfer import SendMessage as SendMessage
+from teleport.core.transfer import StreamRecvReady as StreamRecvReady
+from teleport.core.transfer import StreamSendFile as StreamSendFile
 from teleport.core.transfer import SuspendTemp as SuspendTemp
 from teleport.core.transfer import SyncPart as SyncPart
 from teleport.core.transfer import TombstonesChanged as TombstonesChanged
@@ -514,6 +527,8 @@ class TransferManager:
         self._origin_transfer_to_group: dict[tuple[str, str], str] = {}
         self._recv_groups: dict[tuple[str, str], tuple[str, str]] = {}
         self._swarm_pipes: dict[PipeKey, SwarmPipeState] = {}
+        self._stream_sends: dict[tuple[str, str], _stream._StreamSendSession] = {}
+        self._stream_recvs: dict[tuple[str, str], _stream._StreamRecvSession] = {}
         self._unpaired: set[TransferKey] = set()
         self._held: set[str] = set()
         self._hold_dirty = False
@@ -556,6 +571,7 @@ class TransferManager:
         self._delta_index_handle: asyncio.Handle | None = None
         self._delta_index_task: asyncio.Task[None] | None = None
         self._delta_index_job: DiskJob[None] | None = None
+        self._delta_index_last_write: float | None = None
         self._delta_index_stopped = False
         self._receipt_tasks: set[asyncio.Task[None]] = set()
         self._receipt_jobs: set[DiskJob[Path]] = set()
@@ -752,7 +768,7 @@ class TransferManager:
                 f"rate_limit phải là None hoặc số nguyên ≥ {_transfers.MIN_RATE_LIMIT} (byte/giây)"
             )
         self._rate_limit = value
-        self._bucket = None if value is None else TokenBucket(value, ratelimit.CHUNK_SIZE)
+        self._bucket = None if value is None else TokenBucket(value, ratelimit.recommended_burst(value))
 
     def add_event_listener(self, callback: Callable[[TransferUpdate], None]) -> None:
         """Đăng ký thêm listener nhận `TransferUpdate` (dùng bởi IPC nhiều phiên song song)."""
@@ -1041,6 +1057,14 @@ class TransferManager:
         """Mọi lượt chưa kết thúc, theo thứ tự tạo."""
         return self._engine.transfers()
 
+    def has_active_for(self, device_id: str) -> bool:
+        """Thiết bị có lượt truyền file đang chạy (không tạm dừng) cần keepalive nhạy hơn."""
+        return any(
+            t.key.device_id == device_id
+            and t.status in (TransferStatus.TRANSFERRING, TransferStatus.VERIFYING)
+            for t in self._engine.transfers()
+        )
+
     def promised_bytes(self) -> int:
         """Tổng số byte đã hứa nhận của các lượt nhận đang chờ hoặc đang chạy."""
         return self._engine.promised_bytes()
@@ -1079,7 +1103,13 @@ class TransferManager:
         self._tasks.add(outbox.task)
         outbox.task.add_done_callback(self._tasks.discard)
         self._controls[device_id] = _Control(control_id, conn, outbox)
-        self._call(self._engine.control_up, device_id, control_id, client)
+        self._call(
+            self._engine.control_up,
+            device_id,
+            control_id,
+            client,
+            peer_caps=self._peer_caps[device_id],
+        )
         self._swarm_call(self._swarm.control_up, device_id, client=client)
 
     def control_lost(self, device_id: str, control_id: int) -> None:
@@ -1094,6 +1124,7 @@ class TransferManager:
                 self._cancel_delta_waiters(lane)
         self._call(self._engine.control_lost, device_id, control_id)
         if lost_active:
+            _stream._close_all_streams(self, device_id)
             for pkey in [k for k in self._swarm_pipes if k[0] == device_id]:
                 self._close_swarm_pipe(pkey, abort=True)
             self._swarm_call(self._swarm.control_lost, device_id)
@@ -1125,6 +1156,7 @@ class TransferManager:
                 self._unpaired.add(info.key)
                 if not self._call(self._engine.cancel, info.key):
                     self._unpaired.discard(info.key)
+        _stream._close_all_streams(self, device_id)
         for pkey in [k for k in self._swarm_pipes if k[0] == device_id]:
             self._close_swarm_pipe(pkey, abort=True)
         self._swarm_call(self._swarm.forget_device, device_id)
@@ -1134,6 +1166,9 @@ class TransferManager:
         opening = conn.opening
         if isinstance(opening, SwarmDataOpen):
             await self._serve_swarm_data(conn, opening)
+            return
+        if isinstance(opening, DataStreamOpen):
+            await _stream._serve_stream_data(self, conn, opening)
             return
         if self._closing or conn.peer.cert is None or not isinstance(opening, DataOpen):
             conn.abort()
@@ -1170,6 +1205,7 @@ class TransferManager:
             self._call(self._engine.suspend_sends)
         self._apply_receiving()  # `_closing`: không nhận nữa
         self._cancel_every()
+        _stream._close_all_streams(self)
         self._close_all_swarm()
 
     def control_idle(self, device_id: str, control_id: int) -> asyncio.Event | None:
@@ -1279,6 +1315,7 @@ class TransferManager:
                 task.cancel()
         for slot in list(self._data.values()):
             self._finish_slot(slot, abort=True)
+        _stream._close_all_streams(self)
         self._close_all_swarm()
         self._abandon_lanes()
         self._shutdown_disk()
@@ -1433,6 +1470,14 @@ class TransferManager:
             self._start_data_task(action)
         elif isinstance(action, OpenData):
             self._open_data(action)
+        elif isinstance(action, OpenDataStream):
+            _stream._handle_open_data_stream(self, action)
+        elif isinstance(action, StreamSendFile):
+            _stream._handle_stream_send_file(self, action)
+        elif isinstance(action, StreamRecvReady):
+            _stream._handle_stream_recv_ready(self, action)
+        elif isinstance(action, CloseDataStreams):
+            _stream._handle_close_data_streams(self, action)
         elif isinstance(action, CreateTemp):
             self._create_lane(action)  # `transfer.json` ghi từ `action.offer` trong `_lane_op`
         elif isinstance(action, RemoveTemp):

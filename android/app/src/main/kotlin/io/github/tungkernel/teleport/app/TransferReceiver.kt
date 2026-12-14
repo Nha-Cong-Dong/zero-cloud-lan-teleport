@@ -1,9 +1,9 @@
 package io.github.tungkernel.teleport.app
 
-import io.github.tungkernel.teleport.core.BlockHeader
 import io.github.tungkernel.teleport.core.Blocks
 import io.github.tungkernel.teleport.core.Cancel
 import io.github.tungkernel.teleport.core.DataOpen
+import io.github.tungkernel.teleport.core.DataStreamOpen
 import io.github.tungkernel.teleport.core.Delta
 import io.github.tungkernel.teleport.core.DeltaMatch
 import io.github.tungkernel.teleport.core.Filenames
@@ -15,7 +15,10 @@ import io.github.tungkernel.teleport.net.ConnectionLostError
 import io.github.tungkernel.teleport.net.TeleportConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -59,7 +62,8 @@ internal class TransferReceiver(
         transfer: ActiveTransfer,
         fileIndex: Int,
         bitfieldBase64: String,
-    ): Long = resumeSequencer.sendResume(transfer, fileIndex, bitfieldBase64, config.controlLink)
+        streams: Int = 1,
+    ): Long = resumeSequencer.sendResume(transfer, fileIndex, bitfieldBase64, config.controlLink, streams = streams)
 
     suspend fun prepareAndRequestFileLocked(
         transfer: ActiveTransfer,
@@ -101,16 +105,32 @@ internal class TransferReceiver(
         sendResumeAndMaybeOpenDataLocked(transfer, session, fileIndex)
     }
 
-    private suspend fun sendResumeAndMaybeOpenDataLocked(
+    internal suspend fun sendResumeAndMaybeOpenDataLocked(
         transfer: ActiveTransfer,
         session: StagingFileSession,
         fileIndex: Int,
     ) {
         val st = transfer.state
         val fState = st.files[fileIndex]
+        val useStream = peerSupportsStream(config.controlLink, st.peerDeviceId)
+        val remainingBytes =
+            if (fState.entry.isDir || session.bitfield.allSet()) {
+                0L
+            } else {
+                (session.fileSize - session.bitfield.count().toLong() * Blocks.BLOCK_SIZE).coerceAtLeast(0L)
+            }
+        val streams =
+            if (useStream && !fState.entry.isDir && !session.bitfield.allSet()) {
+                chooseAndroidStreamCount(
+                    remainingBytes,
+                    peerSupportsMultiStream(config.controlLink, st.peerDeviceId),
+                )
+            } else {
+                1
+            }
         val seq =
             try {
-                sendResumeForTransferLocked(transfer, fileIndex, session.bitfield.toBase64())
+                sendResumeForTransferLocked(transfer, fileIndex, session.bitfield.toBase64(), streams = streams)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -119,9 +139,31 @@ internal class TransferReceiver(
                 return
             }
         if (!fState.entry.isDir && !session.bitfield.allSet()) {
-            maybeClientOpenDataForReceive(transfer, fileIndex, seq)
+            if (useStream) {
+                prepareAndroidStreamRecv(config, transfer, session, fileIndex, streams, seq, ::createStreamRecvSession)
+            } else {
+                maybeClientOpenDataForReceive(transfer, fileIndex, seq)
+            }
         }
     }
+
+    suspend fun attachIncomingStreamRecvConn(
+        transfer: ActiveTransfer,
+        conn: TeleportConnection,
+        opening: DataStreamOpen,
+    ) {
+        attachAndroidStreamRecvConn(transfer, conn, opening, ::createStreamRecvSession)
+    }
+
+    private fun createStreamRecvSession(transfer: ActiveTransfer): AndroidStreamRecvSession =
+        buildAndroidStreamRecvSession(
+            config = config,
+            scope = scope,
+            transfer = transfer,
+            callbacks = callbacks,
+            onTryComplete = { t, fIdx -> tryCompleteIfReady(t, fIdx) },
+            onReRequestLocked = { t -> reRequestAfterInterruptionLocked(t) },
+        )
 
     private suspend fun tryStartDeltaProbeLocked(
         transfer: ActiveTransfer,
@@ -267,9 +309,17 @@ internal class TransferReceiver(
             conn.abort()
             return
         }
-        val md = MessageDigest.getInstance("SHA-256")
         try {
-            val completedCleanly = readAllBlocks(transfer, conn, session, opening.fileIndex, md)
+            val completedCleanly =
+                readAllLegacyBlocks(
+                    config = config,
+                    callbacks = callbacks,
+                    transfer = transfer,
+                    conn = conn,
+                    session = session,
+                    fileIndex = opening.fileIndex,
+                    onBadBlock = { handleBadLegacyBlock(transfer, conn) },
+                )
             if (completedCleanly) {
                 onStreamEof(transfer, session, opening.fileIndex)
             }
@@ -355,28 +405,28 @@ internal class TransferReceiver(
         }
     }
 
-    private suspend fun readAllBlocks(
+    private suspend fun handleBadLegacyBlock(
         transfer: ActiveTransfer,
         conn: TeleportConnection,
-        session: StagingFileSession,
-        fileIndex: Int,
-        md: MessageDigest,
-    ): Boolean {
-        var keepReading = true
-        while (keepReading) {
-            val pair = conn.readBlock() ?: break
-            keepReading =
-                processReceivedBlock(
-                    transfer = transfer,
-                    conn = conn,
-                    session = session,
-                    fileIndex = fileIndex,
-                    header = pair.first,
-                    payload = pair.second,
-                    md = md,
-                )
-        }
-        return keepReading
+    ) {
+        val st = transfer.state
+        val cleanup =
+            transfer.stateMutex.withLock {
+                st.consecutiveBadBlocks += 1
+                conn.abort()
+                if (st.consecutiveBadBlocks > TransferConstants.MAX_BAD_BLOCKS) {
+                    st.failureDetail = TransferFailureDetail.CORRUPT_BLOCKS
+                    callbacks.cancelLocked(
+                        transfer,
+                        TransferEngine.REASON_ERROR,
+                        TransferNoteKey.VERIFY_FAILED,
+                    )
+                } else {
+                    reRequestAfterInterruptionLocked(transfer)
+                    null
+                }
+            }
+        cleanup?.let { callbacks.completeCleanup(it) }
     }
 
     private suspend fun onStreamEof(
@@ -405,48 +455,6 @@ internal class TransferReceiver(
         }
     }
 
-    private suspend fun processReceivedBlock(
-        transfer: ActiveTransfer,
-        conn: TeleportConnection,
-        session: StagingFileSession,
-        fileIndex: Int,
-        header: BlockHeader,
-        payload: ByteArray,
-        md: MessageDigest,
-    ): Boolean {
-        val st = transfer.state
-        val idx = header.index.toInt()
-        val expectedLen =
-            if (idx in 0 until session.blockCount) Blocks.blockLength(session.fileSize, idx) else -1
-        if (header.length != expectedLen || !md.digest(payload).contentEquals(header.sha256)) {
-            val cleanup =
-                transfer.stateMutex.withLock {
-                    st.consecutiveBadBlocks += 1
-                    conn.abort()
-                    if (st.consecutiveBadBlocks > TransferConstants.MAX_BAD_BLOCKS) {
-                        st.failureDetail = TransferFailureDetail.CORRUPT_BLOCKS
-                        callbacks.cancelLocked(
-                            transfer,
-                            TransferEngine.REASON_ERROR,
-                            TransferNoteKey.VERIFY_FAILED,
-                        )
-                    } else {
-                        reRequestAfterInterruptionLocked(transfer)
-                        null
-                    }
-                }
-            cleanup?.let { callbacks.completeCleanup(it) }
-            return false
-        }
-        config.diskExecutor.submit { session.writeVerifiedBlock(idx, payload, header.sha256) }
-        transfer.stateMutex.withLock {
-            st.consecutiveBadBlocks = 0
-            syncBitfieldSnapshot(st.files[fileIndex], session.bitfield)
-            callbacks.publish(transfer)
-        }
-        return true
-    }
-
     private suspend fun handleVerificationMismatchLocked(
         transfer: ActiveTransfer,
         session: StagingFileSession,
@@ -471,8 +479,9 @@ internal class TransferReceiver(
         }
         st.transitionTo(TransferStatus.TRANSFERRING)
         callbacks.publish(transfer, TransferNoteKey.RETRYING_BAD_BLOCKS)
-        val seq = sendResumeForTransferLocked(transfer, fileIndex, session.bitfield.toBase64())
-        maybeClientOpenDataForReceive(transfer, fileIndex, seq)
+        transfer.streamRecv?.close()
+        transfer.streamRecv = null
+        sendResumeAndMaybeOpenDataLocked(transfer, session, fileIndex)
         return null
     }
 
@@ -519,7 +528,7 @@ internal class TransferReceiver(
         verifiedRootHex: String,
     ): ExportedFile? =
         try {
-            val exportRelPath = resolveExportRelPath(transfer, session.relPath)
+            val exportRelPath = resolveExportRelPath(config, transfer, session.relPath)
             config.diskExecutor.submit {
                 session.closeHandles()
                 val mime = guessMimeType(session.relPath)
@@ -547,19 +556,6 @@ internal class TransferReceiver(
             null
         }
 
-    private fun resolveExportRelPath(
-        transfer: ActiveTransfer,
-        relPath: String,
-    ): String {
-        if (!config.settingsProvider().subfolderPerTransfer || transfer.state.files.size <= 1) {
-            return relPath
-        }
-        val safePeer = Filenames.prepareOutgoingName(transfer.peerName).ifBlank { "Device" }
-        val stamp = SimpleDateFormat("yyyy-MM-dd HH-mm", Locale.US).format(Date(transfer.createdAtMs))
-        val folder = "$safePeer ($stamp)"
-        return "$folder/$relPath"
-    }
-
     private suspend fun finishExportedFileLocked(
         transfer: ActiveTransfer,
         session: StagingFileSession,
@@ -578,18 +574,18 @@ internal class TransferReceiver(
 
         val nextIndex = fileIndex + 1
         if (nextIndex >= st.files.size) {
-            sendVerifiedSafely(st.peerDeviceId, st.transferId, fileIndex)
+            sendVerifiedSafely(config.controlLink, st.peerDeviceId, st.transferId, fileIndex)
             st.transitionTo(TransferStatus.COMPLETED)
             callbacks.publish(transfer, TransferNoteKey.COMPLETED)
             return callbacks.detachResourcesLocked(transfer)
         }
 
-        val sentVerified = sendVerifiedSafely(st.peerDeviceId, st.transferId, fileIndex)
+        val sentVerified = sendVerifiedSafely(config.controlLink, st.peerDeviceId, st.transferId, fileIndex)
         if (!sentVerified) {
             transfer.pendingVerifiedFileIndices.addLast(fileIndex)
             st.currentFileIndex = nextIndex
             transfer.stagingSession = null
-            persistReceiveManifestLocked(transfer, nextIndex)
+            persistReceiveManifest(config, transfer, nextIndex)
             st.transitionTo(TransferStatus.RECONNECTING)
             callbacks.publish(transfer, TransferNoteKey.RECONNECTING)
             return null
@@ -598,43 +594,6 @@ internal class TransferReceiver(
         st.transitionTo(TransferStatus.TRANSFERRING)
         prepareAndRequestFileLocked(transfer, nextIndex)
         return null
-    }
-
-    private suspend fun sendVerifiedSafely(
-        peerDeviceId: String,
-        transferId: String,
-        fileIndex: Int,
-    ): Boolean =
-        try {
-            config.controlLink.sendControl(peerDeviceId, Verified(transferId, fileIndex))
-            true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
-        }
-
-    private suspend fun persistReceiveManifestLocked(
-        transfer: ActiveTransfer,
-        nextIndex: Int,
-    ) {
-        val st = transfer.state
-        val manifest =
-            PendingTransferManifest(
-                transferId = st.transferId,
-                peerDeviceId = st.peerDeviceId,
-                peerName = transfer.peerName,
-                currentFileIndex = nextIndex,
-                resumeSeq = st.resumeSeq,
-                updatedAtMs = System.currentTimeMillis(),
-                files = st.files.map { it.entry },
-            )
-        val transferDir = File(config.stagingRoot, st.transferId)
-        runCatching {
-            config.diskExecutor.submit {
-                TransferManifestStore.save(transferDir, manifest)
-            }
-        }
     }
 
     private suspend fun failAfterSaving(transfer: ActiveTransfer): CleanupResources =
@@ -655,13 +614,122 @@ internal class TransferReceiver(
         val fIdx = st.currentFileIndex
         syncBitfieldSnapshot(st.files[fIdx], session.bitfield)
         callbacks.publish(transfer)
+        transfer.streamRecv?.close()
+        transfer.streamRecv = null
+        sendResumeAndMaybeOpenDataLocked(transfer, session, fIdx)
+    }
+}
+
+private const val WRITE_QUEUE_BLOCKS: Int = 8
+
+private suspend fun readAllLegacyBlocks(
+    config: TransferEngineConfig,
+    callbacks: ReceiverCallbacks,
+    transfer: ActiveTransfer,
+    conn: TeleportConnection,
+    session: StagingFileSession,
+    fileIndex: Int,
+    onBadBlock: suspend () -> Unit,
+): Boolean =
+    coroutineScope {
+        val md = MessageDigest.getInstance("SHA-256")
+        val st = transfer.state
+        val writeQueue = Channel<Triple<Int, ByteArray, ByteArray>>(capacity = WRITE_QUEUE_BLOCKS)
+        val writerJob =
+            launch {
+                for ((idx, payload, sha256) in writeQueue) {
+                    config.diskExecutor.submit { session.writeVerifiedBlock(idx, payload, sha256) }
+                    transfer.stateMutex.withLock {
+                        st.consecutiveBadBlocks = 0
+                        syncBitfieldSnapshot(st.files[fileIndex], session.bitfield)
+                        callbacks.publish(transfer)
+                    }
+                }
+            }
+        var keepReading = true
         try {
-            val seq = sendResumeForTransferLocked(transfer, fIdx, session.bitfield.toBase64())
-            maybeClientOpenDataForReceive(transfer, fIdx, seq)
-        } catch (e: CancellationException) {
+            while (keepReading) {
+                val pair = conn.readBlock() ?: break
+                val header = pair.first
+                val payload = pair.second
+                val idx = header.index.toInt()
+                val expectedLen =
+                    if (idx in 0 until session.blockCount) Blocks.blockLength(session.fileSize, idx) else -1
+                val hashValid =
+                    header.length == expectedLen &&
+                        withContext(Dispatchers.Default) {
+                            md.digest(payload).contentEquals(header.sha256)
+                        }
+                if (!hashValid) {
+                    writeQueue.close()
+                    writerJob.cancel()
+                    onBadBlock()
+                    keepReading = false
+                } else {
+                    writeQueue.send(Triple(idx, payload, header.sha256))
+                }
+            }
+            writeQueue.close()
+            if (keepReading) {
+                writerJob.join()
+            }
+        } catch (e: Throwable) {
+            writeQueue.close(e)
+            writerJob.cancel()
             throw e
-        } catch (_: Exception) {
-            // Kết nối điều khiển đã đứt trong lúc gửi Resume; chờ bước nối lại xử lý.
+        }
+        keepReading
+    }
+
+private fun resolveExportRelPath(
+    config: TransferEngineConfig,
+    transfer: ActiveTransfer,
+    relPath: String,
+): String {
+    if (!config.settingsProvider().subfolderPerTransfer || transfer.state.files.size <= 1) {
+        return relPath
+    }
+    val safePeer = Filenames.prepareOutgoingName(transfer.peerName).ifBlank { "Device" }
+    val stamp = SimpleDateFormat("yyyy-MM-dd HH-mm", Locale.US).format(Date(transfer.createdAtMs))
+    val folder = "$safePeer ($stamp)"
+    return "$folder/$relPath"
+}
+
+private suspend fun sendVerifiedSafely(
+    controlLink: ControlLinkProvider,
+    peerDeviceId: String,
+    transferId: String,
+    fileIndex: Int,
+): Boolean =
+    try {
+        controlLink.sendControl(peerDeviceId, Verified(transferId, fileIndex))
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
+
+private suspend fun persistReceiveManifest(
+    config: TransferEngineConfig,
+    transfer: ActiveTransfer,
+    nextIndex: Int,
+) {
+    val st = transfer.state
+    val manifest =
+        PendingTransferManifest(
+            transferId = st.transferId,
+            peerDeviceId = st.peerDeviceId,
+            peerName = transfer.peerName,
+            currentFileIndex = nextIndex,
+            resumeSeq = st.resumeSeq,
+            updatedAtMs = System.currentTimeMillis(),
+            files = st.files.map { it.entry },
+        )
+    val transferDir = File(config.stagingRoot, st.transferId)
+    runCatching {
+        config.diskExecutor.submit {
+            TransferManifestStore.save(transferDir, manifest)
         }
     }
 }

@@ -50,6 +50,7 @@ internal class ResumeSequencer {
         fileIndex: Int,
         bitfieldBase64: String,
         controlLink: ControlLinkProvider,
+        streams: Int = 1,
     ): Long {
         val peerId = transfer.state.peerDeviceId
         val peerLock = sendLockByPeer.computeIfAbsent(peerId) { Mutex() }
@@ -58,7 +59,7 @@ internal class ResumeSequencer {
             transfer.state.resumeSeq = seq
             controlLink.sendControl(
                 peerId,
-                Resume(transfer.state.transferId, fileIndex, seq, bitfieldBase64),
+                Resume(transfer.state.transferId, fileIndex, seq, bitfieldBase64, streams = streams),
             )
             seq
         }
@@ -133,6 +134,12 @@ internal class ActiveTransfer(
     @Volatile
     var acceptTimeoutJob: Job? = null
 
+    @Volatile
+    var streamSend: AndroidStreamSendSession? = null
+
+    @Volatile
+    var streamRecv: AndroidStreamRecvSession? = null
+
     fun updateLatestResume(resume: Resume) {
         latestResume = resume
         synchronized(resumeSignalLock) {
@@ -168,6 +175,10 @@ internal fun detachTransferResourcesLocked(
     job?.cancel()
     transfer.activeDataConn?.abort()
     transfer.activeDataConn = null
+    transfer.streamSend?.close()
+    transfer.streamSend = null
+    transfer.streamRecv?.close()
+    transfer.streamRecv = null
     val session = transfer.stagingSession
     transfer.stagingSession = null
     transfer.sentBlockDigests.clear()

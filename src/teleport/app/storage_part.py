@@ -16,10 +16,12 @@ from teleport.app.storage_fs import (
     _check_key,
     _close_quietly,
     _DirRef,
+    _fs_type_of,
     _guard,
     _hash_blocks,
     _identity,
     _is_link,
+    _preallocate_extent,
     _read_exact_at,
     _retry_on_permission,
     _same_identity,
@@ -168,6 +170,8 @@ class TransferTemp:
         self._parts: dict[int, PartFile] = {}  # mọi .part đã tạo, kể cả đã finalize
         self._taken_cache: dict[str, set[str]] = {}  # cache dedupe_key từng thư mục đích trong lượt
         self._verified_fd: int | None = None  # fd append-only cho verified.log (lô > 16 file)
+        self._fs_type_probed = False
+        self._fs_type: str | None = None
         self._closed = False
         self._removed = False
 
@@ -215,6 +219,11 @@ class TransferTemp:
         known = False
         use_fast = bool(fast_small) and count <= 1
         try:
+            if size > BLOCK_SIZE:
+                if not self._fs_type_probed:
+                    self._fs_type_probed = True
+                    self._fs_type = _fs_type_of(str(self._path))
+                _preallocate_extent(fd, size, self._fs_type)
             identity = _identity(os.fstat(fd))
             known = True
             resume_log: ResumeLog | _MemoryResumeLog = (

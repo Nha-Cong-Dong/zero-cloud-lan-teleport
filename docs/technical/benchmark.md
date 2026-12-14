@@ -33,6 +33,7 @@
 | mvp mục 4.1 (H1–H5) | 2026-11-05: zip RC1 `7824259`, hai máy Windows thật qua Wi-Fi 2,4 GHz (mục 6.1) | **ĐẠT** cả năm tiêu chí (mục 6) |
 | Chuyền tay nội bộ nhóm nhiều máy & Web LAN Hub 1→4 | 2026-12-06: 5 `Node` loopback (tệp 32 MiB, `K5`) và Web LAN Hub `1→4` (8 MiB, `_HostChunkCache`; mục 19) | **ĐẠT trên loopback:** máy gửi giảm phát từ **4,00×** xuống trung vị **1,094×** (**35,0 MiB** thay vì **128,0 MiB**, tiết kiệm **72,7%**), cache đỉnh **16,0 MiB/node**, cắt 1 máy giữa chừng vẫn hoàn tất **3/3** SHA-256 100%, Host cache hit **75,0%**; đo nhiều PC thật qua Wi-Fi để sau |
 | Nhận nhiều tệp nhỏ (`storage_finalize` + `verified.log` + `fast_small`) | 2026-12-14: Windows 11 NTFS đĩa thật (`fsync` + `MoveFileExW(WRITE_THROUGH)` + đọc kiểm F7), 1 000 tệp × 4 KiB (mục 20) | **ĐẠT (nhanh gấp 3,04×):** hoàn tất **12,92 s** (**77,4 tệp/s**) so với mốc nền **39,3 s** (~25 tệp/s), giữ nguyên F7 và `O_EXCL` chống ghi đè |
+| Nâng cấp truyền file qua Wi-Fi (`stream-v1` + `multi-stream-v1` + Web Guest Keep-Alive) | 2026-12-14: `tools/bench_wifi.py` trên Windows 11 qua proxy mô phỏng `W1-WiFi5` (RTT 10 ms ± 4 ms, đệm 64 KiB, 64 MiB lớn & 200 × 20 KiB nhỏ) + Web Guest HTTP 32 MiB (mục 21) | **ĐẠT trên giả lập Wi-Fi 5 đơn máy:** tệp lớn 64 MiB nhanh gấp **3,71×** (**19,6 MB/s** so với **5,3 MB/s**, +RSS **0,0 MB**); 200 tệp nhỏ nhanh gấp **2,89×** (**6,92 s** so với **20,02 s**, giảm kết nối TCP+TLS từ **201 → 2**); Web Guest tải xuống **101,2 MB/s**, tải lên **184,4 MB/s**, tái sử dụng Keep-Alive **50/50**; đo trên hai máy qua bộ phát Wi-Fi thật để sau |
 
 ## 3. mvp N1: Khám phá
 
@@ -1593,6 +1594,22 @@ Thay cho việc phải kiểm tra thủ công trên từng cặp máy vật lý 
 | Sau tối ưu (`fast_small` + `verified.log` + cache `taken`) | **12,92 s** | **77,4 tệp/s** | **3,04×** | Đạt (1 000/1 000 tệp, kiểm khôi phục sau sự cố trong `test_storage_recovery.py`) |
 
 - **Kết luận:** Giảm thời gian lưu 1 000 tệp nhỏ trên NTFS thật xuống còn **1/3** mà không đánh đổi bước đọc kiểm toàn vẹn F7, không ghi đè tệp hiện có và vẫn khôi phục chính xác qua `verified.log` khi tiến trình dừng đột ngột.
+
+---
+
+## 21. Nâng cấp hiệu năng truyền file qua Wi-Fi (`stream-v1`, `multi-stream-v1`, Web Guest Keep-Alive — 2026-12-14)
+
+- **Mục tiêu:** Đánh giá cải thiện thông lượng tệp lớn, tốc độ thư mục nhiều tệp nhỏ và Web Guest HTTP trước và sau nâng cấp trên cùng cấu hình Wi-Fi 5 mô phỏng (`tools/bench_wifi.py`), đồng thời xác minh tiêu chí bộ nhớ `mvp N3` và toàn vẹn `mvp N5`.
+- **Môi trường & giới hạn:** Windows 11, Python 3.14 (64-bit), đĩa NVMe NTFS thật, hai `Node` đầy đủ chạy qua proxy `WifiSimProxy` mô phỏng hồ sơ `W1-WiFi5` (độ trễ một chiều 5 ms ± 2 ms jitter, trần 28 MB/s mỗi luồng TCP, tổng trần 85 MB/s, `SO_RCVBUF`/`SO_SNDBUF` = 64 KiB). Do chạy giả lập đơn máy trên loopback qua proxy, kết quả trên hai thiết bị vật lý qua điểm phát Wi-Fi 5/6 rời hiện giữ trạng thái **chưa đo**.
+- **Kết quả (`tools/bench_wifi.py`):**
+
+| Kịch bản | Chế độ cũ (`protocol = 1` không `stream-v1`) | Sau nâng cấp (`stream-v1` + `multi-stream-v1` + tối ưu vận chuyển/đĩa) | Hệ số cải thiện | Ghi chú tài nguyên & toàn vẹn |
+|---|---|---|---|---|
+| `L1` — Tệp lớn 64 MiB (`W1-WiFi5`) | **5,3 MB/s** (`12,08 s`, 2 kết nối TCP) | **19,6 MB/s** (`3,26 s`, 4 kết nối TCP = 1 điều khiển + 3 luồng dữ liệu) | **3,71×** | Tăng RSS **0,0 MB** (< 50 MB `mvp N3`), SHA-256 khớp 100% |
+| `S1` — Thư mục 200 × 20 KiB (`W1-WiFi5`) | **20,02 s** (`10,0 tệp/s`, 201 kết nối TCP+TLS) | **6,92 s** (`28,9 tệp/s`, 2 kết nối TCP+TLS) | **2,89×** | Cắt 199 lần bắt tay TLS, SHA-256 khớp 100% |
+| `WG1` — Web Guest HTTP (32 MiB + 50 lượt nhỏ) | — (trước đây đóng kết nối sau mỗi request) | Tải xuống **101,2 MB/s**, tải lên **184,4 MB/s**, tái sử dụng Keep-Alive **50/50** | Giữ 1 kết nối TCP | Không chặn event loop, SHA-256 khớp 100% |
+
+- **Kết luận:** Trên Wi-Fi 5 mô phỏng, kết hợp đa luồng TCP (`multi-stream-v1`) và luồng bền vững đa tệp (`stream-v1`) tăng thông lượng tệp lớn lên **3,71×** và tăng tốc lô 200 tệp nhỏ lên **2,89×** trong khi vẫn giữ đường RAM phẳng (`+0,0 MB`), giữ nguyên `protocol = 1` (10/10 test vector hợp lệ) và toàn vẹn SHA-256 + Merkle 100%.
 
 
 

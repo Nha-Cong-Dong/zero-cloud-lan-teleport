@@ -68,27 +68,29 @@ def test_receiver_counts_written_blocks_until_synced(tx):
 
 
 def test_unsynced_drops_to_zero_and_done_jumps_after_synced(tx):
-    r = tx.Recv(tx.entries(20))
+    s = transfer.SYNC_EVERY
+    r = tx.Recv(tx.entries(s + 4))
     r.accept()
     did, _ = r.open()
-    acts = r.feed(did, 0, range(16))
-    assert [[i for i, _ in sp.blocks] for sp in tx.of(acts, SyncPart)] == [list(range(16))]
+    acts = r.feed(did, 0, range(s))
+    assert [[i for i, _ in sp.blocks] for sp in tx.of(acts, SyncPart)] == [list(range(s))]
     # Đã phát `SyncPart` nhưng chưa `synced`: vẫn là byte chưa bền.
     info = info_of(r)
-    assert (info.done_bytes, info.unsynced_bytes) == (0, 16 * BLOCK_SIZE)
+    assert (info.done_bytes, info.unsynced_bytes) == (0, s * BLOCK_SIZE)
     r.sync(acts)
     info = info_of(r)
-    assert (info.done_bytes, info.unsynced_bytes) == (16 * BLOCK_SIZE, 0)
+    assert (info.done_bytes, info.unsynced_bytes) == (s * BLOCK_SIZE, 0)
 
 
 def test_unsynced_keeps_only_blocks_after_the_synced_batch(tx):
-    r = tx.Recv(tx.entries(30))
+    s = transfer.SYNC_EVERY
+    r = tx.Recv(tx.entries(s + 14))
     r.accept()
     did, _ = r.open()
-    acts = r.feed(did, 0, range(20))
-    r.sync(acts)  # lô 0..15
+    acts = r.feed(did, 0, range(s + 4))
+    r.sync(acts)  # lô 0..s-1
     info = info_of(r)
-    assert (info.done_bytes, info.unsynced_bytes) == (16 * BLOCK_SIZE, 4 * BLOCK_SIZE)
+    assert (info.done_bytes, info.unsynced_bytes) == (s * BLOCK_SIZE, 4 * BLOCK_SIZE)
 
 
 def test_unsynced_counts_short_last_block_by_its_real_length(tx):

@@ -1104,6 +1104,7 @@ def payload_meter(monkeypatch):
 
     meter = PayloadMeter()
     real = connection.Connection.write_block
+    real_stream = connection.Connection.write_stream_block
 
     async def write_block(self, index, sha256, payload, *args, **kwargs):
         meter.sent += memoryview(payload).nbytes
@@ -1113,7 +1114,16 @@ def payload_meter(monkeypatch):
             hook(meter)
         return await real(self, index, sha256, payload, *args, **kwargs)
 
+    async def write_stream_block(self, file_index, index, sha256, payload, *args, **kwargs):
+        meter.sent += memoryview(payload).nbytes
+        meter.calls += 1
+        meter.log.append(index)
+        for hook in list(meter.hooks):
+            hook(meter)
+        return await real_stream(self, file_index, index, sha256, payload, *args, **kwargs)
+
     monkeypatch.setattr(connection.Connection, "write_block", write_block)
+    monkeypatch.setattr(connection.Connection, "write_stream_block", write_stream_block)
     return meter
 
 

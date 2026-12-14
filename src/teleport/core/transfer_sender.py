@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from teleport.core import transfer_stream as _stream
 from teleport.core.bitfield import Bitfield
 from teleport.core.blocks import BLOCK_SIZE, DIGEST_SIZE, MAX_BLOCKS, MAX_FILE_SIZE, block_count
 from teleport.core.messages import (
@@ -127,10 +128,17 @@ def send_delta_probe(
     if found is None:
         return []
     peer, t = found
-    if not t.delta_pending or t.file_index != file_index:
-        return []
+    if t.stream_mode:
+        pf = t.pipe.get(file_index)
+        if pf is None or not pf.delta_pending:
+            return []
+        max_blocks = pf.n
+    else:
+        if not t.delta_pending or t.file_index != file_index:
+            return []
+        max_blocks = t.n_f
     for idx, _ in msg.hashes:
-        if idx >= t.n_f:
+        if idx >= max_blocks:
             raise ValueError(f"chỉ số khối {idx} ngoài phạm vi file {file_index}")
     if t.created and peer.control is not None:
         self._send(peer, msg)
@@ -414,10 +422,12 @@ def _on_resume(self: TransferEngine, peer: _Peer, msg: Resume, now: float) -> No
     if seq <= peer.max_seq:
         return  # `resume` cũ hay trùng
     peer.max_seq = seq
-    for conn in [c for c in peer.pending if c.seq < seq]:
-        self._close_conn(conn)
-    if t.conn is not None:
-        self._close_conn(t.conn)  # nó phục vụ một `resume` cũ hơn
+    use_stream = t.offer.swarm is None and _stream.peer_supports_stream(self, peer)
+    if not use_stream:
+        for conn in [c for c in peer.pending if c.seq < seq]:
+            self._close_conn(conn)
+        if t.conn is not None:
+            self._close_conn(t.conn)  # nó phục vụ một `resume` cũ hơn
     t.retry_at = None
     t.retry_msg = None
     files = t.offer.files
@@ -488,6 +498,9 @@ def _on_resume(self: TransferEngine, peer: _Peer, msg: Resume, now: float) -> No
     latest = _Latest(index, seq, have, full)
     t.latest = latest
     if t.paused:
+        return
+    if use_stream:
+        _stream.stream_on_resume(self, peer, t, state, index, seq, have, full, msg.streams)
         return
     _serve_latest(self, peer, t, state, latest)
 
