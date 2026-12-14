@@ -1,11 +1,14 @@
 package io.github.tungkernel.teleport.app
 
 import io.github.tungkernel.teleport.core.ChatText
+import io.github.tungkernel.teleport.core.ClipReady
+import io.github.tungkernel.teleport.core.Clipboard
 import io.github.tungkernel.teleport.core.ConnectionKind
 import io.github.tungkernel.teleport.core.DataOpen
 import io.github.tungkernel.teleport.core.DeviceCert
 import io.github.tungkernel.teleport.core.DiscoveredDevice
 import io.github.tungkernel.teleport.core.Hello
+import io.github.tungkernel.teleport.core.Links
 import io.github.tungkernel.teleport.core.PairingOutcome
 import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.core.WireMessage
@@ -39,6 +42,7 @@ data class TeleportNodeConfig(
     val stagingDir: File,
     val keyWrapper: PrivateKeyWrapper,
     val exporterProvider: () -> ReceiveExporter,
+    val exporterForPeerProvider: ((String) -> ReceiveExporter)? = null,
     val socketBinder: SocketBinder = NoOpSocketBinder,
     val wakeGuard: TransferWakeGuard = NoOpWakeGuard,
     val discoveryFactory: (() -> DiscoveryService)? = null,
@@ -79,6 +83,8 @@ data class PairingPrompt(
     val recentCodes: Int = 0,
     /** Mốc hết hạn xác nhận theo đồng hồ tường (ms) = lúc hiện mã + `CONFIRM_TIMEOUT`; 0 là không rõ. */
     val expiresAtMs: Long = 0L,
+    /** Tên đã lưu trước đó trong danh sách tin cậy khi ghép đôi lại (null nếu ghép đôi lần đầu). */
+    val knownName: String? = null,
 )
 
 /** Tin nhắn văn bản cục bộ hoặc từ thiết bị tin cậy (`chat_text`). */
@@ -88,7 +94,13 @@ data class ChatEntry(
     val outgoing: Boolean,
     val text: String,
     val timestampMs: Long,
-)
+    val status: String = STATUS_SENT,
+) {
+    companion object {
+        const val STATUS_SENT: String = "sent"
+        const val STATUS_QUEUED: String = "queued"
+    }
+}
 
 /** Nút điều phối trung tâm của `:app`: danh tính, cổng mTLS, khám phá, ghép đôi, chat và truyền tệp. */
 class TeleportNode(
@@ -101,7 +113,6 @@ class TeleportNode(
     private val diskExecutor = DiskExecutor()
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val stateLock = Any()
-    private val discoveryLock = Any()
 
     private val _settings = MutableStateFlow(AppSettingsStore.load(config.configDir))
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
@@ -109,11 +120,20 @@ class TeleportNode(
     private val _peers = MutableStateFlow<List<PeerStatus>>(emptyList())
     val peers: StateFlow<List<PeerStatus>> = _peers.asStateFlow()
 
-    private val _discoveredPeers = MutableStateFlow<List<DiscoveredDevice>>(emptyList())
-    val discoveredPeers: StateFlow<List<DiscoveredDevice>> = _discoveredPeers.asStateFlow()
+    private val discoveryController =
+        NodeDiscoveryController(
+            selfDeviceId = identity.deviceId,
+            discoveryFactory = config.discoveryFactory,
+            onDevicesFound = ::onDevicesDiscovered,
+        )
 
-    private val _chatMessages = MutableStateFlow<List<ChatEntry>>(emptyList())
-    val chatMessages: StateFlow<List<ChatEntry>> = _chatMessages.asStateFlow()
+    val discoveredPeers: StateFlow<List<DiscoveredDevice>>
+        get() = discoveryController.discoveredPeers
+
+    private val historyManager = NodeHistoryManager(config.configDir, diskExecutor)
+
+    val chatMessages: StateFlow<List<ChatEntry>>
+        get() = historyManager.chatMessages
 
     private val pairingCoordinator =
         NodePairingCoordinator(
@@ -123,31 +143,34 @@ class TeleportNode(
             initialAccepting = !_settings.value.stealth,
             currentHello = ::currentHello,
             lookupExistingFingerprint = { id -> synchronized(stateLock) { trustStore.get(id)?.fingerprint } },
+            lookupExistingName = { id -> synchronized(stateLock) { trustStore.get(id)?.name } },
             savePeer = ::savePairedPeer,
         )
 
     val pairingPrompt: StateFlow<PairingPrompt?>
         get() = pairingCoordinator.prompt
 
+    val pairingInProgress: StateFlow<Boolean>
+        get() = pairingCoordinator.inProgress
+
     private val _waitingForPairing = MutableStateFlow(false)
     val waitingForPairing: StateFlow<Boolean> = _waitingForPairing.asStateFlow()
 
     private val activeControlLinks = ConcurrentHashMap<String, ControlLinkState>()
     private val peerLastErrors = ConcurrentHashMap<String, String>()
-    private val transferHistory = ArrayList<TransferSnapshot>()
+    private val tombstoneStore = TombstoneStore(config.configDir)
+    private val deltaIndexStore = DeltaIndexStore(config.configDir)
+
     private val reconnectManager =
         PeerReconnectManager(
             scope = scope,
             isActiveNode = { listener != null },
             isPeerOnline = { id -> activeControlLinks[id] != null },
-            hasReconnectingTransfer = { id -> hasReconnectingTransferForPeer(transferEngine.transfers.value, id) },
+            shouldReconnectPeer = { id -> shouldReconnectPeer(id) },
             lookupTrustedLastAddress = { id -> synchronized(stateLock) { trustStore.get(id)?.lastAddress } },
-            lookupDiscovered = { id -> _discoveredPeers.value.firstOrNull { it.deviceId == id } },
+            lookupDiscovered = { id -> discoveryController.discoveredPeers.value.firstOrNull { it.deviceId == id } },
             dialPeer = { id, addrs, port -> connectPeer(id, addrs, port) },
         )
-
-    @Volatile
-    private var discoveryService: DiscoveryService? = null
 
     @Volatile
     private var listener: TeleportListener? = null
@@ -172,6 +195,15 @@ class TeleportNode(
                 activeControlLinks[peerDeviceId]?.endpoint
         }
 
+    val clipboardSync: ClipboardSyncManager =
+        ClipboardSyncManager(
+            settingsProvider = { _settings.value },
+            sendControl = { peerId, msg -> transferControlLink.sendControl(peerId, msg) },
+        )
+
+    val clipboardHistory: StateFlow<List<LocalClipboardItem>>
+        get() = clipboardSync.history
+
     val transferEngine: TransferEngine =
         TransferEngine(
             TransferEngineConfig(
@@ -180,12 +212,16 @@ class TeleportNode(
                 localHelloProvider = ::currentHello,
                 stagingRoot = config.stagingDir,
                 exporterProvider = config.exporterProvider,
+                exporterForPeerProvider = config.exporterForPeerProvider,
                 diskExecutor = diskExecutor,
                 controlLink = transferControlLink,
                 settingsProvider = { _settings.value },
                 socketBinder = config.socketBinder,
                 wakeGuard = config.wakeGuard,
                 onTerminalTransfer = ::onTransferTerminated,
+                onTransferCompleted = ::onTransferCompleted,
+                tombstoneStore = tombstoneStore,
+                deltaIndexStore = deltaIndexStore,
                 sendSourceResolver = config.sendSourceResolver,
             ),
         )
@@ -194,10 +230,7 @@ class TeleportNode(
         get() = transferEngine.transfers
 
     init {
-        val loaded = HistoryStore.load(config.configDir)
-        _chatMessages.value = loaded.chats.takeLast(HistoryStore.MAX_CHAT_ENTRIES)
-        transferHistory.addAll(loaded.transfers.takeLast(HistoryStore.MAX_TRANSFER_ENTRIES))
-        transferEngine.loadHistorySnapshots(transferHistory)
+        historyManager.loadIntoEngine(transferEngine)
     }
 
     /** Mở cổng lắng nghe mTLS, khôi phục lượt truyền dở, dọn rác và cập nhật trạng thái thiết bị. */
@@ -229,9 +262,13 @@ class TeleportNode(
         syncAdvertising()
         refreshPeersSnapshot()
         for (tx in transferEngine.transfers.value) {
-            if (tx.status == TransferStatus.RECONNECTING) {
+            if (tx.status == TransferStatus.RECONNECTING || tx.status == TransferStatus.QUEUED) {
                 reconnectManager.scheduleIfNeeded(tx.peerDeviceId)
             }
+        }
+        if (discoveryController.foregroundActive) {
+            reconnectManager.scheduleAll(trustedIds)
+            discoveryController.syncScanning()
         }
         return actualPort
     }
@@ -239,9 +276,7 @@ class TeleportNode(
     /** Dừng cổng lắng nghe, tắt mDNS và giải phóng toàn bộ kết nối + tài nguyên truyền tệp. */
     suspend fun stop() {
         reconnectManager.cancelAll()
-        val svc = synchronized(discoveryLock) { discoveryService?.also { discoveryService = null } }
-        svc?.stop()
-        _discoveredPeers.value = emptyList()
+        discoveryController.stop()
         pairingCoordinator.cancelActive()
         for (link in activeControlLinks.values) {
             link.connection.abort()
@@ -257,23 +292,37 @@ class TeleportNode(
     }
 
     /** Bật quét mDNS và `MulticastLock` khi mở màn hình Radar. */
-    fun startDiscovery() {
-        val svc = getOrCreateDiscovery() ?: return
-        svc.startScanning(selfDeviceId = identity.deviceId) { found ->
-            _discoveredPeers.value = found
-            for (d in found) {
-                if (trustStore.get(d.deviceId) != null) {
-                    rememberPeerOs(d.deviceId, d.os)
-                    reconnectManager.scheduleIfNeeded(d.deviceId, forceImmediate = true)
-                }
+    fun startDiscovery() = discoveryController.startRadar()
+
+    /** Tắt quét mDNS khi rời Radar (vẫn giữ quét nếu ứng dụng đang ở tiền cảnh). */
+    fun stopDiscovery() = discoveryController.stopRadar()
+
+    /** Bật/tắt chế độ quét mDNS + tự nối máy tin cậy theo vòng đời tiền cảnh của ứng dụng. */
+    fun setForegroundDiscovery(active: Boolean) {
+        discoveryController.setForeground(active)
+        if (active && listener != null) {
+            val trustedIds = synchronized(stateLock) { trustStore.devices().map { it.deviceId } }
+            reconnectManager.scheduleAll(trustedIds)
+        }
+    }
+
+    private fun onDevicesDiscovered(found: List<DiscoveredDevice>) {
+        for (d in found) {
+            if (trustStore.get(d.deviceId) != null) {
+                rememberPeerOs(d.deviceId, d.os)
+                reconnectManager.scheduleIfNeeded(d.deviceId, forceImmediate = true)
             }
         }
     }
 
-    /** Tắt quét mDNS và giải phóng `MulticastLock` (giữ nguyên quảng bá nền nếu không ẩn). */
-    fun stopDiscovery() {
-        discoveryService?.stopScanning()
-        _discoveredPeers.value = emptyList()
+    private fun shouldReconnectPeer(deviceId: String): Boolean {
+        val isTrusted = synchronized(stateLock) { trustStore.get(deviceId) != null }
+        return isTrusted &&
+            (
+                discoveryController.foregroundActive ||
+                    hasPendingTransferForPeer(transferEngine.transfers.value, deviceId) ||
+                    historyManager.hasQueuedOutgoingChat(deviceId)
+            )
     }
 
     /** Bật/tắt chế độ “Chờ ghép đôi” tạm thời cho phép ghép đôi ngay cả khi đang ẩn máy (`stealth`). */
@@ -286,30 +335,8 @@ class TeleportNode(
         syncAdvertising()
     }
 
-    private fun getOrCreateDiscovery(): DiscoveryService? {
-        val factory = config.discoveryFactory ?: return null
-        synchronized(discoveryLock) {
-            return discoveryService ?: factory().also { discoveryService = it }
-        }
-    }
-
-    private fun syncAdvertising() {
-        if (listener == null) {
-            return
-        }
-        val current = _settings.value
-        val visible = !current.stealth || _waitingForPairing.value
-        if (!visible) {
-            discoveryService?.stopAdvertising()
-        } else {
-            getOrCreateDiscovery()?.startAdvertising(
-                deviceId = identity.deviceId,
-                deviceName = current.deviceName,
-                port = boundPort,
-                stealth = false,
-            )
-        }
-    }
+    private fun syncAdvertising() =
+        discoveryController.syncAdvertising(listener != null, _settings.value, _waitingForPairing.value, boundPort)
 
     /** Mở chủ động kết nối điều khiển mTLS tới thiết bị đã ghép đôi [deviceId]. */
     suspend fun connectPeer(
@@ -317,13 +344,10 @@ class TeleportNode(
         addresses: List<String>,
         port: Int = TeleportClient.DEFAULT_PORT,
     ) {
-        val device =
-            synchronized(stateLock) {
-                trustStore.get(deviceId)
-            } ?: error("Thiết bị chưa ghép đôi: $deviceId")
+        val device = synchronized(stateLock) { trustStore.get(deviceId) } ?: error("Thiết bị chưa ghép đôi: $deviceId")
         val peerCert = DeviceIdentity.peerCertFromPem(device.certPem)
         val conn =
-            try {
+            runCatching {
                 TeleportClient.openControl(
                     addresses = addresses,
                     port = port,
@@ -333,11 +357,10 @@ class TeleportNode(
                     expectedServerCert = peerCert,
                     socketBinder = config.socketBinder,
                 )
-            } catch (e: Exception) {
+            }.onFailure { e ->
                 peerLastErrors[deviceId] = e.message ?: e.javaClass.simpleName
                 refreshPeersSnapshot()
-                throw e
-            }
+            }.getOrThrow()
         val ip = conn.peer.address
         val trustedName =
             synchronized(stateLock) {
@@ -361,9 +384,7 @@ class TeleportNode(
             try {
                 runControlSession(conn, trustedName, peerCert)
             } finally {
-                if (controlHandle > 0L) {
-                    listener?.noteControlClosed(controlHandle)
-                }
+                if (controlHandle > 0L) listener?.noteControlClosed(controlHandle)
             }
         }
     }
@@ -384,49 +405,31 @@ class TeleportNode(
     suspend fun unpair(deviceId: String) {
         reconnectManager.cancel(deviceId)
         peerLastErrors.remove(deviceId)
-        val removedLink: ControlLinkState?
-        synchronized(stateLock) {
-            if (trustStore.get(deviceId) != null) {
-                trustStore.remove(deviceId)
+        val removedLink =
+            synchronized(stateLock) {
+                if (trustStore.get(deviceId) != null) trustStore.remove(deviceId)
+                val removed = activeControlLinks.remove(deviceId)
+                listener?.revokeDevice(deviceId)
+                refreshPeersSnapshot()
+                removed
             }
-            removedLink = activeControlLinks.remove(deviceId)
-            listener?.revokeDevice(deviceId)
-            _chatMessages.value = _chatMessages.value.filter { it.peerDeviceId != deviceId }
-            transferHistory.removeAll { it.peerDeviceId == deviceId }
-            refreshPeersSnapshot()
-        }
+        historyManager.removeForPeer(deviceId)
         removedLink?.connection?.abort()
         transferEngine.removeHistoryForPeer(deviceId)
         transferEngine.cancelTransfersForPeer(deviceId)
-        runCatching {
-            updateSettings { cur ->
-                cur.copy(
-                    autoAcceptPeerIds = cur.autoAcceptPeerIds - deviceId,
-                    knownPeerOs = cur.knownPeerOs - deviceId,
-                )
-            }
-        }
-        persistHistoryAsync()
+        runCatching { updateSettings { stripPeerFromSettings(it, deviceId) } }
     }
 
     /** Xóa lịch sử trò chuyện và lượt truyền đã kết thúc của một thiết bị mà vẫn giữ ghép đôi. */
     fun clearHistoryForPeer(deviceId: String) {
-        synchronized(stateLock) {
-            _chatMessages.value = _chatMessages.value.filter { it.peerDeviceId != deviceId }
-            transferHistory.removeAll { it.peerDeviceId == deviceId }
-        }
+        historyManager.removeForPeer(deviceId)
         transferEngine.removeHistoryForPeer(deviceId)
-        persistHistoryAsync()
     }
 
     /** Xóa toàn bộ lịch sử trò chuyện và lượt truyền đã kết thúc của mọi thiết bị. */
     fun clearAllHistory() {
-        synchronized(stateLock) {
-            _chatMessages.value = emptyList()
-            transferHistory.clear()
-        }
+        historyManager.clearAll()
         transferEngine.removeAllHistory()
-        persistHistoryAsync()
     }
 
     /** Danh sách lượt nhận đang dở dang (chờ nối lại) để quản lý trong Cài đặt. */
@@ -438,15 +441,23 @@ class TeleportNode(
     /** Hủy và xóa sạch dữ liệu tạm của một lượt nhận dở dang. */
     suspend fun discardPendingReceive(transferId: String) = transferEngine.discardPendingReceive(transferId)
 
-    /** Gửi tin nhắn văn bản `chat_text` tới thiết bị tin cậy [deviceId]. */
+    /** Xóa mọi tệp/thư mục tạm mồ côi trên đĩa không thuộc lượt đang chạy. */
+    suspend fun clearOrphanStagingDirs() = transferEngine.clearOrphanStagingDirs()
+
+    /** Gửi tin nhắn văn bản `chat_text` tới thiết bị tin cậy [deviceId]; tự xếp hàng nếu ngoại tuyến. */
     suspend fun sendChatText(
         deviceId: String,
         text: String,
     ) {
+        check(trustStore.get(deviceId) != null) { "Thiết bị chưa được ghép đôi: $deviceId" }
         val msgId = UUID.randomUUID().toString().replace("-", "")
         val msg = ChatText(msgId = msgId, text = text)
-        transferControlLink.sendControl(deviceId, msg)
-        appendChatEntry(msgId = msgId, peerDeviceId = deviceId, outgoing = true, text = text)
+        val sentNow =
+            activeControlLinks[deviceId] != null &&
+                runCatching { transferControlLink.sendControl(deviceId, msg) }.isSuccess
+        val status = if (sentNow) ChatEntry.STATUS_SENT else ChatEntry.STATUS_QUEUED
+        historyManager.appendChat(msgId = msgId, peerDeviceId = deviceId, outgoing = true, text = text, status = status)
+        if (!sentNow) reconnectManager.scheduleIfNeeded(deviceId, forceImmediate = true)
     }
 
     /** Khởi tạo gửi danh sách tệp [sources] tới [deviceId]. */
@@ -454,8 +465,27 @@ class TeleportNode(
         deviceId: String,
         sources: List<SendFileSource>,
     ): String {
-        val peerName = trustStore.get(deviceId)?.name ?: deviceId
-        return transferEngine.sendFiles(deviceId, peerName, sources)
+        val peer = trustStore.get(deviceId) ?: error("Thiết bị chưa được ghép đôi: $deviceId")
+        val transferId = transferEngine.sendFiles(deviceId, peer.name, sources)
+        if (activeControlLinks[deviceId] == null) reconnectManager.scheduleIfNeeded(deviceId, forceImmediate = true)
+        return transferId
+    }
+
+    /** Khởi tạo gửi cùng bộ tệp tới nhiều máy đồng thời (`swarm-v1` khi đủ 2 máy trở lên). */
+    suspend fun sendFilesToPeers(
+        peerIds: List<String>,
+        sourcesProvider: (String) -> List<SendFileSource>,
+    ): List<String> {
+        val targets =
+            peerIds.distinct().map { id ->
+                val peer = trustStore.get(id) ?: error("Thiết bị chưa được ghép đôi: $id")
+                id to peer.name
+            }
+        val ids = transferEngine.sendFilesToPeers(targets, sourcesProvider)
+        targets.forEach { (id, _) ->
+            if (activeControlLinks[id] == null) reconnectManager.scheduleIfNeeded(id, forceImmediate = true)
+        }
+        return ids
     }
 
     suspend fun acceptTransfer(transferId: String) = transferEngine.acceptTransfer(transferId)
@@ -463,6 +493,38 @@ class TeleportNode(
     suspend fun rejectTransfer(transferId: String) = transferEngine.rejectTransfer(transferId)
 
     suspend fun cancelTransfer(transferId: String) = transferEngine.cancelTransfer(transferId)
+
+    suspend fun pauseTransfer(transferId: String) = transferEngine.pauseTransfer(transferId)
+
+    suspend fun resumeTransfer(transferId: String) = transferEngine.resumeTransfer(transferId)
+
+    suspend fun pushClipboardText(
+        deviceId: String,
+        text: String,
+    ): Boolean = clipboardSync.pushText(deviceId, trustedNameOrId(deviceId), text)
+
+    suspend fun pushClipboardPng(
+        deviceId: String,
+        pngBytes: ByteArray,
+    ): Boolean = clipboardSync.pushPng(deviceId, trustedNameOrId(deviceId), pngBytes)
+
+    fun clearClipboardHistory() = clipboardSync.clearHistory()
+
+    fun setOnRemoteClipReady(listener: ((ClipReady, String) -> Unit)?) = clipboardSync.setOnRemoteClipReady(listener)
+
+    fun listSavedReceipts(): List<SavedReceiptInfo> = ReceiptStore.listSaved(config.configDir)
+
+    fun verifyReceiptFile(file: File): ReceiptVerification =
+        ReceiptStore.verifyFile(file, identity.fingerprint, trustedFingerprints())
+
+    fun verifyReceiptBytes(raw: ByteArray): ReceiptVerification =
+        ReceiptStore.verifyBytes(raw, identity.fingerprint, trustedFingerprints())
+
+    private fun trustedNameOrId(deviceId: String): String =
+        synchronized(stateLock) { trustStore.get(deviceId)?.name } ?: deviceId
+
+    private fun trustedFingerprints(): Set<String> =
+        synchronized(stateLock) { trustStore.devices().map { it.fingerprint }.toSet() }
 
     /** Cập nhật cấu hình cục bộ theo nguyên tử và cập nhật `hello`, `listener` và mDNS nếu cần. */
     fun updateSettings(transform: (AppSettings) -> AppSettings): AppSettings {
@@ -480,7 +542,10 @@ class TeleportNode(
         if (updated.stealth != previous.stealth) {
             pairingCoordinator.setAccepting(!updated.stealth || _waitingForPairing.value)
         }
-        val advertisingChanged = updated.deviceName != previous.deviceName || updated.stealth != previous.stealth
+        val advertisingChanged =
+            updated.deviceName != previous.deviceName ||
+                updated.stealth != previous.stealth ||
+                updated.visible != previous.visible
         if (listener != null && advertisingChanged) {
             syncAdvertising()
         }
@@ -541,46 +606,48 @@ class TeleportNode(
         peerCert: PeerCert,
     ) {
         val deviceId = peerCert.deviceId
-        val endpoint =
-            ConnectedPeerEndpoint(
-                peerDeviceId = deviceId,
-                peerName = peerName,
-                address = conn.peer.address,
-                port = if (conn.isServer) boundPort else conn.peer.port,
-                peerCert = peerCert,
-                controlIsServer = conn.isServer,
-            )
-        val link = ControlLinkState(conn, endpoint)
+        val nowMs = System.currentTimeMillis()
+        val link = buildControlLinkState(conn, deviceId, peerName, boundPort, peerCert, nowMs)
         val accepted =
             synchronized(stateLock) {
-                if (!trustStore.isTrusted(peerCert.fingerprint)) {
-                    false
-                } else {
-                    activeControlLinks.put(deviceId, link)?.connection?.abort()
-                    refreshPeersSnapshot()
-                    true
-                }
+                acceptControlLinkUnderLock(
+                    trustStore = trustStore,
+                    activeControlLinks = activeControlLinks,
+                    selfDeviceId = identity.deviceId,
+                    incoming = link,
+                    replaceAfterMs = REPLACE_AFTER_MS,
+                )
             }
         if (!accepted) {
             conn.abort()
             return
         }
+        refreshPeersSnapshot()
+        historyManager.markChatsSent(
+            flushQueuedChatsImpl(deviceId, historyManager.queuedOutgoingChats(deviceId), transferControlLink),
+        )
         transferEngine.onPeerReconnected(deviceId)
         try {
-            ControlChannel(conn).run { msg ->
-                if (msg is ChatText) {
-                    appendChatEntry(msgId = msg.msgId, peerDeviceId = deviceId, outgoing = false, text = msg.text)
-                } else {
-                    transferEngine.onControlMessage(deviceId, peerName, msg)
-                }
-            }
+            ControlChannel(conn).run { msg -> dispatchControlWireMessage(deviceId, peerName, msg) }
         } finally {
-            val removed = activeControlLinks.remove(deviceId, link)
-            if (removed) {
+            if (activeControlLinks.remove(deviceId, link)) {
                 refreshPeersSnapshot()
+                clipboardSync.onPeerDisconnected(deviceId)
                 transferEngine.onPeerDisconnected(deviceId)
                 reconnectManager.scheduleIfNeeded(deviceId)
             }
+        }
+    }
+
+    private fun dispatchControlWireMessage(
+        deviceId: String,
+        peerName: String,
+        msg: WireMessage,
+    ) {
+        when (msg) {
+            is ChatText -> historyManager.appendChat(msg.msgId, deviceId, outgoing = false, text = msg.text)
+            is Clipboard -> clipboardSync.onIncomingMessage(deviceId, peerName, msg)
+            else -> transferEngine.onControlMessage(deviceId, peerName, msg)
         }
     }
 
@@ -598,46 +665,22 @@ class TeleportNode(
         refreshPeersSnapshot()
     }
 
+    private fun onTransferCompleted(
+        snapshot: TransferSnapshot,
+        verifiedRoots: Map<Int, String>,
+    ) = saveReceiptForCompletedTransfer(
+        configDir = config.configDir,
+        identity = identity,
+        keyWrapper = config.keyWrapper,
+        diskExecutor = diskExecutor,
+        snapshot = snapshot,
+        verifiedRoots = verifiedRoots,
+    )
+
     private fun onTransferTerminated(snapshot: TransferSnapshot) {
-        synchronized(stateLock) {
-            if (trustStore.get(snapshot.peerDeviceId) == null) {
-                return
-            }
-            recordTransferHistorySnapshot(transferHistory, snapshot)
-        }
-        persistHistoryAsync()
-    }
-
-    private fun appendChatEntry(
-        msgId: String,
-        peerDeviceId: String,
-        outgoing: Boolean,
-        text: String,
-    ) {
-        val entry =
-            ChatEntry(
-                msgId = msgId,
-                peerDeviceId = peerDeviceId,
-                outgoing = outgoing,
-                text = text,
-                timestampMs = System.currentTimeMillis(),
-            )
-        synchronized(stateLock) {
-            _chatMessages.value = (_chatMessages.value + entry).takeLast(HistoryStore.MAX_CHAT_ENTRIES)
-        }
-        persistHistoryAsync()
-    }
-
-    private fun persistHistoryAsync() {
-        val data =
-            synchronized(stateLock) {
-                HistoryData(
-                    chats = _chatMessages.value.toList(),
-                    transfers = transferHistory.toList(),
-                )
-            }
-        diskExecutor.enqueue {
-            HistoryStore.save(config.configDir, data)
+        val isTrusted = synchronized(stateLock) { trustStore.get(snapshot.peerDeviceId) != null }
+        if (isTrusted) {
+            historyManager.recordTransfer(snapshot)
         }
     }
 
@@ -658,10 +701,79 @@ class TeleportNode(
 
     companion object {
         private const val SHORT_FP_HEX_LEN = 16
+        private const val REPLACE_AFTER_MS = (Links.REPLACE_AFTER * 1000.0).toLong()
     }
 }
 
 private class ControlLinkState(
     val connection: TeleportConnection,
     val endpoint: ConnectedPeerEndpoint,
+    val connectedAtMs: Long,
 )
+
+private fun buildControlLinkState(
+    conn: TeleportConnection,
+    deviceId: String,
+    peerName: String,
+    boundPort: Int,
+    peerCert: PeerCert,
+    nowMs: Long,
+): ControlLinkState =
+    ControlLinkState(
+        connection = conn,
+        endpoint =
+            ConnectedPeerEndpoint(
+                peerDeviceId = deviceId,
+                peerName = peerName,
+                address = conn.peer.address,
+                port = if (conn.isServer) boundPort else conn.peer.port,
+                peerCert = peerCert,
+                controlIsServer = conn.isServer,
+                peerCapabilities = conn.peer.hello.capabilities.toSet(),
+            ),
+        connectedAtMs = nowMs,
+    )
+
+private fun acceptControlLinkUnderLock(
+    trustStore: TrustStore,
+    activeControlLinks: ConcurrentHashMap<String, ControlLinkState>,
+    selfDeviceId: String,
+    incoming: ControlLinkState,
+    replaceAfterMs: Long,
+): Boolean {
+    val deviceId = incoming.endpoint.peerDeviceId
+    val fingerprint = incoming.endpoint.peerCert.fingerprint
+    if (!trustStore.isTrusted(fingerprint)) {
+        return false
+    }
+    val existing = activeControlLinks[deviceId]
+    val keep =
+        existing == null ||
+            shouldAcceptIncomingControlLink(
+                selfDeviceId = selfDeviceId,
+                peerDeviceId = deviceId,
+                existingConnectedAtMs = existing.connectedAtMs,
+                existingIsServer = existing.connection.isServer,
+                incomingIsServer = incoming.connection.isServer,
+                nowMs = incoming.connectedAtMs,
+                replaceAfterMs = replaceAfterMs,
+            )
+    if (!keep) {
+        return false
+    }
+    activeControlLinks.put(deviceId, incoming)?.connection?.abort()
+    return true
+}
+
+private fun stripPeerFromSettings(
+    cur: AppSettings,
+    deviceId: String,
+): AppSettings =
+    cur.copy(
+        autoAcceptPeerIds = cur.autoAcceptPeerIds - deviceId,
+        knownPeerOs = cur.knownPeerOs - deviceId,
+        clipboardPeerIds = cur.clipboardPeerIds - deviceId,
+        pinnedPeerIds = cur.pinnedPeerIds - deviceId,
+        peerNicknames = cur.peerNicknames - deviceId,
+        peerReceiveTreeUris = cur.peerReceiveTreeUris - deviceId,
+    )

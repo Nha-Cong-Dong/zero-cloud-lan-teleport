@@ -1244,6 +1244,8 @@ CONTROL_TYPES = frozenset(
         "swarm_have",
         "swarm_pull",
         "swarm_pull_reject",
+        "transfer_pause",
+        "transfer_resume",
     }
 )
 EXPECTED_ALLOWED = {"pairing": PAIRING_TYPES, "control": CONTROL_TYPES, "data": frozenset()}

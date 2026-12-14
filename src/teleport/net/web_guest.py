@@ -107,6 +107,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 log = logging.getLogger("teleport.net.web_guest")
+_CGNAT_NETWORK = ipaddress.IPv4Network("100.64.0.0/10")
+_HTTP_HEADER_TIMEOUT = 15.0
+_MAX_HTTP_HEADERS = 64
 
 
 class WebGuestHttpServer:
@@ -131,6 +134,7 @@ class WebGuestHttpServer:
         on_peers_changed: Callable[[list[dict[str, Any]]], None] | None = None,
         on_peer_text_received: Callable[[str, str, str], None] | None = None,
         on_peer_upload_complete: Callable[[str, str, str, int, Path], None] | None = None,
+        on_peer_upload_aborted: Callable[[str, str, str], None] | None = None,
         pin: str | None = None,
         theme: str = "system",
         accent: str = "mint",
@@ -164,6 +168,7 @@ class WebGuestHttpServer:
         self.on_peers_changed = on_peers_changed
         self.on_peer_text_received = on_peer_text_received
         self.on_peer_upload_complete = on_peer_upload_complete
+        self.on_peer_upload_aborted = on_peer_upload_aborted
         self.auto_accept: bool = bool(auto_accept)
         self.on_upload_request = on_upload_request
 
@@ -178,6 +183,8 @@ class WebGuestHttpServer:
         self._server: asyncio.Server | None = None
         self._port: int = 0
         self._last_activity = time.monotonic()
+        self._warning_sent = False
+        self._gzip_cache: dict[str, bytes] = {}
         self._watchdog_task: asyncio.Task[None] | None = None
         self._one_shot_task: asyncio.Task[None] | None = None
         self._active_connections: set[asyncio.StreamWriter] = set()
@@ -203,6 +210,47 @@ class WebGuestHttpServer:
         if peer_id and peer_id in self._peer_upload_dirs:
             return self._peer_upload_dirs[peer_id]
         return self.upload_dir
+
+    def remaining_seconds(self) -> float | None:
+        """Số giây còn lại trước khi tự tắt (None nếu đã đặt không tự tắt)."""
+        if self.inactivity_timeout <= 0:
+            return None
+        return max(0.0, self.inactivity_timeout - (time.monotonic() - self._last_activity))
+
+    def expires_at(self) -> float | None:
+        """Mốc thời gian Unix (giây) dự kiến hết hạn phiên, hoặc None nếu không tự tắt."""
+        rem = self.remaining_seconds()
+        return None if rem is None else time.time() + rem
+
+    def set_inactivity_timeout(self, seconds: float) -> None:
+        """Đổi thời hạn tự tắt phiên (`<= 0` = không tự tắt) và đẩy thông tin mới tới trình duyệt."""
+        self.inactivity_timeout = float(seconds)
+        self._last_activity = time.monotonic()
+        self._warning_sent = False
+        self._broadcast_event(
+            "session_extended",
+            {
+                "inactivity_timeout": self.inactivity_timeout,
+                "expires_at": self.expires_at(),
+                "remaining": self.remaining_seconds(),
+            },
+        )
+
+    def extend_session(self, extra_seconds: float = 600.0) -> dict[str, Any]:
+        """Gia hạn phiên thêm `extra_seconds` giây và báo cho mọi trình duyệt đang mở."""
+        rem = self.remaining_seconds() or 0.0
+        self._last_activity = time.monotonic()
+        if self.inactivity_timeout > 0:
+            self.inactivity_timeout = min(24 * 3600.0, rem + max(60.0, float(extra_seconds)))
+        self._warning_sent = False
+        payload = {
+            "ok": True,
+            "inactivity_timeout": self.inactivity_timeout,
+            "expires_at": self.expires_at(),
+            "remaining": self.remaining_seconds(),
+        }
+        self._broadcast_event("session_extended", payload)
+        return payload
 
     def set_auto_accept(self, enabled: bool) -> None:
         """Bật hoặc tắt chế độ tự động nhận file từ trình duyệt."""
@@ -378,7 +426,22 @@ class WebGuestHttpServer:
                 "is_dir": fid in self._shared_dirs,
                 "is_image": bool(
                     fid not in self._shared_dirs
-                    and (mimetypes.guess_type(name)[0] or "").startswith("image/")
+                    and (mimetypes.guess_type(name)[0] or "").lower().startswith("image/")
+                    and (mimetypes.guess_type(name)[0] or "").lower() != "image/svg+xml"
+                ),
+                "is_media": bool(
+                    fid not in self._shared_dirs
+                    and (mimetypes.guess_type(name)[0] or "").lower()
+                    in {
+                        "video/mp4",
+                        "video/webm",
+                        "audio/mpeg",
+                        "audio/ogg",
+                        "audio/wav",
+                        "audio/x-wav",
+                        "audio/mp4",
+                        "audio/aac",
+                    }
                 ),
             }
             for fid, (name, _, size) in self.shared_files.items()
@@ -448,7 +511,7 @@ class WebGuestHttpServer:
         except asyncio.CancelledError:
             pass
 
-    async def stop(self) -> None:
+    async def stop(self, *, reason: str = "closed") -> None:
         """Dừng máy chủ và đóng toàn bộ kết nối đang mở."""
         if self._closed:
             return
@@ -475,7 +538,7 @@ class WebGuestHttpServer:
 
         # Báo ngay tới các trình duyệt đang mở trước khi đóng kết nối SSE
         if not self._consumed and self._sse_writers:
-            self._broadcast_event("session_expired", {"reason": "closed"})
+            self._broadcast_event("session_expired", {"reason": reason})
             for writer in list(self._sse_writers):
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(writer.drain(), timeout=0.15)
@@ -499,19 +562,33 @@ class WebGuestHttpServer:
         log.info("Đã tắt máy chủ Web khách")
 
     async def _watchdog_loop(self) -> None:
-        """Bộ đếm thời gian tự động hủy phiên sau 10 phút không hoạt động."""
+        """Bộ đếm thời gian tự động hủy phiên sau thời hạn không hoạt động."""
         while not self._closed:
-            await asyncio.sleep(5)
+            step = 5.0
+            if self.inactivity_timeout > 0:
+                step = min(5.0, max(0.05, self.inactivity_timeout / 2.0))
+            await asyncio.sleep(step)
+            if self.inactivity_timeout <= 0:
+                continue
             idle = time.monotonic() - self._last_activity
-            if idle >= self.inactivity_timeout:
+            remaining = self.inactivity_timeout - idle
+            if remaining <= 0:
                 log.info("Máy chủ Web khách hết hạn do không có kết nối sau %.0f giây", idle)
                 if self.on_session_timeout:
                     try:
                         self.on_session_timeout()
                     except Exception as e:
                         log.error("Lỗi callback hết hạn phiên: %s", e)
-                await self.stop()
+                await self.stop(reason="timeout")
                 break
+            if remaining <= 120.0 and not self._warning_sent:
+                self._warning_sent = True
+                self._broadcast_event(
+                    "session_warning",
+                    {"remaining": int(remaining), "expires_at": self.expires_at()},
+                )
+            elif remaining > 120.0:
+                self._warning_sent = False
 
     def _broadcast_event(self, event: str, data: dict[str, Any]) -> None:
         """Gửi thông báo Server-Sent Events tới các trình duyệt đang mở."""
@@ -576,8 +653,9 @@ class WebGuestHttpServer:
         client_ip = peer[0]
         try:
             ip_obj = ipaddress.ip_address(client_ip)
-            # Chỉ chấp nhận kết nối từ dải địa chỉ nội bộ hoặc loopback
-            if not (ip_obj.is_private or ip_obj.is_loopback):
+            # Chỉ chấp nhận kết nối từ mạng nội bộ, loopback hoặc dải CGNAT (100.64.0.0/10)
+            is_cgnat = isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _CGNAT_NETWORK
+            if not (ip_obj.is_private or ip_obj.is_loopback or is_cgnat):
                 log.warning("Từ chối kết nối ngoài mạng nội bộ từ IP: %s", client_ip)
                 await self._send_response(
                     writer,
@@ -589,31 +667,39 @@ class WebGuestHttpServer:
 
             self._last_activity = time.monotonic()
 
-            # Đọc dòng yêu cầu đầu tiên (Request line)
-            req_line_bytes = await reader.readline()
-            if not req_line_bytes:
-                return
-            req_line = req_line_bytes.decode("latin1", errors="replace").strip()
-            parts = req_line.split()
-            if len(parts) < 2:
-                await self._send_response(writer, 400, "text/plain", b"Bad Request\n")
-                return
+            # Đọc dòng yêu cầu đầu tiên và tiêu đề với giới hạn thời gian và số lượng
+            try:
+                async with asyncio.timeout(_HTTP_HEADER_TIMEOUT):
+                    req_line_bytes = await reader.readline()
+                    if not req_line_bytes:
+                        return
+                    req_line = req_line_bytes.decode("latin1", errors="replace").strip()
+                    parts = req_line.split()
+                    if len(parts) < 2:
+                        await self._send_response(writer, 400, "text/plain", b"Bad Request\n")
+                        return
 
-            method, raw_path = parts[0].upper(), parts[1]
-            parsed_url = urllib.parse.urlsplit(raw_path)
-            path = parsed_url.path
-            query = urllib.parse.parse_qs(parsed_url.query)
+                    method, raw_path = parts[0].upper(), parts[1]
+                    parsed_url = urllib.parse.urlsplit(raw_path)
+                    path = parsed_url.path
+                    query = urllib.parse.parse_qs(parsed_url.query)
 
-            # Đọc toàn bộ tiêu đề (Headers)
-            headers: dict[str, str] = {}
-            while True:
-                line_bytes = await reader.readline()
-                if not line_bytes or line_bytes in (b"\r\n", b"\n"):
-                    break
-                line = line_bytes.decode("latin1", errors="replace").strip()
-                if ":" in line:
-                    k, v = line.split(":", 1)
-                    headers[k.strip().lower()] = v.strip()
+                    headers: dict[str, str] = {}
+                    header_count = 0
+                    while True:
+                        line_bytes = await reader.readline()
+                        if not line_bytes or line_bytes in (b"\r\n", b"\n"):
+                            break
+                        header_count += 1
+                        if header_count > _MAX_HTTP_HEADERS:
+                            await self._send_response(writer, 431, "text/plain", b"Too Many Headers\n")
+                            return
+                        line = line_bytes.decode("latin1", errors="replace").strip()
+                        if ":" in line:
+                            k, v = line.split(":", 1)
+                            headers[k.strip().lower()] = v.strip()
+            except TimeoutError:
+                return
 
             # Tài nguyên tĩnh công khai (logo, manifest, biểu tượng PWA & font tiêu đề)
             if method == "GET" and path in _PUBLIC_STATIC:
@@ -770,3 +856,4 @@ class WebGuestHttpServer:
     _handle_relay_upload = _hub._handle_relay_upload
     _handle_relay_download = _hub._handle_relay_download
     _handle_relay_cancel = _hub._handle_relay_cancel
+    _handle_relay_reoffer = _hub._handle_relay_reoffer

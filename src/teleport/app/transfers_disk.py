@@ -36,7 +36,7 @@ from teleport.app.transfers_types import (
     make_transfer_subfolder_name,
 )
 from teleport.core.bitfield import Bitfield
-from teleport.core.blocks import DIGEST_SIZE, block_count
+from teleport.core.blocks import BLOCK_SIZE, DIGEST_SIZE, block_count
 from teleport.core.delta import (
     DELTA_SAMPLE_THRESHOLD,
     delta_lookup_key,
@@ -313,7 +313,12 @@ async def _lane_op(
         elif isinstance(action, OpenPart):
             if lane.temp is None:
                 raise ValueError("chưa có thư mục tạm")
-            job = submit(lane.temp.create_part, action.file_index, action.size)
+            fast_small = len(lane.temp.record.offer.files) > 1 and action.size <= BLOCK_SIZE
+            job = submit(
+                functools.partial(lane.temp.create_part, fast_small=fast_small),
+                action.file_index,
+                action.size,
+            )
             lane.parts[action.file_index] = await self._lane_job(lane, job, _transfers.DISK_OP_TIMEOUT)
         elif isinstance(action, PrepareDelta):
             committed, part_blocks = await self._prepare_delta_op(lane, action, submit)

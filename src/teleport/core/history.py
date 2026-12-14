@@ -45,6 +45,7 @@ from teleport.core.transfer import Direction, TransferInfo
 MAX_HISTORY_PER_DEVICE = 100  # mvp F5: số lượt gần nhất được giữ với mỗi thiết bị
 MAX_HISTORY_TOTAL = 1000  # mvp F5: số lượt tối đa của cả bảng (mọi thiết bị)
 MAX_HISTORY_NAMES = 10  # số tên file đầu tiên giữ trong mỗi mục
+MAX_HISTORY_PATHS = 20  # số đường dẫn nguồn/đích tối đa lưu trong mỗi mục
 MAX_HISTORY_FILE = 4 * 1024 * 1024  # trần `history.json`, byte
 HISTORY_VERSION = 1
 MAX_SAVED_PATH_LEN = 32767  # ký tự: đường dẫn dài nhất của Windows
@@ -122,6 +123,21 @@ def _check_saved_path(value: object, direction: Direction) -> str | None:
     return str.__str__(value)
 
 
+def _check_path_list(value: object, field: str) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, tuple | list):
+        raise HistoryError(f"{field} phải là danh sách đường dẫn")
+    out: list[str] = []
+    for item in value[:MAX_HISTORY_PATHS]:
+        if not isinstance(item, str) or not 1 <= len(item) <= MAX_SAVED_PATH_LEN:
+            raise HistoryError(f"{field} có phần tử không hợp lệ")
+        if _PATH_FORBIDDEN_RE.search(item) is not None:
+            raise HistoryError(f"{field} chứa ký tự không được phép")
+        out.append(str.__str__(item))
+    return tuple(out)
+
+
 @dataclass(frozen=True, slots=True)
 class HistoryEntry:
     """Một lượt đã kết thúc trong lịch sử. Kiểm mọi trường trong `__post_init__`; sai → HistoryError.
@@ -150,6 +166,8 @@ class HistoryEntry:
     result: str
     finished_at: datetime.datetime
     saved_path: str | None
+    saved_paths: tuple[str, ...] = ()
+    source_paths: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.direction, str) or self.direction not in _DIRECTIONS:
@@ -184,24 +202,34 @@ class HistoryEntry:
         object.__setattr__(self, "result", str.__str__(self.result))
         object.__setattr__(self, "finished_at", _check_time(self.finished_at))
         object.__setattr__(self, "saved_path", _check_saved_path(self.saved_path, direction))
+        saved_paths = _check_path_list(self.saved_paths, "saved_paths")
+        source_paths = _check_path_list(self.source_paths, "source_paths")
+        if saved_paths and direction is not Direction.RECEIVE:
+            raise HistoryError("saved_paths chỉ có ở chiều nhận")
+        if source_paths and direction is not Direction.SEND:
+            raise HistoryError("source_paths chỉ có ở chiều gửi")
+        object.__setattr__(self, "saved_paths", saved_paths)
+        object.__setattr__(self, "source_paths", source_paths)
 
     def _to_line(self) -> str:
-        return json.dumps(
-            {
-                "direction": str.__str__(self.direction),
-                "device_id": self.device_id,
-                "device_name": self.device_name,
-                "transfer_id": self.transfer_id,
-                "file_count": self.file_count,
-                "total_bytes": self.total_bytes,
-                "done_bytes": self.done_bytes,
-                "names": list(self.names),
-                "result": self.result,
-                "finished_at": format_time(self.finished_at),
-                "saved_path": self.saved_path,
-            },
-            ensure_ascii=False,
-        )
+        payload: dict[str, object] = {
+            "direction": str.__str__(self.direction),
+            "device_id": self.device_id,
+            "device_name": self.device_name,
+            "transfer_id": self.transfer_id,
+            "file_count": self.file_count,
+            "total_bytes": self.total_bytes,
+            "done_bytes": self.done_bytes,
+            "names": list(self.names),
+            "result": self.result,
+            "finished_at": format_time(self.finished_at),
+            "saved_path": self.saved_path,
+        }
+        if self.saved_paths:
+            payload["saved_paths"] = list(self.saved_paths)
+        if self.source_paths:
+            payload["source_paths"] = list(self.source_paths)
+        return json.dumps(payload, ensure_ascii=False)
 
 
 def _key(entry: HistoryEntry) -> tuple[str, str, str]:
@@ -215,6 +243,8 @@ def entry_from_info(
     device_name: str | None,
     wall_now: float,
     saved_path: str | None,
+    saved_paths: Sequence[str] = (),
+    source_paths: Sequence[str] = (),
 ) -> HistoryEntry:
     """Mục lịch sử từ bản chụp cuối `info` của lượt (`TransferEnded.info`).
 
@@ -242,6 +272,8 @@ def entry_from_info(
         result=result,
         finished_at=finished_at,
         saved_path=saved_path,
+        saved_paths=tuple(saved_paths[:MAX_HISTORY_PATHS]),
+        source_paths=tuple(source_paths[:MAX_HISTORY_PATHS]),
     )
 
 
@@ -363,6 +395,8 @@ def _entry_from_dict(obj: object) -> HistoryEntry:
     names = obj["names"]
     if not isinstance(names, list):
         raise HistoryError("names phải là một mảng")
+    raw_saved_paths = obj.get("saved_paths")
+    raw_source_paths = obj.get("source_paths")
     return HistoryEntry(
         direction=obj["direction"],
         device_id=obj["device_id"],
@@ -375,6 +409,8 @@ def _entry_from_dict(obj: object) -> HistoryEntry:
         result=obj["result"],
         finished_at=finished_at,
         saved_path=obj["saved_path"],
+        saved_paths=tuple(raw_saved_paths) if isinstance(raw_saved_paths, list) else (),
+        source_paths=tuple(raw_source_paths) if isinstance(raw_source_paths, list) else (),
     )
 
 

@@ -342,6 +342,7 @@ from teleport.app.transfers_types import (
 from teleport.core import ratelimit as ratelimit
 from teleport.core.blocks import BLOCK_SIZE as BLOCK_SIZE
 from teleport.core.history import HistoryEntry as HistoryEntry
+from teleport.core.messages import CAP_PAUSE_V1 as CAP_PAUSE_V1
 from teleport.core.messages import CAP_SWARM_V1 as CAP_SWARM_V1
 from teleport.core.messages import Complete as Complete
 from teleport.core.messages import DataOpen as DataOpen
@@ -466,6 +467,7 @@ class TransferManager:
         self._receive_dir = receive_dir
         self._config_dir = Path(config_dir)
         self._on_event = on_event
+        self._extra_listeners: list[Callable[[TransferUpdate], None]] = []
         self._new_id = new_id
         self._set_hold = set_hold
         self._ask_before_receive = ask_before_receive
@@ -752,12 +754,24 @@ class TransferManager:
         self._rate_limit = value
         self._bucket = None if value is None else TokenBucket(value, ratelimit.CHUNK_SIZE)
 
+    def add_event_listener(self, callback: Callable[[TransferUpdate], None]) -> None:
+        """Đăng ký thêm listener nhận `TransferUpdate` (dùng bởi IPC nhiều phiên song song)."""
+        if callback not in self._extra_listeners:
+            self._extra_listeners.append(callback)
+
+    def remove_event_listener(self, callback: Callable[[TransferUpdate], None]) -> None:
+        """Gỡ listener đã đăng ký bằng `add_event_listener`."""
+        with contextlib.suppress(ValueError):
+            self._extra_listeners.remove(callback)
+
     async def send(
         self,
         device_id: str,
         paths: Sequence[str | os.PathLike[str]],
         *,
         allow_dirs: bool = False,
+        base_dir: Path | None = None,
+        use_delta: bool | None = None,
     ) -> TransferKey:
         """Gửi các file (hoặc thư mục) `paths` tới thiết bị tin cậy `device_id`; trả khóa của lượt.
 
@@ -769,7 +783,11 @@ class TransferManager:
         import teleport.app.transfers as _transfers
 
         self._check_send_target(device_id)
-        if allow_dirs:
+        if base_dir is not None:
+            job = self._executor.submit(
+                functools.partial(sources.prepare_sources, paths, allow_dirs, base_dir=base_dir)
+            )
+        elif allow_dirs:
             job = self._executor.submit(sources.prepare_sources, paths, allow_dirs)
         else:
             job = self._executor.submit(sources.prepare_sources, paths)
@@ -786,12 +804,12 @@ class TransferManager:
         if self._dispatching:
             raise RuntimeError("send() không được gọi trong lúc đang thực hiện hành động của engine")
         entries = [f.entry for f in files]
-        use_delta = self._delta_enabled
+        delta_flag = self._delta_enabled if use_delta is None else bool(use_delta)
         while True:
             transfer_id = _transfers.uuid4().hex
             try:
                 actions = self._engine.send(
-                    device_id, transfer_id, entries, self._loop.time(), delta=use_delta
+                    device_id, transfer_id, entries, self._loop.time(), delta=delta_flag
                 )
             except TransferIdInUse:
                 continue
@@ -801,7 +819,7 @@ class TransferManager:
         if self._suspend_sends:
             record = OutboxRecord(
                 device_id=device_id,
-                offer=Offer(transfer_id, BLOCK_SIZE, tuple(entries), delta=use_delta),
+                offer=Offer(transfer_id, BLOCK_SIZE, tuple(entries), delta=delta_flag),
                 paths=tuple(str(f.path) for f in files),
                 created_at=datetime.datetime.fromtimestamp(math.floor(_transfers._wall_time()), datetime.UTC),
             )
@@ -819,6 +837,8 @@ class TransferManager:
         *,
         allow_dirs: bool = False,
         use_swarm: bool = True,
+        base_dir: Path | None = None,
+        use_delta: bool | None = None,
     ) -> list[TransferKey]:
         """Gửi `paths` tới nhiều thiết bị `device_ids`, tự bật Chuyền tay nội bộ khi đủ điều kiện."""
         import teleport.app.transfers as _transfers
@@ -834,7 +854,11 @@ class TransferManager:
             raise ValueError("danh sách thiết bị nhận bị trùng")
         for did in targets:
             self._check_send_target(did)
-        if allow_dirs:
+        if base_dir is not None:
+            job = self._executor.submit(
+                functools.partial(sources.prepare_sources, paths, allow_dirs, base_dir=base_dir)
+            )
+        elif allow_dirs:
             job = self._executor.submit(sources.prepare_sources, paths, allow_dirs)
         else:
             job = self._executor.submit(sources.prepare_sources, paths)
@@ -850,7 +874,7 @@ class TransferManager:
         if self._dispatching or self._swarm_dispatching:
             raise RuntimeError("send_group() không được gọi trong lúc đang thực hiện hành động")
         entries = [f.entry for f in files]
-        use_delta = self._delta_enabled
+        use_delta = self._delta_enabled if use_delta is None else bool(use_delta)
         total_bytes = sum(f.entry.size for f in files)
         swarm_peers = [did for did in targets if CAP_SWARM_V1 in self._peer_caps.get(did, ())]
         swarm_active = (
@@ -940,6 +964,35 @@ class TransferManager:
         if self._closing or self._engine.info(key) is None:
             return
         self._call(self._engine.cancel, key)
+
+    def pause_transfer(self, key: TransferKey) -> bool:
+        """Tạm dừng thủ công một lượt đang truyền (`pause-v1`, hoặc tạm dừng cục bộ với peer cũ)."""
+        if not isinstance(key, TransferKey):
+            raise TypeError("key phải là TransferKey")
+        if self._closing or self._engine.info(key) is None:
+            return False
+        notify_peer = CAP_PAUSE_V1 in self._peer_caps.get(key.device_id, ())
+        self._call(self._engine.pause_transfer, key, notify_peer=notify_peer)
+        return True
+
+    def resume_transfer(self, key: TransferKey) -> bool:
+        """Tiếp tục một lượt đang tạm dừng."""
+        if not isinstance(key, TransferKey):
+            raise TypeError("key phải là TransferKey")
+        if self._closing or self._engine.info(key) is None:
+            return False
+        notify_peer = CAP_PAUSE_V1 in self._peer_caps.get(key.device_id, ())
+        self._call(self._engine.resume_transfer, key, notify_peer=notify_peer)
+        return True
+
+    def prioritize_queued(self, key: TransferKey) -> bool:
+        """Đẩy một lượt gửi đang xếp hàng lên đầu hàng chờ sau lượt đang chạy."""
+        if not isinstance(key, TransferKey):
+            raise TypeError("key phải là TransferKey")
+        if self._closing or self._engine.info(key) is None:
+            return False
+        self._call(self._engine.prioritize_queued, key)
+        return True
 
     def cancel_all(self) -> None:
         """Hủy mọi lượt chưa kết thúc."""

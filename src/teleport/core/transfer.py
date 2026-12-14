@@ -167,6 +167,8 @@ from teleport.core.messages import (
     Reject,
     RejectReason,
     Resume,
+    TransferPause,
+    TransferResume,
     Verified,
     validate_device_id,
     validate_transfer_id,
@@ -552,6 +554,8 @@ class TransferEngine:
         for peer in self._peers.values():
             times.extend(conn.deadline for conn in peer.pending)
             for t in peer.transfers.values():
+                if t.paused:
+                    continue
                 if isinstance(t, _Send):
                     if t.retry_at is not None:
                         times.append(t.retry_at)
@@ -560,7 +564,11 @@ class TransferEngine:
                     times.append(t.resume_at)
                 if t.open_wait_at is not None:
                     times.append(t.open_wait_at)
-            if peer.control is None and peer.offline_since is not None and peer.transfers:
+            if (
+                peer.control is None
+                and peer.offline_since is not None
+                and any(not t.paused for t in peer.transfers.values())
+            ):
                 times.append(peer.offline_since + _transfer.RECONNECT_GRACE)
         return min(times) if times else None
 
@@ -614,8 +622,10 @@ class TransferEngine:
         running = peer.running
         if running is not None and running.created:
             self._send(peer, Accept(running.key.transfer_id))
-            if not running.delta_pending and (
-                not running.swarm_active or running.n_f == 0 or running.have_count == running.n_f
+            if (
+                not running.paused
+                and not running.delta_pending
+                and (not running.swarm_active or running.n_f == 0 or running.have_count == running.n_f)
             ):
                 self._request_resume(peer, running, now)
         return self._finish()
@@ -652,12 +662,15 @@ class TransferEngine:
         if peer is None:
             return []
         if (
-            isinstance(msg, Offer | Complete | Cancel | DeltaMatch)
+            isinstance(msg, Offer | Complete | Cancel | DeltaMatch | TransferPause | TransferResume)
             and TransferKey(device_id, Direction.RECEIVE, msg.transfer_id) in self._suspended
         ):
             return []  # S1: lượt nhận đã tạm dừng, máy gửi phải thấy mất kết nối rồi nối lại
         if (
-            isinstance(msg, Accept | Reject | Resume | Verified | Cancel | DeltaProbe)
+            isinstance(
+                msg,
+                Accept | Reject | Resume | Verified | Cancel | DeltaProbe | TransferPause | TransferResume,
+            )
             and TransferKey(device_id, Direction.SEND, msg.transfer_id) in self._suspended
         ):
             return []  # lượt gửi đã tạm dừng, không gửi `cancel` hay xử lý message đến muộn
@@ -677,9 +690,151 @@ class TransferEngine:
             self._on_delta_probe(peer, msg, now)
         elif isinstance(msg, DeltaMatch):
             self._on_delta_match(peer, msg)
+        elif isinstance(msg, TransferPause):
+            self._on_pause(peer, msg)
+        elif isinstance(msg, TransferResume):
+            self._on_resume_transfer(peer, msg, now)
         else:
             self._on_cancel(peer, msg, now)
         return self._finish()
+
+    def pause_transfer(
+        self, key: TransferKey, now: float, *, notify_peer: bool = True
+    ) -> list[TransferAction]:
+        """Tạm dừng thủ công một lượt đang truyền (`pause-v1`, hoặc tạm dừng cục bộ với peer cũ)."""
+        if not isinstance(key, TransferKey):
+            raise TypeError("key phải là TransferKey")
+        validate_device_id(key.device_id)
+        if not isinstance(key.direction, Direction):
+            raise ValueError("direction phải là Direction")
+        validate_transfer_id(key.transfer_id)
+        _check_bool("notify_peer", notify_peer)
+        now = self._check_now(now)
+        self._accept_now(now)
+        t = self._transfers.get(key)
+        if t is None or t.paused:
+            return []
+        if isinstance(t, _Recv) and t.phase is not _Phase.RUNNING:
+            return []
+        peer = self._peers[key.device_id]
+        self._apply_pause(peer, t)
+        if notify_peer and peer.control is not None:
+            self._send(peer, TransferPause(key.transfer_id))
+        return self._finish()
+
+    def resume_transfer(
+        self, key: TransferKey, now: float, *, notify_peer: bool = True
+    ) -> list[TransferAction]:
+        """Tiếp tục một lượt đang ở trạng thái `PAUSED`."""
+        if not isinstance(key, TransferKey):
+            raise TypeError("key phải là TransferKey")
+        validate_device_id(key.device_id)
+        if not isinstance(key.direction, Direction):
+            raise ValueError("direction phải là Direction")
+        validate_transfer_id(key.transfer_id)
+        _check_bool("notify_peer", notify_peer)
+        now = self._check_now(now)
+        self._accept_now(now)
+        t = self._transfers.get(key)
+        if t is None or not t.paused:
+            return []
+        peer = self._peers[key.device_id]
+        self._apply_resume(peer, t, now, notify_peer=notify_peer)
+        return self._finish()
+
+    def prioritize_queued(self, key: TransferKey, now: float) -> list[TransferAction]:
+        """Đẩy một lượt gửi đang xếp hàng (`QUEUED`) lên đầu hàng chờ sau lượt đang chạy."""
+        if not isinstance(key, TransferKey):
+            raise TypeError("key phải là TransferKey")
+        validate_device_id(key.device_id)
+        if not isinstance(key.direction, Direction):
+            raise ValueError("direction phải là Direction")
+        validate_transfer_id(key.transfer_id)
+        now = self._check_now(now)
+        self._accept_now(now)
+        t = self._transfers.get(key)
+        if not isinstance(t, _Send) or t.accepted or not self._has_older_send(t):
+            return []
+        peer = self._peers[key.device_id]
+        # Giữ nguyên lượt gửi đầu tiên (đang chạy/đang chờ nhận), đưa `t` ngay sau nó.
+        first_send_seen = False
+        reordered_peer: dict[tuple[Direction, str], _Transfer] = {}
+        inserted = False
+        target_pkey = (key.direction, key.transfer_id)
+        for pkey, item in peer.transfers.items():
+            if pkey == target_pkey:
+                continue
+            reordered_peer[pkey] = item
+            if isinstance(item, _Send) and not first_send_seen:
+                first_send_seen = True
+                reordered_peer[target_pkey] = t
+                inserted = True
+        if not inserted:
+            reordered_peer[target_pkey] = t
+        peer.transfers = reordered_peer
+
+        first_send_seen = False
+        reordered_all: dict[TransferKey, _Transfer] = {}
+        inserted = False
+        for tkey, item in self._transfers.items():
+            if tkey == key:
+                continue
+            reordered_all[tkey] = item
+            if isinstance(item, _Send) and item.key.device_id == key.device_id and not first_send_seen:
+                first_send_seen = True
+                reordered_all[key] = t
+                inserted = True
+        if not inserted:
+            reordered_all[key] = t
+        self._transfers = reordered_all
+        return self._finish()
+
+    def _apply_pause(self, peer: _Peer, t: _Transfer) -> None:
+        t.paused = True
+        if t.conn is not None:
+            self._close_conn(t.conn)
+        if isinstance(t, _Send):
+            t.retry_at = None
+            t.retry_msg = None
+            return
+        t.resume_at = None
+        t.open_wait_at = None
+        t.want_resume = False
+        t.last_resume = None
+        if t.unbatched:
+            self._push_batch(peer, t)
+
+    def _apply_resume(self, peer: _Peer, t: _Transfer, now: float, *, notify_peer: bool) -> None:
+        t.paused = False
+        if notify_peer and peer.control is not None:
+            self._send(peer, TransferResume(t.key.transfer_id))
+        if isinstance(t, _Recv):
+            if (
+                t.phase is _Phase.RUNNING
+                and peer.control is not None
+                and t.created
+                and not t.delta_pending
+                and not t.rereading
+                and not t.finalizing
+            ):
+                self._request_resume(peer, t, now)
+            return
+        if not notify_peer and peer.control is not None:
+            self._resume_send_now(peer, t)
+
+    def _on_pause(self, peer: _Peer, msg: TransferPause) -> None:
+        t = self._find_any(peer, msg.transfer_id)
+        if t is None or t.paused:
+            return
+        if isinstance(t, _Recv) and t.phase is not _Phase.RUNNING:
+            return
+        self._apply_pause(peer, t)
+
+    def _on_resume_transfer(self, peer: _Peer, msg: TransferResume, now: float) -> None:
+        t = self._find_any(peer, msg.transfer_id)
+        if t is None or not t.paused:
+            return
+        self._apply_resume(peer, t, now, notify_peer=False)
 
     def cancel(self, key: TransferKey, now: float) -> list[TransferAction]:
         """Người dùng hủy lượt `key` (ở trạng thái nào cũng được)."""
@@ -713,6 +868,8 @@ class TransferEngine:
                 if conn.deadline <= now:
                     self._close_conn(conn)
             for t in list(peer.transfers.values()):
+                if t.paused:
+                    continue
                 if isinstance(t, _Send):
                     if t.retry_at is not None and t.retry_at <= now:
                         msg = t.retry_msg
@@ -744,7 +901,8 @@ class TransferEngine:
                 and now >= peer.offline_since + _transfer.RECONNECT_GRACE
             ):
                 for t in list(peer.transfers.values()):
-                    self._expire(t, now)
+                    if not t.paused:
+                        self._expire(t, now)
             peer.memory.prune(now)
         return self._finish()
 
@@ -875,6 +1033,7 @@ class TransferEngine:
         """`data_open` khớp `resume` gần nhất (không đủ bit) mà máy này đã gửi trên kết nối hiện tại."""
         return (
             t.phase is _Phase.RUNNING
+            and not t.paused
             and t.created  # chưa `temp_created` thì chưa có `resume` nào: `data_open` → `CloseData`
             and msg.file_index == t.file_index
             and t.last_resume == (msg.file_index, msg.resume_seq, False)
@@ -887,7 +1046,12 @@ class TransferEngine:
         t = self._find_any(peer, msg.transfer_id)
         if isinstance(t, _Send):
             latest = t.latest
-            if self._latest_is(t, msg.file_index, msg.resume_seq) and latest is not None and not latest.full:
+            if (
+                not t.paused
+                and self._latest_is(t, msg.file_index, msg.resume_seq)
+                and latest is not None
+                and not latest.full
+            ):
                 return t
             return None
         if isinstance(t, _Recv) and self._recv_matches(t, msg):
@@ -914,6 +1078,8 @@ class TransferEngine:
             and peer.open_failures >= _transfer.DATA_FAIL_REPORT_AFTER
         )
         if isinstance(t, _Send):
+            if t.paused:
+                return TransferStatus.PAUSED
             if peer.control is None:
                 return TransferStatus.RECONNECTING
             if t.accepted:
@@ -923,6 +1089,8 @@ class TransferEngine:
             return TransferStatus.QUEUED
         if t.phase is not _Phase.RUNNING:
             return TransferStatus.WAITING
+        if t.paused:
+            return TransferStatus.PAUSED
         if peer.control is None:
             return TransferStatus.RECONNECTING
         if t.rereading or t.finalizing:
@@ -1119,6 +1287,7 @@ class TransferEngine:
     _on_verified = _sender._on_verified
     _mark_verified = _sender._mark_verified
     _on_resume = _sender._on_resume
+    _resume_send_now = _sender._resume_send_now
     # ---- Gắn từ _receiver ----
     space_checked = _receiver.space_checked
     recheck_space = _receiver.recheck_space

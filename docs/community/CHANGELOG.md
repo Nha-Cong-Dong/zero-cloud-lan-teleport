@@ -5,6 +5,46 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [android-v2.2.0] - 2026-12-14
+
+### Added
+- **Bản Android `v2.2.0` ngang hàng bản Máy tính (`android/core/`, `android/app/`, `android/ui/`):**
+  - Tự quét mDNS tiền cảnh + tự nối máy tin cậy (`NodeDiscoveryController`), phân giải xung đột kết nối điều khiển §6.1, đồng bộ lại sau đứt mạng §6.3 kèm `TombstoneStore`, kiểm `source_changed`, quyền SAF bền có fallback staging gửi, xếp hàng tin nhắn & file khi ngoại tuyến và ánh xạ lỗi thân thiện theo `mvp.md §8`.
+  - Nối các năng lực `:core` sẵn có lên `:app`/`:ui`: tạm dừng/tiếp tục thủ công (`pause-v1`), Smart Delta (`DeltaIndexStore`), đồng bộ clipboard 2 chiều theo từng máy (`ClipboardSyncManager` + `AndroidClipboardBridge` tôn trọng `EXTRA_IS_SENSITIVE`), gửi nhiều máy (`swarm-v1`), và biên lai ký số ECDSA P-256 (`ReceiptStore` + `ReceiptViewerSheet`).
+  - Bổ sung chụp ảnh gửi ngay (`TakePictureWithGrantContract` + `FileProvider` kèm xin quyền camera lúc chạy), quét mã QR không cần Play Services bằng CameraX + ZXing Core (`QrScanScreen`), ô Cài đặt nhanh `TeleportQuickTileService`, ghim/biệt danh/thư mục nhận riêng từng máy, lọc máy khi `>= 5` thiết bị, tách riêng công tắc `visible` / `stealth`, sao chép từng địa chỉ IP và xuất log chẩn đoán an toàn.
+  - **Trình xem ảnh vuốt ngang toàn cuộc trò chuyện (`TransferSheets.kt`, `ChatScreen.kt`, `ThumbnailCache.kt`):** vuốt trái/phải qua toàn bộ ảnh trong cuộc trò chuyện bằng `HorizontalPager`, hỗ trợ phóng to hai ngón/chạm đúp từng ảnh, hiển thị vị trí `i / N`, mở trực tiếp từ danh sách **Xem tất cả file** và Chia sẻ/Mở ứng dụng ngoài cho đúng ảnh đang xem.
+
+### Changed
+- **Gọn thẻ ảnh & hàng chờ đính kèm (`ChatMediaComponents.kt`, `ChatScreen.kt`):** thu gọn ảnh xem trước trên bong bóng (`48 dp` cho ảnh đơn, dải ngang `1×4` `52 dp` cho nhóm ảnh), bỏ nhãn `"Hoàn tất"` thừa và gom ảnh/file chọn hoặc chụp vào khay hàng chờ trước khi bấm **Gửi**.
+
+### Fixed
+- **Khắc phục treo lượt gửi thứ 2 trở đi từ Máy tính sang Android (`TransferSession.kt`, `TransferReceiver.kt`, `TransferEngine.kt`, `TransferProtocolHandlers.kt`):** thêm `ResumeSequencer` cấp `Resume.seq` tăng nghiêm ngặt trên toàn kết nối điều khiển của từng máy (kèm khóa tuần tự khi nhận nhiều lượt song song) theo đúng `protocol.md §4.3`, giúp các lượt gửi liên tiếp và song song từ Máy tính sang Android chạy thông suốt.
+- **Sửa quyền chụp ảnh & dọn tạm (`ChatScreen.kt`, `TransferReceiver.kt`, `FileStorage.kt`):** cấp quyền URI tường minh cho ứng dụng máy ảnh và yêu cầu quyền `CAMERA` lúc chạy khi bấm **Chụp ảnh**; chuẩn hóa lý do `"no_space"` và dọn sạch file tạm mồ côi.
+
+## [1.12.0] - 2026-12-14
+
+### Added
+- **Trải nghiệm nhắn tin, khay xếp chờ, tạm dừng truyền & tiện ích hằng ngày trên Máy tính (`core/chat_history.py`, `app/chat_history.py`, `core/transfer.py`, `ui/chat*.py`, `ui/conversations.py`, `ui/floating_bubble.py`):**
+  - Lưu bền lịch sử trò chuyện văn bản (`chat_history.json`) kèm hàng chờ tin nhắn ngoại tuyến tự gửi khi máy kia trực tuyến lại; lưu `saved_paths`/`source_paths` trong `history.json` để khôi phục nút **Mở file** / **Hiện trong thư mục** và xem trước ảnh sau khi khởi động lại.
+  - Bổ sung khay xếp chờ đính kèm thống nhất (`AttachmentStagingTray`) trên cả khung chat chính và `WebGuestPage` cho mọi loại file, thư mục và ảnh (chỉ gửi khi bấm **Gửi**), hỗ trợ dán ảnh/file trực tiếp bằng `Ctrl + V` và chọn mục từ menu **Dán từ clipboard** / **Chọn từ clipboard…**.
+  - Bổ sung cơ chế tạm dừng / tiếp tục thủ công (`CAP_PAUSE_V1 = "pause-v1"`, `transfer_pause`/`transfer_resume`) tương thích ngược hoàn toàn `protocol = 1`, kèm nút **Tạm dừng** / **Tiếp tục** trên bong bóng truyền và ưu tiên đẩy lượt xếp hàng lên đầu.
+  - Hỗ trợ ghim thiết bị lên đầu, đặt biệt danh cục bộ, huy hiệu chưa đọc, giữ bản nháp theo từng máy, liên kết bấm được an toàn trong tin nhắn, kéo thả file đã nhận ra ngoài ứng dụng (`QDrag`), avatar riêng cho điện thoại Android, phím tắt `Ctrl + K` / `Ctrl + Shift + V` và menu ngữ cảnh đầy đủ trên `FloatingBubble`.
+- **Lịch sử Clipboard trong RAM, Trình xem Biên lai ký số & Tự động hóa + IPC đầy đủ (`ui/clipboard_history.py`, `ui/receipt_dialog.py`, `core/routing.py`, `core/watch.py`, `app/watch.py`, `app/ipc.py`, `cli/`):**
+  - Hộp thoại **Lịch sử clipboard** (`Ctrl + Shift + V`) lưu tạm trong RAM tối đa 25 mục / 32 MiB (tự xóa khi thoát theo `mvp N9`), hỗ trợ ảnh PNG thu nhỏ trên `ClipboardNote` và sao chép đầy đủ nội dung.
+  - Hộp thoại **Chi tiết biên lai ký số** kiểm tra chữ ký ECDSA P-256, danh sách file/Merkle root và đối chiếu thư mục trên luồng nền; cập nhật động danh sách lượt nhận dở kèm nút **Mở trò chuyện** và đồng bộ thư mục nhận riêng trên `TrustedDeviceRow`.
+  - Bổ sung `exclude_patterns` cho quy tắc phân loại & cổng đẩy tự động, ô chạy thử quy tắc trực quan, lưu bền `watch_state.json`, hỗ trợ file 0 byte và mở rộng đầy đủ tuyến IPC CLI (`transfers pause|resume`, `chat send`, `history list|clear`, `clipboard push`, `routing`, `watch`).
+- **Nâng cấp Web LAN Hub & Chia sẻ qua trình duyệt (`net/web_guest*.py`, `net/web_hub*.py`, `ui/web_guest_page.py`, `net/discovery.py`):**
+  - Chọn card mạng / đổi địa chỉ IP trực tiếp trên `WebGuestPage` không cần khởi động lại máy chủ HTTP; thêm nút chép nhanh mã PIN, ẩn/hiện mật khẩu & mạng ẩn ở QR Wi-Fi, tùy chọn thời hạn phiên (`10`/`30`/`60 phút`/`Không tự tắt`), cảnh báo SSE `session_warning`, gia hạn `+10 phút` (`POST /api/session/extend`), lý do `"timeout"` và SSE keepalive `25 s`.
+  - Duyệt cây thư mục chia sẻ (`GET /api/shared/<id>/tree`), tải lẻ chống path traversal (`?subpath=`), `Content-Length` tính trước chính xác cho luồng ZIP `STORE`, xem trước trực tiếp video/âm thanh qua HTTP Range (khóa `image/svg+xml` không inline), gallery nhiều ảnh có vuốt ngang/phóng to, nén `gzip` tài nguyên tĩnh và chọn danh sách máy nhận khi gửi nhóm `1→N` (`POST /api/relay/reoffer`, hủy ghép đôi, TTL `60 s`, `STREAM_SLOW_DROP_TIMEOUT = 15 s`).
+
+### Changed
+- **Tối ưu đĩa nhận thư mục nhiều file nhỏ (`app/storage_types.py`, `app/storage_resume.py`, `app/storage_part.py`, `app/storage_finalize.py`, `app/storage_recovery.py`):** giảm thời gian nhận `1 000 × 4 KiB` trên Windows NTFS thật từ `39,3 s` xuống `12,92 s` (`77,4 file/s`, nhanh hơn **3,04×**) nhờ cache danh sách tên theo thư mục con, đường dẫn 1 khối `fast_small` (`_MemoryResumeLog`) và nhật ký nối thêm `verified.log` mà giữ nguyên bước đọc kiểm F7 và `O_EXCL` chống ghi đè.
+- **Đồng bộ & tinh gọn bong bóng trò chuyện giữa App, Web Guest và Web LAN Hub (`ui/chat_bubbles_*.py`, `ui/web_guest_page.py`, `net/web_hub_assets.py`):** bỏ nhãn thừa `"Đã lưu"` / `"Đã gửi"` / `"Hoàn tất"` khi truyền xong, thu gọn ảnh thu nhỏ (`48 px` đơn, dải ngang `1×4` `56 px`), và chuyển nút sao chép tin nhắn nằm gọn cạnh giờ gửi ở chân bong bóng (đồng nhất với điện thoại Android).
+
+### Fixed
+- **Sửa lỗi bong bóng tin nhắn thừa khoảng trắng khi chứa chuỗi dài không có dấu cách (`ui/chat_bubbles_base.py`, `ui/chat_bubbles_items.py`, `ui/widgets_display.py`, `ui/web_guest_page.py`):** tính chính xác `heightForWidth` bằng `QTextDocument` trên `WrapAnywhereLabel` và giới hạn bề rộng trên `BubbleRow`, loại bỏ khoảng trắng kéo giãn trên `TextBubble` ở cả giao diện chính và `WebGuestPage`.
+- **Đợt sửa lỗi toàn diện trên Máy tính, Web LAN Hub và CLI/IPC:** bắt buộc xác minh SHA-256 trong `app/updater.py` và lọc `prerelease`; truyền tiến độ thật + lọc `transfer_id` + hỗ trợ song song cho `app/ipc.py`; bảo toàn `rel_path` trong `app/watch.py`; gọi `on_peer_upload_aborted` khi client Web ngắt giữa chừng; khắc phục lỗi sidebar lọc rỗng nhảy sang `empty_state`, `ClipboardNote` cắt chuỗi `> 500` ký tự và dọn PNG tạm sau `Ctrl + V`.
+
 ## [android-v2.1.1] - 2026-12-13
 
 ### Changed

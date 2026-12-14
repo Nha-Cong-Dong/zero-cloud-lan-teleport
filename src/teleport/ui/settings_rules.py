@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
-from teleport.core.routing import RoutingRule, parse_patterns
+from teleport.core.routing import RoutingRule, parse_patterns, test_routing_rules
 from teleport.core.watch import WatchPortalRule
 from teleport.ui import texts, theme
 from teleport.ui.settings_widgets import (
@@ -96,6 +96,12 @@ def _rebuild_pending_receives(self: SettingsPage) -> None:
             left.addWidget(head_label)
             left.addWidget(detail_label)
 
+            open_btn = QPushButton(row)
+            open_btn.setObjectName("openPendingChatButton")
+            open_btn.setText(t("Settings", "Mở trò chuyện"))
+            open_btn.setAccessibleName(texts.fill(t("Settings", "Mở cuộc trò chuyện với {name}"), name=peer))
+            open_btn.clicked.connect(functools.partial(self.open_pending_chat_requested.emit, item.device_id))
+
             cancel_btn = QPushButton(row)
             cancel_btn.setObjectName("cancelPendingButton")
             cancel_btn.setText(t("Settings", "Hủy"))
@@ -109,6 +115,7 @@ def _rebuild_pending_receives(self: SettingsPage) -> None:
             box.setContentsMargins(theme.SPACING[3], theme.SPACING[1], theme.SPACING[3], theme.SPACING[1])
             box.setSpacing(theme.SPACING[2])
             box.addLayout(left, 1)
+            box.addWidget(open_btn, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             box.addWidget(cancel_btn, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
             self._pending_layout.addWidget(row)
@@ -239,15 +246,23 @@ def _rebuild_routing_rules(self: SettingsPage) -> None:
             "file hoặc máy gửi.",
         )
         self.routing_list.setVisible(False)
+        self.routing_test_bar.setVisible(False)
     else:
         hint = t("Settings", "%n quy tắc phân loại thư mục nhận đang cấu hình.", None, count)
         self.routing_list.setVisible(True)
+        self.routing_test_bar.setVisible(True)
+        self.routing_test_input.setPlaceholderText(t("Settings", "Thử tên file (ví dụ: video.mp4, anh.jpg)…"))
         for idx, rule in enumerate(self._routing_rules):
             peer = (
                 self._device_label(rule.device_id) if rule.device_id is not None else t("Settings", "Mọi máy")
             )
             pats = ", ".join(rule.patterns) if rule.patterns else t("Settings", "Mọi file")
-            detail = f"{rule.destination} · {peer} · {pats}"
+            excl = (
+                f" · {t('Settings', 'trừ')}: {', '.join(rule.exclude_patterns)}"
+                if rule.exclude_patterns
+                else ""
+            )
+            detail = f"{rule.destination} · {peer} · {pats}{excl}"
             self._add_rule_card(
                 self.routing_list,
                 self._routing_layout,
@@ -265,6 +280,20 @@ def _rebuild_routing_rules(self: SettingsPage) -> None:
                 on_edit=functools.partial(self._open_edit_routing_dialog, idx),
             )
     self.routing_row.set_text(t("Settings", "Tự phân loại thư mục nhận"), hint)
+    self._update_routing_dry_run()
+
+
+def _update_routing_dry_run(self: SettingsPage, *_args: object) -> None:
+    t = QCoreApplication.translate
+    sample = self.routing_test_input.text().strip()
+    if not sample:
+        self.routing_test_result.setText(t("Settings", "Nhập tên file mẫu để xem trước thư mục đích."))
+        return
+    matched = test_routing_rules(self._routing_rules, filename=sample)
+    if matched is None:
+        self.routing_test_result.setText(t("Settings", "→ Thư mục nhận mặc định"))
+    else:
+        self.routing_test_result.setText(f"→ {matched.name} ({matched.destination})")
 
 
 def _rebuild_watch_portals(self: SettingsPage) -> None:
@@ -297,8 +326,13 @@ def _rebuild_watch_portals(self: SettingsPage) -> None:
         for idx, portal in enumerate(self._watch_portals):
             peer = self._device_label(portal.device_id)
             pats = ", ".join(portal.patterns) if portal.patterns else t("Settings", "Mọi file")
+            excl = (
+                f" · {t('Settings', 'trừ')}: {', '.join(portal.exclude_patterns)}"
+                if portal.exclude_patterns
+                else ""
+            )
             mode = t("Settings", "gồm thư mục con") if portal.recursive else t("Settings", "chỉ cấp ngoài")
-            detail = f"{portal.source_dir} → {peer} · {pats} · {mode}"
+            detail = f"{portal.source_dir} → {peer} · {pats}{excl} · {mode}"
             self._add_rule_card(
                 self.watch_list,
                 self._watch_layout,
@@ -481,6 +515,12 @@ def _open_rule_dialog(self: SettingsPage, *, is_watch: bool, edit_index: int | N
     patterns_edit.setAccessibleName(t("Settings", "Mẫu tên file"))
     form.addRow(t("Settings", "Mẫu tên file"), patterns_edit)
 
+    exclude_edit = QLineEdit(dlg)
+    exclude_edit.setObjectName("ruleExcludeEdit")
+    exclude_edit.setPlaceholderText(t("Settings", "Tùy chọn loại trừ; ví dụ: *.tmp, *.bak"))
+    exclude_edit.setAccessibleName(t("Settings", "Loại trừ mẫu tên file"))
+    form.addRow(t("Settings", "Loại trừ"), exclude_edit)
+
     presets_wrap = QWidget(dlg)
     presets_wrap.setObjectName("rulePresetsRow")
     presets_grid = QGridLayout(presets_wrap)
@@ -515,11 +555,16 @@ def _open_rule_dialog(self: SettingsPage, *, is_watch: bool, edit_index: int | N
     form.addRow(t("Settings", "Chọn nhanh loại file"), presets_wrap)
 
     recursive_cb: QCheckBox | None = None
+    persist_cb: QCheckBox | None = None
     if is_watch:
         recursive_cb = QCheckBox(t("Settings", "Theo dõi cả thư mục con bên trong"), dlg)
         recursive_cb.setObjectName("ruleRecursiveCheckbox")
         recursive_cb.setAccessibleName(t("Settings", "Theo dõi cả thư mục con bên trong"))
         form.addRow("", recursive_cb)
+        persist_cb = QCheckBox(t("Settings", "Nhớ file đã gửi sau khi mở lại ứng dụng"), dlg)
+        persist_cb.setObjectName("rulePersistCheckbox")
+        persist_cb.setAccessibleName(t("Settings", "Nhớ file đã gửi sau khi mở lại ứng dụng"))
+        form.addRow("", persist_cb)
 
     if existing_watch is not None:
         name_edit.setText(existing_watch.name)
@@ -530,8 +575,11 @@ def _open_rule_dialog(self: SettingsPage, *, is_watch: bool, edit_index: int | N
             dev_idx = device_combo.count() - 1
         device_combo.setCurrentIndex(dev_idx)
         patterns_edit.setText(", ".join(existing_watch.patterns))
+        exclude_edit.setText(", ".join(existing_watch.exclude_patterns))
         if recursive_cb is not None:
             recursive_cb.setChecked(existing_watch.recursive)
+        if persist_cb is not None:
+            persist_cb.setChecked(existing_watch.persist_state)
     elif existing_routing is not None:
         name_edit.setText(existing_routing.name)
         dir_edit.setText(existing_routing.destination)
@@ -542,6 +590,7 @@ def _open_rule_dialog(self: SettingsPage, *, is_watch: bool, edit_index: int | N
         if dev_idx >= 0:
             device_combo.setCurrentIndex(dev_idx)
         patterns_edit.setText(", ".join(existing_routing.patterns))
+        exclude_edit.setText(", ".join(existing_routing.exclude_patterns))
 
     error_label = _plain(dlg, object_name="ruleDialogError")
     error_label.setProperty(theme.TONE_PROPERTY, "danger")
@@ -575,6 +624,7 @@ def _open_rule_dialog(self: SettingsPage, *, is_watch: bool, edit_index: int | N
             return
         try:
             patterns = parse_patterns(patterns_edit.text())
+            exclude_patterns = parse_patterns(exclude_edit.text())
             chosen_device = device_combo.currentData()
             if is_watch:
                 if not isinstance(chosen_device, str) or not chosen_device:
@@ -587,7 +637,9 @@ def _open_rule_dialog(self: SettingsPage, *, is_watch: bool, edit_index: int | N
                     source_dir=raw_dir,
                     device_id=chosen_device,
                     patterns=patterns,
+                    exclude_patterns=exclude_patterns,
                     recursive=bool(recursive_cb is not None and recursive_cb.isChecked()),
+                    persist_state=bool(persist_cb is not None and persist_cb.isChecked()),
                     enabled=existing_watch.enabled if existing_watch is not None else True,
                 )
                 if existing_watch is not None and edit_index is not None:
@@ -605,6 +657,7 @@ def _open_rule_dialog(self: SettingsPage, *, is_watch: bool, edit_index: int | N
                     destination=raw_dir,
                     device_id=chosen_device if isinstance(chosen_device, str) else None,
                     patterns=patterns,
+                    exclude_patterns=exclude_patterns,
                     enabled=existing_routing.enabled if existing_routing is not None else True,
                 )
                 if existing_routing is not None and edit_index is not None:

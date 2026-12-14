@@ -52,9 +52,6 @@ async def test_ipc_multi_target_routes_through_send_group(tmp_path: Path, monkey
             keys = [TransferKey(d, Direction.SEND, f"{idx:032x}") for idx, d in enumerate(ids)]
 
             def _emit_done() -> None:
-                cb = node.transfers._on_event
-                if cb is None:
-                    return
                 for key in keys:
                     info = TransferInfo(
                         key=key,
@@ -65,7 +62,7 @@ async def test_ipc_multi_target_routes_through_send_group(tmp_path: Path, monkey
                         done_bytes=7,
                         total_bytes=7,
                     )
-                    cb(TransferFinished(info, TransferResult.DONE, False, None, None, None))
+                    node.transfers._emit(TransferFinished(info, TransferResult.DONE, False, None, None, None))
 
             loop.call_soon(_emit_done)
             return keys

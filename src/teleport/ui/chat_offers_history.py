@@ -30,6 +30,7 @@ from teleport.app.transfers import (
     TransferStatusChanged,
     TransferUpdate,
 )
+from teleport.core.chat_history import ChatDirection, ChatMessageEntry
 from teleport.core.history import HistoryEntry
 from teleport.core.messages import ClipKind
 from teleport.ui import texts
@@ -189,6 +190,10 @@ def _handle(self: ChatView, update: TransferUpdate) -> None:
             existing.apply_file_done(update)
             if existing.file_count == 1 and update.path is not None and is_thumbnailable(update.path):
                 self._request_bubble_thumb(existing, update.path)
+            elif existing.file_count > 1 and existing.saved_paths:
+                img_paths = [p for p in existing.saved_paths if is_thumbnailable(p)]
+                if len(img_paths) >= 2:
+                    self._request_bubble_grid_thumbs(existing, img_paths)
     elif isinstance(update, TransferFinished):
         if update.result is TransferResult.SUSPENDED:
             return  # chỉ khi host dừng: giữ bong bóng như cũ
@@ -253,6 +258,7 @@ def show_clipboard(
     preview: str | None = None,
     image_size: tuple[int, int] | None = None,
     copy_text: str | None = None,
+    image_png: bytes | None = None,
 ) -> ClipboardNote:
     """Note clipboard mới nhất của `device_id` (`ok`: đã chép vào máy này); thay note cũ của luồng đó."""
     with self._changes():
@@ -270,6 +276,7 @@ def show_clipboard(
             preview=preview,
             image_size=image_size,
             copy_text=copy_text,
+            image_png=image_png,
             peer=self._peer(device_id, None),
             at=thread.session_at(),
         )
@@ -320,45 +327,73 @@ def _clipboard_retry_clicked(self: ChatView, note: ClipboardNote) -> None:
 
 
 def add_text_message(
-    self,
+    self: ChatView,
     device_id: str,
     text: str,
     *,
     outgoing: bool,
     msg_id: str = "",
+    status: str = "sent",
+    at: float | None = None,
+    from_history: bool = False,
 ) -> TextBubble:
     """Thêm một bong bóng tin nhắn văn bản vào luồng của `device_id`."""
     with self._changes():
         thread = self._thread(device_id)
+        if msg_id:
+            existing = thread.text_bubble_for(msg_id)
+            if existing is not None:
+                existing.set_status(status)
+                return existing
         bubble = TextBubble(
             device_id,
             text=text,
             outgoing=outgoing,
-            at=thread.session_at(),
+            at=thread.session_at() if at is None else at,
             msg_id=msg_id,
             peer=self._peer(device_id, None),
+            status=status,
+            from_history=from_history,
+        )
+        bubble.retry_clicked.connect(
+            lambda d=device_id, m=msg_id: self.retry_text_requested.emit(d, m) if m else None
         )
         self._show_thread_page(thread)
-        thread.add(bubble, self._next_seq(), new=True, reveal=not outgoing)
+        thread.add(bubble, self._next_seq(), new=not from_history, reveal=not outgoing and not from_history)
         self._mark_changed()
         self._trim(device_id)
         self._update_page()
         return bubble
 
 
+def update_text_status(self: ChatView, device_id: str, msg_id: str, status: str) -> None:
+    """Cập nhật trạng thái giao (`queued`/`sent`/`failed`) cho bong bóng tin nhắn đã có."""
+    thread = self._threads.get(device_id)
+    if thread is None:
+        return
+    bubble = thread.text_bubble_for(msg_id)
+    if bubble is not None:
+        bubble.set_status(status)
+
+
 # ---- Lịch sử --------------------------------------------------------------------------------
 
 
-def load_history(self: ChatView, device_id: str, entries: Sequence[HistoryEntry]) -> None:
-    """Lịch sử của `device_id` (mới nhất trước hay bất kỳ thứ tự); chỉ áp khi luồng đang mở và đang
-    LOADING. Mục trùng khóa với bất kỳ bong bóng nào bị bỏ."""
+def load_history(
+    self: ChatView,
+    device_id: str,
+    entries: Sequence[HistoryEntry],
+    chat_entries: Sequence[ChatMessageEntry] = (),
+) -> None:
+    """Lịch sử truyền file và tin nhắn văn bản của `device_id`; gộp theo mốc thời gian."""
     thread = self._threads.get(device_id)
     if device_id != self._device_id or thread is None or thread.history_state is not HistoryState.LOADING:
         return
     with self._changes():
         peer = self._peer(device_id, None)
         seen = thread.keys()
-        fresh: list[HistoryEntry] = []
+        seen_msgs = thread.text_msg_ids()
+        combined: list[tuple[float, HistoryEntry | ChatMessageEntry]] = []
         for entry in entries:
             if not isinstance(entry, HistoryEntry) or entry.device_id != device_id:
                 continue
@@ -366,25 +401,62 @@ def load_history(self: ChatView, device_id: str, entries: Sequence[HistoryEntry]
             if key in seen:
                 continue  # trùng khóa với bong bóng đã có (của phiên hay lịch sử)
             seen.add(key)
-            fresh.append(entry)
+            combined.append((entry.finished_at.timestamp(), entry))
+        for msg in chat_entries:
+            if not isinstance(msg, ChatMessageEntry) or msg.device_id != device_id:
+                continue
+            if msg.msg_id in seen_msgs:
+                continue
+            seen_msgs.add(msg.msg_id)
+            combined.append((msg.created_at.timestamp(), msg))
         # Chỉ dựng phần còn chỗ dưới `MAX_THREAD_BUBBLES` (mới nhất trước): mục cũ hơn sẽ bị `_trim`
         # gỡ ngay, mà gỡ ở phía trên chỗ neo của `add_many` thì luồng đang cuộn lên bị kéo xuống cuối.
         import teleport.ui.chat as _chat
 
         room = max(0, _chat.MAX_THREAD_BUBBLES - len(thread.bubbles()))
-        fresh.sort(key=lambda e: e.finished_at, reverse=True)
+        combined.sort(key=lambda item: item[0], reverse=True)
         batch: list[tuple[Bubble, int]] = []
-        for entry in fresh[:room]:
-            bubble = HistoryBubble(entry, peer=peer, receive_dir=self._receive_dir)
+        for ts, item in combined[:room]:
+            if isinstance(item, ChatMessageEntry):
+                tb = TextBubble(
+                    device_id,
+                    text=item.text,
+                    outgoing=item.direction is ChatDirection.SEND,
+                    at=ts,
+                    msg_id=item.msg_id,
+                    peer=peer,
+                    status=item.status.value,
+                    from_history=True,
+                )
+                tb.retry_clicked.connect(
+                    lambda d=device_id, m=item.msg_id: self.retry_text_requested.emit(d, m)
+                )
+                batch.append((tb, self._next_seq()))
+                continue
+            bubble = HistoryBubble(item, peer=peer, receive_dir=self._receive_dir)
             bubble.set_receipt_available(self._receipt_export_available)
             bubble.open_clicked.connect(lambda b=bubble: self._open_history(b))
             bubble.open_file_clicked.connect(lambda b=bubble: self._open_history_file(b))
+            bubble.resend_clicked.connect(lambda paths, d=device_id: self._resend_history_clicked(d, paths))
             bubble.export_receipt_clicked.connect(lambda k=bubble.key: self.export_receipt_requested.emit(k))
             bubble.thumbnail_clicked.connect(self._open_thumb_preview)
-            if entry.file_count == 1 and entry.saved_path:
-                saved = Path(entry.saved_path)
-                if saved.is_absolute() and is_thumbnailable(saved):
-                    self._request_bubble_thumb(bubble, saved)
+            if item.file_count == 1:
+                raw_single = item.saved_path or (item.source_paths[0] if item.source_paths else None)
+                if raw_single:
+                    single = Path(raw_single)
+                    if single.is_absolute() and is_thumbnailable(single):
+                        self._request_bubble_thumb(bubble, single)
+            elif item.file_count > 1:
+                raw_paths = item.saved_paths if item.saved_paths else item.source_paths
+                if raw_paths:
+                    cand_paths = [Path(s) for s in raw_paths]
+                elif item.direction is Direction.RECEIVE and item.saved_path and item.names:
+                    parent = Path(item.saved_path).parent
+                    cand_paths = [parent / name for name in item.names]
+                else:
+                    cand_paths = []
+                if len([p for p in cand_paths if p.is_absolute() and is_thumbnailable(p)]) >= 2:
+                    self._request_bubble_grid_thumbs(bubble, cand_paths)
             batch.append((bubble, self._next_seq()))
         if batch:
             thread.add_many(batch)
@@ -424,6 +496,7 @@ def _thread(self: ChatView, device_id: str) -> ChatThread:
             exit_prev=self._focus_before_thread,
         )
         thread.unseen_changed.connect(lambda count, i=device_id: self._on_unseen(i, count))
+        thread.scrolled_up_changed.connect(lambda up, i=device_id: self._on_scrolled_up(i, up))
         self._threads[device_id] = thread
         self.threads.addWidget(thread)
         self._apply_thread_names(thread)
@@ -450,6 +523,9 @@ def _add_bubble(self: ChatView, key: TransferKey, *, arrive: bool = True) -> Tra
     seq = self._next_seq()
     bubble.setProperty("teleport_seq", seq)
     bubble.cancel_clicked.connect(lambda b=bubble: self._cancel_clicked(b))
+    bubble.pause_clicked.connect(lambda b=bubble: self._pause_clicked(b))
+    bubble.resume_clicked.connect(lambda b=bubble: self._resume_clicked(b))
+    bubble.prioritize_clicked.connect(lambda b=bubble: self._prioritize_clicked(b))
     bubble.open_clicked.connect(lambda b=bubble: self._open_transfer(b))
     bubble.open_file_clicked.connect(lambda b=bubble: self._open_transfer_file(b))
     bubble.export_receipt_clicked.connect(lambda k=bubble.key: self.export_receipt_requested.emit(k))
@@ -519,11 +595,20 @@ def _set_new_count(self: ChatView, count: int, *, force: bool = False) -> None:
         )
     if self.new_button.isHidden() == shown:
         self.new_button.setVisible(shown)
+    thread = self._current_thread()
+    show_scroll = not shown and thread is not None and thread.is_scrolled_far_up()
+    if self.scroll_bottom_button.isHidden() == show_scroll:
+        self.scroll_bottom_button.setVisible(show_scroll)
 
 
 def _on_unseen(self: ChatView, device_id: str, count: int) -> None:
     if device_id == self._device_id:
         self._set_new_count(count)
+
+
+def _on_scrolled_up(self: ChatView, device_id: str, _up: bool) -> None:
+    if device_id == self._device_id:
+        self._set_new_count(self._new_count())
 
 
 def _on_new_clicked(self: ChatView) -> None:

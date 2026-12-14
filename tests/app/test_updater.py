@@ -94,6 +94,7 @@ def test_download_and_apply_update_installer(tmp_path: Path):
 
     ok = updater.apply_update_installer(
         installer_path,
+        expected_sha256=updater.compute_file_sha256(installer_path),
         silent=True,
         launcher=_fake_launcher,
     )
@@ -131,3 +132,82 @@ def test_apply_update_installer_sha256_verification(tmp_path: Path):
     )
     assert rejected is False
     assert len(launched) == 1
+
+    # Thiếu hash (None) -> Mặc định từ chối khởi chạy để đảm bảo an toàn
+    missing_hash = updater.apply_update_installer(
+        dummy_installer,
+        expected_sha256=None,
+        launcher=lambda cmd: launched.append(cmd) or True,
+    )
+    assert missing_hash is False
+    assert len(launched) == 1
+
+
+def test_check_for_update_filters_prerelease_and_reads_sha256sums():
+    expected_digest = "a" * 64
+    fake_releases = [
+        {
+            "tag_name": "v2.5.0-beta.1",
+            "draft": False,
+            "prerelease": True,
+            "html_url": "https://example.com/beta",
+            "body": "Bản thử nghiệm",
+            "assets": [{"name": "teleport-setup-2.5.0-beta.1.exe", "size": 100, "browser_download_url": "u"}],
+        },
+        {
+            "tag_name": "v2.4.0",
+            "draft": False,
+            "prerelease": False,
+            "html_url": "https://example.com/v2.4.0",
+            "body": "Ghi chú phát hành chính thức",
+            "assets": [
+                {
+                    "name": "teleport-setup-2.4.0-x64.exe",
+                    "size": 15_000_000,
+                    "browser_download_url": "https://example.com/setup.exe",
+                },
+                {
+                    "name": "SHA256SUMS.txt",
+                    "size": 200,
+                    "browser_download_url": "https://example.com/SHA256SUMS.txt",
+                },
+            ],
+        },
+    ]
+
+    sums_content = f"{expected_digest}  teleport-setup-2.4.0-x64.exe\n"
+    info = updater.check_for_update(
+        current_version="1.11.0",
+        fetcher=lambda url, timeout: fake_releases,
+        text_fetcher=lambda url, timeout: sums_content,
+        platform="win32",
+    )
+    assert info is not None
+    assert info.version == "v2.4.0"
+    assert info.expected_sha256 == expected_digest
+    assert info.release_notes == "Ghi chú phát hành chính thức"
+
+
+def test_download_update_installer_supports_cancel(tmp_path: Path):
+    import threading
+
+    import pytest
+
+    info = updater.UpdateInfo(
+        version="v2.1.0",
+        current_version="1.0.0",
+        is_newer=True,
+        release_url="https://example.com/releases/v2.1.0",
+        download_url="https://example.com/setup.exe",
+        asset_name="setup.exe",
+        asset_size=1024,
+    )
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(updater.UpdateDownloadCancelled):
+        updater.download_update_installer(
+            info,
+            dest_dir=tmp_path,
+            downloader=lambda url, dest, cb, timeout: dest,
+            cancel_event=cancel,
+        )

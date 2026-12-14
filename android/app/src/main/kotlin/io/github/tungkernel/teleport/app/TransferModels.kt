@@ -25,6 +25,7 @@ enum class TransferNoteKey {
     WAITING_ACCEPT,
     SENDING,
     RECEIVING,
+    PAUSED,
     VERIFYING,
     SAVING_FILES,
     RETRYING_BAD_BLOCKS,
@@ -38,6 +39,7 @@ enum class TransferNoteKey {
     PEER_CANCELLED,
     SEND_FAILED,
     SOURCE_READ_FAILED,
+    SOURCE_CHANGED,
     VERIFY_FAILED,
     TRANSFER_FAILED,
 }
@@ -50,6 +52,7 @@ private val NOTE_TRANSLATIONS: Map<TransferNoteKey, Pair<String, String>> =
         TransferNoteKey.WAITING_ACCEPT to ("Đang chờ chấp nhận..." to "Waiting for acceptance..."),
         TransferNoteKey.SENDING to ("Đang gửi file..." to "Sending files..."),
         TransferNoteKey.RECEIVING to ("Đang nhận file..." to "Receiving files..."),
+        TransferNoteKey.PAUSED to ("Đã tạm dừng" to "Paused"),
         TransferNoteKey.VERIFYING to ("Đang kiểm tra toàn vẹn..." to "Verifying integrity..."),
         TransferNoteKey.SAVING_FILES to ("Đang lưu file..." to "Saving files..."),
         TransferNoteKey.RETRYING_BAD_BLOCKS to ("Đang tải lại khối lỗi..." to "Retrying damaged blocks..."),
@@ -67,6 +70,9 @@ private val NOTE_TRANSLATIONS: Map<TransferNoteKey, Pair<String, String>> =
         TransferNoteKey.PEER_CANCELLED to ("Máy kia đã hủy" to "Cancelled by peer"),
         TransferNoteKey.SEND_FAILED to ("Không gửi được lời mời truyền file" to "Failed to send transfer offer"),
         TransferNoteKey.SOURCE_READ_FAILED to ("Không đọc được file nguồn để gửi" to "Failed to read source file"),
+        TransferNoteKey.SOURCE_CHANGED to (
+            "File nguồn đã thay đổi khi đang gửi" to "Source file changed while sending"
+        ),
         TransferNoteKey.VERIFY_FAILED to ("Kiểm tra toàn vẹn thất bại" to "Integrity verification failed"),
         TransferNoteKey.TRANSFER_FAILED to ("Truyền file thất bại" to "Transfer failed"),
     )
@@ -126,6 +132,7 @@ data class ConnectedPeerEndpoint(
     val port: Int,
     val peerCert: PeerCert,
     val controlIsServer: Boolean,
+    val peerCapabilities: Set<String> = emptySet(),
 )
 
 /** Tập cấu hình phụ thuộc để khởi tạo [TransferEngine]. */
@@ -135,12 +142,16 @@ data class TransferEngineConfig(
     val localHelloProvider: () -> Hello,
     val stagingRoot: File,
     val exporterProvider: () -> ReceiveExporter,
+    val exporterForPeerProvider: ((String) -> ReceiveExporter)? = null,
     val diskExecutor: DiskExecutor,
     val controlLink: ControlLinkProvider,
     val settingsProvider: () -> AppSettings,
     val socketBinder: SocketBinder,
     val wakeGuard: TransferWakeGuard = NoOpWakeGuard,
     val onTerminalTransfer: ((TransferSnapshot) -> Unit)? = null,
+    val onTransferCompleted: ((TransferSnapshot, Map<Int, String>) -> Unit)? = null,
+    val tombstoneStore: TombstoneStore? = null,
+    val deltaIndexStore: DeltaIndexStore? = null,
     val sendSourceResolver: (SendSourceDescriptor, FileEntry) -> SendFileSource? = ::defaultSendSourceResolver,
 )
 

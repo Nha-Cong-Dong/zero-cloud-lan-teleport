@@ -35,6 +35,9 @@ MAX_NAME_CANDIDATES = 100_000  # trần an toàn nội bộ khi chọn tên (doc
 TEMP_RETENTION = 7 * 24 * 3600.0
 STATE_READ_CHUNK = 1 << 20  # cỡ đoạn khi đọc lại hay gộp `.state`; đọc lúc dùng (test vá)
 TRANSFER_RECORD_NAME = "transfer.json"
+VERIFIED_LOG_NAME = "verified.log"
+VERIFIED_CHECKPOINT_INTERVAL = 16
+MAX_VERIFIED_LOG_BYTES = 65_536
 # Cờ của MoveFileExW (chỉ dùng trên Windows; architecture mục 4, ghi chú nền tảng).
 MOVEFILE_REPLACE_EXISTING = 0x1
 MOVEFILE_WRITE_THROUGH = 0x8
@@ -44,7 +47,7 @@ _MOUNTINFO_PATH = "/proc/self/mountinfo"
 # Bố cục `<transfer_id>/` (architecture mục 4; `file_index` 0…999). Luôn `fullmatch`; lớp
 # `[0-9]` chứ không `\d` (khớp cả chữ số Unicode).
 _LAYOUT_RE = re.compile(
-    r"transfer\.json|(0|[1-9][0-9]{0,2})\.(part|state)"
+    r"transfer\.json|verified\.log|(0|[1-9][0-9]{0,2})\.(part|state)"
     r"|(transfer\.json|(0|[1-9][0-9]{0,2})\.state)\.[0-9a-f]{16}\.tmp"
 )
 _LAYOUT_TMP_RE = re.compile(r"(transfer\.json|(0|[1-9][0-9]{0,2})\.state)\.[0-9a-f]{16}\.tmp")
@@ -65,6 +68,7 @@ _PART_REOPEN_FLAGS = os.O_RDWR | _O_BINARY | _O_NOFOLLOW | _O_CLOEXEC | _O_NONBL
 _RESERVE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY | _O_NOFOLLOW | _O_CLOEXEC
 _ATOMIC_TMP_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW | _O_BINARY | _O_CLOEXEC
 _APPEND_FLAGS = os.O_WRONLY | os.O_APPEND | _O_BINARY | _O_NOFOLLOW | _O_CLOEXEC | _O_NONBLOCK
+_VERIFIED_LOG_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_APPEND | _O_BINARY | _O_NOFOLLOW | _O_CLOEXEC
 _READ_FLAGS = os.O_RDONLY | _O_BINARY | _O_NOFOLLOW | _O_CLOEXEC | _O_NONBLOCK
 
 # Chỉ dùng trên Linux/macOS. Windows tạo `.teleport` và `<transfer_id>` không truyền mode: từ

@@ -177,10 +177,12 @@ from PySide6.QtGui import (
     QDragMoveEvent,
     QDropEvent,
     QGuiApplication,
+    QKeySequence,
     QPainter,
     QPaintEvent,
     QPen,
     QResizeEvent,
+    QShortcut,
     QShowEvent,
 )
 from PySide6.QtWidgets import (
@@ -612,6 +614,7 @@ class MainWindow(QMainWindow):
     onboarding_dismissed_requested = Signal()
     machine_pause_toggled = Signal(bool)
     machine_hidden_toggled = Signal(bool)
+    clipboard_history_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -1390,7 +1393,7 @@ class MainWindow(QMainWindow):
         self.onboarding_close_button.set_label(QCoreApplication.translate("MainWindow", "Đóng hướng dẫn"))
 
     def _update_paired(self) -> None:
-        self._has_paired = self.conversations.model.rowCount() > 0
+        self._has_paired = self.conversations.model.unfiltered_count() > 0
         self._refresh_nearby_card()
         self._update_onboarding_card(animate=True)
         self._update_stream(animate=True)
@@ -1659,7 +1662,9 @@ class MainWindow(QMainWindow):
     # ---- Sự kiện -----------------------------------------------------------------------------
 
     def _window_drop_target(self) -> tuple[str, str] | None:
-        if self._state is not ViewState.RUNNING or self.pages.current_page is not Page.HOME:
+        if self._state is not ViewState.RUNNING:
+            return None
+        if self.pages.current_page not in (Page.HOME, Page.SETTINGS, Page.DISCOVER):
             return None
         view = self.conversations.current_device()
         if view is None or not can_receive_files(view):
@@ -1842,7 +1847,39 @@ class MainWindow(QMainWindow):
             self, Shortcut.NEXT_CONVERSATION, lambda: self._step_conversation(1), auto_repeat=True
         )
         self._fullscreen_action = make(self, Shortcut.TOGGLE_FULLSCREEN, self.toggle_fullscreen)
+        self._info_panel_shortcut = QShortcut(QKeySequence("Ctrl+I"), self)
+        self._info_panel_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        self._info_panel_shortcut.setAutoRepeat(False)
+        self._info_panel_shortcut.activated.connect(self._toggle_info_panel_shortcut)
+        self._search_conv_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
+        self._search_conv_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        self._search_conv_shortcut.setAutoRepeat(False)
+        self._search_conv_shortcut.activated.connect(self._focus_conversation_filter)
+        self._open_dir_alt_shortcut = QShortcut(QKeySequence("Ctrl+Shift+O"), self)
+        self._open_dir_alt_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        self._open_dir_alt_shortcut.setAutoRepeat(False)
+        self._open_dir_alt_shortcut.activated.connect(self._open_receive_dir_shortcut)
+        self._clip_history_shortcut = QShortcut(QKeySequence("Ctrl+Shift+V"), self)
+        self._clip_history_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        self._clip_history_shortcut.setAutoRepeat(False)
+        self._clip_history_shortcut.activated.connect(self.clipboard_history_requested.emit)
         self._shortcuts_ready = True
+
+    def _toggle_info_panel_shortcut(self) -> None:
+        if self._state is not ViewState.RUNNING or self.pages.current_page is not Page.HOME:
+            return
+        chat = self.transfers_area.findChild(QWidget, "chatView")
+        toggle = getattr(chat, "_on_header_info_toggled", None)
+        if callable(toggle):
+            toggle()
+
+    def _focus_conversation_filter(self) -> None:
+        if self._state is not ViewState.RUNNING or self.pages.current_page is not Page.HOME:
+            return
+        if self.conversations.model.unfiltered_count() > 0:
+            self.conversations.filter_edit.setVisible(True)
+            self.conversations.filter_edit.setFocus(Qt.FocusReason.ShortcutFocusReason)
+            self.conversations.filter_edit.selectAll()
 
     def _update_shortcuts(self) -> None:
         """Bật/tắt phím tắt theo `ViewState`, trang hiện tại và thư mục nhận (xem docstring module)."""

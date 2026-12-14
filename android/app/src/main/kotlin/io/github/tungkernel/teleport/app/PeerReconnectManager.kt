@@ -16,7 +16,7 @@ internal class PeerReconnectManager(
     private val scope: CoroutineScope,
     private val isActiveNode: () -> Boolean,
     private val isPeerOnline: (String) -> Boolean,
-    private val hasReconnectingTransfer: (String) -> Boolean,
+    private val shouldReconnectPeer: (String) -> Boolean,
     private val lookupTrustedLastAddress: (String) -> Pair<String, Int>?,
     private val lookupDiscovered: (String) -> DiscoveredDevice?,
     private val dialPeer: suspend (String, List<String>, Int) -> Unit,
@@ -34,11 +34,20 @@ internal class PeerReconnectManager(
         jobs.clear()
     }
 
+    fun scheduleAll(
+        deviceIds: Iterable<String>,
+        forceImmediate: Boolean = false,
+    ) {
+        for (id in deviceIds) {
+            scheduleIfNeeded(id, forceImmediate = forceImmediate)
+        }
+    }
+
     fun scheduleIfNeeded(
         deviceId: String,
         forceImmediate: Boolean = false,
     ) {
-        if (!isActiveNode() || isPeerOnline(deviceId) || !hasReconnectingTransfer(deviceId)) {
+        if (!isActiveNode() || isPeerOnline(deviceId) || !shouldReconnectPeer(deviceId)) {
             return
         }
         if (forceImmediate) {
@@ -55,10 +64,10 @@ internal class PeerReconnectManager(
         deviceId: String,
         immediateFirst: Boolean,
     ) {
-        var backoffSec = Links.RETRY_BASE
+        var backoffSec = FOREGROUND_RETRY_BASE_SEC
         var skipDelay = immediateFirst
         var keepTrying = true
-        while (keepTrying && hasReconnectingTransfer(deviceId) && !isPeerOnline(deviceId)) {
+        while (keepTrying && isActiveNode() && shouldReconnectPeer(deviceId) && !isPeerOnline(deviceId)) {
             if (!skipDelay) {
                 delay((backoffSec * MILLIS_PER_SEC).toLong())
                 backoffSec = minOf(backoffSec * BACKOFF_FACTOR, Links.RETRY_MAX)
@@ -69,7 +78,7 @@ internal class PeerReconnectManager(
     }
 
     private suspend fun attemptReconnectOnce(deviceId: String): Boolean {
-        if (!hasReconnectingTransfer(deviceId) || isPeerOnline(deviceId)) {
+        if (!isActiveNode() || !shouldReconnectPeer(deviceId) || isPeerOnline(deviceId)) {
             return false
         }
         val target = resolveTargetEndpoint(deviceId) ?: return true
@@ -92,6 +101,7 @@ internal class PeerReconnectManager(
 
     companion object {
         private const val MILLIS_PER_SEC = 1000.0
+        private const val FOREGROUND_RETRY_BASE_SEC = 2.0
         private const val BACKOFF_FACTOR = 2.0
     }
 }
@@ -112,10 +122,14 @@ internal fun syncTrustedPeerRename(
     }.getOrDefault(currentName)
 }
 
-internal fun hasReconnectingTransferForPeer(
+internal fun hasPendingTransferForPeer(
     transfers: List<TransferSnapshot>,
     deviceId: String,
-): Boolean = transfers.any { it.peerDeviceId == deviceId && it.status == TransferStatus.RECONNECTING }
+): Boolean =
+    transfers.any {
+        it.peerDeviceId == deviceId &&
+            (it.status == TransferStatus.RECONNECTING || it.status == TransferStatus.QUEUED)
+    }
 
 internal fun buildPeerStatusSnapshot(
     devices: List<io.github.tungkernel.teleport.trust.TrustedDevice>,
@@ -153,7 +167,11 @@ internal fun buildLocalHello(
         name = deviceName,
         appVersion = appVersion,
         os = osName,
-        capabilities = emptyList(),
+        capabilities =
+            listOf(
+                io.github.tungkernel.teleport.core.MessageRules.CAP_SWARM_V1,
+                io.github.tungkernel.teleport.core.MessageRules.CAP_PAUSE_V1,
+            ),
     )
 
 internal fun createPairingResponderForNode(
@@ -220,6 +238,7 @@ internal class PairingDriverContext(
     val monotonicSec: () -> Double,
     val recordRecentCodes: (io.github.tungkernel.teleport.core.PairingSlot) -> Int,
     val awaitDecision: suspend (PairingPrompt) -> Boolean,
+    val lookupExistingName: (String) -> String? = { null },
     val savePeer: (io.github.tungkernel.teleport.core.DeviceCert, String, String, String, Int) -> Unit,
 )
 
@@ -247,6 +266,7 @@ internal suspend fun drivePairingActionsForNode(
                         expiresAtMs =
                             System.currentTimeMillis() +
                                 (io.github.tungkernel.teleport.core.PairingTimings.CONFIRM_TIMEOUT * 1000.0).toLong(),
+                        knownName = ctx.lookupExistingName(action.peerDeviceId),
                     )
             }
             is io.github.tungkernel.teleport.core.PairingAction.SavePeer ->

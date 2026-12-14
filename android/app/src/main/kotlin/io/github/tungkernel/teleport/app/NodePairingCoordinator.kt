@@ -34,6 +34,7 @@ internal class NodePairingCoordinator(
     initialAccepting: Boolean,
     private val currentHello: () -> Hello,
     private val lookupExistingFingerprint: (String) -> String?,
+    private val lookupExistingName: (String) -> String? = { null },
     private val savePeer: (DeviceCert, String, String, String, Int) -> Unit,
 ) {
     private val gateLock = Any()
@@ -46,6 +47,9 @@ internal class NodePairingCoordinator(
 
     private val _prompt = MutableStateFlow<PairingPrompt?>(null)
     val prompt: StateFlow<PairingPrompt?> = _prompt.asStateFlow()
+
+    private val _inProgress = MutableStateFlow(false)
+    val inProgress: StateFlow<Boolean> = _inProgress.asStateFlow()
 
     fun setAccepting(accepting: Boolean) {
         synchronized(gateLock) {
@@ -77,6 +81,7 @@ internal class NodePairingCoordinator(
                 } ?: return@withLock PairingOutcome.PEER_BUSY
             var outcome = PairingOutcome.CONNECTION_LOST
             var conn: TeleportConnection? = null
+            _inProgress.value = true
             try {
                 val opened =
                     TeleportClient.openPairing(
@@ -91,6 +96,7 @@ internal class NodePairingCoordinator(
                 return@withLock outcome
             } finally {
                 _prompt.value = null
+                _inProgress.value = false
                 activeDecision = null
                 conn?.close()
                 synchronized(gateLock) {
@@ -121,11 +127,13 @@ internal class NodePairingCoordinator(
         val existingFp = lookupExistingFingerprint(conn.peer.hello.deviceId)
         val responder = createPairingResponderForNode(identity.fingerprint, conn, nonce, existingFp)
         val holder = PairingOutcomeHolder()
+        _inProgress.value = true
         try {
             val ctx = buildContext(conn, { ev, t -> responder.handle(ev, t) }, holder, responderSlot = slot)
             runPairingSessionLoop(ctx, PairingEvent.MessageReceived(req))
         } finally {
             _prompt.value = null
+            _inProgress.value = false
             activeDecision = null
             synchronized(gateLock) {
                 pairingGate.finish(slot, holder.outcome, monotonicSec())
@@ -166,6 +174,7 @@ internal class NodePairingCoordinator(
                 }
             },
             awaitDecision = ::awaitUserDecision,
+            lookupExistingName = lookupExistingName,
             savePeer = savePeer,
         )
 

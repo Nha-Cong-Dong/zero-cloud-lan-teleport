@@ -298,11 +298,15 @@ async def test_web_guest_token_brute_force_rate_limit(temp_dirs: tuple[Path, Pat
 
     try:
         async with SimpleHttpClient(base_url=f"http://127.0.0.1:{port}") as client:
-            for _ in range(5):
+            for _ in range(4):
                 resp = await client.get("/api/info", params={"token": "bad"})
                 assert resp.status_code == 403
 
-            # Lần thứ 6 bị khóa 429 kể cả khi thử gửi đúng token
+            # Lần sai thứ 5 chạm ngưỡng khóa -> trả ngay 429
+            fifth = await client.get("/api/info", params={"token": "bad"})
+            assert fifth.status_code == 429
+
+            # Lần thứ 6 vẫn bị khóa 429 kể cả khi thử gửi đúng token
             locked_resp = await client.get("/api/info", params={"token": "real_secret"})
             assert locked_resp.status_code == 429
     finally:
@@ -672,14 +676,23 @@ async def test_web_guest_pin_auth_and_shared_lockout(temp_dirs: tuple[Path, Path
                 info = await authed.get("/api/info")
                 assert info.status_code == 200
 
-            # 5. Nhập sai PIN 5 lần liên tiếp -> 5 lần trả 403, lần thứ 6 bị khóa 429 cho cả PIN & token đúng
-            for _ in range(5):
+            # 5. Nhập sai PIN 5 lần liên tiếp -> 4 lần trả 403, lần thứ 5 chạm ngưỡng trả ngay 429
+            for idx in range(4):
                 r_bad = await client.post(
                     "/api/auth",
                     content=json.dumps({"pin": "000000"}).encode("utf-8"),
                     headers=json_hdr,
                 )
                 assert r_bad.status_code == 403
+                assert r_bad.json()["remaining_attempts"] == 4 - idx
+
+            r_fifth = await client.post(
+                "/api/auth",
+                content=json.dumps({"pin": "000000"}).encode("utf-8"),
+                headers=json_hdr,
+            )
+            assert r_fifth.status_code == 429
+            assert r_fifth.json()["retry_after"] >= 1
 
             r_locked_pin = await client.post(
                 "/api/auth",
@@ -1052,3 +1065,135 @@ async def test_web_guest_theme_font_live_appearance_and_stop_sse(temp_dirs: tupl
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
         await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_web_guest_folder_tree_subpath_media_zip_gzip_and_extend(
+    temp_dirs: tuple[Path, Path],
+) -> None:
+    """Duyệt thư mục, tải file lẻ, phát media/chặn SVG inline, ZIP Content-Length, gzip, gia hạn."""
+    import gzip as _gzip
+
+    upload_dir, share_dir = temp_dirs
+    folder = share_dir / "photos_album"
+    sub = folder / "nested"
+    sub.mkdir(parents=True)
+    (folder / "clip.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"A" * 64)
+    (sub / "note.txt").write_text("xin chao", encoding="utf-8")
+    svg_file = share_dir / "vector.svg"
+    svg_file.write_text("<svg xmlns='http://www.w3.org/2000/svg'></svg>", encoding="utf-8")
+    secret = share_dir / "outside_secret.txt"
+    secret.write_text("TOP_SECRET", encoding="utf-8")
+
+    server = WebGuestHttpServer(token="w3tok", upload_dir=upload_dir, inactivity_timeout=300.0)
+    folder_id = server.add_shared_file(folder)
+    svg_id = server.add_shared_file(svg_file)
+    port = await server.start(host="127.0.0.1", port=0)
+    try:
+        async with SimpleHttpClient(base_url=f"http://127.0.0.1:{port}") as client:
+            # 1. Gzip static /hub.js
+            gz_resp = await client.get("/hub.js?token=w3tok", headers={"Accept-Encoding": "gzip"})
+            assert gz_resp.status_code == 200
+            gz_hdrs = {k.lower(): v for k, v in gz_resp.headers.items()}
+            assert gz_hdrs.get("content-encoding") == "gzip"
+            assert b"ZclHub" in _gzip.decompress(gz_resp.content)
+
+            # 2. Folder tree API
+            tree_resp = await client.get(f"/api/shared/{folder_id}/tree?token=w3tok")
+            assert tree_resp.status_code == 200
+            tree_data = tree_resp.json()
+            assert tree_data["id"] == folder_id
+            paths = {e["rel_path"]: e for e in tree_data["files"]}
+            assert "clip.mp4" in paths and paths["clip.mp4"]["is_media"] is True
+            assert "nested/note.txt" in paths
+
+            # 3. Single file inside folder via ?subpath= + inline video + traversal blocked
+            sub_dl = await client.get(f"/api/download/{folder_id}?token=w3tok&subpath=nested/note.txt")
+            assert sub_dl.status_code == 200
+            assert sub_dl.text == "xin chao"
+
+            vid_inline = await client.get(f"/api/download/{folder_id}?token=w3tok&subpath=clip.mp4&inline=1")
+            assert vid_inline.status_code == 200
+            vid_hdrs = {k.lower(): v for k, v in vid_inline.headers.items()}
+            assert "inline" in vid_hdrs.get("content-disposition", "")
+            assert vid_hdrs.get("content-type") == "video/mp4"
+
+            trav = await client.get(f"/api/download/{folder_id}?token=w3tok&subpath=../outside_secret.txt")
+            assert trav.status_code in (400, 403, 404)
+
+            # 4. SVG must never be served inline (XSS guard)
+            svg_resp = await client.get(f"/api/download/{svg_id}?token=w3tok&inline=1")
+            assert svg_resp.status_code == 200
+            svg_hdrs = {k.lower(): v for k, v in svg_resp.headers.items()}
+            assert "attachment" in svg_hdrs.get("content-disposition", "")
+
+            # 5. ZIP download carries exact Content-Length
+            zip_resp = await client.get(f"/api/download/{folder_id}?token=w3tok")
+            assert zip_resp.status_code == 200
+            zip_hdrs = {k.lower(): v for k, v in zip_resp.headers.items()}
+            assert int(zip_hdrs.get("content-length", "0")) == len(zip_resp.content)
+            assert zip_resp.content[:2] == b"PK"
+
+            # 6. Extend session API
+            ext = await client.post(
+                "/api/session/extend?token=w3tok",
+                content=b"{}",
+                headers={"Content-Type": "application/json"},
+            )
+            assert ext.status_code == 200
+            ext_data = ext.json()
+            assert ext_data["ok"] is True
+            assert float(ext_data["remaining"]) >= 800.0
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_web_guest_session_timeout_emits_timeout_reason(temp_dirs: tuple[Path, Path]) -> None:
+    """Phiên tự hết hạn gửi `reason: 'timeout'` qua SSE thay vì `closed`."""
+    upload_dir, _ = temp_dirs
+    timed_out = asyncio.Event()
+    server = WebGuestHttpServer(
+        token="tout_tok",
+        upload_dir=upload_dir,
+        inactivity_timeout=0.35,
+        on_session_timeout=timed_out.set,
+    )
+    port = await server.start(host="127.0.0.1", port=0)
+    writer = None
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        req = f"GET /api/events?token=tout_tok HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode("ascii")
+        writer.write(req)
+        await writer.drain()
+        await asyncio.wait_for(reader.readuntil(b"event: init"), timeout=2.0)
+        raw = await asyncio.wait_for(reader.readuntil(b'"timeout"}'), timeout=3.0)
+        assert b"event: session_expired" in raw
+        await asyncio.wait_for(timed_out.wait(), timeout=2.0)
+    finally:
+        if writer is not None:
+            writer.close()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_web_guest_manager_update_display_ip_without_restart(temp_dirs: tuple[Path, Path]) -> None:
+    """Đổi IP hiển thị cập nhật URL/QR ngay mà vẫn giữ nguyên cổng và token."""
+    from teleport.app.web_guest import WebGuestManager
+
+    upload_dir, _ = temp_dirs
+    mgr = WebGuestManager(receive_dir=upload_dir, device_name="PC-Test")
+    try:
+        info1 = await mgr.start_session(preferred_ip="127.0.0.1", port=0)
+        info2 = mgr.update_display_ip("192.168.50.9")
+        assert info2.port == info1.port
+        assert info2.token == info1.token
+        assert info2.pin == info1.pin
+        assert info2.local_ip == "192.168.50.9"
+        assert info2.short_url == f"http://192.168.50.9:{info1.port}"
+        assert info2.qr_matrix != info1.qr_matrix
+        assert isinstance(mgr.available_interfaces(), tuple)
+    finally:
+        await mgr.stop_session()

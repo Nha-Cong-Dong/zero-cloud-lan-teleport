@@ -630,6 +630,23 @@ class TransferEngineTest {
             }
         }
 
+    @Test
+    fun clearOrphanStagingDirsRemovesUnknownTransferSubdirs() =
+        runBlocking {
+            val setup = setupPairedNodes(autoAcceptB = true)
+            try {
+                val orphanDir = File(setup.stagingDirB, "deadbeef000011112222333344445555").apply { mkdirs() }
+                File(orphanDir, "partial.bin").writeBytes(ByteArray(OVER_LIMIT_BYTES) { FILL_BYTE })
+                assertTrue(setup.nodeB.stagingBytes() >= OVER_LIMIT_BYTES.toLong())
+
+                setup.nodeB.clearOrphanStagingDirs()
+                assertFalse("Thư mục staging mồ côi phải bị xóa", orphanDir.exists())
+                assertEquals(0L, setup.nodeB.stagingBytes())
+            } finally {
+                setup.close()
+            }
+        }
+
     private suspend fun setupPairedNodes(
         autoAcceptB: Boolean,
         customExporterB: (() -> ReceiveExporter)? = null,
@@ -658,11 +675,12 @@ class TransferEngineTest {
                     wakeGuard = wakeGuardA,
                 ),
             )
+        val stagingDirB = tempFolder.newFolder("stgB")
         val nodeB =
             TeleportNode(
                 TeleportNodeConfig(
                     configDir = dirB,
-                    stagingDir = tempFolder.newFolder("stgB"),
+                    stagingDir = stagingDirB,
                     keyWrapper = wrapper,
                     exporterProvider = customExporterB ?: { DirectoryReceiveExporter(exportB) },
                     wakeGuard = wakeGuardB,
@@ -676,7 +694,7 @@ class TransferEngineTest {
             nodeA.peers.first { list -> list.any { it.deviceId == idB.deviceId && it.online } }
             nodeB.peers.first { list -> list.any { it.deviceId == idA.deviceId && it.online } }
         }
-        return NodePairFixture(nodeA, nodeB, dirB, exportB)
+        return NodePairFixture(nodeA, nodeB, dirB, exportB, stagingDirB)
     }
 
     private fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -698,6 +716,7 @@ class TransferEngineTest {
         val nodeB: TeleportNode,
         val dirB: File,
         val exportDirB: File,
+        val stagingDirB: File,
     ) {
         suspend fun close() {
             nodeA.stop()

@@ -7,6 +7,7 @@ import asyncio
 import json
 import sys
 import unicodedata
+from pathlib import Path
 from typing import TextIO
 
 from teleport.app.devices import AmbiguousDevice, DeviceNotFound, DeviceView
@@ -192,10 +193,80 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 1
 
 
+async def _try_unpair_ipc(directory: Path, query: str) -> dict[str, object] | None:
+    import teleport.cli as _cli
+
+    ipc_client = await _cli.try_connect_ipc(directory)
+    if ipc_client is None:
+        return None
+    try:
+        return await ipc_client.unpair(query)
+    finally:
+        await ipc_client.close()
+
+
 def cmd_unpair(args: argparse.Namespace) -> int:
     output = _Output(sys.stdout, sys.stderr, args.json)
     query = args.device
     directory = _config(args)
+
+    ipc_resp: dict[str, object] | None = None
+    try:
+        with asyncio.Runner() as runner:
+            ipc_resp = runner.run(_try_unpair_ipc(directory, query))
+    except Exception:
+        ipc_resp = None
+
+    if ipc_resp is not None:
+        if ipc_resp.get("status") == "ok":
+            dev_id = str(ipc_resp.get("device_id", ""))
+            dev_name = str(ipc_resp.get("name", ""))
+            if output.json:
+                obj = {"time": _utc_now(), "removed": True, "device_id": dev_id, "name": dev_name}
+                print(json.dumps(obj, ensure_ascii=False), flush=True)
+            else:
+                print(f"Đã hủy ghép đôi với {_name_label(dev_name)} ({dev_id[:8]}).", flush=True)
+            return 0
+        err_code = str(ipc_resp.get("error", "unpair_failed"))
+        if err_code == "device_not_found":
+            raw_known = ipc_resp.get("known")
+            known_views = [
+                DeviceView(
+                    device_id=str(item.get("device_id", "")),
+                    name=str(item.get("name", "")),
+                    os=None,
+                    paired=True,
+                    online=False,
+                    connected=False,
+                    addresses=(),
+                    port=None,
+                )
+                for item in (raw_known if isinstance(raw_known, list) else [])
+                if isinstance(item, dict)
+            ]
+            _trusted_lookup_error(output, query, DeviceNotFound(query, known_views))
+            return 1
+        if err_code == "ambiguous_device":
+            raw_cands = ipc_resp.get("candidates")
+            cand_views = [
+                DeviceView(
+                    device_id=str(item.get("device_id", "")),
+                    name=str(item.get("name", "")),
+                    os=None,
+                    paired=True,
+                    online=False,
+                    connected=False,
+                    addresses=(),
+                    port=None,
+                )
+                for item in (raw_cands if isinstance(raw_cands, list) else [])
+                if isinstance(item, dict)
+            ]
+            _trusted_lookup_error(output, query, AmbiguousDevice(query, cand_views))
+            return 1
+        output.error(err_code, str(ipc_resp.get("detail") or "Không thể hủy ghép đôi qua tiến trình nền."))
+        return 1
+
     try:
         device = unpair_offline(directory, query)
     except OSError as e:

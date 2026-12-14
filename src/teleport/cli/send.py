@@ -16,6 +16,7 @@ from teleport.app import transfers as app_transfers
 from teleport.app.devices import AmbiguousDevice, DeviceNotFound, parse_manual_address
 from teleport.app.node import (
     ChatTextReceived,
+    ChatTextStatusChanged,
     ConfigDirError,
     ConnectFailed,
     DeviceConnected,
@@ -146,7 +147,7 @@ class _SendSession(_Session):
         self.done_events.setdefault(device_id, asyncio.Event())
 
     def on_event(self, event: NodeEvent) -> None:
-        if isinstance(event, ChatTextReceived):
+        if isinstance(event, ChatTextReceived | ChatTextStatusChanged):
             return
         view = event.device
         dev_id = view.device_id
@@ -257,6 +258,7 @@ async def _run_send_ipc(
     files: list[Any],
     total: int,
     rate: int | None,
+    endpoint: tuple[str, int] | None = None,
 ) -> int:
     """Truyền file thông qua daemon IPC đang chạy nền."""
     try:
@@ -337,14 +339,22 @@ async def _run_send_ipc(
                 output.error("send_error", f"Lỗi gửi file qua tiến trình nền: {err_text}")
 
         use_swarm = not bool(getattr(args, "no_swarm", False))
+        use_delta = False if getattr(args, "no_delta", False) else None
         success = await ipc_client.send(
             paths=paths,
             targets=[dev.device_id for dev in devices],
             rate_limit=rate,
             on_event=on_ipc_event,
             use_swarm=use_swarm,
+            use_delta=use_delta,
+            address=endpoint,
         )
-        return 0 if success else 1
+        all_ok = (
+            success
+            and len(session.results) == len(devices)
+            and all(r.result is TransferResult.DONE for r in session.results.values())
+        )
+        return 0 if all_ok else 1
     finally:
         await ipc_client.close()
 
@@ -431,7 +441,9 @@ async def _send_main(args: argparse.Namespace, output: _Output, session: _SendSe
     # Thử kết nối IPC daemon nếu đang có tiến trình chạy nền
     ipc_client = await _cli.try_connect_ipc(_config(args))
     if ipc_client is not None:
-        return await _run_send_ipc(ipc_client, output, session, args, paths, devices, files, total, rate)
+        return await _run_send_ipc(
+            ipc_client, output, session, args, paths, devices, files, total, rate, endpoint=endpoint
+        )
 
     for dev in devices:
         session.register_device(dev.device_id, dev.name)

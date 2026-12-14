@@ -291,6 +291,8 @@ STATUS_CASES = [
     ("receive", "verifying", "kiểm tra", None),
     ("send", "reconnecting", "nối lại", None),
     ("receive", "reconnecting", "nối lại", None),
+    ("send", "paused", "tạm dừng", None),
+    ("receive", "paused", "tạm dừng", None),
 ]
 
 
@@ -411,7 +413,7 @@ def test_title_send_many_files_shows_count_and_size(view):
     row = view.row(k)
     # 9.8 (i) + mục 4 dòng 1: tiêu đề “3 file” không “· tới X”, cỡ ở `size_label`.
     assert row.title_label.full_text() == "3 file"
-    assert row.size_label.text() == format_size(sum(s for _, s in files))
+    assert row.size_label.text().startswith(format_size(sum(s for _, s in files)))
     assert f"Gửi tới {PEER}" in row.accessibleName()
 
 

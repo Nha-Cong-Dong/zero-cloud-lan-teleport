@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 
 from teleport.ui import icons, motion, texts, theme
 from teleport.ui.buttons import ButtonLevels
-from teleport.ui.widgets import DeviceAvatar, Presence, ToggleSwitch, safe_tooltip
+from teleport.ui.widgets import AvatarKind, DeviceAvatar, Presence, ToggleSwitch, safe_tooltip
 
 PANEL_WIDTH = 268
 _HEADER_AVATAR = 60
@@ -687,6 +687,7 @@ class DeviceInfoPanel(QFrame):
         self.name_label.setText(name)
         self.status_label.setText(status)
         self.status_label.setVisible(bool(status))
+        self.avatar.set_kind(AvatarKind.PHONE if (os_name or "").lower() == "android" else AvatarKind.DESKTOP)
         self.avatar.set_presence(presence, animate=same)
         self._update_meta()
         self.setAccessibleName(f"{name}. {status}" if status else name)

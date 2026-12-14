@@ -26,6 +26,8 @@ from teleport.core.messages import (
     Reject,
     RejectReason,
     Resume,
+    TransferPause,
+    TransferResume,
     Verified,
 )
 
@@ -64,6 +66,7 @@ class TransferStatus(StrEnum):
     QUEUED = "queued"  # chờ lượt trước cùng thiết bị, cùng chiều
     WAITING = "waiting"  # chờ máy kia hay người dùng trả lời `offer`
     TRANSFERRING = "transferring"
+    PAUSED = "paused"  # người dùng chủ động tạm dừng lượt truyền (`pause-v1`)
     VERIFYING = "verifying"  # bên nhận đang đọc lại hay đổi tên
     RECONNECTING = "reconnecting"  # mất kết nối điều khiển, hoặc không mở được kết nối dữ liệu
 
@@ -106,7 +109,19 @@ class TransferIdInUse(ValueError):
     """`send()`: `transfer_id` đã có trong bảng của thiết bị đó (protocol §6.3, gạch “Khóa”)."""
 
 
-TransferMessage = Offer | Accept | Reject | Resume | Complete | Verified | Cancel | DeltaProbe | DeltaMatch
+TransferMessage = (
+    Offer
+    | Accept
+    | Reject
+    | Resume
+    | Complete
+    | Verified
+    | Cancel
+    | DeltaProbe
+    | DeltaMatch
+    | TransferPause
+    | TransferResume
+)
 _TRANSFER_MESSAGE_TYPES = (
     Offer,
     Accept,
@@ -117,6 +132,8 @@ _TRANSFER_MESSAGE_TYPES = (
     Cancel,
     DeltaProbe,
     DeltaMatch,
+    TransferPause,
+    TransferResume,
 )
 
 
@@ -855,6 +872,7 @@ class _Send:
     idle_rounds: int = 0
     reported: TransferStatus | None = None
     delta_reused_bytes: int = 0
+    paused: bool = False
 
 
 class _Phase(StrEnum):
@@ -897,6 +915,7 @@ class _Recv:
     idle_rounds: int = 0
     want_resume: bool = False  # cần gửi `resume` khi lô cuối `synced`
     sent_resume: bool = False  # đã gửi `resume` trên kết nối điều khiển hiện tại
+    paused: bool = False  # người dùng chủ động tạm dừng lượt nhận
     # (file, seq, đủ bit) của `resume` đang có hiệu lực trên kết nối hiện tại; None từ lúc xin
     # `resume` mới (kể cả khi còn chờ `fsync`) để `data_open` của `resume` cũ bị từ chối.
     last_resume: tuple[int, int, bool] | None = None

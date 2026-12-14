@@ -125,6 +125,7 @@ fun DiscoverScreen(
     onPairManual: (String, Int) -> Unit,
     onInvalidManualAddress: () -> Unit,
     onCopiedAddress: (String) -> Unit,
+    onOpenQrScan: () -> Unit = {},
 ) {
     RadarLifecycleEffect(onStartRadar, onStopRadar) { onSetWaitingForPairing(false) }
     var manualInput by rememberSaveable { mutableStateOf("") }
@@ -144,7 +145,13 @@ fun DiscoverScreen(
         if (d.deviceId in pairedIds) onOpenPaired(d) else onPairDiscovered(d)
     }
     Column(modifier = modifier.background(Teleport.tokens.surface).navigationBarsPadding().imePadding()) {
-        DiscoverTopBar(copy, scanningFeedback, onBack, onOpenManualIp = { showManualSheet = true }) {
+        DiscoverTopBar(
+            copy = copy,
+            scanningFeedback = scanningFeedback,
+            onBack = onBack,
+            onOpenQrScan = onOpenQrScan,
+            onOpenManualIp = { showManualSheet = true },
+        ) {
             rescanTick += 1
             onRescan()
         }
@@ -161,20 +168,13 @@ fun DiscoverScreen(
         )
     }
     if (showManualSheet) {
-        ManualPairSheet(
-            value = manualInput,
+        DiscoverManualPairModal(
+            manualInput = manualInput,
             localEndpoints = localEndpoints,
             copy = copy,
             onValueChange = { manualInput = it },
-            onSubmit = {
-                val ep = parseManualHostPort(manualInput)
-                if (ep == null) {
-                    onInvalidManualAddress()
-                } else {
-                    showManualSheet = false
-                    onPairManual(ep.ip, ep.port)
-                }
-            },
+            onPairManual = onPairManual,
+            onInvalidManualAddress = onInvalidManualAddress,
             onCopiedAddress = onCopiedAddress,
             onDismiss = { showManualSheet = false },
         )
@@ -182,10 +182,41 @@ fun DiscoverScreen(
 }
 
 @Composable
+private fun DiscoverManualPairModal(
+    manualInput: String,
+    localEndpoints: List<String>,
+    copy: UiCopy,
+    onValueChange: (String) -> Unit,
+    onPairManual: (String, Int) -> Unit,
+    onInvalidManualAddress: () -> Unit,
+    onCopiedAddress: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ManualPairSheet(
+        value = manualInput,
+        localEndpoints = localEndpoints,
+        copy = copy,
+        onValueChange = onValueChange,
+        onSubmit = {
+            val ep = parseManualHostPort(manualInput)
+            if (ep == null) {
+                onInvalidManualAddress()
+            } else {
+                onDismiss()
+                onPairManual(ep.ip, ep.port)
+            }
+        },
+        onCopiedAddress = onCopiedAddress,
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
 private fun DiscoverTopBar(
     copy: UiCopy,
     scanningFeedback: Boolean,
     onBack: () -> Unit,
+    onOpenQrScan: () -> Unit,
     onOpenManualIp: () -> Unit,
     onRescanClick: () -> Unit,
 ) {
@@ -194,6 +225,11 @@ private fun DiscoverTopBar(
         onBack = onBack,
         backLabel = copy.backLabel,
         actions = {
+            IconAction(
+                icon = R.drawable.ic_search,
+                contentDescription = copy.qrScanButtonLabel,
+                onClick = onOpenQrScan,
+            )
             IconAction(
                 icon = R.drawable.ic_globe,
                 contentDescription = copy.manualAddressButtonLabel,
@@ -467,28 +503,53 @@ private fun CircleView(
         }
         val unpaired = discovered.filter { it.deviceId !in pairedIds }
         val paired = discovered.filter { it.deviceId in pairedIds }
-        val pairedRadius = if (unpaired.isEmpty()) maxCircleR else innerR
-        RadarDeviceRing(
-            group = unpaired,
-            paired = false,
-            radius = maxCircleR,
-            width = w,
-            height = h,
-            card = card,
-            startAngle = -PI / 2,
+        val singleRing = (maxCircleR - innerR) < card.height * SINGLE_RING_HEIGHT_RATIO
+        if (singleRing && unpaired.isNotEmpty() && paired.isNotEmpty()) {
+            SingleRingRadarDevices(
+                devices = unpaired + paired,
+                pairedIds = pairedIds,
+                radius = maxCircleR,
+                width = w,
+                height = h,
+                card = card,
+                copy = copy,
+                onDevice = onDevice,
+            )
+        } else {
+            val pairedRadius = if (unpaired.isEmpty()) maxCircleR else innerR
+            val pairedPhase = if (unpaired.isEmpty()) -PI / 2 else PI / 2
+            RadarDeviceRing(unpaired, false, maxCircleR, w, h, card, -PI / 2, copy, onDevice)
+            RadarDeviceRing(paired, true, pairedRadius, w, h, card, pairedPhase, copy, onDevice)
+        }
+    }
+}
+
+@Composable
+private fun SingleRingRadarDevices(
+    devices: List<DiscoveredDevice>,
+    pairedIds: Set<String>,
+    radius: Float,
+    width: Float,
+    height: Float,
+    card: Size,
+    copy: UiCopy,
+    onDevice: (DiscoveredDevice) -> Unit,
+) {
+    devices.forEachIndexed { i, d ->
+        val angle = -PI / 2 + 2 * PI * i / devices.size
+        val cx = width / 2f + radius * cos(angle).toFloat()
+        val cy = height / 2f + radius * sin(angle).toFloat()
+        val x = (cx - card.width / 2f).coerceIn(0f, (width - card.width).coerceAtLeast(0f))
+        val y = (cy - card.height / 2f).coerceIn(0f, (height - card.height).coerceAtLeast(0f))
+        DeviceCard(
+            device = d,
+            paired = d.deviceId in pairedIds,
             copy = copy,
-            onDevice = onDevice,
-        )
-        RadarDeviceRing(
-            group = paired,
-            paired = true,
-            radius = pairedRadius,
-            width = w,
-            height = h,
-            card = card,
-            startAngle = if (unpaired.isEmpty()) -PI / 2 else PI / 2,
-            copy = copy,
-            onDevice = onDevice,
+            onClick = { onDevice(d) },
+            modifier =
+                Modifier
+                    .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+                    .size(CARD_WIDTH, CARD_HEIGHT),
         )
     }
 }
@@ -577,6 +638,7 @@ private val CARD_WIDTH = 126.dp
 private val CARD_HEIGHT = 92.dp
 private val CENTER_CLEARANCE = 104.dp
 private const val INNER_RATIO = 0.62f
+private const val SINGLE_RING_HEIGHT_RATIO = 0.65f
 private const val RADAR_PULSE_MS = 2800
 private const val PULSE_MAX_ALPHA = 0.35f
 

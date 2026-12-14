@@ -7,13 +7,14 @@ import concurrent.futures
 import contextlib
 import functools
 import logging
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QUrl, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QWidget
 from shiboken6 import isValid
@@ -26,6 +27,7 @@ from teleport.core.messages import MessageError
 from teleport.core.transfer import Direction, TransferKey
 from teleport.ui import i18n, motion, sounds, texts, theme, widgets
 from teleport.ui import tray as ui_tray
+from teleport.ui.receipt_dialog import ReceiptViewerDialog
 from teleport.ui.settings_widgets import (
     EXPORT_THREAD,
     UPDATE_THREAD,
@@ -107,6 +109,7 @@ def _download_worker(
     generation: int,
     info: UpdateInfo,
     dl_fn: Callable[..., Path],
+    cancel_event: threading.Event | None = None,
 ) -> Path:
     last_emit = 0.0
 
@@ -118,7 +121,10 @@ def _download_worker(
             with contextlib.suppress(RuntimeError):
                 relay.download_progress.emit((generation, int(done), int(total)))
 
-    path = dl_fn(info, progress_cb=progress)
+    if cancel_event is not None and dl_fn is updater.download_update_installer:
+        path = dl_fn(info, progress_cb=progress, cancel_event=cancel_event)
+    else:
+        path = dl_fn(info, progress_cb=progress)
     if info.expected_sha256 and not updater.verify_file_sha256(path, info.expected_sha256):
         with contextlib.suppress(OSError):
             path.unlink()
@@ -178,12 +184,18 @@ class SettingsController(QObject):
         self._install_update_box: QMessageBox | None = None
         self._install_version = ""
         self._dialog: QFileDialog | None = None
+        self._receipt_dialog: ReceiptViewerDialog | None = None
+        self._pending_refresh_timer = QTimer(self)
+        self._pending_refresh_timer.setSingleShot(True)
+        self._pending_refresh_timer.setInterval(250)
+        self._pending_refresh_timer.timeout.connect(self._read_snapshot)
         self._executor: concurrent.futures.ThreadPoolExecutor | None = None
         self._update_executor: concurrent.futures.ThreadPoolExecutor | None = None
         self._export_running = False
         self._update_busy = False
         self._update_info: UpdateInfo | None = None
         self._downloaded_installer: tuple[Path, str | None] | None = None
+        self._download_cancel: threading.Event | None = None
         self._relay = _ExportRelay(self)
         self._relay.finished.connect(self._on_export_finished, Qt.ConnectionType.QueuedConnection)
         self._update_relay = _UpdateRelay(self)
@@ -222,6 +234,8 @@ class SettingsController(QObject):
         page.verify_receipt_requested.connect(self.request_verify_receipt)
         page.check_update_requested.connect(self.request_check_update)
         page.download_update_requested.connect(self.request_download_update)
+        page.cancel_update_requested.connect(self.request_cancel_update)
+        page.open_release_notes_requested.connect(self.request_open_release_notes)
         page.open_notices_requested.connect(self._on_open_notices)
         page.notice_action.connect(self._on_notice_action)
         model = page.model
@@ -281,6 +295,11 @@ class SettingsController(QObject):
         if self._host is not None:
             self._read_snapshot()
 
+    def refresh_pending(self) -> None:
+        """Hẹn đọc lại danh sách lượt nhận đang chờ (gom nhiều tick tiến độ vào 1 lần gọi)."""
+        if self._host is not None and not self._pending_refresh_timer.isActive():
+            self._pending_refresh_timer.start()
+
     def close_all(self) -> None:
         """Đóng hộp xác nhận và hộp lưu file; kết quả xuất log / cập nhật đang chạy về sau bị bỏ."""
         self._generation += 1
@@ -302,6 +321,11 @@ class SettingsController(QObject):
         if dialog is not None:
             dialog.close()
             dialog.deleteLater()
+        rdlg, self._receipt_dialog = self._receipt_dialog, None
+        if rdlg is not None:
+            rdlg.close()
+            rdlg.deleteLater()
+        self._pending_refresh_timer.stop()
         self.page.close_dialogs()
         if self._export_running:
             self._export_running = False
@@ -815,7 +839,13 @@ class SettingsController(QObject):
             self._show_notice(InfoLevel.SUCCESS, history_cleared_text())
             self.history_cleared.emit(None)
 
-        host.call(lambda node: node.transfers.clear_history(), done)
+        def _clear_all(node: Any) -> None:
+            node.transfers.clear_history()
+            clear_chat = getattr(node, "clear_chat_history", None)
+            if callable(clear_chat):
+                clear_chat()
+
+        host.call(_clear_all, done)
 
     # ---- Hủy lượt nhận đang chờ ----------------------------------------------------------------
 
@@ -925,6 +955,7 @@ class SettingsController(QObject):
             return
         self._update_busy = True
         self._update_info = None
+        self._downloaded_installer = None
         self.page.set_update_state(UpdateUiState.CHECKING)
         future.add_done_callback(functools.partial(_deliver_check, self._update_relay, generation))
 
@@ -952,25 +983,52 @@ class SettingsController(QObject):
             return
         self.page.set_update_state(UpdateUiState.ERROR)
 
+    def request_cancel_update(self) -> None:
+        """Hủy tiến trình tải bộ cài cập nhật đang chạy."""
+        ev = self._download_cancel
+        if ev is not None:
+            ev.set()
+
+    def request_open_release_notes(self) -> None:
+        """Mở trang ghi chú phát hành trên GitHub trong trình duyệt mặc định."""
+        info = self._update_info
+        if info is None:
+            return
+        url = info.release_url.strip()
+        if not url.startswith("https://") or self._open_url(QUrl(url)) is False:
+            log.warning("không mở được trang phát hành cập nhật")
+            self._show_notice(InfoLevel.ERROR, update_launch_failed_text())
+
     def request_download_update(self) -> None:
-        """Tải bộ cài cập nhật hoặc mở trang phát hành khi người dùng bấm Tải về."""
+        """Tải bộ cài cập nhật, cài lại bản đã tải, hoặc mở trang phát hành."""
         info = self._update_info
         if info is None or self._update_busy:
             return
+        if self._downloaded_installer is not None and self._downloaded_installer[0].is_file():
+            self._open_install_update_box(info)
+            return
         from teleport.ui import settings as _settings_mod
 
-        if _settings_mod.auto_install_supported() and info.download_url:
+        if (
+            _settings_mod.auto_install_supported()
+            and info.can_auto_install
+            and info.download_url
+            and info.expected_sha256
+        ):
             if self._update_executor is None:
                 self._update_executor = concurrent.futures.ThreadPoolExecutor(
                     1, thread_name_prefix=UPDATE_THREAD
                 )
             dl_fn = _settings_mod.download_update_fn
             generation = self._generation
+            cancel_ev = threading.Event()
+            self._download_cancel = cancel_ev
             try:
                 future = self._update_executor.submit(
-                    _download_worker, self._update_relay, generation, info, dl_fn
+                    _download_worker, self._update_relay, generation, info, dl_fn, cancel_ev
                 )
             except RuntimeError as e:
+                self._download_cancel = None
                 log.debug("không tải được cập nhật: %s", type(e).__name__)
                 return
             self._update_busy = True
@@ -999,12 +1057,14 @@ class SettingsController(QObject):
         if generation != self._generation:
             return
         self._update_busy = False
+        self._download_cancel = None
         if isinstance(result, Path):
             self._downloaded_installer = (result, info.expected_sha256)
             self.page.set_update_state(UpdateUiState.READY, info=info)
             self._open_install_update_box(info)
-        elif isinstance(result, concurrent.futures.CancelledError):
+        elif isinstance(result, concurrent.futures.CancelledError | updater.UpdateDownloadCancelled):
             log.debug("tải cập nhật bị hủy")
+            self.page.set_update_state(UpdateUiState.AVAILABLE, info=info)
         else:
             log.warning("tải cập nhật lỗi: %s", type(result).__name__)
             self.page.set_update_state(UpdateUiState.ERROR, info=info)
@@ -1038,7 +1098,7 @@ class SettingsController(QObject):
             self._install_update_box = None
         clicked = box.clickedButton()
         box.deleteLater()
-        pair, self._downloaded_installer = self._downloaded_installer, None
+        pair = self._downloaded_installer
         if clicked is not accept or generation != self._generation or pair is None:
             return
         installer_path, expected_sha256 = pair
@@ -1050,7 +1110,9 @@ class SettingsController(QObject):
         except Exception as e:
             log.warning("chưa chạy được bộ cài cập nhật: %s", type(e).__name__)
             ok = False
-        if not ok:
+        if ok:
+            self._downloaded_installer = None
+        else:
             self._show_notice(InfoLevel.ERROR, update_launch_failed_text())
 
     # ---- Xuất log ------------------------------------------------------------------------------
@@ -1198,11 +1260,28 @@ class SettingsController(QObject):
                         size=size_text,
                     ),
                 )
+            self._show_receipt_viewer(receipt_file, result)
             return
         self._show_notice(
             InfoLevel.ERROR,
             QCoreApplication.translate("Settings", "Biên lai không hợp lệ hoặc đã bị sửa đổi."),
         )
+
+    def _show_receipt_viewer(self, receipt_file: Path, result: receipts.ReceiptVerification) -> None:
+        dlg = self._receipt_dialog
+        if dlg is None or not isValid(dlg):
+            dlg = ReceiptViewerDialog(
+                config_dir=self._config_dir,
+                receipt_path=receipt_file,
+                verification=result,
+                parent=self._message_parent(),
+            )
+            self._receipt_dialog = dlg
+        else:
+            dlg.load_receipt(receipt_file, result)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
 
     # ---- Thông báo -----------------------------------------------------------------------------
 

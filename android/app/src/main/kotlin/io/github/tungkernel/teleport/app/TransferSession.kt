@@ -1,8 +1,11 @@
 package io.github.tungkernel.teleport.app
 
 import io.github.tungkernel.teleport.core.Bitfield
+import io.github.tungkernel.teleport.core.Complete
 import io.github.tungkernel.teleport.core.DataOpen
+import io.github.tungkernel.teleport.core.FileEntry
 import io.github.tungkernel.teleport.core.Resume
+import io.github.tungkernel.teleport.core.SwarmOffer
 import io.github.tungkernel.teleport.core.TransferFileState
 import io.github.tungkernel.teleport.core.TransferSessionState
 import io.github.tungkernel.teleport.core.TransferStatus
@@ -21,6 +24,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
 internal class QueuedControlEvent(
@@ -28,6 +32,44 @@ internal class QueuedControlEvent(
     val peerName: String,
     val message: WireMessage,
 )
+
+/**
+ * Cấp phát `seq` tăng nghiêm ngặt theo từng peer (dùng chung cho mọi lượt truyền trên kết nối
+ * điều khiển theo `protocol.md` §3.1) và tuần tự hóa việc gửi `Resume` theo peer để tránh đảo
+ * thứ tự `seq` trên dây khi nhiều lượt nhận chạy song song.
+ */
+internal class ResumeSequencer {
+    private val nextSeqByPeer = ConcurrentHashMap<String, AtomicLong>()
+    private val sendLockByPeer = ConcurrentHashMap<String, Mutex>()
+
+    fun allocateSeq(peerDeviceId: String): Long =
+        nextSeqByPeer.computeIfAbsent(peerDeviceId) { AtomicLong(0L) }.incrementAndGet()
+
+    suspend fun sendResume(
+        transfer: ActiveTransfer,
+        fileIndex: Int,
+        bitfieldBase64: String,
+        controlLink: ControlLinkProvider,
+    ): Long {
+        val peerId = transfer.state.peerDeviceId
+        val peerLock = sendLockByPeer.computeIfAbsent(peerId) { Mutex() }
+        return peerLock.withLock {
+            val seq = allocateSeq(peerId)
+            transfer.state.resumeSeq = seq
+            controlLink.sendControl(
+                peerId,
+                Resume(transfer.state.transferId, fileIndex, seq, bitfieldBase64),
+            )
+            seq
+        }
+    }
+}
+
+internal fun clearPendingDeltaState(transfer: ActiveTransfer) {
+    transfer.pendingDeltaBasis = null
+    transfer.pendingDeltaProbed = emptyList()
+    transfer.pendingDeltaSeq = 0L
+}
 
 internal class ActiveTransfer(
     val state: TransferSessionState,
@@ -42,6 +84,7 @@ internal class ActiveTransfer(
     val exportedFiles = ArrayList<ExportedFile>()
     val pendingVerifiedFileIndices = ArrayDeque<Int>()
     val sentBlockDigests = ConcurrentHashMap<Int, Array<ByteArray?>>()
+    val verifiedRoots = ConcurrentHashMap<Int, String>()
     val releasedGuard = AtomicBoolean(false)
     val terminalNotified = AtomicBoolean(false)
     private val resumeSignalLock = Any()
@@ -50,6 +93,27 @@ internal class ActiveTransfer(
     @Volatile
     var latestResume: Resume? = null
         private set
+
+    @Volatile
+    var pendingOfferEntries: List<FileEntry>? = null
+
+    @Volatile
+    var lastSentComplete: Complete? = null
+
+    @Volatile
+    var swarmOffer: SwarmOffer? = null
+
+    @Volatile
+    var deltaEnabled: Boolean = false
+
+    @Volatile
+    var pendingDeltaBasis: File? = null
+
+    @Volatile
+    var pendingDeltaProbed: List<Int> = emptyList()
+
+    @Volatile
+    var pendingDeltaSeq: Long = 0L
 
     @Volatile
     var stagingSession: StagingFileSession? = null

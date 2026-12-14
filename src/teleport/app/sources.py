@@ -101,6 +101,8 @@ class SourceFile:
 def prepare_sources(
     paths: Sequence[str | os.PathLike[str]],
     allow_dirs: bool = False,
+    *,
+    base_dir: Path | None = None,
 ) -> list[SourceFile]:
     """Kiểm các file sẽ gửi theo thứ tự và dựng `SourceFile`; ném lỗi đầu tiên gặp.
 
@@ -167,7 +169,18 @@ def prepare_sources(
                 if identity in identities:
                     raise ValueError("một file được chọn hai lần")
                 identities.add(identity)
-            result.append(SourceFile(path, _entry_for(path, st)))
+            if base_dir is not None:
+                base_abs = os.path.abspath(os.fspath(base_dir))
+                try:
+                    rel_raw = os.path.relpath(path, base_abs).replace("\\", "/")
+                except ValueError:
+                    rel_raw = ""
+                if rel_raw and not rel_raw.startswith("../") and rel_raw != "..":
+                    result.append(SourceFile(path, _entry_for_rel(path, st, rel_raw, is_dir=False)))
+                else:
+                    result.append(SourceFile(path, _entry_for(path, st)))
+            else:
+                result.append(SourceFile(path, _entry_for(path, st)))
     if not result:
         raise ValueError("danh sách file rỗng")
     return result

@@ -110,6 +110,9 @@ internal object HistoryStore {
             put("outgoing", entry.outgoing)
             put("text", entry.text)
             put("timestamp_ms", entry.timestampMs)
+            if (entry.status != ChatEntry.STATUS_SENT) {
+                put("status", entry.status)
+            }
         }
 
     private fun parseChat(obj: JsonObject): ChatEntry? {
@@ -118,12 +121,14 @@ internal object HistoryStore {
         val outgoing = boolOrNull(obj, "outgoing") ?: return null
         val text = stringOrNull(obj, "text") ?: return null
         val timestampMs = longOrNull(obj, "timestamp_ms") ?: return null
+        val status = stringOrNull(obj, "status")?.takeIf { it.isNotBlank() } ?: ChatEntry.STATUS_SENT
         return ChatEntry(
             msgId = msgId,
             peerDeviceId = peerDeviceId,
             outgoing = outgoing,
             text = text,
             timestampMs = timestampMs,
+            status = status,
         )
     }
 

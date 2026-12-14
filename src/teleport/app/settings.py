@@ -101,7 +101,7 @@ _FIELDS = (
     "tray_hint_shown",
     "devices",
 )
-_DEVICE_FIELDS = ("ask_before_receive", "clipboard", "receive_dir")
+_DEVICE_FIELDS = ("ask_before_receive", "clipboard", "receive_dir", "pinned", "nickname")
 _WINDOW_REQUIRED = ("x", "y", "width", "height")
 _WINDOW_OPTIONAL = ("maximized", "screen", "dpr")
 
@@ -411,17 +411,28 @@ class DeviceSettings:
     ask_before_receive: bool = True  # False = "Luôn nhận" từ thiết bị này
     clipboard: bool = False  # “Đồng bộ clipboard” với thiết bị này (`app.clipboard`)
     receive_dir: str | None = None  # None = dùng thư mục nhận chung
+    pinned: bool = False  # True = ghim lên đầu danh sách thiết bị
+    nickname: str | None = None  # Tên gọi riêng cục bộ (None = dùng tên gốc của máy kia)
     extra: Mapping[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         _check_bool("ask_before_receive", self.ask_before_receive)
         _check_bool("clipboard", self.clipboard)
         object.__setattr__(self, "receive_dir", _check_receive_dir(self.receive_dir))
+        _check_bool("pinned", self.pinned)
+        object.__setattr__(self, "nickname", _check_name(self.nickname))
         object.__setattr__(self, "extra", _check_extra(self.extra, _DEVICE_FIELDS))
 
     def is_default(self) -> bool:
         """Không có gì để ghi: mọi trường mặc định, không có khóa lạ."""
-        return self.ask_before_receive and not self.clipboard and self.receive_dir is None and not self.extra
+        return (
+            self.ask_before_receive
+            and not self.clipboard
+            and self.receive_dir is None
+            and not self.pinned
+            and self.nickname is None
+            and not self.extra
+        )
 
 
 _DEFAULT_DEVICE = DeviceSettings()
@@ -645,6 +656,10 @@ def _device_dict(value: DeviceSettings) -> dict[str, Any]:
         data["clipboard"] = True
     if value.receive_dir is not None:
         data["receive_dir"] = value.receive_dir
+    if value.pinned:
+        data["pinned"] = True
+    if value.nickname is not None:
+        data["nickname"] = value.nickname
     return data
 
 
@@ -737,6 +752,14 @@ def _parse_devices(value: object, problems: list[str]) -> dict[str, DeviceSettin
                     else:
                         if checked is not None:
                             fields[key] = checked
+                elif key == "nickname":
+                    try:
+                        checked_nick = _check_name(item)
+                    except (TypeError, ValueError):
+                        problems.append(f"trường devices.{key} không hợp lệ, dùng mặc định")
+                    else:
+                        if checked_nick is not None:
+                            fields[key] = checked_nick
                 elif type(item) is bool:
                     fields[key] = item
                 else:

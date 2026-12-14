@@ -56,6 +56,7 @@ from teleport.core.history import (
 )
 
 HISTORY_NAME = "history.json"
+HISTORY_BACKUP_NAME = "history.json.bak"
 HISTORY_MIN_INTERVAL = 1.0  # giây tối thiểu giữa hai lần ghi `history.json`
 
 _TASK_NAME = "teleport.node"
@@ -80,12 +81,23 @@ class Loaded:
     writable: bool
 
 
+def _backup_corrupt(path: Path) -> None:
+    """Chép file hỏng sang `history.json.bak` trước khi bị ghi đè (best-effort, không ném lỗi)."""
+    backup = path.with_name(HISTORY_BACKUP_NAME)
+    try:
+        data = _read_limited(path)
+        atomic.write_atomic(backup, data[:MAX_HISTORY_FILE])
+    except Exception as e:
+        log.debug("không sao lưu được %s: %s", HISTORY_BACKUP_NAME, type(e).__name__)
+
+
 def load(config_dir: Path) -> Loaded:
     """(thread) Đọc `history.json`; không bao giờ ném lỗi (trừ khi bị ngắt).
 
     Chưa có file → rỗng, `writable`. Không phải file thường hay lỗi đọc → WARNING (chỉ loại
     lỗi), rỗng, không `writable`. Dài quá `MAX_HISTORY_FILE` (đọc tối đa trần + 1 byte) hay hỏng
-    cả file → WARNING, rỗng, `writable` (lần ghi sau ghi đè). Mục hỏng bị bỏ riêng.
+    cả file → sao lưu sang `history.json.bak`, WARNING, rỗng, `writable` (lần ghi sau ghi đè).
+    Mục hỏng bị bỏ riêng.
     """
     path = Path(config_dir) / HISTORY_NAME
     try:
@@ -96,12 +108,24 @@ def load(config_dir: Path) -> Loaded:
         log.warning("không đọc được %s (%s), lịch sử rỗng và không ghi đè", HISTORY_NAME, _label(e))
         return Loaded([], False)
     if len(data) > MAX_HISTORY_FILE:
-        log.warning("%s dài quá %d byte, lịch sử rỗng", HISTORY_NAME, MAX_HISTORY_FILE)
+        _backup_corrupt(path)
+        log.warning(
+            "%s dài quá %d byte, đã sao lưu %s, lịch sử rỗng",
+            HISTORY_NAME,
+            MAX_HISTORY_FILE,
+            HISTORY_BACKUP_NAME,
+        )
         return Loaded([], True)
     try:
         return Loaded(decode_history(data), True)
     except Exception as e:  # HistoryError; phòng thủ: mọi lỗi giải mã khác
-        log.warning("%s hỏng (%s), lịch sử rỗng", HISTORY_NAME, type(e).__name__)
+        _backup_corrupt(path)
+        log.warning(
+            "%s hỏng (%s), đã sao lưu %s, lịch sử rỗng",
+            HISTORY_NAME,
+            type(e).__name__,
+            HISTORY_BACKUP_NAME,
+        )
         return Loaded([], True)
 
 

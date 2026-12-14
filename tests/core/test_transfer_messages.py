@@ -770,7 +770,8 @@ SAMPLE_TRANSFER_MESSAGES = [
 
 
 def test_control_allows_exactly_ping_pong_clipboard_and_transfer_messages():
-    # GĐ5 P5-0 thêm `clipboard`, v1.6.0 thêm `delta_probe`/`delta_match`, chat trực tiếp thêm `chat_text`.
+    # GĐ5 P5-0 thêm `clipboard`, v1.6.0 thêm `delta_probe`/`delta_match`, chat trực tiếp thêm `chat_text`,
+    # pause-v1 thêm `transfer_pause`/`transfer_resume`.
     assert (
         allowed_types(ConnectionKind.CONTROL)
         == frozenset(
@@ -781,6 +782,8 @@ def test_control_allows_exactly_ping_pong_clipboard_and_transfer_messages():
                 "delta_probe",
                 "delta_match",
                 "chat_text",
+                "transfer_pause",
+                "transfer_resume",
                 "swarm_join",
                 "swarm_leave",
                 "swarm_hashes",

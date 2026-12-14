@@ -59,3 +59,54 @@ async def test_paired_nodes_send_and_receive_chat_text_without_clipboard_sync(
     assert received[0].msg_id == msg_id
     assert received[0].text == "Chào B, gửi thử tin trực tiếp!"
     assert "Chào B" not in repr(received[0])
+
+    # Lịch sử chat được ghi nhận ở cả hai phía
+    assert len(node_a.chat_history(node_b.id)) == 1
+    assert len(node_b.chat_history(node_a.id)) == 1
+
+
+async def test_offline_chat_queue_flushes_on_connect_and_persists(node_factory, trust_each_other) -> None:
+    events_a: list = []
+    events_b: list = []
+    trust_each_other("A", "B", name_a="May-A", name_b="May-B")
+    node_a = await node_factory("A", node_kwargs={"on_event": events_a.append})
+    node_b = await node_factory("B", node_kwargs={"on_event": events_b.append})
+
+    # Xếp hàng khi ngoại tuyến
+    queued_id = await node_a.send_chat_text(node_b.id, "Tin nhắn xếp hàng", queue_if_offline=True)
+    assert isinstance(queued_id, str) and len(queued_id) == 32
+    hist = node_a.chat_history(node_b.id)
+    assert len(hist) == 1 and hist[0].status == "queued"
+
+    # Ghi nhớ ghim & biệt danh cục bộ
+    assert node_a.set_device_pinned(node_b.id, True) is True
+    assert node_a.set_device_nickname(node_b.id, "Máy làm việc") == "Máy làm việc"
+    ds = node_a.device_settings(node_b.id)
+    assert ds.pinned is True and ds.nickname == "Máy làm việc"
+
+    # Khi kết nối -> tự xả hàng chờ
+    node_a.connect_hint(node_b.id, ["127.0.0.1"], node_b.port)
+    await wait_until(
+        lambda: any(isinstance(e, ChatTextReceived) and e.msg_id == queued_id for e in events_b),
+        10,
+        "máy B chưa nhận được tin nhắn đã xếp hàng",
+    )
+    await wait_until(
+        lambda: node_a.chat_history(node_b.id)[0].status == "sent",
+        5,
+        "trạng thái tin nhắn chưa chuyển sang sent",
+    )
+
+    # Khởi động lại node A -> lịch sử chat vẫn còn trên đĩa
+    await node_a.close()
+    node_a2 = await node_factory("A")
+    reloaded = node_a2.chat_history(node_b.id)
+    assert len(reloaded) == 1
+    assert reloaded[0].msg_id == queued_id
+    assert reloaded[0].text == "Tin nhắn xếp hàng"
+    assert reloaded[0].status == "sent"
+    assert node_a2.device_settings(node_b.id).pinned is True
+    assert node_a2.device_settings(node_b.id).nickname == "Máy làm việc"
+
+    node_a2.clear_chat_history(node_b.id)
+    assert node_a2.chat_history(node_b.id) == ()

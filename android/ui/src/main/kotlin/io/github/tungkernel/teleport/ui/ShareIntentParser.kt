@@ -45,48 +45,90 @@ object ShareIntentParser {
         uris: List<Uri>,
     ): List<SendFileSource> {
         val resolver = context.applicationContext.contentResolver
-        return uris.mapIndexed { index, uri ->
-            var displayName = "file_$index"
-            var fileSize = -1L
-            try {
-                resolver.query(
-                    uri,
-                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-                    null,
-                    null,
-                    null,
-                )?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
-                            displayName = cursor.getString(nameIdx)
-                        }
-                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                            fileSize = cursor.getLong(sizeIdx)
-                        }
-                    }
-                }
-                if (fileSize < 0L) {
-                    fileSize =
-                        resolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                            pfd.statSize
-                        } ?: -1L
-                }
-            } catch (e: SecurityException) {
-                throw ShareParseException(ShareErrorKind.PERMISSION_DENIED, displayName, e)
+        return uris.mapIndexed { index, uri -> resolveSingleSendSource(context, resolver, index, uri) }
+    }
+
+    private fun resolveSingleSendSource(
+        context: Context,
+        resolver: android.content.ContentResolver,
+        index: Int,
+        uri: Uri,
+    ): SendFileSource {
+        val persisted =
+            runCatching {
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }.isSuccess
+        val meta = queryUriNameAndSize(resolver, uri, "file_$index")
+        if (meta.second < 0L) {
+            throw ShareParseException(ShareErrorKind.UNKNOWN_FILE_SIZE, meta.first)
+        }
+        if (!persisted && meta.second in 1L..MAX_STAGED_SEND_BYTES) {
+            stageNonPersistableUriOrNull(context, uri, meta.first)?.let { return it }
+        }
+        return AndroidUriFileSource(
+            context = context,
+            uri = uri,
+            rawName = meta.first,
+            size = meta.second,
+        )
+    }
+
+    private fun queryUriNameAndSize(
+        resolver: android.content.ContentResolver,
+        uri: Uri,
+        fallbackName: String,
+    ): Pair<String, Long> {
+        var displayName = fallbackName
+        var fileSize = -1L
+        try {
+            resolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val pair = readCursorNameAndSize(cursor, displayName)
+                displayName = pair.first
+                fileSize = pair.second
             }
             if (fileSize < 0L) {
-                throw ShareParseException(ShareErrorKind.UNKNOWN_FILE_SIZE, displayName)
+                fileSize = resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
             }
-            AndroidUriFileSource(
-                context = context,
-                uri = uri,
-                rawName = displayName,
-                size = fileSize,
-            )
+        } catch (e: SecurityException) {
+            throw ShareParseException(ShareErrorKind.PERMISSION_DENIED, displayName, e)
         }
+        return displayName to fileSize
     }
+
+    private fun readCursorNameAndSize(
+        cursor: android.database.Cursor,
+        fallbackName: String,
+    ): Pair<String, Long> {
+        if (!cursor.moveToFirst()) {
+            return fallbackName to -1L
+        }
+        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        val name = if (nameIdx >= 0 && !cursor.isNull(nameIdx)) cursor.getString(nameIdx) else fallbackName
+        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+        val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else -1L
+        return name to size
+    }
+
+    private fun stageNonPersistableUriOrNull(
+        context: Context,
+        uri: Uri,
+        displayName: String,
+    ): SendFileSource? =
+        runCatching {
+            val dir = java.io.File(context.cacheDir, SEND_STAGING_DIR).apply { mkdirs() }
+            val safeName = Filenames.prepareOutgoingName(displayName)
+            val tmpFile = java.io.File(dir, "${System.currentTimeMillis()}_$safeName")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                tmpFile.outputStream().use { output -> input.copyTo(output) }
+            } ?: return@runCatching null
+            io.github.tungkernel.teleport.app.LocalFileSource(tmpFile, safeName)
+        }.getOrNull()
 
     /** Duyệt toàn bộ cây thư mục SAF [treeUri] và giữ nguyên cấu trúc `rel_path` khi gửi. */
     fun buildSendTreeSources(
@@ -263,6 +305,8 @@ object ShareIntentParser {
 
     private const val DEFAULT_TREE_NAME = "folder"
     private const val DEFAULT_CHILD_NAME = "file"
+    private const val SEND_STAGING_DIR = "send_staging"
+    private const val MAX_STAGED_SEND_BYTES = 32L * 1024L * 1024L
     private const val MILLIS_PER_SEC = 1_000L
     private val TREE_CHILD_PROJECTION =
         arrayOf(

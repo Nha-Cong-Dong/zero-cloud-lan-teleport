@@ -6,11 +6,16 @@ import io.github.tungkernel.teleport.core.Blocks
 import io.github.tungkernel.teleport.core.Cancel
 import io.github.tungkernel.teleport.core.Complete
 import io.github.tungkernel.teleport.core.DataOpen
+import io.github.tungkernel.teleport.core.DeltaMatch
+import io.github.tungkernel.teleport.core.DeltaProbe
 import io.github.tungkernel.teleport.core.Direction
 import io.github.tungkernel.teleport.core.Offer
 import io.github.tungkernel.teleport.core.Reject
 import io.github.tungkernel.teleport.core.Resume
+import io.github.tungkernel.teleport.core.SwarmOffer
 import io.github.tungkernel.teleport.core.TransferFailureDetail
+import io.github.tungkernel.teleport.core.TransferPause
+import io.github.tungkernel.teleport.core.TransferResume
 import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.core.Verified
 import io.github.tungkernel.teleport.core.WireMessage
@@ -70,6 +75,8 @@ class TransferEngine(
             },
         )
 
+    private val resumeSequencer = ResumeSequencer()
+
     private val receiver =
         TransferReceiver(
             config = config,
@@ -108,6 +115,7 @@ class TransferEngine(
                         this@TransferEngine.completeCleanup(resources)
                     }
                 },
+            resumeSequencer = resumeSequencer,
             beforeVerifyHookProvider = { beforeVerifyHook },
         )
 
@@ -148,7 +156,9 @@ class TransferEngine(
                     manifest = manifest,
                     stagingRoot = stagingRoot,
                     diskExecutor = diskExecutor,
-                    exporterProvider = exporterProvider,
+                    exporterProvider = {
+                        config.exporterForPeerProvider?.invoke(manifest.peerDeviceId) ?: exporterProvider()
+                    },
                     sendSourceResolver = config.sendSourceResolver,
                     language = lang,
                 )
@@ -192,17 +202,24 @@ class TransferEngine(
     /** Hủy và xóa sạch dữ liệu tạm của một lượt nhận dở dang. */
     suspend fun discardPendingReceive(transferId: String) = cancelTransfer(transferId)
 
-    /** Khởi tạo lượt gửi tệp tới [peerDeviceId]; tự xếp hàng nếu đã có lượt gửi đang chạy. */
+    /** Xóa mọi thư mục tạm mồ côi trong `stagingRoot` không thuộc lượt đang chạy. */
+    suspend fun clearOrphanStagingDirs() = clearOrphanStagingDirsImpl(stagingRoot, activeTransfers, diskExecutor)
+
+    /** Khởi tạo lượt gửi tệp tới [peerDeviceId]; tự xếp hàng nếu đang bận hoặc máy kia đang ngoại tuyến. */
     suspend fun sendFiles(
         peerDeviceId: String,
         peerName: String,
         sources: List<SendFileSource>,
+        swarmOffer: SwarmOffer? = null,
     ): String {
         val (transfer, entries) = createOutgoingTransfer(peerDeviceId, peerName, sources)
+        transfer.swarmOffer = swarmOffer
+        transfer.pendingOfferEntries = entries
         val transferId = transfer.state.transferId
+        val peerOffline = controlLink.currentPeerEndpoint(peerDeviceId) == null
         val shouldQueue =
             synchronized(sendQueueLock) {
-                enqueueOrRegisterOutgoing(activeTransfers, queuedSendEntries, transfer, entries) { t ->
+                enqueueOrRegisterOutgoing(activeTransfers, queuedSendEntries, transfer, entries, peerOffline) { t ->
                     setStatusNote(t, TransferNoteKey.QUEUED)
                 }
             }
@@ -212,6 +229,24 @@ class TransferEngine(
         }
         dispatchOutgoingOffer(transfer, entries, rethrowOnError = true)
         return transferId
+    }
+
+    /** Khởi tạo gửi cùng bộ tệp tới nhiều máy đồng thời; tự đính kèm `SwarmOffer` khi máy hỗ trợ `swarm-v1`. */
+    suspend fun sendFilesToPeers(
+        targets: List<Pair<String, String>>,
+        sourcesProvider: (String) -> List<SendFileSource>,
+    ): List<String> = sendFilesToPeersImpl(targets, sourcesProvider, controlLink, ::sendFiles)
+
+    /** Tạm dừng thủ công lượt truyền đang chạy (`pause-v1`). */
+    suspend fun pauseTransfer(transferId: String) {
+        val transfer = activeTransfers[transferId] ?: return
+        pauseTransferLocal(transfer, config, ::setStatusNote, ::publishSnapshots)
+    }
+
+    /** Tiếp tục lượt truyền đang tạm dừng (`pause-v1`). */
+    suspend fun resumeTransfer(transferId: String) {
+        val transfer = activeTransfers[transferId] ?: return
+        resumeTransferLocal(transfer, config, receiver, ::setStatusNote, ::publishSnapshots)
     }
 
     private val helperDeps by lazy {
@@ -234,6 +269,9 @@ class TransferEngine(
     }
 
     private suspend fun drainNextQueuedSend(peerDeviceId: String) {
+        if (controlLink.currentPeerEndpoint(peerDeviceId) == null) {
+            return
+        }
         val next =
             synchronized(sendQueueLock) {
                 promoteNextQueuedSendLocked(activeTransfers, queuedSendEntries, peerDeviceId) { t ->
@@ -253,41 +291,10 @@ class TransferEngine(
     }
 
     /** Chấp nhận lời mời nhận tệp từ giao diện hoặc tự động nhận. */
-    suspend fun acceptTransfer(transferId: String) {
-        val transfer = activeTransfers[transferId] ?: return
-        var cleanup: CleanupResources? = null
-        try {
-            transfer.stateMutex.withLock {
-                if (transfer.state.direction != Direction.RECEIVE || transfer.state.status != TransferStatus.WAITING) {
-                    return
-                }
-                transfer.acceptTimeoutJob?.cancel()
-                transfer.acceptTimeoutJob = null
-                val exporter = transfer.exporter ?: exporterProvider()
-                val spaceShortage = checkReceiveDiskSpace(stagingRoot, transfer, exporter)
-                if (spaceShortage != null) {
-                    cleanup = rejectLocked(transfer, REASON_DISK_FULL, spaceShortage.first, spaceShortage.second)
-                    return@withLock
-                }
-                transfer.state.transitionTo(TransferStatus.TRANSFERRING)
-                setStatusNote(transfer, TransferNoteKey.PREPARING)
-                publishSnapshots()
-                controlLink.sendControl(transfer.state.peerDeviceId, Accept(transferId))
-                receiver.prepareAndRequestFileLocked(transfer, 0)
-            }
-        } catch (e: CancellationException) {
-            withContext(NonCancellable) {
-                failTransferAndCleanup(transfer, TransferNoteKey.TRANSFER_FAILED)
-            }
-            throw e
-        } catch (_: Throwable) {
-            withContext(NonCancellable) {
-                failTransferAndCleanup(transfer, TransferNoteKey.TRANSFER_FAILED)
-            }
-            return
+    suspend fun acceptTransfer(transferId: String) =
+        acceptTransferImpl(transferId, receiver, helperDeps) { t ->
+            failTransferAndCleanup(t, TransferNoteKey.TRANSFER_FAILED)
         }
-        cleanup?.let { completeCleanup(it) }
-    }
 
     /** Từ chối lời mời nhận tệp. */
     suspend fun rejectTransfer(
@@ -305,31 +312,7 @@ class TransferEngine(
     }
 
     /** Hủy toàn bộ lượt truyền chưa kết thúc của [peerDeviceId] (dùng khi hủy ghép đôi). */
-    suspend fun cancelTransfersForPeer(peerDeviceId: String) {
-        val cleanups = ArrayList<CleanupResources>()
-        var changed = false
-        for (transfer in activeTransfers.values) {
-            if (transfer.state.peerDeviceId != peerDeviceId) {
-                continue
-            }
-            transfer.stateMutex.withLock {
-                val status = transfer.state.status
-                val isTerminal = isTerminalTransferStatus(status)
-                if (!isTerminal) {
-                    transfer.state.transitionTo(TransferStatus.CANCELLED)
-                    setStatusNote(transfer, TransferNoteKey.CANCELLED)
-                    cleanups.add(detachResourcesLocked(transfer))
-                    changed = true
-                }
-            }
-        }
-        for (res in cleanups) {
-            completeCleanup(res)
-        }
-        if (changed) {
-            publishSnapshots()
-        }
-    }
+    suspend fun cancelTransfersForPeer(peerDeviceId: String) = cancelTransfersForPeerImpl(peerDeviceId, helperDeps)
 
     /** Hủy lượt truyền đang diễn ra từ phía người dùng cục bộ. */
     suspend fun cancelTransfer(
@@ -363,25 +346,10 @@ class TransferEngine(
 
     /** Thông báo đứt kết nối điều khiển để tạm chuyển sang trạng thái chờ nối lại. */
     fun onPeerDisconnected(peerDeviceId: String) {
-        scope.launch {
-            for (transfer in activeTransfers.values) {
-                if (transfer.state.peerDeviceId != peerDeviceId) {
-                    continue
-                }
-                transfer.stateMutex.withLock {
-                    if (transfer.state.status == TransferStatus.TRANSFERRING) {
-                        transfer.activeDataConn?.abort()
-                        transfer.activeDataConn = null
-                        transfer.state.transitionTo(TransferStatus.RECONNECTING)
-                        setStatusNote(transfer, TransferNoteKey.RECONNECTING)
-                    }
-                }
-            }
-            publishSnapshots()
-        }
+        scope.launch { onPeerDisconnectedImpl(peerDeviceId, helperDeps) }
     }
 
-    /** Yêu cầu bên nhận phát lại `Resume` sau khi kết nối điều khiển được nối lại. */
+    /** Đồng bộ lại lượt truyền và xả hàng chờ gửi sau khi kết nối điều khiển được nối lại (§6.3). */
     suspend fun onPeerReconnected(peerDeviceId: String) {
         for (transfer in activeTransfers.values) {
             if (transfer.state.peerDeviceId != peerDeviceId) {
@@ -391,6 +359,7 @@ class TransferEngine(
                 reconnectTransferLocked(transfer, peerDeviceId)
             }
         }
+        drainNextQueuedSend(peerDeviceId)
     }
 
     /** Dọn sạch mọi lượt truyền và giải phóng `WakeGuard`, giữ lại phần tải dở đang nhận. */
@@ -428,15 +397,37 @@ class TransferEngine(
     private suspend fun dispatchControlEvent(ev: QueuedControlEvent) {
         when (val msg = ev.message) {
             is Offer -> handleIncomingOffer(ev.peerDeviceId, ev.peerName, msg)
-            is Accept -> applyIncomingAccept(msg, helperDeps)
+            is Accept -> applyIncomingAccept(ev.peerDeviceId, msg, helperDeps)
             is Reject -> applyIncomingReject(msg, helperDeps)
             is Resume ->
                 applyIncomingResume(ev.peerDeviceId, msg, sender, helperDeps) { transfer ->
                     failTransferAndCleanup(transfer, TransferNoteKey.TRANSFER_FAILED)
                 }
-            is Complete -> applyIncomingComplete(msg, receiver, helperDeps)
+            is Complete -> applyIncomingComplete(ev.peerDeviceId, msg, receiver, helperDeps)
             is Verified -> handleIncomingVerified(ev.peerDeviceId, msg)
             is Cancel -> applyIncomingCancel(msg, helperDeps)
+            is DeltaProbe -> applyIncomingDeltaProbe(ev.peerDeviceId, msg, activeTransfers, config)
+            is DeltaMatch ->
+                applyIncomingDeltaMatchImpl(ev.peerDeviceId, msg, activeTransfers, controlLink, receiver)
+            is TransferPause ->
+                applyIncomingTransferPause(
+                    ev.peerDeviceId,
+                    msg,
+                    activeTransfers,
+                    config,
+                    ::setStatusNote,
+                    ::publishSnapshots,
+                )
+            is TransferResume ->
+                applyIncomingTransferResume(
+                    ev.peerDeviceId,
+                    msg,
+                    activeTransfers,
+                    config,
+                    receiver,
+                    ::setStatusNote,
+                    ::publishSnapshots,
+                )
             else -> Unit
         }
     }
@@ -446,26 +437,27 @@ class TransferEngine(
         peerDeviceId: String,
     ) {
         val st = transfer.state
+        if (st.direction == Direction.SEND) {
+            if (st.status == TransferStatus.RECONNECTING && transfer.releasedGuard.compareAndSet(true, false)) {
+                wakeGuard.acquire()
+            }
+            resyncSendTransferOnReconnectLocked(transfer, peerDeviceId, config, ::setStatusNote, ::publishSnapshots)
+            return
+        }
         if (st.status != TransferStatus.RECONNECTING) {
             return
         }
         if (transfer.releasedGuard.compareAndSet(true, false)) {
             wakeGuard.acquire()
         }
-        if (st.direction == Direction.RECEIVE) {
-            reconnectReceiveLocked(
-                transfer = transfer,
-                peerDeviceId = peerDeviceId,
-                controlLink = config.controlLink,
-                receiver = receiver,
-                setNote = ::setStatusNote,
-                publish = ::publishSnapshots,
-            )
-        } else {
-            st.transitionTo(TransferStatus.TRANSFERRING)
-            setStatusNote(transfer, TransferNoteKey.WAITING_RESUME)
-            publishSnapshots()
-        }
+        reconnectReceiveLocked(
+            transfer = transfer,
+            peerDeviceId = peerDeviceId,
+            controlLink = config.controlLink,
+            receiver = receiver,
+            setNote = ::setStatusNote,
+            publish = ::publishSnapshots,
+        )
     }
 
     private suspend fun rejectLocked(
@@ -485,49 +477,27 @@ class TransferEngine(
         peerDeviceId: String,
         peerName: String,
         offer: Offer,
-    ) {
-        val exporter = exporterProvider()
-        val transfer = createIncomingTransfer(peerDeviceId, peerName, offer, exporter, settingsProvider().language)
-        val spaceShortage = checkReceiveDiskSpace(stagingRoot, transfer, exporter)
-        if (spaceShortage != null) {
-            controlLink.sendControl(
-                peerDeviceId,
-                Reject(
-                    transferId = offer.transferId,
-                    reason = REASON_DISK_FULL,
-                    needed = spaceShortage.first,
-                    available = spaceShortage.second,
-                ),
-            )
-            return
-        }
-        activeTransfers[offer.transferId] = transfer
-        wakeGuard.acquire()
-        try {
-            publishSnapshots()
-            val curSettings = settingsProvider()
-            if (curSettings.autoAccept || peerDeviceId in curSettings.autoAcceptPeerIds) {
-                acceptTransfer(offer.transferId)
-            } else {
-                scheduleAcceptTimeout(transfer, offer.transferId)
-            }
-        } catch (e: CancellationException) {
-            withContext(NonCancellable) {
-                failTransferAndCleanup(transfer, TransferNoteKey.TRANSFER_FAILED)
-            }
-            throw e
-        } catch (_: Throwable) {
-            withContext(NonCancellable) {
-                failTransferAndCleanup(transfer, TransferNoteKey.TRANSFER_FAILED)
-            }
-        }
-    }
+    ) = handleIncomingOfferImpl(
+        peerDeviceId = peerDeviceId,
+        peerName = peerName,
+        offer = offer,
+        deps = helperDeps,
+        acceptTransfer = ::acceptTransfer,
+        scheduleAcceptTimeout = ::scheduleAcceptTimeout,
+        onFail = { t -> failTransferAndCleanup(t, TransferNoteKey.TRANSFER_FAILED) },
+    )
 
     private suspend fun handleIncomingVerified(
         peerDeviceId: String,
         verified: Verified,
     ) {
-        val transfer = activeTransfers[verified.transferId] ?: return
+        val transfer = activeTransfers[verified.transferId]
+        if (transfer == null) {
+            if (config.tombstoneStore?.contains(verified.transferId) != true) {
+                replyUnknownTransferSafely(controlLink, peerDeviceId, verified.transferId)
+            }
+            return
+        }
         applyIncomingVerified(
             transfer = transfer,
             peerDeviceId = peerDeviceId,
@@ -575,7 +545,7 @@ class TransferEngine(
     private fun publishSnapshots() {
         val lang = settingsProvider().language
         val activeSnaps = ArrayList<TransferSnapshot>(activeTransfers.size)
-        val newlyTerminated = ArrayList<TransferSnapshot>()
+        val newlyTerminated = ArrayList<Pair<TransferSnapshot, Map<Int, String>>>()
         val combined: List<TransferSnapshot>
         synchronized(snapshotLock) {
             for (t in activeTransfers.values) {
@@ -583,16 +553,20 @@ class TransferEngine(
                 activeSnaps.add(snap)
                 if (isTerminalTransferStatus(snap.status) && t.terminalNotified.compareAndSet(false, true)) {
                     historyBuffer.recordTerminal(snap)
-                    newlyTerminated.add(snap)
+                    newlyTerminated.add(snap to t.verifiedRoots.toMap())
                 }
             }
             combined = historyBuffer.combine(activeSnaps)
         }
         _transfers.value = combined
         val peersToDrain = LinkedHashSet<String>()
-        for (snap in newlyTerminated) {
+        for ((snap, roots) in newlyTerminated) {
+            config.tombstoneStore?.record(snap.transferId)
             if (snap.direction == Direction.SEND) {
                 peersToDrain.add(snap.peerDeviceId)
+            }
+            if (snap.status == TransferStatus.COMPLETED) {
+                config.onTransferCompleted?.invoke(snap, roots)
             }
             config.onTerminalTransfer?.invoke(snap)
         }
@@ -602,11 +576,14 @@ class TransferEngine(
     }
 
     companion object {
-        const val REASON_DISK_FULL: String = "disk_full"
+        const val REASON_DISK_FULL: String = "no_space"
+        const val LEGACY_REASON_DISK_FULL: String = "disk_full"
         const val REASON_USER_REJECTED: String = "user"
         const val REASON_CANCEL_USER: String = "user"
         const val REASON_TIMEOUT: String = "timeout"
         const val REASON_ERROR: String = "error"
+        const val REASON_SOURCE_CHANGED: String = "source_changed"
+        const val REASON_UNKNOWN_TRANSFER: String = "unknown_transfer"
         private const val MS_PER_SEC: Long = 1000L
         private const val DAY_MS: Long = 24L * 60L * 60L * 1000L
     }
@@ -636,9 +613,10 @@ private fun enqueueOrRegisterOutgoing(
     queuedEntries: MutableMap<String, List<io.github.tungkernel.teleport.core.FileEntry>>,
     transfer: ActiveTransfer,
     entries: List<io.github.tungkernel.teleport.core.FileEntry>,
+    peerOffline: Boolean,
     onQueued: (ActiveTransfer) -> Unit,
 ): Boolean {
-    val busy = hasActiveOutgoingTransfer(activeTransfers.values, transfer.state.peerDeviceId)
+    val busy = peerOffline || hasActiveOutgoingTransfer(activeTransfers.values, transfer.state.peerDeviceId)
     if (busy) {
         transfer.state.status = TransferStatus.QUEUED
         transfer.releasedGuard.set(true)
@@ -671,7 +649,13 @@ private suspend fun dispatchOutgoingOfferImpl(
     try {
         deps.config.controlLink.sendControl(
             transfer.state.peerDeviceId,
-            Offer(transferId = transferId, blockSize = Blocks.BLOCK_SIZE, files = entries),
+            Offer(
+                transferId = transferId,
+                blockSize = Blocks.BLOCK_SIZE,
+                files = entries,
+                delta = deps.config.settingsProvider().deltaSyncEnabled,
+                swarm = transfer.swarmOffer,
+            ),
         )
     } catch (e: Throwable) {
         val cleanup =
@@ -685,6 +669,7 @@ private suspend fun dispatchOutgoingOfferImpl(
                 }
             }
         deps.completeCleanup(cleanup)
+        deps.publish()
         deps.activeTransfers.remove(transferId)
         deps.publish()
         if (rethrowOnError) {
@@ -745,10 +730,15 @@ private suspend fun cancelTransferLocked(
 }
 
 private suspend fun applyIncomingAccept(
+    peerDeviceId: String,
     msg: Accept,
     deps: EngineHelperDeps,
 ) {
-    val transfer = deps.activeTransfers[msg.transferId] ?: return
+    val transfer = deps.activeTransfers[msg.transferId]
+    if (transfer == null) {
+        replyUnknownTransferSafely(deps.config.controlLink, peerDeviceId, msg.transferId)
+        return
+    }
     transfer.stateMutex.withLock {
         if (transfer.state.direction == Direction.SEND && transfer.state.status == TransferStatus.WAITING) {
             transfer.state.transitionTo(TransferStatus.TRANSFERRING)
@@ -769,7 +759,10 @@ private suspend fun applyIncomingReject(
             if (transfer.state.status == TransferStatus.WAITING) {
                 transfer.state.transitionTo(TransferStatus.REJECTED)
                 val note =
-                    if (msg.reason == TransferEngine.REASON_DISK_FULL) {
+                    if (
+                        msg.reason == TransferEngine.REASON_DISK_FULL ||
+                        msg.reason == TransferEngine.LEGACY_REASON_DISK_FULL
+                    ) {
                         TransferNoteKey.PEER_DISK_FULL
                     } else {
                         TransferNoteKey.REJECTED
@@ -810,7 +803,11 @@ private suspend fun applyIncomingResume(
     deps: EngineHelperDeps,
     onFail: suspend (ActiveTransfer) -> Unit,
 ) {
-    val transfer = deps.activeTransfers[resume.transferId] ?: return
+    val transfer = deps.activeTransfers[resume.transferId]
+    if (transfer == null) {
+        replyUnknownTransferSafely(deps.config.controlLink, peerDeviceId, resume.transferId)
+        return
+    }
     val missing: List<Int>
     transfer.stateMutex.withLock {
         val st = transfer.state
@@ -851,11 +848,16 @@ private suspend fun applyIncomingResume(
 }
 
 private suspend fun applyIncomingComplete(
+    peerDeviceId: String,
     msg: Complete,
     receiver: TransferReceiver,
     deps: EngineHelperDeps,
 ) {
-    val transfer = deps.activeTransfers[msg.transferId] ?: return
+    val transfer = deps.activeTransfers[msg.transferId]
+    if (transfer == null) {
+        replyUnknownTransferSafely(deps.config.controlLink, peerDeviceId, msg.transferId)
+        return
+    }
     val shouldCheck =
         transfer.stateMutex.withLock {
             if (transfer.state.direction != Direction.RECEIVE || msg.fileIndex != transfer.state.currentFileIndex) {
@@ -988,19 +990,19 @@ private suspend fun reconnectReceiveLocked(
         }
     }
     st.transitionTo(TransferStatus.TRANSFERRING)
+    clearPendingDeltaState(transfer)
     val fIdx = st.currentFileIndex
     val session = transfer.stagingSession
     if (session == null || session.fileIndex != fIdx) {
         receiver.prepareAndRequestFileLocked(transfer, fIdx)
         return
     }
-    st.resumeSeq += 1L
     val bfBase64 = session.bitfield.toBase64()
     setNote(transfer, TransferNoteKey.RECEIVING)
     publish()
     try {
-        controlLink.sendControl(peerDeviceId, Resume(st.transferId, fIdx, st.resumeSeq, bfBase64))
-        receiver.maybeClientOpenDataForReceive(transfer, fIdx, st.resumeSeq)
+        val seq = receiver.sendResumeForTransferLocked(transfer, fIdx, bfBase64)
+        receiver.maybeClientOpenDataForReceive(transfer, fIdx, seq)
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -1072,4 +1074,148 @@ private suspend fun applyIncomingVerified(
             }
         }
     cleanup?.let { completeTransferCleanup(it, config.diskExecutor, config.wakeGuard) }
+}
+
+private suspend fun acceptTransferImpl(
+    transferId: String,
+    receiver: TransferReceiver,
+    deps: EngineHelperDeps,
+    onFail: suspend (ActiveTransfer) -> Unit,
+) {
+    val transfer = deps.activeTransfers[transferId] ?: return
+    var cleanup: CleanupResources? = null
+    try {
+        transfer.stateMutex.withLock {
+            if (transfer.state.direction != Direction.RECEIVE || transfer.state.status != TransferStatus.WAITING) {
+                return
+            }
+            transfer.acceptTimeoutJob?.cancel()
+            transfer.acceptTimeoutJob = null
+            val exporter =
+                transfer.exporter
+                    ?: deps.config.exporterForPeerProvider?.invoke(transfer.state.peerDeviceId)
+                    ?: deps.config.exporterProvider()
+            val spaceShortage = checkReceiveDiskSpace(deps.config.stagingRoot, transfer, exporter)
+            if (spaceShortage != null) {
+                cleanup =
+                    rejectTransferLocked(
+                        transfer,
+                        TransferEngine.REASON_DISK_FULL,
+                        spaceShortage.first,
+                        spaceShortage.second,
+                        deps,
+                    )
+                return@withLock
+            }
+            transfer.state.transitionTo(TransferStatus.TRANSFERRING)
+            deps.setNote(transfer, TransferNoteKey.PREPARING)
+            deps.publish()
+            deps.config.controlLink.sendControl(transfer.state.peerDeviceId, Accept(transferId))
+            receiver.prepareAndRequestFileLocked(transfer, 0)
+        }
+    } catch (e: CancellationException) {
+        withContext(NonCancellable) { onFail(transfer) }
+        throw e
+    } catch (_: Throwable) {
+        withContext(NonCancellable) { onFail(transfer) }
+        return
+    }
+    cleanup?.let { deps.completeCleanup(it) }
+}
+
+private suspend fun cancelTransfersForPeerImpl(
+    peerDeviceId: String,
+    deps: EngineHelperDeps,
+) {
+    val cleanups = ArrayList<CleanupResources>()
+    var changed = false
+    for (transfer in deps.activeTransfers.values) {
+        if (transfer.state.peerDeviceId != peerDeviceId) {
+            continue
+        }
+        transfer.stateMutex.withLock {
+            if (!isTerminalTransferStatus(transfer.state.status)) {
+                transfer.state.transitionTo(TransferStatus.CANCELLED)
+                deps.setNote(transfer, TransferNoteKey.CANCELLED)
+                cleanups.add(deps.detachLocked(transfer))
+                changed = true
+            }
+        }
+    }
+    for (res in cleanups) {
+        deps.completeCleanup(res)
+    }
+    if (changed) {
+        deps.publish()
+    }
+}
+
+private suspend fun onPeerDisconnectedImpl(
+    peerDeviceId: String,
+    deps: EngineHelperDeps,
+) {
+    for (transfer in deps.activeTransfers.values) {
+        if (transfer.state.peerDeviceId != peerDeviceId) {
+            continue
+        }
+        transfer.stateMutex.withLock {
+            if (transfer.state.status == TransferStatus.TRANSFERRING) {
+                transfer.activeDataConn?.abort()
+                transfer.activeDataConn = null
+                transfer.state.transitionTo(TransferStatus.RECONNECTING)
+                deps.setNote(transfer, TransferNoteKey.RECONNECTING)
+            }
+        }
+    }
+    deps.publish()
+}
+
+private suspend fun handleIncomingOfferImpl(
+    peerDeviceId: String,
+    peerName: String,
+    offer: Offer,
+    deps: EngineHelperDeps,
+    acceptTransfer: suspend (String) -> Unit,
+    scheduleAcceptTimeout: (ActiveTransfer, String) -> Unit,
+    onFail: suspend (ActiveTransfer) -> Unit,
+) {
+    if (deps.activeTransfers.containsKey(offer.transferId)) {
+        return
+    }
+    if (deps.config.tombstoneStore?.contains(offer.transferId) == true) {
+        replyUnknownTransferSafely(deps.config.controlLink, peerDeviceId, offer.transferId)
+        return
+    }
+    val exporter = deps.config.exporterForPeerProvider?.invoke(peerDeviceId) ?: deps.config.exporterProvider()
+    val settings = deps.config.settingsProvider()
+    val transfer = createIncomingTransfer(peerDeviceId, peerName, offer, exporter, settings.language)
+    transfer.deltaEnabled = offer.delta
+    val spaceShortage = checkReceiveDiskSpace(deps.config.stagingRoot, transfer, exporter)
+    if (spaceShortage != null) {
+        deps.config.controlLink.sendControl(
+            peerDeviceId,
+            Reject(
+                transferId = offer.transferId,
+                reason = TransferEngine.REASON_DISK_FULL,
+                needed = spaceShortage.first,
+                available = spaceShortage.second,
+            ),
+        )
+        return
+    }
+    deps.activeTransfers[offer.transferId] = transfer
+    deps.config.wakeGuard.acquire()
+    try {
+        deps.publish()
+        if (settings.autoAccept || peerDeviceId in settings.autoAcceptPeerIds) {
+            acceptTransfer(offer.transferId)
+        } else {
+            scheduleAcceptTimeout(transfer, offer.transferId)
+        }
+    } catch (e: CancellationException) {
+        withContext(NonCancellable) { onFail(transfer) }
+        throw e
+    } catch (_: Throwable) {
+        withContext(NonCancellable) { onFail(transfer) }
+    }
 }

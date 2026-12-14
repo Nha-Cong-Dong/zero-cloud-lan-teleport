@@ -137,6 +137,7 @@ class ChatThread(QWidget):
     """Luồng bong bóng của một máy (xem docstring module, “Luồng”, “Cuộn”, “Bàn phím”)."""
 
     unseen_changed = Signal(int)  # số bong bóng mới chưa thấy (0: đã ở cuối)
+    scrolled_up_changed = Signal(bool)  # True khi cuộn lên cách đáy > 200 px
 
     def __init__(
         self,
@@ -154,6 +155,7 @@ class ChatThread(QWidget):
         self._items: list[_Item] = []
         self._current: Bubble | None = None
         self._pinned = True
+        self._scrolled_far_up = False
         self._unseen = 0
         self._search_query = ""
         self._counted: set[Bubble] = set()  # bong bóng đang nằm trong số đếm “lượt mới”
@@ -216,6 +218,21 @@ class ChatThread(QWidget):
     def history_bubbles(self) -> list[HistoryBubble]:
         return [i.bubble for i in self._items if isinstance(i.bubble, HistoryBubble)]
 
+    def text_bubble_for(self, msg_id: str) -> TextBubble | None:
+        if not msg_id:
+            return None
+        for item in self._items:
+            bubble = item.bubble
+            if isinstance(bubble, TextBubble) and bubble.msg_id == msg_id:
+                return bubble
+        return None
+
+    def text_msg_ids(self) -> set[str]:
+        return {i.bubble.msg_id for i in self._items if isinstance(i.bubble, TextBubble) and i.bubble.msg_id}
+
+    def is_scrolled_far_up(self) -> bool:
+        return self._scrolled_far_up
+
     def separators(self) -> list[TimeSeparator]:
         """Các dòng mốc đang hiện, theo thứ tự (test)."""
         return [i.separator for i in self._items if not i.separator.isHidden()]
@@ -232,6 +249,7 @@ class ChatThread(QWidget):
         bar = self.scroll_area.verticalScrollBar()
         bar.setValue(bar.maximum())
         self._set_unseen(0)
+        self._set_scrolled_far_up(False)
 
     def session_at(self) -> float:
         """`at` cho bong bóng mới của phiên: không bao giờ trước bong bóng phiên cuối (đồng hồ lùi)."""
@@ -343,8 +361,13 @@ class ChatThread(QWidget):
         return removed
 
     def unload_history(self) -> bool:
-        """Gỡ mọi `HistoryBubble`, đặt NONE; bong bóng của phiên giữ. True nếu có gỡ."""
-        bubbles = self.history_bubbles()
+        """Gỡ mọi `HistoryBubble` và `TextBubble` nạp từ lịch sử, đặt NONE; bong bóng của phiên giữ."""
+        bubbles: list[Bubble] = [
+            i.bubble
+            for i in self._items
+            if isinstance(i.bubble, HistoryBubble)
+            or (isinstance(i.bubble, TextBubble) and i.bubble.from_history)
+        ]
         for bubble in bubbles:
             self.remove(bubble)
         self.history_state = HistoryState.NONE
@@ -447,11 +470,18 @@ class ChatThread(QWidget):
             self._unseen = count
             self.unseen_changed.emit(count)
 
+    def _set_scrolled_far_up(self, value: bool) -> None:
+        if value != self._scrolled_far_up:
+            self._scrolled_far_up = value
+            self.scrolled_up_changed.emit(value)
+
     def _on_scrolled(self, value: int) -> None:
         bar = self.scroll_area.verticalScrollBar()
         import teleport.ui.chat as _chat
 
-        self._pinned = value >= bar.maximum() - _chat.PIN_SLACK
+        gap = bar.maximum() - value
+        self._pinned = gap <= _chat.PIN_SLACK
+        self._set_scrolled_far_up(gap > 200)
         if self._pinned:
             self._set_unseen(0)
 

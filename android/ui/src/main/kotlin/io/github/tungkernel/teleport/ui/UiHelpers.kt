@@ -158,6 +158,12 @@ fun accentLabelFor(
         else -> copy.accentMint
     }
 
+private fun pickDirectionText(
+    sending: Boolean,
+    sendText: String,
+    recvText: String,
+): String = if (sending) sendText else recvText
+
 /** Nhãn trạng thái đã dịch của một lượt truyền; không bao giờ trả tên enum thô. */
 fun transferStatusLabel(
     copy: UiCopy,
@@ -167,12 +173,13 @@ fun transferStatusLabel(
     val sending = direction == Direction.SEND
     return when (status) {
         TransferStatus.QUEUED -> copy.statusQueued
-        TransferStatus.WAITING -> if (sending) copy.statusWaitingPeer else copy.statusWaitingYou
-        TransferStatus.TRANSFERRING -> if (sending) copy.statusSending else copy.statusReceiving
+        TransferStatus.WAITING -> pickDirectionText(sending, copy.statusWaitingPeer, copy.statusWaitingYou)
+        TransferStatus.TRANSFERRING -> pickDirectionText(sending, copy.statusSending, copy.statusReceiving)
+        TransferStatus.PAUSED -> copy.statusPaused
         TransferStatus.VERIFYING -> copy.statusVerifying
         TransferStatus.SAVING -> copy.statusSaving
         TransferStatus.RECONNECTING -> copy.statusReconnecting
-        TransferStatus.COMPLETED -> if (sending) copy.statusSent else copy.statusSaved
+        TransferStatus.COMPLETED -> pickDirectionText(sending, copy.statusSent, copy.statusSaved)
         TransferStatus.REJECTED -> copy.statusRejected
         TransferStatus.CANCELLED -> copy.statusCancelled
         TransferStatus.FAILED -> copy.statusFailed
@@ -223,16 +230,73 @@ fun hasActiveTransfer(transfers: List<TransferSnapshot>): Boolean =
         t.status == TransferStatus.QUEUED ||
             t.status == TransferStatus.WAITING ||
             t.status == TransferStatus.TRANSFERRING ||
+            t.status == TransferStatus.PAUSED ||
             t.status == TransferStatus.VERIFYING ||
             t.status == TransferStatus.SAVING ||
             t.status == TransferStatus.RECONNECTING
     }
 
-/** Sắp xếp danh sách máy ở Trang chính: chờ nhận/đang truyền → trực tuyến → hoạt động gần nhất → tên. */
+/** Tên hiển thị ưu tiên biệt danh cục bộ nếu người dùng đã đặt. */
+fun displayNameForPeer(
+    peer: PeerStatus,
+    nicknames: Map<String, String>,
+): String = nicknames[peer.deviceId]?.trim()?.takeIf { it.isNotEmpty() } ?: peer.name
+
+private fun formatShareParseError(
+    error: ShareParseException,
+    copy: UiCopy,
+): String =
+    when (error.kind) {
+        ShareErrorKind.PERMISSION_DENIED -> copy.sharePermissionError
+        ShareErrorKind.UNKNOWN_FILE_SIZE -> String.format(Locale.US, copy.shareUnknownSizeError, error.detail)
+        ShareErrorKind.TOO_MANY_FILES ->
+            String.format(
+                Locale.US,
+                copy.shareTooManyFilesError,
+                io.github.tungkernel.teleport.core.MessageRules.MAX_OFFER_FILES,
+            )
+    }
+
+private fun isNetworkConnectivityError(
+    error: Throwable,
+    msg: String,
+): Boolean =
+    error is java.net.ConnectException ||
+        error is java.net.SocketTimeoutException ||
+        error is java.net.NoRouteToHostException ||
+        error is java.net.UnknownHostException ||
+        NETWORK_ERROR_HINTS.any { it in msg }
+
+private val NETWORK_ERROR_HINTS = listOf("unreachable", "timeout", "refused")
+private val IDENTITY_ERROR_HINTS = listOf("fingerprint", "certificate")
+private val REJECTED_ERROR_HINTS = listOf("rejected", "peerrejectedtrust")
+
+/** Ánh xạ lỗi kết nối/giao thức sang thông báo song ngữ rõ nguyên nhân theo `mvp.md §8`. */
+fun formatErrorForUser(
+    error: Throwable,
+    copy: UiCopy,
+): String {
+    if (error is ShareParseException) {
+        return formatShareParseError(error, copy)
+    }
+    val msg = error.message.orEmpty().lowercase(Locale.ROOT)
+    val cls = error.javaClass.simpleName.lowercase(Locale.ROOT)
+    return when {
+        "identitymismatch" in cls || IDENTITY_ERROR_HINTS.any { it in msg } -> copy.errIdentityMismatch
+        REJECTED_ERROR_HINTS.any { it in cls } || "untrusted" in msg -> copy.errPeerRejectedTrust
+        "protocolversion" in cls || "version" in msg -> copy.errProtocolVersionMismatch
+        isNetworkConnectivityError(error, msg) -> copy.errWifiIsolation
+        else -> copy.genericActionError
+    }
+}
+
+/** Sắp xếp danh sách máy ở Trang chính: chờ nhận → ghim → đang truyền → trực tuyến → gần nhất → tên. */
 fun sortPeersForHome(
     peers: List<PeerStatus>,
     messages: List<ChatEntry>,
     transfers: List<TransferSnapshot>,
+    pinnedPeerIds: Set<String> = emptySet(),
+    nicknames: Map<String, String> = emptyMap(),
 ): List<PeerStatus> {
     val waitingOfferPeers =
         transfers
@@ -253,10 +317,11 @@ fun sortPeersForHome(
     }
     return peers.sortedWith(
         compareByDescending<PeerStatus> { it.deviceId in waitingOfferPeers }
+            .thenByDescending { it.deviceId in pinnedPeerIds }
             .thenByDescending { it.deviceId in activePeers }
             .thenByDescending { it.online }
             .thenByDescending { lastActivityByPeer[it.deviceId] ?: 0L }
-            .thenBy { it.name.lowercase(Locale.ROOT) },
+            .thenBy { displayNameForPeer(it, nicknames).lowercase(Locale.ROOT) },
     )
 }
 

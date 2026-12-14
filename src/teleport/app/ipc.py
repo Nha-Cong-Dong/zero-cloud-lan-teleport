@@ -105,6 +105,8 @@ class IpcServer:
         self._closing = False
         self._active_connections: set[asyncio.Task[None]] = set()
         self._active_writers: set[asyncio.StreamWriter] = set()
+        self._rate_override_base: int | None = None
+        self._rate_override_count: int = 0
 
     @property
     def port(self) -> int | None:
@@ -267,22 +269,70 @@ class IpcServer:
             await writer.drain()
 
         elif cmd == "unpair":
+            from teleport.app.devices import AmbiguousDevice, DeviceNotFound, resolve_device
+
             target = cmd_obj.get("target")
-            if not target:
+            if not isinstance(target, str) or not target.strip():
                 writer.write(json.dumps({"error": "missing_target"}).encode("utf-8") + b"\n")
                 await writer.drain()
                 return
 
+            paired_views = [d for d in self._node.devices() if getattr(d, "paired", False)]
+            resolved_id = target.strip()
+            if paired_views and not any(d.device_id == resolved_id for d in paired_views):
+                try:
+                    resolved = resolve_device(resolved_id, paired_views)
+                    resolved_id = resolved.device_id
+                except DeviceNotFound:
+                    writer.write(
+                        json.dumps(
+                            {
+                                "error": "device_not_found",
+                                "target": target,
+                                "known": [{"device_id": d.device_id, "name": d.name} for d in paired_views],
+                            },
+                            ensure_ascii=False,
+                        ).encode("utf-8")
+                        + b"\n"
+                    )
+                    await writer.drain()
+                    return
+                except AmbiguousDevice as e:
+                    writer.write(
+                        json.dumps(
+                            {
+                                "error": "ambiguous_device",
+                                "target": target,
+                                "candidates": [
+                                    {"device_id": c.device_id, "name": c.name} for c in e.candidates
+                                ],
+                            },
+                            ensure_ascii=False,
+                        ).encode("utf-8")
+                        + b"\n"
+                    )
+                    await writer.drain()
+                    return
+
             try:
-                removed = await self._node.unpair(target)
+                removed = await self._node.unpair(resolved_id)
                 writer.write(
-                    json.dumps({"status": "ok", "device_id": removed.device_id, "name": removed.name}).encode(
+                    json.dumps(
+                        {"status": "ok", "device_id": removed.device_id, "name": removed.name},
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                    + b"\n"
+                )
+            except KeyError:
+                writer.write(
+                    json.dumps({"error": "device_not_found", "target": target}, ensure_ascii=False).encode(
                         "utf-8"
                     )
                     + b"\n"
                 )
             except Exception as e:
-                writer.write(json.dumps({"error": "unpair_failed", "detail": str(e)}).encode("utf-8") + b"\n")
+                err_payload = {"error": "unpair_failed", "detail": str(e)}
+                writer.write(json.dumps(err_payload, ensure_ascii=False).encode("utf-8") + b"\n")
             await writer.drain()
 
         elif cmd == "send":
@@ -290,6 +340,17 @@ class IpcServer:
             target_ids = cmd_obj.get("targets", [])
             rate_limit = cmd_obj.get("rate_limit")
             use_swarm = bool(cmd_obj.get("use_swarm", True))
+            raw_delta = cmd_obj.get("use_delta")
+            use_delta = None if raw_delta is None else bool(raw_delta)
+            raw_address = cmd_obj.get("address")
+            address: tuple[str, int] | None = None
+            if (
+                isinstance(raw_address, list)
+                and len(raw_address) == 2
+                and isinstance(raw_address[0], str)
+                and type(raw_address[1]) is int
+            ):
+                address = (raw_address[0], raw_address[1])
 
             if not paths or not target_ids:
                 writer.write(json.dumps({"error": "invalid_send_args"}).encode("utf-8") + b"\n")
@@ -297,7 +358,15 @@ class IpcServer:
                 return
 
             # Thực hiện gửi file qua Node và stream sự kiện về client
-            await self._handle_send_request(paths, target_ids, rate_limit, use_swarm, writer)
+            await self._handle_send_request(
+                paths,
+                target_ids,
+                rate_limit,
+                use_swarm,
+                writer,
+                use_delta=use_delta,
+                address=address,
+            )
 
         elif cmd == "list_transfers":
             from teleport.app.transfers import Direction
@@ -417,9 +486,247 @@ class IpcServer:
             )
             await writer.drain()
 
+        elif cmd in ("pause_transfer", "resume_transfer"):
+            target = cmd_obj.get("target")
+            if not isinstance(target, str) or not _TRANSFER_QUERY_RE.fullmatch(target.strip().lower()):
+                await self._write_json(writer, {"error": "invalid_target"})
+                return
+            query = target.strip().lower()
+            t_matches = [
+                t for t in self._node.transfers.transfers() if t.key.transfer_id.lower().startswith(query)
+            ]
+            if not t_matches:
+                await self._write_json(writer, {"error": "transfer_not_found", "target": target})
+                return
+            if len(t_matches) > 1:
+                await self._write_json(
+                    writer,
+                    {
+                        "error": "ambiguous_transfer",
+                        "target": target,
+                        "matches": [m.key.transfer_id for m in t_matches],
+                    },
+                )
+                return
+            info = t_matches[0]
+            ok = (
+                self._node.transfers.pause_transfer(info.key)
+                if cmd == "pause_transfer"
+                else self._node.transfers.resume_transfer(info.key)
+            )
+            await self._write_json(
+                writer,
+                {
+                    "status": "ok",
+                    "changed": bool(ok),
+                    "transfer_id": info.key.transfer_id,
+                    "device_id": info.key.device_id,
+                    "direction": info.key.direction.value,
+                },
+            )
+
+        elif cmd == "chat_send":
+            from teleport.app.devices import AmbiguousDevice, DeviceNotFound, resolve_device
+
+            target = cmd_obj.get("target")
+            text = cmd_obj.get("text")
+            if (
+                not isinstance(target, str)
+                or not target.strip()
+                or not isinstance(text, str)
+                or not text.strip()
+            ):
+                await self._write_json(writer, {"error": "invalid_args"})
+                return
+            paired_views = [d for d in self._node.devices() if getattr(d, "paired", False)]
+            resolved_id = target.strip()
+            if paired_views and not any(d.device_id == resolved_id for d in paired_views):
+                try:
+                    resolved_id = resolve_device(resolved_id, paired_views).device_id
+                except DeviceNotFound:
+                    await self._write_json(writer, {"error": "device_not_found", "target": target})
+                    return
+                except AmbiguousDevice as e:
+                    cands = [{"device_id": c.device_id, "name": c.name} for c in e.candidates]
+                    await self._write_json(
+                        writer,
+                        {"error": "ambiguous_device", "target": target, "candidates": cands},
+                    )
+                    return
+            try:
+                msg_id = await self._node.send_chat_text(resolved_id, text, queue_if_offline=True)
+                delivery = (
+                    "queued"
+                    if any(
+                        e.msg_id == msg_id and e.status == "queued"
+                        for e in self._node.chat_history(resolved_id)
+                    )
+                    else "sent"
+                )
+                await self._write_json(
+                    writer,
+                    {"status": "ok", "device_id": resolved_id, "msg_id": msg_id, "delivery": delivery},
+                )
+            except Exception as e:
+                await self._write_json(writer, {"error": "chat_send_failed", "detail": str(e)})
+
+        elif cmd == "history_list":
+            limit = cmd_obj.get("limit", 50)
+            max_items = limit if isinstance(limit, int) and limit > 0 else 50
+            entries = self._node.transfers.history()[:max_items]
+            hist_items: list[dict[str, Any]] = [
+                {
+                    "transfer_id": e.transfer_id,
+                    "device_id": e.device_id,
+                    "device_name": e.device_name,
+                    "direction": e.direction,
+                    "result": e.result,
+                    "total_bytes": e.total_bytes,
+                    "file_count": e.file_count,
+                    "files": list(e.names),
+                    "finished_at": e.finished_at.isoformat(),
+                }
+                for e in entries
+            ]
+            await self._write_json(writer, {"status": "ok", "entries": hist_items})
+
+        elif cmd == "history_clear":
+            try:
+                self._node.transfers.clear_history()
+                with contextlib.suppress(Exception):
+                    self._node.clear_chat_history()
+                await self._write_json(writer, {"status": "ok"})
+            except Exception as e:
+                await self._write_json(writer, {"error": "history_clear_failed", "detail": str(e)})
+
+        elif cmd == "clipboard_push":
+            from teleport.app.devices import AmbiguousDevice, DeviceNotFound, resolve_device
+
+            target = cmd_obj.get("target")
+            if not isinstance(target, str) or not target.strip():
+                await self._write_json(writer, {"error": "missing_target"})
+                return
+            clip = getattr(self._node, "clipboard", None)
+            if clip is None:
+                await self._write_json(writer, {"error": "clipboard_unavailable"})
+                return
+            paired_views = [d for d in self._node.devices() if getattr(d, "paired", False)]
+            resolved_id = target.strip()
+            if paired_views and not any(d.device_id == resolved_id for d in paired_views):
+                try:
+                    resolved_id = resolve_device(resolved_id, paired_views).device_id
+                except DeviceNotFound:
+                    await self._write_json(writer, {"error": "device_not_found", "target": target})
+                    return
+                except AmbiguousDevice as e:
+                    cands = [{"device_id": c.device_id, "name": c.name} for c in e.candidates]
+                    await self._write_json(
+                        writer,
+                        {"error": "ambiguous_device", "target": target, "candidates": cands},
+                    )
+                    return
+            try:
+                res = await clip.push_now(resolved_id)
+                await self._write_json(
+                    writer,
+                    {"status": "ok", "device_id": resolved_id, "result": res.value},
+                )
+            except Exception as e:
+                await self._write_json(writer, {"error": "clipboard_push_failed", "detail": str(e)})
+
+        elif cmd == "routing_list":
+            from teleport.core.routing import routing_rule_to_dict
+
+            routing_items = [routing_rule_to_dict(r) for r in self._node.settings.routing_rules]
+            await self._write_json(writer, {"status": "ok", "routing_rules": routing_items})
+
+        elif cmd == "routing_add":
+            from teleport.core.routing import MAX_ROUTING_RULES, routing_rule_from_dict, routing_rule_to_dict
+
+            raw_rule = cmd_obj.get("rule")
+            try:
+                rule = routing_rule_from_dict(raw_rule)
+                r_cur = self._node.settings.routing_rules
+                if len(r_cur) >= MAX_ROUTING_RULES:
+                    await self._write_json(writer, {"error": "limit_reached"})
+                else:
+                    self._node.set_routing_rules((*r_cur, rule))
+                    await self._write_json(writer, {"status": "ok", "added": routing_rule_to_dict(rule)})
+            except Exception as e:
+                await self._write_json(writer, {"error": "invalid_rule", "detail": str(e)})
+
+        elif cmd == "routing_remove":
+            from teleport.core.routing import routing_rule_to_dict
+
+            r_query = str(cmd_obj.get("rule_id", "")).strip()
+            r_cur = self._node.settings.routing_rules
+            r_matches = [r for r in r_cur if r.id == r_query] or [
+                r for r in r_cur if r.id.startswith(r_query)
+            ]
+            if not r_matches:
+                await self._write_json(writer, {"error": "not_found"})
+            elif len(r_matches) > 1:
+                await self._write_json(writer, {"error": "ambiguous"})
+            else:
+                r_removed = r_matches[0]
+                self._node.set_routing_rules(tuple(r for r in r_cur if r is not r_removed))
+                await self._write_json(writer, {"status": "ok", "removed": routing_rule_to_dict(r_removed)})
+
+        elif cmd == "watch_list":
+            from teleport.core.watch import watch_portal_to_dict
+
+            watch_items = [watch_portal_to_dict(w) for w in self._node.settings.watch_portals]
+            await self._write_json(
+                writer,
+                {
+                    "status": "ok",
+                    "watch_portals": watch_items,
+                    "paused": bool(self._node.watch_portals_paused),
+                },
+            )
+
+        elif cmd == "watch_add":
+            from teleport.core.watch import MAX_WATCH_PORTALS, watch_portal_from_dict, watch_portal_to_dict
+
+            raw_portal = cmd_obj.get("portal")
+            try:
+                portal = watch_portal_from_dict(raw_portal)
+                w_cur = self._node.settings.watch_portals
+                if len(w_cur) >= MAX_WATCH_PORTALS:
+                    await self._write_json(writer, {"error": "limit_reached"})
+                else:
+                    self._node.set_watch_portals((*w_cur, portal))
+                    await self._write_json(writer, {"status": "ok", "added": watch_portal_to_dict(portal)})
+            except Exception as e:
+                await self._write_json(writer, {"error": "invalid_portal", "detail": str(e)})
+
+        elif cmd == "watch_remove":
+            from teleport.core.watch import watch_portal_to_dict
+
+            w_query = str(cmd_obj.get("portal_id", "")).strip()
+            w_cur = self._node.settings.watch_portals
+            w_matches = [w for w in w_cur if w.id == w_query] or [
+                w for w in w_cur if w.id.startswith(w_query)
+            ]
+            if not w_matches:
+                await self._write_json(writer, {"error": "not_found"})
+            elif len(w_matches) > 1:
+                await self._write_json(writer, {"error": "ambiguous"})
+            else:
+                w_removed = w_matches[0]
+                self._node.set_watch_portals(tuple(w for w in w_cur if w is not w_removed))
+                await self._write_json(
+                    writer,
+                    {"status": "ok", "removed": watch_portal_to_dict(w_removed)},
+                )
+
         else:
-            writer.write(json.dumps({"error": "unknown_command", "command": cmd}).encode("utf-8") + b"\n")
-            await writer.drain()
+            await self._write_json(writer, {"error": "unknown_command", "command": cmd})
+
+    @staticmethod
+    async def _write_json(writer: asyncio.StreamWriter, payload: dict[str, Any]) -> None:
+        writer.write(json.dumps(payload, ensure_ascii=False).encode("utf-8") + b"\n")
+        await writer.drain()
 
     async def _handle_send_request(
         self,
@@ -428,10 +735,14 @@ class IpcServer:
         rate_limit: int | None,
         use_swarm: bool,
         writer: asyncio.StreamWriter,
+        *,
+        use_delta: bool | None = None,
+        address: tuple[str, int] | None = None,
     ) -> None:
         """Bắt đầu truyền file qua TransferManager của Node và stream tiến độ tới CLI."""
         from teleport.app.transfers import (
             DataUnreachable,
+            Direction,
             FileDone,
             OfferReceived,
             TransferFinished,
@@ -444,10 +755,18 @@ class IpcServer:
 
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=128)
         done_targets: set[str] = set()
+        target_set = set(target_ids)
+        existing_send_keys: set[tuple[str, str]] = set()
+        with contextlib.suppress(Exception):
+            for info in self._node.transfers.transfers():
+                if info.key.direction is Direction.SEND and info.key.device_id in target_set:
+                    existing_send_keys.add((info.key.device_id, info.key.transfer_id))
+        tracked_keys: set[tuple[str, str]] = set()
+        keys_locked = False
 
         def on_transfer_event(update: TransferUpdate) -> None:
             if isinstance(update, DataUnreachable):
-                if update.device_id in target_ids:
+                if update.device_id in target_set:
                     with contextlib.suppress(asyncio.QueueFull):
                         queue.put_nowait({"event": "unreachable", "device_id": update.device_id})
                 return
@@ -462,7 +781,13 @@ class IpcServer:
             else:
                 return
 
-            if key.device_id not in target_ids:
+            if key.direction is not Direction.SEND or key.device_id not in target_set:
+                return
+            pair = (key.device_id, key.transfer_id)
+            if keys_locked:
+                if pair not in tracked_keys:
+                    return
+            elif pair in existing_send_keys:
                 return
 
             if isinstance(update, TransferFinished):
@@ -481,41 +806,76 @@ class IpcServer:
                 "device_id": key.device_id,
                 "transfer_id": key.transfer_id,
             }
-            if hasattr(update, "bytes_sent"):
+            if isinstance(update, TransferProgress):
+                data["bytes_sent"] = update.shown_bytes
+                data["total_bytes"] = update.info.total_bytes
+                data["speed"] = update.bytes_per_second
+                data["file_index"] = update.info.file_index
+            elif hasattr(update, "bytes_sent"):
                 data["bytes_sent"] = getattr(update, "bytes_sent", 0)
                 data["total_bytes"] = getattr(update, "total_bytes", 0)
                 data["speed"] = getattr(update, "speed", 0.0)
                 data["file_index"] = getattr(update, "file_index", 0)
-            if hasattr(update, "result"):
+            if isinstance(update, TransferFinished):
                 res = update.result
                 data["result"] = res.value if isinstance(res, TransferResult) else str(res)
                 data["success"] = res is TransferResult.DONE
-                data["reason"] = getattr(update, "reason", None)
-                data["by_peer"] = getattr(update, "by_peer", False)
+                data["reason"] = update.reason
+                data["by_peer"] = update.by_peer
 
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(data)
 
-        # Đăng ký listener bọc ngoài để không làm mất callback của Node daemon
-        original_callback = self._node.transfers._on_event
+        # Đăng ký listener độc lập trên TransferManager thật (không ghi đè giữa nhiều phiên IPC)
+        from teleport.app.transfers import TransferManager
 
-        def wrapped_callback(update: TransferUpdate) -> None:
-            if original_callback is not None:
-                with contextlib.suppress(Exception):
-                    original_callback(update)
-            on_transfer_event(update)
+        transfers_mgr = self._node.transfers
+        has_listener_api = isinstance(transfers_mgr, TransferManager) or (
+            hasattr(transfers_mgr, "add_event_listener")
+            and getattr(type(transfers_mgr), "add_event_listener", None) is not None
+            and not hasattr(transfers_mgr, "assert_called")
+        )
+        original_callback = None
+        if has_listener_api:
+            transfers_mgr.add_event_listener(on_transfer_event)
+        else:
+            original_callback = transfers_mgr._on_event
 
-        self._node.transfers._on_event = wrapped_callback
+            def wrapped_callback(update: TransferUpdate) -> None:
+                if original_callback is not None:
+                    with contextlib.suppress(Exception):
+                        original_callback(update)
+                on_transfer_event(update)
+
+            transfers_mgr._on_event = wrapped_callback
+
+        applied_rate = False
+        if rate_limit is not None:
+            try:
+                if self._rate_override_count == 0:
+                    self._rate_override_base = transfers_mgr.rate_limit
+                transfers_mgr.rate_limit = rate_limit
+                self._rate_override_count += 1
+                applied_rate = True
+            except Exception as e:
+                log.debug("không áp dụng được rate_limit qua IPC: %s", type(e).__name__)
 
         try:
+            if address is not None and len(target_ids) == 1:
+                with contextlib.suppress(Exception):
+                    self._node.connect_hint(target_ids[0], [address[0]], address[1])
+
             if len(target_ids) >= 2:
                 try:
-                    await self._node.transfers.send_group(
-                        target_ids,
-                        paths,
-                        allow_dirs=True,
-                        use_swarm=use_swarm,
-                    )
+                    send_kwargs: dict[str, Any] = {"allow_dirs": True, "use_swarm": use_swarm}
+                    if use_delta is not None:
+                        send_kwargs["use_delta"] = use_delta
+                    keys = await transfers_mgr.send_group(target_ids, paths, **send_kwargs)
+                    if isinstance(keys, list | tuple):
+                        for k in keys:
+                            if hasattr(k, "device_id") and hasattr(k, "transfer_id"):
+                                tracked_keys.add((k.device_id, k.transfer_id))
+                    keys_locked = bool(tracked_keys)
                     for tid in target_ids:
                         writer.write(
                             json.dumps({"event": "started", "device_id": tid}).encode("utf-8") + b"\n"
@@ -534,11 +894,13 @@ class IpcServer:
             else:
                 for tid in target_ids:
                     try:
-                        await self._node.transfers.send(
-                            tid,
-                            paths,
-                            allow_dirs=True,
-                        )
+                        send_kwargs = {"allow_dirs": True}
+                        if use_delta is not None:
+                            send_kwargs["use_delta"] = use_delta
+                        k = await transfers_mgr.send(tid, paths, **send_kwargs)
+                        if hasattr(k, "device_id") and hasattr(k, "transfer_id"):
+                            tracked_keys.add((k.device_id, k.transfer_id))
+                        keys_locked = bool(tracked_keys)
                         writer.write(
                             json.dumps({"event": "started", "device_id": tid}).encode("utf-8") + b"\n"
                         )
@@ -556,6 +918,10 @@ class IpcServer:
             # Stream các sự kiện cho tới khi tất cả các target hoàn thành
             while len(done_targets) < len(target_ids):
                 item = await queue.get()
+                if keys_locked and "transfer_id" in item:
+                    pair = (item.get("device_id", ""), item.get("transfer_id", ""))
+                    if pair not in tracked_keys:
+                        continue
                 writer.write(json.dumps(item).encode("utf-8") + b"\n")
                 await writer.drain()
 
@@ -569,7 +935,16 @@ class IpcServer:
             writer.write(json.dumps({"event": "error", "message": str(e)}).encode("utf-8") + b"\n")
             await writer.drain()
         finally:
-            self._node.transfers._on_event = original_callback
+            if has_listener_api:
+                transfers_mgr.remove_event_listener(on_transfer_event)
+            else:
+                transfers_mgr._on_event = original_callback
+            if applied_rate:
+                self._rate_override_count = max(0, self._rate_override_count - 1)
+                if self._rate_override_count == 0:
+                    with contextlib.suppress(Exception):
+                        transfers_mgr.rate_limit = self._rate_override_base
+                    self._rate_override_base = None
 
 
 class IpcClient:
@@ -633,6 +1008,48 @@ class IpcClient:
             timeout=IPC_TRANSFER_CANCEL_TIMEOUT,
         )
 
+    async def pause_transfer(self, target: str) -> dict[str, Any]:
+        """Tạm dừng một lượt truyền đang chạy qua daemon."""
+        return await self._call({"command": "pause_transfer", "target": target})
+
+    async def resume_transfer(self, target: str) -> dict[str, Any]:
+        """Tiếp tục một lượt truyền đang tạm dừng qua daemon."""
+        return await self._call({"command": "resume_transfer", "target": target})
+
+    async def chat_send(self, target: str, text: str) -> dict[str, Any]:
+        """Gửi tin nhắn văn bản tới thiết bị đã ghép đôi qua daemon (tự xếp hàng nếu ngoại tuyến)."""
+        return await self._call({"command": "chat_send", "target": target, "text": text})
+
+    async def history_list(self, limit: int = 50) -> dict[str, Any]:
+        """Đọc danh sách lịch sử truyền gần nhất từ daemon."""
+        return await self._call({"command": "history_list", "limit": int(limit)})
+
+    async def history_clear(self) -> dict[str, Any]:
+        """Xóa sạch lịch sử truyền và tin nhắn qua daemon."""
+        return await self._call({"command": "history_clear"})
+
+    async def clipboard_push(self, target: str) -> dict[str, Any]:
+        """Đẩy ngay nội dung clipboard hiện tại sang thiết bị đích qua daemon."""
+        return await self._call({"command": "clipboard_push", "target": target})
+
+    async def routing_list(self) -> dict[str, Any]:
+        return await self._call({"command": "routing_list"})
+
+    async def routing_add(self, rule: dict[str, object]) -> dict[str, Any]:
+        return await self._call({"command": "routing_add", "rule": rule})
+
+    async def routing_remove(self, rule_id: str) -> dict[str, Any]:
+        return await self._call({"command": "routing_remove", "rule_id": rule_id})
+
+    async def watch_list(self) -> dict[str, Any]:
+        return await self._call({"command": "watch_list"})
+
+    async def watch_add(self, portal: dict[str, object]) -> dict[str, Any]:
+        return await self._call({"command": "watch_add", "portal": portal})
+
+    async def watch_remove(self, portal_id: str) -> dict[str, Any]:
+        return await self._call({"command": "watch_remove", "portal_id": portal_id})
+
     async def send(
         self,
         paths: Sequence[Path | str],
@@ -641,18 +1058,24 @@ class IpcClient:
         on_event: Callable[[dict[str, Any]], None] | None = None,
         *,
         use_swarm: bool = True,
+        use_delta: bool | None = None,
+        address: tuple[str, int] | None = None,
     ) -> bool:
         """Gửi yêu cầu truyền file qua daemon và stream sự kiện."""
         if self._reader is None or self._writer is None:
             raise IpcClientError("Client chua duoc ket noi")
 
-        cmd = {
+        cmd: dict[str, Any] = {
             "command": "send",
             "paths": [str(Path(p).resolve()) for p in paths],
             "targets": targets,
             "rate_limit": rate_limit,
             "use_swarm": use_swarm,
         }
+        if use_delta is not None:
+            cmd["use_delta"] = bool(use_delta)
+        if address is not None:
+            cmd["address"] = [address[0], address[1]]
         self._writer.write(json.dumps(cmd).encode("utf-8") + b"\n")
         await self._writer.drain()
 

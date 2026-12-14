@@ -57,6 +57,9 @@ interface SendFileSource : Closeable {
         blockSize: Int = Blocks.BLOCK_SIZE,
     ): ByteArray
 
+    /** Kiểm tra tệp nguồn có còn nguyên kích thước/thời điểm sửa trước khi gửi/chốt hay không. */
+    fun verifyUnchanged(): Boolean = true
+
     override fun close() = Unit
 }
 
@@ -117,6 +120,18 @@ class LocalFileSource(
             }
         }
         return out
+    }
+
+    override fun verifyUnchanged(): Boolean {
+        if (isDir) {
+            return file.exists() && file.isDirectory
+        }
+        if (!file.exists() || !file.isFile) {
+            return false
+        }
+        val currentSize = file.length()
+        val currentMtime = (file.lastModified() / MILLIS_PER_SEC).coerceAtLeast(0L)
+        return currentSize == size && currentMtime == mtimeSec
     }
 
     override fun close() {
@@ -183,6 +198,32 @@ class AndroidUriFileSource(
                 throw e
             }
         }
+    }
+
+    override fun verifyUnchanged(): Boolean {
+        if (isDir) {
+            return true
+        }
+        val currentSize = queryCurrentUriSize()
+        return currentSize == null || currentSize == size
+    }
+
+    private fun queryCurrentUriSize(): Long? {
+        val statSize = synchronized(ioLock) { openStatSize }
+        if (statSize >= 0L) {
+            val freshStat =
+                runCatching {
+                    resolver.openFileDescriptor(uri, "r")?.use { it.statSize }
+                }.getOrNull()
+            if (freshStat != null && freshStat >= 0L) {
+                return freshStat
+            }
+        }
+        return runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+            }
+        }.getOrNull()
     }
 
     override fun close() {

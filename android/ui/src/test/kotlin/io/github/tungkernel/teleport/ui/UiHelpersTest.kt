@@ -21,6 +21,7 @@ import io.github.tungkernel.teleport.net.TeleportClient
 import io.github.tungkernel.teleport.ui.components.deviceIconForOs
 import io.github.tungkernel.teleport.ui.components.isPairingCountdownUrgent
 import io.github.tungkernel.teleport.ui.components.measureSegmented
+import io.github.tungkernel.teleport.ui.components.sanitizePairingDisplayName
 import io.github.tungkernel.teleport.ui.theme.colorSchemeFor
 import io.github.tungkernel.teleport.ui.theme.teleportTokens
 import org.junit.Assert.assertEquals
@@ -198,6 +199,11 @@ class UiHelpersTest {
         assertEquals("2 h", formatDuration(3601L, en))
         assertEquals("61,9%", formatPercent(619L, 1000L, AppSettings.LANG_VI))
         assertEquals("61.9%", formatPercent(619L, 1000L, AppSettings.LANG_EN))
+        assertEquals("99,9%", formatPercent(99_999L, 100_000L, AppSettings.LANG_VI))
+        assertEquals("99.9%", formatPercent(99_999L, 100_000L, AppSettings.LANG_EN))
+        assertEquals("100,0%", formatPercent(100_000L, 100_000L, AppSettings.LANG_VI))
+        assertEquals("May·B", sanitizePairingDisplayName("May\u202EB"))
+        assertEquals("a".repeat(32) + "…", sanitizePairingDisplayName("a".repeat(40)))
 
         assertEquals(LayoutMode.COMPACT, layoutModeFor(412))
         assertEquals(LayoutMode.TWO_PANE, layoutModeFor(840))

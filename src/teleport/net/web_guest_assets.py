@@ -90,7 +90,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 .file-meta{font-size:0.8rem;color:var(--muted);}
 .progress-bar-bg{width:100%;height:4px;background:var(--track);border-radius:2px;overflow:hidden;margin-top:4px;}
 .progress-bar-fill{height:100%;background:var(--accent-strong);width:0%;transition:width 0.15s linear;}
-.file-thumb{width:44px;height:44px;border-radius:var(--radius-control);object-fit:cover;border:1px solid var(--border);flex-shrink:0;cursor:pointer;}
+.file-thumb{width:48px;height:48px;border-radius:var(--radius-control);object-fit:cover;border:1px solid var(--border);flex-shrink:0;cursor:pointer;}
 .file-actions{display:flex;align-items:center;gap:6px;flex-shrink:0;}
 .empty-state{text-align:center;color:var(--muted);padding:32px 18px;font-size:0.94rem;display:flex;flex-direction:column;align-items:center;gap:12px;}
 .btn-row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;}
@@ -108,9 +108,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <img id="imgLightboxPic" src="" alt="">
 <div class="zcl-lightbox-cap" id="imgLightboxCap"></div>
 </div>
-<input type="file" id="filePicker" multiple class="hidden" onchange="handleFilesSelected(Array.from(this.files||[]));this.value=''">
-<input type="file" id="folderPicker" webkitdirectory directory multiple class="hidden" onchange="handleFilesSelected(Array.from(this.files||[]));this.value=''">
-<input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" onchange="handleFilesSelected(Array.from(this.files||[]));this.value=''">
+<input type="file" id="filePicker" multiple class="hidden" onchange="onHostFilesPicked(Array.from(this.files||[]));this.value=''">
+<input type="file" id="folderPicker" webkitdirectory directory multiple class="hidden" onchange="onHostFilesPicked(Array.from(this.files||[]));this.value=''">
+<input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" onchange="onHostFilesPicked(Array.from(this.files||[]));this.value=''">
 <div class="app-shell single-host" id="appShell">
 <aside class="hub-sidebar" id="hubSidebar"></aside>
 <div class="hub-backdrop hidden" id="hubBackdrop" onclick="window.ZclHub&&window.ZclHub.closeDrawer()"></div>
@@ -147,6 +147,9 @@ const LIGHT_BG = '__LIGHT_BG__';
 const DARK_BG = '__DARK_BG__';
 const urlParams = new URLSearchParams(window.location.search);
 const token = urlParams.get('token') || '';
+if (token && window.history && window.history.replaceState) {
+  try { window.history.replaceState(null, '', window.location.pathname); } catch (_) {}
+}
 let currentLang = (() => { try { const s = localStorage.getItem('zcl_lang'); if (s === 'vi' || s === 'en') return s; } catch (_) {} return (navigator.language || '').toLowerCase().startsWith('vi') ? 'vi' : 'en'; })();
 let lastFiles = [];
 let lastTexts = [];
@@ -555,7 +558,7 @@ function buildEntryMeta(entry) {
     const pct = entry.total > 0 ? Math.min(100, Math.round((entry.loaded / entry.total) * 100)) : 0;
     return sz + ' · ' + t.uploading.replace('{percent}', String(pct)).replace('{speed}', entry.speed || '...');
   }
-  if (entry.status === 'done') return sz + ' · ' + t.completed;
+  if (entry.status === 'done') return sz;
   if (entry.status === 'canceled') return sz + ' · ' + t.canceled;
   return sz + ' · ' + t.failed.replace('{err}', entry.lastErr || t.netErr);
 }
@@ -598,10 +601,20 @@ function retryUploadEntry(entry) {
   processUploadQueue();
 }
 
+function onHostFilesPicked(files) {
+  const list = Array.from(files || []);
+  if (list.length === 0 || sessionExpired || currentScope === 'send_only') return;
+  if (window.ZclHub && window.ZclHub.stageHostFiles) {
+    window.ZclHub.stageHostFiles(list);
+    return;
+  }
+  handleFilesSelected(list);
+}
+
 function handleFilesSelected(files) {
   const list = Array.from(files || []);
   if (list.length === 0 || sessionExpired || currentScope === 'send_only') return;
-  const batchId = list.length >= 3 ? ('b-' + (++batchSeq)) : '';
+  const batchId = list.length >= 2 ? ('b-' + (++batchSeq)) : '';
   let bufferedBytes = uploadQueue.reduce((sum, e) => sum + (e._blob ? e._blob.size : 0), 0);
   for (let i = 0; i < list.length; i++) {
     const entry = createUploadEntry(list[i], batchId), sz = list[i].size || 0;
@@ -643,7 +656,10 @@ async function readEntryFiles(entry, prefix) {
 async function handleDroppedDataTransfer(dt) {
   if (!dt || sessionExpired) return;
   if (window.ZclHub && window.ZclHub.isPeerSelected && window.ZclHub.isPeerSelected()) {
-    if (dt.files && dt.files.length > 0) window.ZclHub.sendFiles(dt.files);
+    if (dt.files && dt.files.length > 0) {
+      if (window.ZclHub.stagePeerFiles) window.ZclHub.stagePeerFiles(dt.files);
+      else window.ZclHub.sendFiles(dt.files);
+    }
     return;
   }
   if (currentScope === 'send_only') return;
@@ -655,15 +671,16 @@ async function handleDroppedDataTransfer(dt) {
       if (entry) entries.push(entry);
     }
     for (const entry of entries) droppedFiles.push(...(await readEntryFiles(entry, '')));
-    if (droppedFiles.length > 0) { handleFilesSelected(droppedFiles); return; }
+    if (droppedFiles.length > 0) { onHostFilesPicked(droppedFiles); return; }
   }
-  if (dt.files && dt.files.length > 0) handleFilesSelected(dt.files);
+  if (dt.files && dt.files.length > 0) onHostFilesPicked(dt.files);
 }
 
 const winOverlay = $('windowDropOverlay');
 window.addEventListener('dragover', (e) => {
+  const peerSel = !!(window.ZclHub && window.ZclHub.isPeerSelected && window.ZclHub.isPeerSelected());
   const canPeer = !(window.ZclHub && window.ZclHub.canSendFiles && !window.ZclHub.canSendFiles());
-  if (currentScope === 'send_only' || sessionExpired || !canPeer) return;
+  if (sessionExpired || (!peerSel && currentScope === 'send_only') || (peerSel && !canPeer)) return;
   if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.includes('Files')) {
     e.preventDefault();
     winOverlay.classList.remove('hidden');
@@ -688,7 +705,8 @@ function pasteFilename(file) {
 }
 
 document.addEventListener('paste', (e) => {
-  if (currentScope === 'send_only' || sessionExpired) return;
+  const peerSel = !!(window.ZclHub && window.ZclHub.isPeerSelected && window.ZclHub.isPeerSelected());
+  if (sessionExpired || (!peerSel && currentScope === 'send_only')) return;
   const cd = e.clipboardData;
   if (!cd) return;
   const files = [];
@@ -705,11 +723,14 @@ document.addEventListener('paste', (e) => {
   }
   if (files.length === 0) return;
   e.preventDefault();
-  if (window.ZclHub && window.ZclHub.isPeerSelected && window.ZclHub.isPeerSelected()) {
-    if (!window.ZclHub.canSendFiles || window.ZclHub.canSendFiles()) window.ZclHub.sendFiles(files);
+  if (peerSel) {
+    if (!window.ZclHub.canSendFiles || window.ZclHub.canSendFiles()) {
+      if (window.ZclHub.stagePeerFiles) window.ZclHub.stagePeerFiles(files);
+      else window.ZclHub.sendFiles(files);
+    }
     return;
   }
-  handleFilesSelected(files);
+  onHostFilesPicked(files);
 });
 
 function processUploadQueue() {
@@ -815,7 +836,7 @@ function connectEvents() {
     markExpired(reason);
     try { es.close(); } catch (_) {}
   });
-  ['peers','pair_request','pair_updated','peer_text','relay_offer','relay_ready','relay_done','relay_error'].forEach((t) => {
+  ['peers','pair_request','pair_updated','pair_cancelled','pair_expired','peer_text','relay_offer','relay_ready','relay_done','relay_error','relay_group_progress','relay_reoffer_request','session_warning','session_extended'].forEach((t) => {
     es.addEventListener(t, (ev) => { try { if (window.ZclHub) window.ZclHub.onEvent(t, JSON.parse(ev.data)); } catch (_) {} });
   });
 }
@@ -837,8 +858,10 @@ window.ZclGuest = {
     expiredReason, connLost, hostUnread,
   }),
   sendHostText: sendTextValue,
+  uploadFiles: handleFilesSelected,
   cancelUpload: cancelUploadEntry,
   retryUpload: retryUploadEntry,
+  pasteFilename,
   i18n: () => I18N[currentLang],
 };
 updateTexts();
@@ -944,7 +967,14 @@ err.innerText='';btn.disabled=true;
 try{
 const resp=await fetch('/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:raw})});
 if(resp.ok){window.location.replace('/');return false;}
-err.innerText=resp.status===429?t.locked:(resp.status===410?t.gone:t.wrong);
+let data=null;try{data=await resp.json();}catch(_){}
+if(resp.status===429){err.innerText=t.locked;}
+else if(resp.status===410){err.innerText=t.gone;}
+else{
+const rem=data&&typeof data.remaining_attempts==='number'?data.remaining_attempts:null;
+err.innerText=rem!==null&&rem>0?(t.wrong+' ('+rem+')'):t.wrong;
+}
+pinEl.value='';pinEl.focus();
 }catch(_){err.innerText=t.net;}
 finally{btn.disabled=false;autoSubmitting=false;}
 return false;

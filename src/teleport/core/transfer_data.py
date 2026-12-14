@@ -155,6 +155,8 @@ def data_closed(
     if conn.kind is _ConnKind.PENDING:
         return self._finish()
     t = self._transfers[conn.key]
+    if t.paused:
+        return self._finish()
     if isinstance(t, _Send):
         if finished:
             t.idle_rounds = 0
@@ -348,7 +350,7 @@ def _incoming_send(
     import teleport.core.transfer as _transfer
 
     seq = msg.resume_seq
-    if msg.file_index >= len(t.offer.files) or seq < peer.max_seq:
+    if t.paused or msg.file_index >= len(t.offer.files) or seq < peer.max_seq:
         self._emit(CloseData(peer.device_id, data_id))
         return
     if seq == peer.max_seq:

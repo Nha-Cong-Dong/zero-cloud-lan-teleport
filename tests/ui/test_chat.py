@@ -708,6 +708,9 @@ def test_v7_drop_on_empty_state_sends_files(h, qtbot, tmp_path):
     assert es.isVisibleTo(v)
     files = [tmp_path / "a.txt", tmp_path / "b.txt"]
     drop(es.title_label, mime(*urls(*files)))
+    assert h.sends == []
+    assert list(v.staged_paths()) == files
+    v.composer.send_text_button.click()
     assert h.sends == [(PEER_ID, files)]
 
 
@@ -945,7 +948,11 @@ def test_d1_drop_local_urls_sends_and_skips_remote(h, tmp_path):
     data = mime(*urls(files[0]), QUrl("https://example.com/x.zip"), *urls(files[1]))
     for target in (v.thread_for(PEER_ID).scroll_area.viewport(), v.composer):
         h.sends.clear()
+        v.clear_staged()
         drop(target, data)
+        assert h.sends == [], target
+        assert list(v.staged_paths()) == files, target
+        v.composer.send_text_button.click()
         assert h.sends == [(PEER_ID, files)], target
 
 
@@ -1026,6 +1033,9 @@ def test_d4_dragging_and_dropping_does_not_stat(h, tmp_path, monkeypatch):
     drop(target, data)
     settle()
     assert calls == []
+    assert h.sends == []
+    assert list(v.staged_paths()) == files
+    v.composer.send_text_button.click()
     assert h.sends == [(PEER_ID, files)]
 
 
@@ -1150,7 +1160,11 @@ def test_f2_tab_from_bubble_goes_through_its_buttons_then_send_button(tabbed):
     current = v.row(ks[1])
     assert QApplication.focusWidget() is current
     _tab()
-    assert QApplication.focusWidget() is current.cancel_button, "Tab đi qua nút của bong bóng hiện hành"
+    assert QApplication.focusWidget() is current.pause_button, (
+        "Tab đi qua nút tạm dừng của bong bóng hiện hành"
+    )
+    _tab()
+    assert QApplication.focusWidget() is current.cancel_button, "Tab đi qua nút hủy của bong bóng hiện hành"
     _tab()
     assert QApplication.focusWidget() is v.composer.send_button, "new_button ẩn → thẳng tới send_button"
 
@@ -1159,6 +1173,7 @@ def test_f2_thread_is_a_single_tab_stop(tabbed):
     v = tabbed.view
     _tab()
     assert v.threads.isAncestorOf(QApplication.focusWidget())
+    _tab()  # nút tạm dừng của bong bóng hiện hành
     _tab()  # nút ✕ của bong bóng hiện hành
     _tab()
     assert QApplication.focusWidget() is v.composer.send_button

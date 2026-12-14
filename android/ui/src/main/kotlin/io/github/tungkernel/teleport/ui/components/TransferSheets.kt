@@ -4,8 +4,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +26,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -51,7 +57,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -59,12 +67,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.tungkernel.teleport.app.ExportedFile
 import io.github.tungkernel.teleport.app.PeerStatus
 import io.github.tungkernel.teleport.app.TransferSnapshot
+import io.github.tungkernel.teleport.ui.FileKind
 import io.github.tungkernel.teleport.ui.R
 import io.github.tungkernel.teleport.ui.UiCopy
 import io.github.tungkernel.teleport.ui.fileKindFor
@@ -102,29 +112,34 @@ fun InlineImageThumbnail(
     )
 }
 
-/** Hộp xem ảnh phóng to toàn màn hình kèm nút Mở ngoài và Chia sẻ. */
+/** Một ảnh trong bộ sưu tập xem toàn màn hình hỗ trợ vuốt trái/phải. */
+data class PreviewImageItem(
+    val uriString: String,
+    val displayName: String,
+    val exported: ExportedFile? = null,
+    val transferId: String = "",
+)
+
+/** Hộp xem ảnh phóng to toàn màn hình: vuốt trái/phải để chuyển ảnh, chụm hoặc chạm đúp để phóng to. */
 @Composable
 fun ImagePreviewDialog(
-    uriString: String,
-    displayName: String,
+    items: List<PreviewImageItem>,
+    initialIndex: Int,
     copy: UiCopy,
     onDismiss: () -> Unit,
-    onOpenExternal: () -> Unit,
-    onShare: () -> Unit,
+    onOpenExternal: (PreviewImageItem) -> Unit,
+    onShare: (PreviewImageItem) -> Unit,
 ) {
-    val context = LocalContext.current
-    var bitmap by remember(uriString) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(uriString) {
-        bitmap = ThumbnailCache.loadPreview(context, uriString)
+    if (items.isEmpty()) {
+        return
     }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        ZoomableImagePreviewCanvas(
-            uriString = uriString,
-            bitmap = bitmap,
-            displayName = displayName,
+        ImagePreviewPagerBody(
+            items = items,
+            initialIndex = initialIndex.coerceIn(0, items.lastIndex),
             copy = copy,
             onDismiss = onDismiss,
             onOpenExternal = onOpenExternal,
@@ -134,46 +149,97 @@ fun ImagePreviewDialog(
 }
 
 @Composable
-private fun ZoomableImagePreviewCanvas(
-    uriString: String,
-    bitmap: ImageBitmap?,
-    displayName: String,
+private fun ImagePreviewPagerBody(
+    items: List<PreviewImageItem>,
+    initialIndex: Int,
     copy: UiCopy,
     onDismiss: () -> Unit,
-    onOpenExternal: () -> Unit,
-    onShare: () -> Unit,
+    onOpenExternal: (PreviewImageItem) -> Unit,
+    onShare: (PreviewImageItem) -> Unit,
 ) {
-    var scale by remember(uriString) { mutableFloatStateOf(1f) }
-    var offset by remember(uriString) { mutableStateOf(Offset.Zero) }
+    val pagerState = rememberPagerState(initialPage = initialIndex, pageCount = { items.size })
+    var isCurrentPageZoomed by remember { mutableStateOf(false) }
+    LaunchedEffect(pagerState.settledPage) {
+        isCurrentPageZoomed = false
+    }
+    val activeItem = items[pagerState.currentPage.coerceIn(0, items.lastIndex)]
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.94f))) {
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = !isCurrentPageZoomed,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize(),
+        ) { page ->
+            ZoomableGalleryPage(
+                item = items[page],
+                isCurrentPage = page == pagerState.currentPage,
+                onZoomChanged = { zoomed ->
+                    if (page == pagerState.currentPage) {
+                        isCurrentPageZoomed = zoomed
+                    }
+                },
+            )
+        }
+        PreviewTopBar(
+            displayName = activeItem.displayName,
+            positionLabel = if (items.size > 1) "${pagerState.currentPage + 1} / ${items.size}" else null,
+            copy = copy,
+            modifier = Modifier.align(Alignment.TopCenter),
+            onDismiss = onDismiss,
+            onShare = { onShare(activeItem) },
+            onOpenExternal = { onOpenExternal(activeItem) },
+        )
+        if (items.size in 2..MAX_PAGER_DOTS) {
+            GalleryDotsIndicator(
+                total = items.size,
+                current = pagerState.currentPage,
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 18.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ZoomableGalleryPage(
+    item: PreviewImageItem,
+    isCurrentPage: Boolean,
+    onZoomChanged: (Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    var bitmap by remember(item.uriString) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(item.uriString) {
+        bitmap = ThumbnailCache.loadPreview(context, item.uriString)
+    }
+    var scale by remember(item.uriString) { mutableFloatStateOf(1f) }
+    var offset by remember(item.uriString) { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(isCurrentPage) {
+        if (!isCurrentPage && (scale > ZOOM_THRESHOLD || offset != Offset.Zero)) {
+            scale = 1f
+            offset = Offset.Zero
+        }
+    }
     Box(
         modifier =
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.92f))
-                .pointerInput(uriString) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        val nextScale = (scale * zoom).coerceIn(1f, MAX_PREVIEW_ZOOM)
-                        scale = nextScale
-                        offset = if (nextScale > 1f) offset + pan else Offset.Zero
-                    }
+                .onSizeChanged { containerSize = it }
+                .galleryDoubleTapZoom(item.uriString, { scale > ZOOM_THRESHOLD }) { next ->
+                    scale = next
+                    offset = Offset.Zero
+                    onZoomChanged(next > ZOOM_THRESHOLD)
                 }
-                .pointerInput(uriString) {
-                    detectTapGestures(
-                        onDoubleTap = {
-                            if (scale > 1f) {
-                                scale = 1f
-                                offset = Offset.Zero
-                            } else {
-                                scale = DOUBLE_TAP_ZOOM
-                            }
-                        },
-                    )
+                .galleryPinchAndPan(item.uriString, { scale }, { offset }, { containerSize }) { nextScale, nextOffset ->
+                    scale = nextScale
+                    offset = nextOffset
+                    onZoomChanged(nextScale > ZOOM_THRESHOLD)
                 },
+        contentAlignment = Alignment.Center,
     ) {
         bitmap?.let { img ->
             Image(
                 bitmap = img,
-                contentDescription = displayName,
+                contentDescription = item.displayName,
                 contentScale = ContentScale.Fit,
                 modifier =
                     Modifier
@@ -187,20 +253,68 @@ private fun ZoomableImagePreviewCanvas(
                         ),
             )
         }
-        PreviewTopBar(
-            displayName = displayName,
-            copy = copy,
-            modifier = Modifier.align(Alignment.TopCenter),
-            onDismiss = onDismiss,
-            onShare = onShare,
-            onOpenExternal = onOpenExternal,
+    }
+}
+
+private fun Modifier.galleryDoubleTapZoom(
+    key: String,
+    isZoomed: () -> Boolean,
+    onToggle: (Float) -> Unit,
+): Modifier =
+    pointerInput(key) {
+        detectTapGestures(
+            onDoubleTap = { onToggle(if (isZoomed()) 1f else DOUBLE_TAP_ZOOM) },
         )
     }
+
+private fun Modifier.galleryPinchAndPan(
+    key: String,
+    currentScale: () -> Float,
+    currentOffset: () -> Offset,
+    containerSize: () -> IntSize,
+    onTransform: (Float, Offset) -> Unit,
+): Modifier =
+    pointerInput(key) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            do {
+                val event = awaitPointerEvent()
+                val pressed = event.changes.count { it.pressed }
+                val zoom = event.calculateZoom()
+                val pan = event.calculatePan()
+                val scale = currentScale()
+                val zooming = pressed >= MIN_PINCH_POINTERS && zoom != 1f
+                if (zooming || scale > ZOOM_THRESHOLD) {
+                    val nextScale = (scale * zoom).coerceIn(1f, MAX_PREVIEW_ZOOM)
+                    val nextOffset = clampZoomOffset(currentOffset() + pan, nextScale, containerSize())
+                    onTransform(nextScale, nextOffset)
+                    event.changes.forEach { change ->
+                        if (change.positionChanged()) {
+                            change.consume()
+                        }
+                    }
+                }
+            } while (event.changes.any { it.pressed })
+        }
+    }
+
+private fun clampZoomOffset(
+    candidate: Offset,
+    scale: Float,
+    size: IntSize,
+): Offset {
+    if (scale <= ZOOM_THRESHOLD) {
+        return Offset.Zero
+    }
+    val maxX = ((scale - 1f) * size.width / HALF_DIVISOR).coerceAtLeast(0f)
+    val maxY = ((scale - 1f) * size.height / HALF_DIVISOR).coerceAtLeast(0f)
+    return Offset(candidate.x.coerceIn(-maxX, maxX), candidate.y.coerceIn(-maxY, maxY))
 }
 
 @Composable
 private fun PreviewTopBar(
     displayName: String,
+    positionLabel: String?,
     copy: UiCopy,
     modifier: Modifier = Modifier,
     onDismiss: () -> Unit,
@@ -223,14 +337,23 @@ private fun PreviewTopBar(
             onClick = onDismiss,
         )
         Spacer(Modifier.width(8.dp))
-        Text(
-            text = shortenMiddle(displayName, maxChars = 32),
-            style = MaterialTheme.typography.bodyLarge,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = shortenMiddle(displayName, maxChars = 28),
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (positionLabel != null) {
+                Text(
+                    text = positionLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.72f),
+                    maxLines = 1,
+                )
+            }
+        }
         IconAction(
             icon = R.drawable.ic_share_android,
             contentDescription = copy.shareLabel,
@@ -246,6 +369,34 @@ private fun PreviewTopBar(
     }
 }
 
+@Composable
+private fun GalleryDotsIndicator(
+    total: Int,
+    current: Int,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier =
+            modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.Black.copy(alpha = 0.45f))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (idx in 0 until total) {
+            val active = idx == current
+            Box(
+                modifier =
+                    Modifier
+                        .size(if (active) 7.dp else 5.dp)
+                        .clip(CircleShape)
+                        .background(if (active) Color.White else Color.White.copy(alpha = 0.42f)),
+            )
+        }
+    }
+}
+
 /** Bottom Sheet liệt kê toàn bộ tệp trong một lượt truyền nhiều tệp, hỗ trợ Mở và Chia sẻ từng tệp. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -256,6 +407,7 @@ fun TransferFilesSheet(
     onDismiss: () -> Unit,
     onOpenFile: (ExportedFile) -> Unit,
     onShareFile: (ExportedFile) -> Unit,
+    onPreviewImage: ((PreviewImageItem) -> Unit)? = null,
 ) {
     val t = Teleport.tokens
     val exportedByRel = remember(snapshot.exportedFiles) { snapshot.exportedFiles.associateBy { it.relPath } }
@@ -277,7 +429,7 @@ fun TransferFilesSheet(
             )
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = t.border)
-            TransferFilesList(snapshot, exportedByRel, language, copy, onOpenFile, onShareFile)
+            TransferFilesList(snapshot, exportedByRel, language, copy, onOpenFile, onShareFile, onPreviewImage)
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -291,17 +443,23 @@ private fun TransferFilesList(
     copy: UiCopy,
     onOpenFile: (ExportedFile) -> Unit,
     onShareFile: (ExportedFile) -> Unit,
+    onPreviewImage: ((PreviewImageItem) -> Unit)?,
 ) {
+    val openOrPreview = { title: String, isDir: Boolean, openable: ExportedFile? ->
+        openOrPreviewFileRow(snapshot.transferId, title, isDir, openable, onOpenFile, onPreviewImage)
+    }
     LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
         if (snapshot.files.isNotEmpty()) {
             itemsIndexed(snapshot.files, key = { idx, entry -> "$idx:${entry.relPath}" }) { _, entry ->
                 val openable = exportedByRel[entry.relPath]?.takeIf { it.location.startsWith(CONTENT_URI_PREFIX) }
+                val title = entry.relPath.ifBlank { entry.name }
                 FileListRow(
-                    title = entry.relPath.ifBlank { entry.name },
+                    title = title,
                     subtitle = if (entry.isDir) null else formatByteSize(entry.size, language),
                     isDir = entry.isDir,
                     openable = openable,
                     copy = copy,
+                    onRowClick = { openOrPreview(title, entry.isDir, openable) },
                     onOpen = { openable?.let(onOpenFile) },
                     onShare = { openable?.let(onShareFile) },
                 )
@@ -312,17 +470,37 @@ private fun TransferFilesList(
                 key = { idx, exp -> "$idx:${exp.location}:${exp.relPath}" },
             ) { _, exp ->
                 val openable = exp.takeIf { it.location.startsWith(CONTENT_URI_PREFIX) }
+                val title = exp.displayName.ifBlank { exp.relPath }
                 FileListRow(
-                    title = exp.displayName.ifBlank { exp.relPath },
+                    title = title,
                     subtitle = exp.relPath.takeIf { it != exp.displayName },
                     isDir = false,
                     openable = openable,
                     copy = copy,
+                    onRowClick = { openOrPreview(title, false, openable) },
                     onOpen = { openable?.let(onOpenFile) },
                     onShare = { openable?.let(onShareFile) },
                 )
             }
         }
+    }
+}
+
+private fun openOrPreviewFileRow(
+    transferId: String,
+    title: String,
+    isDir: Boolean,
+    openable: ExportedFile?,
+    onOpenFile: (ExportedFile) -> Unit,
+    onPreviewImage: ((PreviewImageItem) -> Unit)?,
+) {
+    if (openable == null) {
+        return
+    }
+    if (!isDir && onPreviewImage != null && fileKindFor(title, 1) == FileKind.IMAGE) {
+        onPreviewImage(PreviewImageItem(openable.location, openable.displayName, openable, transferId))
+    } else {
+        onOpenFile(openable)
     }
 }
 
@@ -333,6 +511,7 @@ private fun FileListRow(
     isDir: Boolean,
     openable: ExportedFile?,
     copy: UiCopy,
+    onRowClick: () -> Unit,
     onOpen: () -> Unit,
     onShare: () -> Unit,
 ) {
@@ -342,7 +521,7 @@ private fun FileListRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .then(if (openable != null) Modifier.clickable(role = Role.Button, onClick = onOpen) else Modifier)
+                .then(if (openable != null) Modifier.clickable(role = Role.Button, onClick = onRowClick) else Modifier)
                 .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -373,18 +552,46 @@ private fun FileListRow(
     }
 }
 
-/** Bottom Sheet chọn nguồn gửi trên Android: Ảnh & Video, File, Thư mục, hoặc Dán từ bộ nhớ tạm. */
+private data class AttachOptionSpec(
+    val icon: Int,
+    val title: String,
+    val subtitle: String,
+    val action: () -> Unit,
+)
+
+/** Bottom Sheet chọn nguồn gửi trên Android: Chụp ảnh, Ảnh & Video, File, Thư mục, hoặc Bộ nhớ tạm. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AttachPickerSheet(
     copy: UiCopy,
     onDismiss: () -> Unit,
+    onTakePhoto: () -> Unit,
     onPickPhotos: () -> Unit,
     onPickFiles: () -> Unit,
     onPickFolder: () -> Unit,
     onPasteClipboard: () -> Unit,
+    onPushClipboard: () -> Unit,
 ) {
     val t = Teleport.tokens
+    val options =
+        listOf(
+            AttachOptionSpec(R.drawable.ic_image, copy.attachCameraLabel, copy.attachCameraDesc, onTakePhoto),
+            AttachOptionSpec(R.drawable.ic_image, copy.attachPhotosLabel, copy.attachPhotosDesc, onPickPhotos),
+            AttachOptionSpec(R.drawable.ic_attach, copy.attachFilesLabel, copy.attachFilesDesc, onPickFiles),
+            AttachOptionSpec(R.drawable.ic_folder, copy.attachFolderLabel, copy.attachFolderDesc, onPickFolder),
+            AttachOptionSpec(
+                R.drawable.ic_arrow_upload,
+                copy.pushClipboardLabel,
+                copy.pushClipboardDesc,
+                onPushClipboard,
+            ),
+            AttachOptionSpec(
+                R.drawable.ic_clipboard_paste,
+                copy.pasteClipboardLabel,
+                copy.pasteClipboardDesc,
+                onPasteClipboard,
+            ),
+        )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = t.surfaceRaised,
@@ -396,42 +603,17 @@ fun AttachPickerSheet(
         ) {
             Text(text = copy.attachLabel, style = MaterialTheme.typography.titleMedium, color = t.text)
             Spacer(Modifier.height(6.dp))
-            AttachOptionRow(
-                icon = R.drawable.ic_image,
-                title = copy.attachPhotosLabel,
-                subtitle = copy.attachPhotosDesc,
-                onClick = {
-                    onDismiss()
-                    onPickPhotos()
-                },
-            )
-            AttachOptionRow(
-                icon = R.drawable.ic_attach,
-                title = copy.attachFilesLabel,
-                subtitle = copy.attachFilesDesc,
-                onClick = {
-                    onDismiss()
-                    onPickFiles()
-                },
-            )
-            AttachOptionRow(
-                icon = R.drawable.ic_folder,
-                title = copy.attachFolderLabel,
-                subtitle = copy.attachFolderDesc,
-                onClick = {
-                    onDismiss()
-                    onPickFolder()
-                },
-            )
-            AttachOptionRow(
-                icon = R.drawable.ic_clipboard_paste,
-                title = copy.pasteClipboardLabel,
-                subtitle = copy.pasteClipboardDesc,
-                onClick = {
-                    onDismiss()
-                    onPasteClipboard()
-                },
-            )
+            for (opt in options) {
+                AttachOptionRow(
+                    icon = opt.icon,
+                    title = opt.title,
+                    subtitle = opt.subtitle,
+                    onClick = {
+                        onDismiss()
+                        opt.action()
+                    },
+                )
+            }
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -667,3 +849,7 @@ private fun PeerQuickActionsContent(
 private const val CONTENT_URI_PREFIX = "content://"
 private const val MAX_PREVIEW_ZOOM = 4f
 private const val DOUBLE_TAP_ZOOM = 2.5f
+private const val ZOOM_THRESHOLD = 1.01f
+private const val HALF_DIVISOR = 2f
+private const val MIN_PINCH_POINTERS = 2
+private const val MAX_PAGER_DOTS = 10

@@ -4,20 +4,25 @@ from __future__ import annotations
 
 import functools
 import logging.handlers
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
 
 from teleport.app.clipboard import ClipboardEvent, ClipOutcome, ClipPushResult
+from teleport.core.messages import MAX_CHAT_TEXT_BYTES, ClipKind
 from teleport.ui import sounds, texts
 from teleport.ui.app_selftest import (
     _push_clipboard,
+    _retry_chat_text,
     _retry_clipboard,
     _send_chat_text,
     _set_receiving_paused,
 )
 from teleport.ui.bridge import NodeHost
+from teleport.ui.chat import save_png_bytes_to_temp
+from teleport.ui.clipboard_history import ClipboardHistoryDialog
 from teleport.ui.conversations import is_online
 from teleport.ui.main_window import Page
 from teleport.ui.sounds import SoundCue
@@ -54,6 +59,24 @@ def _on_clipboard_event(self: GuiApp, host: NodeHost, event: object) -> None:
     device_id = event.device_id
     kind = ClipNoticeKind.RECEIVED if ok else ClipNoticeKind.WRITE_FAILED
     self.tray.flash_clipboard(ClipNotice(kind, self._peer_label(device_id)))
+    take_payload = getattr(host, "take_clipboard_payload", None)
+    raw_payload = take_payload(event.clip_id) if ok and callable(take_payload) else None
+    full_text = raw_payload if isinstance(raw_payload, str) else event.preview
+    image_png = raw_payload if isinstance(raw_payload, bytes) else None
+    if ok and event.kind is not None:
+        self.clipboard_history.add(
+            kind=event.kind,
+            direction="in",
+            peer_id=device_id,
+            peer_name=self._peer_label(device_id),
+            size=event.size,
+            text=full_text if event.kind is ClipKind.TEXT else None,
+            image_png=image_png if event.kind is ClipKind.PNG else None,
+            image_size=event.image_size,
+        )
+        dlg = self._clipboard_history_dialog
+        if dlg is not None and dlg.isVisible():
+            dlg.refresh()
     self.transfers.view.show_clipboard(
         device_id,
         ok=ok,
@@ -61,8 +84,58 @@ def _on_clipboard_event(self: GuiApp, host: NodeHost, event: object) -> None:
         size=event.size,
         preview=event.preview,
         image_size=event.image_size,
-        copy_text=event.preview,
+        copy_text=full_text,
+        image_png=image_png,
     )
+
+
+def _open_clipboard_history(self: GuiApp) -> None:
+    """Mở hộp thoại lịch sử clipboard cục bộ trong RAM (không chặn)."""
+    dlg = self._clipboard_history_dialog
+    if dlg is None:
+        dlg = ClipboardHistoryDialog(self.clipboard_history, self.window, allow_insert=True)
+        dlg.insert_text_requested.connect(self._on_clipboard_insert_text)
+        dlg.insert_image_requested.connect(self._on_clipboard_insert_image)
+        dlg.insert_paths_requested.connect(self._on_clipboard_insert_paths)
+        self._clipboard_history_dialog = dlg
+    can_insert = (
+        self.window.current_page is Page.WEB_GUEST and getattr(self, "web_guest_page", None) is not None
+    ) or self.transfers.view.device_id() is not None
+    dlg.set_allow_insert(can_insert)
+    dlg.refresh()
+    dlg.show()
+    dlg.raise_()
+    dlg.activateWindow()
+
+
+def _on_clipboard_insert_text(self: GuiApp, text: str) -> None:
+    if not text:
+        return
+    web_page = getattr(self, "web_guest_page", None)
+    if self.window.current_page is Page.WEB_GUEST and web_page is not None:
+        web_page.insert_text_into_composer(text)
+        return
+    if self.transfers.view.device_id() is not None:
+        self.transfers.view.insert_text_into_composer(text)
+
+
+def _on_clipboard_insert_image(self: GuiApp, png_data: bytes) -> None:
+    img_path = save_png_bytes_to_temp(png_data)
+    if img_path is None:
+        return
+    _on_clipboard_insert_paths(self, [img_path])
+
+
+def _on_clipboard_insert_paths(self: GuiApp, paths: list[Path]) -> None:
+    if not paths:
+        return
+    web_page = getattr(self, "web_guest_page", None)
+    if self.window.current_page is Page.WEB_GUEST and web_page is not None:
+        web_page.stage_paths(paths)
+        return
+    device_id = self.transfers.view.device_id()
+    if device_id is not None:
+        self.transfers.view.stage_paths(device_id, paths)
 
 
 def _on_clipboard_retry(self: GuiApp, device_id: str) -> None:
@@ -199,11 +272,22 @@ def _on_send_chat_text(self: GuiApp, device_id: str, text: str) -> None:
     cleaned = text.strip()
     if not cleaned:
         return
+    t = QCoreApplication.translate
+    encoded_len = len(cleaned.encode("utf-8"))
+    if encoded_len > MAX_CHAT_TEXT_BYTES:
+        self.transfers.view.show_notice(
+            lambda: texts.fill(
+                t("GuiApp", "Tin nhắn quá dài (tối đa {limit} KiB UTF-8). Hãy rút gọn hoặc gửi dạng file."),
+                limit=str(MAX_CHAT_TEXT_BYTES // 1024),
+            ),
+            level=InfoLevel.WARNING,
+        )
+        return
     host = self.host
     if host is None or self._quitting or not host.running:
         self.transfers.view.show_notice(
             lambda: texts.fill(
-                QCoreApplication.translate("GuiApp", "Chưa gửi được tin nhắn vì {name} chưa kết nối."),
+                t("GuiApp", "Chưa gửi được tin nhắn vì {name} chưa kết nối."),
                 name=self._peer_label(device_id),
             ),
             level=InfoLevel.WARNING,
@@ -226,9 +310,18 @@ def _on_send_chat_text_done(self: GuiApp, host: NodeHost, device_id: str, text: 
             level=InfoLevel.WARNING,
         )
         return
-    if isinstance(result, str):
-        self.transfers.view.add_text_message(device_id, text, outgoing=True, msg_id=result)
-        if self.transfers.view.composer.text_input.text().strip() == text:
+    msg_id: str | None = None
+    status = "sent"
+    if isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], str):
+        msg_id, status = result[0], str(result[1])
+    elif isinstance(result, str):
+        msg_id = result
+    if msg_id is not None:
+        self.transfers.view.add_text_message(device_id, text, outgoing=True, msg_id=msg_id, status=status)
+        if (
+            self.transfers.view.device_id() == device_id
+            and self.transfers.view.composer.text_input.text().strip() == text
+        ):
             self.transfers.view.composer.text_input.clear()
         return
     self.transfers.view.show_notice(
@@ -238,6 +331,28 @@ def _on_send_chat_text_done(self: GuiApp, host: NodeHost, device_id: str, text: 
         ),
         level=InfoLevel.WARNING,
     )
+
+
+def _on_retry_chat_text(self: GuiApp, device_id: str, msg_id: str) -> None:
+    """Thử gửi lại tin nhắn văn bản lỗi/đang chờ."""
+    host = self.host
+    if host is None or self._quitting or not host.running:
+        return
+    host.submit(
+        functools.partial(_retry_chat_text, device_id=device_id, msg_id=msg_id),
+        functools.partial(self._on_retry_chat_text_done, host, device_id, msg_id),
+    )
+
+
+def _on_retry_chat_text_done(
+    self: GuiApp, host: NodeHost, device_id: str, msg_id: str, result: object
+) -> None:
+    if host is not self.host or self._quitting:
+        return
+    if isinstance(result, BaseException):
+        self.transfers.view.update_text_status(device_id, msg_id, "failed")
+        return
+    self.transfers.view.update_text_status(device_id, msg_id, "sent" if result else "queued")
 
 
 def _send_targets(self: GuiApp) -> list[SendTarget]:

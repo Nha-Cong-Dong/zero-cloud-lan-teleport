@@ -72,6 +72,22 @@ async def _handle_hub_post(
         await self._send_json(writer, 200, res)
         return
 
+    if path == "/api/peers/pair-cancel":
+        request_id = body.get("request_id", "")
+        if not isinstance(request_id, str) or not request_id:
+            await self._send_json(writer, 400, {"ok": False, "error": "Thiếu request_id"})
+            return
+        try:
+            res = self._hub.cancel_pair_request(peer_id, request_id)
+        except KeyError as e:
+            await self._send_json(writer, 404, {"ok": False, "error": str(e)})
+            return
+        except PermissionError as e:
+            await self._send_json(writer, 403, {"ok": False, "error": str(e)})
+            return
+        await self._send_json(writer, 200, res)
+        return
+
     if path == "/api/peers/unpair":
         target_id = body.get("target_id", "")
         if not isinstance(target_id, str) or not target_id:
@@ -400,3 +416,26 @@ async def _handle_relay_cancel(
         await self._send_json(writer, 403, {"ok": False, "error": str(e)})
         return
     await self._send_json(writer, 200, {"ok": cancelled})
+
+
+async def _handle_relay_reoffer(
+    self: WebGuestHttpServer,
+    peer_id: str,
+    headers: dict[str, str],
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    body = await self._read_json_body(headers, reader, writer)
+    if body is None:
+        return
+    from_id = body.get("from_id", "")
+    filename = body.get("filename", "")
+    if not isinstance(from_id, str) or not from_id or not isinstance(filename, str):
+        await self._send_json(writer, 400, {"ok": False, "error": "Thiếu tham số from_id/filename"})
+        return
+    try:
+        res = self._hub.request_reoffer(peer_id, from_id, filename)
+    except PermissionError as e:
+        await self._send_json(writer, 403, {"ok": False, "error": str(e)})
+        return
+    await self._send_json(writer, 200, res)

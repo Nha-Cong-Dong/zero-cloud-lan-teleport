@@ -20,7 +20,7 @@ from teleport.core.qr import (
     render_ascii,
     render_svg,
 )
-from teleport.net.discovery import local_ipv4_addresses
+from teleport.net.discovery import local_ipv4_addresses, local_ipv4_interfaces
 from teleport.net.web_guest import DEFAULT_INACTIVITY_TIMEOUT, GuestScope, WebGuestHttpServer
 
 if TYPE_CHECKING:
@@ -83,6 +83,7 @@ class WebGuestManager:
         on_peers_changed: Callable[[list[dict[str, Any]]], None] | None = None,
         on_peer_text_received: Callable[[str, str, str], None] | None = None,
         on_peer_upload_complete: Callable[[str, str, str, int, Path], None] | None = None,
+        on_peer_upload_aborted: Callable[[str, str, str], None] | None = None,
         theme: str = "system",
         accent: str = "mint",
         auto_accept: bool = True,
@@ -106,6 +107,7 @@ class WebGuestManager:
         self.on_peers_changed = on_peers_changed
         self.on_peer_text_received = on_peer_text_received
         self.on_peer_upload_complete = on_peer_upload_complete
+        self.on_peer_upload_aborted = on_peer_upload_aborted
         self.on_upload_request = on_upload_request
 
         self._server: WebGuestHttpServer | None = None
@@ -154,6 +156,7 @@ class WebGuestManager:
             on_peers_changed=self.on_peers_changed,
             on_peer_text_received=self.on_peer_text_received,
             on_peer_upload_complete=self.on_peer_upload_complete,
+            on_peer_upload_aborted=self.on_peer_upload_aborted,
             pin=pin,
             theme=self.theme,
             accent=self.accent,
@@ -254,6 +257,57 @@ class WebGuestManager:
         self.auto_accept = bool(enabled)
         if self._server is not None:
             self._server.set_auto_accept(self.auto_accept)
+
+    def available_interfaces(self) -> tuple[tuple[str, str], ...]:
+        """Danh sách `(tên card mạng, IPv4)` có thể chọn làm địa chỉ hiển thị QR."""
+        try:
+            return local_ipv4_interfaces()
+        except Exception:
+            return ()
+
+    def update_display_ip(self, ip: str) -> GuestSessionInfo:
+        """Đổi địa chỉ IP hiển thị trên URL và mã QR mà không cần khởi động lại máy chủ HTTP."""
+        if self._server is None or self._session_info is None:
+            raise RuntimeError("Phiên chế độ khách chưa được khởi động")
+        canonical = str(ipaddress.IPv4Address(ip.strip()))
+        cur = self._session_info
+        short_url = f"http://{canonical}:{cur.port}"
+        url = f"{short_url}/?token={cur.token}"
+        qr_matrix = encode_qr(url, level="L")
+        qr_ascii = render_ascii(qr_matrix, border=2)
+        qr_svg = render_svg(qr_matrix, border=4, scale=8)
+        self._session_info = GuestSessionInfo(
+            token=cur.token,
+            port=cur.port,
+            local_ip=canonical,
+            url=url,
+            qr_matrix=qr_matrix,
+            qr_ascii=qr_ascii,
+            qr_svg=qr_svg,
+            scope=cur.scope,
+            one_shot=cur.one_shot,
+            short_url=short_url,
+            pin=cur.pin,
+        )
+        return self._session_info
+
+    def set_inactivity_timeout(self, seconds: float) -> None:
+        """Đổi thời hạn tự tắt phiên (`<= 0` = không tự tắt)."""
+        self.inactivity_timeout = float(seconds)
+        if self._server is not None:
+            self._server.set_inactivity_timeout(self.inactivity_timeout)
+
+    def extend_session(self, extra_seconds: float = 600.0) -> dict[str, Any]:
+        """Gia hạn phiên thêm `extra_seconds` giây."""
+        if self._server is None:
+            return {"ok": False}
+        return self._server.extend_session(extra_seconds)
+
+    def remaining_seconds(self) -> float | None:
+        """Số giây còn lại của phiên (None nếu chưa chạy hoặc đặt không tự tắt)."""
+        if self._server is None:
+            return None
+        return self._server.remaining_seconds()
 
     def set_appearance(self, theme: str, accent: str) -> None:
         """Cập nhật giao diện sáng/tối và màu nhấn cho phiên khách đang chạy."""

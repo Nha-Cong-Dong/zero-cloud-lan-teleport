@@ -130,6 +130,8 @@ def short_status(direction: Direction, status: TransferStatus) -> str:
         return t("Transfers", "Đang kiểm tra")
     if status is TransferStatus.RECONNECTING:
         return t("Transfers", "Đang nối lại…")
+    if status is TransferStatus.PAUSED:
+        return t("Transfers", "Đã tạm dừng")
     return t("Transfers", "Đang chờ")  # QUEUED, WAITING
 
 
@@ -151,6 +153,8 @@ def waiting_detail(
         if send:
             return _fill(t("Transfers", "Đang chờ {name} nhận xong lượt trước…"), name=peer)
         return t("Transfers", "Đang xếp hàng")
+    if status is TransferStatus.PAUSED:
+        return t("Transfers", "Đã tạm dừng — bấm Tiếp tục để truyền tiếp")
     if status is TransferStatus.WAITING:
         if not send:
             return t("Transfers", "Đang chờ bạn trả lời")

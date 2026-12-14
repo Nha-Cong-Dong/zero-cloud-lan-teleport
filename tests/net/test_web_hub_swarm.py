@@ -475,3 +475,32 @@ async def test_web_guest_host_chunk_cache_and_invalidation(
     finally:
         await cl1.close()
         await cl2.close()
+
+
+@pytest.mark.asyncio
+async def test_web_hub_pair_cancel_and_relay_reoffer(hub_server: WebGuestHttpServer) -> None:
+    """Người gửi hủy lời mời ghép đôi đang chờ và máy nhận xin gửi lại qua `/api/relay/reoffer`."""
+    a = _HubPeerClient(hub_server.port, "swarmtok")
+    b = _HubPeerClient(hub_server.port, "swarmtok")
+    await a.connect("Alice")
+    await b.connect("Bob")
+    try:
+        st, _, raw = await a.post_json("/api/peers/pair-request", {"target_id": b.peer_id})
+        assert st == 200, raw
+        rid = str(json.loads(raw)["request_id"])
+        await b.wait_event("pair_request", predicate=lambda p: p.get("request_id") == rid)
+
+        cst, _, craw = await a.post_json("/api/peers/pair-cancel", {"request_id": rid})
+        assert cst == 200, craw
+        ev = await b.wait_event("pair_cancelled", predicate=lambda p: p.get("request_id") == rid)
+        assert ev["from_id"] == a.peer_id
+
+        # Ghép đôi lại rồi kiểm tra /api/relay/reoffer
+        await _pair(a, b)
+        rst, _, rraw = await b.post_json("/api/relay/reoffer", {"from_id": a.peer_id, "filename": "big.iso"})
+        assert rst == 200, rraw
+        rev = await a.wait_event("relay_reoffer_request", predicate=lambda p: p.get("filename") == "big.iso")
+        assert rev["from_id"] == b.peer_id
+    finally:
+        await a.close()
+        await b.close()

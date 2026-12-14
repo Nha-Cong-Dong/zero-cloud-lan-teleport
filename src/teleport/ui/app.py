@@ -306,7 +306,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QWi
 
 from teleport import paths
 from teleport.app import node as app_node
-from teleport.app.clipboard import ClipboardBackend
+from teleport.app.clipboard import ClipboardBackend, LocalClipboardHistory
 from teleport.app.devices import DeviceView
 from teleport.app.firewall import FirewallIssue, check_firewall_status
 from teleport.app.node import NodeEvent
@@ -449,6 +449,7 @@ from teleport.ui.app_selftest import (
     suggested_device_name as suggested_device_name,
 )
 from teleport.ui.bridge import NodeHost, NodeOptions, StartError, SubmitJob
+from teleport.ui.clipboard_history import ClipboardHistoryDialog
 from teleport.ui.clipboard_qt import QtClipboardBackend
 from teleport.ui.firewall import open_firewall_guide
 from teleport.ui.first_run import FirstRunChoice
@@ -582,6 +583,7 @@ class GuiApp(QObject):
         self._mark_conversation: str | None = saved.last_conversation
         self._mark_tray_hint = saved.tray_hint_shown
         self._floating_bubble_enabled = bool(getattr(saved, "floating_bubble", False))
+        self._floating_bubble_always_visible = False
         self._floating_bubble_pos: tuple[int, int] | None = getattr(saved, "floating_bubble_pos", None)
         self._floating_bubble_device: str | None = getattr(saved, "floating_bubble_device", None)
         self._devices_ready = False
@@ -592,6 +594,8 @@ class GuiApp(QObject):
         self._clear_device_history_box: QMessageBox | None = None
         self._receipt_dialog: QFileDialog | None = None
         self._temp_clip_files: list[Path] = []
+        self.clipboard_history = LocalClipboardHistory()
+        self._clipboard_history_dialog: ClipboardHistoryDialog | None = None
         self._multi_menu: QMenu | None = None
         self._multi_dialog: QFileDialog | None = None
         self._address_job: SubmitJob | None = None
@@ -650,6 +654,7 @@ class GuiApp(QObject):
         self.window.set_machine_status_menu_enabled(True)
         self.window.machine_pause_toggled.connect(self._on_pause_toggled)
         self.window.machine_hidden_toggled.connect(self._on_machine_hidden_toggled)
+        self.window.clipboard_history_requested.connect(self._open_clipboard_history)
         self.receive_dir_controller.state_changed.connect(self._on_receive_dir_state)
         self.receive_dir_controller.failed.connect(self._on_receive_dir_failed)
         self.receive_dir_controller.initial_selected.connect(self._on_first_run_dir_selected)
@@ -667,6 +672,10 @@ class GuiApp(QObject):
         self.floating_bubble.open_requested.connect(self._on_bubble_open_requested)
         self.floating_bubble.hide_requested.connect(self._on_floating_bubble_hide_requested)
         self.floating_bubble.position_changed.connect(self._on_bubble_position_changed)
+        self.floating_bubble.switch_device_requested.connect(self._on_bubble_switch_device)
+        self.floating_bubble.pause_receiving_toggled.connect(self._on_pause_toggled)
+        self.floating_bubble.always_visible_toggled.connect(self._on_bubble_always_visible_toggled)
+        self.floating_bubble.set_targets_provider(self._bubble_targets)
         self.window.devices.dataChanged.connect(self._sync_floating_bubble_device)
         self.window.devices.modelReset.connect(self._sync_floating_bubble_device)
         self.window.devices.rowsInserted.connect(self._sync_floating_bubble_device)
@@ -674,7 +683,9 @@ class GuiApp(QObject):
         self.transfers.view.change_receive_dir_requested.connect(self._choose_receive_dir)
         self.transfers.view.retry_clipboard_requested.connect(self._on_clipboard_retry)
         self.transfers.view.push_clipboard_requested.connect(self._on_push_clipboard)
+        self.transfers.view.clipboard_picker_requested.connect(self._open_clipboard_history)
         self.transfers.view.send_text_requested.connect(self._on_send_chat_text)
+        self.transfers.view.retry_text_requested.connect(self._on_retry_chat_text)
         self.transfers.view.clipboard_settings_requested.connect(self._open_clipboard_settings)
         self.transfers.view.notice_dismissed.connect(self._on_chat_notice_dismissed)
         self.transfers.view.set_quick_actions_available(True)
@@ -696,6 +707,8 @@ class GuiApp(QObject):
         self.transfers.view.export_receipt_requested.connect(self._on_export_receipt)
         app.commitDataRequest.connect(self._on_commit_data)
         self.window.conversations.unpair_requested.connect(self._on_unpair_requested)
+        self.window.conversations.pin_toggled.connect(self._on_device_pin_toggled)
+        self.window.conversations.nickname_requested.connect(self._on_device_nickname_requested)
         self.window.conversations.current_changed.connect(self._on_conversation_changed)
         self.pairing.devices_changed.connect(self._on_devices_changed)
         self.transfers.pair_needed.connect(self._on_pair_needed)
@@ -721,6 +734,7 @@ class GuiApp(QObject):
         settings_page.discover_requested.connect(lambda: self.window.open_page(Page.DISCOVER))
         settings_page.open_receive_dir_requested.connect(self._on_open_receive_dir)
         settings_page.change_receive_dir_requested.connect(self._choose_receive_dir)
+        settings_page.open_pending_chat_requested.connect(self._on_open_device)
         settings_page.set_change_available(True)
         self.settings.name_changed.connect(self._on_name_changed)
         self.settings.visibility_changed.connect(self._on_visibility_changed)
@@ -739,6 +753,7 @@ class GuiApp(QObject):
         self.web_guest_page = WebGuestPage(self.window.pages)
         self.window.add_page(Page.WEB_GUEST, self.web_guest_page)
         self.web_guest_page.header.back_requested.connect(self.window.go_back)
+        self.web_guest_page.clipboard_picker_requested.connect(self._open_clipboard_history)
         self.send_picker = SendPickerController(self.window, self)
         self.send_picker.send_confirmed.connect(self._on_picker_send)
         self.send_picker.send_many_confirmed.connect(self._on_picker_send_many)
@@ -831,6 +846,7 @@ class GuiApp(QObject):
         host.transfer_event.connect(functools.partial(self._on_transfer, host))
         host.node_event.connect(functools.partial(self._on_node_event, host))
         host.clipboard_event.connect(functools.partial(self._on_clipboard_event, host))
+        host.watch_event.connect(functools.partial(self._on_watch_event, host))
         self.host = host
         self._receive_dir_notice = None
         self._settings_dir_notice = None
@@ -880,6 +896,11 @@ class GuiApp(QObject):
         self.web_guest_page.stop_session()
         self.web_guest_page.close_dialogs()
         self._close_multi_send()
+        if self._clipboard_history_dialog is not None:
+            self._clipboard_history_dialog.close()
+            self._clipboard_history_dialog.deleteLater()
+            self._clipboard_history_dialog = None
+        self.clipboard_history.clear()
         self._cleanup_ui_wave1()
         self.floating_bubble.dispose()
         self.window.hide()
@@ -912,6 +933,11 @@ class GuiApp(QObject):
         self.web_guest_page.stop_session()
         self.web_guest_page.close_dialogs()
         self._close_multi_send()
+        if self._clipboard_history_dialog is not None:
+            self._clipboard_history_dialog.close()
+            self._clipboard_history_dialog.deleteLater()
+            self._clipboard_history_dialog = None
+        self.clipboard_history.clear()
         self._cleanup_ui_wave1()
         self.window.removeEventFilter(self)
         self.floating_bubble.dispose()
@@ -1200,6 +1226,19 @@ class GuiApp(QObject):
                     outgoing=False,
                     msg_id=event.msg_id,
                 )
+                win_active = self.window.isVisible() and not self.window.isMinimized()
+                viewing = win_active and self.transfers.view.device_id() == event.device_id
+                if not viewing:
+                    self.window.conversations.model.increment_unread(event.device_id)
+                sounds.play(sounds.SoundCue.OFFER_INCOMING, window_visible=win_active)
+                if not win_active:
+                    preview = event.text.replace("\n", " ").strip()
+                    if len(preview) > 80:
+                        preview = preview[:79] + "…"
+                    self.tray.show_message(f"{self._peer_label(event.device_id)}: {preview}")
+                return
+            if isinstance(event, app_node.ChatTextStatusChanged):
+                self.transfers.view.update_text_status(event.device_id, event.msg_id, event.status)
                 return
             self.window.devices.apply(event)
             self.transfers.on_node_event(event)
@@ -1233,6 +1272,36 @@ class GuiApp(QObject):
     def _on_transfer(self, host: NodeHost, update: TransferUpdate) -> None:
         if host is self.host and not self._quitting:
             self.transfers.on_transfer(update)
+            if self.window.pages.current_page is Page.SETTINGS:
+                self.settings.refresh_pending()
+
+    def _on_watch_event(self, host: NodeHost, event: object) -> None:
+        if host is not self.host or self._quitting:
+            return
+        from teleport.app.watch import WatchPortalEvent
+        from teleport.ui.widgets import InfoLevel
+
+        if not isinstance(event, WatchPortalEvent):
+            return
+        count = len(event.paths)
+        peer = self._peer_label(event.device_id)
+        t = QCoreApplication.translate
+        if event.error is not None:
+            self.transfers.view.show_notice(
+                lambda: texts.fill(
+                    t("GuiApp", "Cổng đẩy tự động không gửi được %n file tới {name}.", None, count),
+                    name=peer,
+                ),
+                level=InfoLevel.WARNING,
+            )
+            return
+        self.transfers.view.show_notice(
+            lambda: texts.fill(
+                t("GuiApp", "Cổng đẩy tự động đã gửi %n file tới {name}.", None, count),
+                name=peer,
+            ),
+            level=InfoLevel.INFO,
+        )
 
     def _on_retry(self) -> None:
         if self.window.view_state is ViewState.ERROR:
@@ -1260,6 +1329,7 @@ class GuiApp(QObject):
     def _on_conversation_changed(self, device_id: object) -> None:
         if isinstance(device_id, str):
             self._last_conversation = device_id
+            self.window.conversations.model.clear_unread(device_id)
 
     def _save_ui_state(self) -> None:
         """Lưu các trường nhớ trạng thái khác mốc qua node; node không chạy hay không có gì đổi → thôi."""
@@ -1304,6 +1374,9 @@ class GuiApp(QObject):
     _on_floating_bubble_toggled = _bubble._on_floating_bubble_toggled
     _on_header_floating_bubble_toggled = _bubble._on_header_floating_bubble_toggled
     _on_floating_bubble_hide_requested = _bubble._on_floating_bubble_hide_requested
+    _on_bubble_switch_device = _bubble._on_bubble_switch_device
+    _on_bubble_always_visible_toggled = _bubble._on_bubble_always_visible_toggled
+    _bubble_targets = _bubble._bubble_targets
     _on_bubble_open_requested = _bubble._on_bubble_open_requested
     _on_bubble_position_changed = _bubble._on_bubble_position_changed
     _on_bubble_pref_saved = staticmethod(_bubble._on_bubble_pref_saved)
@@ -1347,6 +1420,8 @@ class GuiApp(QObject):
     _on_device_settings_synced = _actions._on_device_settings_synced
     _on_header_clipboard_toggled = _actions._on_header_clipboard_toggled
     _on_header_auto_accept_toggled = _actions._on_header_auto_accept_toggled
+    _on_device_pin_toggled = _actions._on_device_pin_toggled
+    _on_device_nickname_requested = _actions._on_device_nickname_requested
     _on_header_receive_dir_changed = _actions._on_header_receive_dir_changed
     _on_header_setting_done = _actions._on_header_setting_done
     _on_header_connect_ip = _actions._on_header_connect_ip
@@ -1370,12 +1445,18 @@ class GuiApp(QObject):
     # ---- Gắn từ _clipboard ----
     _peer_label = _clipboard._peer_label
     _on_clipboard_event = _clipboard._on_clipboard_event
+    _open_clipboard_history = _clipboard._open_clipboard_history
+    _on_clipboard_insert_text = _clipboard._on_clipboard_insert_text
+    _on_clipboard_insert_image = _clipboard._on_clipboard_insert_image
+    _on_clipboard_insert_paths = _clipboard._on_clipboard_insert_paths
     _on_clipboard_retry = _clipboard._on_clipboard_retry
     _on_clipboard_retry_done = _clipboard._on_clipboard_retry_done
     _on_push_clipboard = _clipboard._on_push_clipboard
     _on_push_clipboard_done = _clipboard._on_push_clipboard_done
     _on_send_chat_text = _clipboard._on_send_chat_text
     _on_send_chat_text_done = _clipboard._on_send_chat_text_done
+    _on_retry_chat_text = _clipboard._on_retry_chat_text
+    _on_retry_chat_text_done = _clipboard._on_retry_chat_text_done
     _send_targets = _clipboard._send_targets
     _on_tray_send = _clipboard._on_tray_send
     _on_tray_discover = _clipboard._on_tray_discover

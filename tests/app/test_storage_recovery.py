@@ -1127,3 +1127,48 @@ def test_cancelled_reuse_placeholder_leaves_only_its_zero_byte_file(storage, tmp
     zero = sorted(e.name for e in os.scandir(crash) if e.is_file() and e.stat().st_size == 0)
     assert zero == [TARGET]
     check_sentinels(crash)
+
+
+def test_verified_log_replay_and_fast_small_crash_recovery(storage, tmp_path, record_for, h):
+    """Lượt > 16 file nhỏ dùng `fast_small` + `verified.log`, sập giữa lô vẫn khôi phục đúng mốc."""
+    root = tmp_path / "recv"
+    sizes = [64] * 20
+    rec = record_for(ID, sizes)
+    with storage.ReceiveDir.open(root) as rd:
+        temp = rd.create_temp(ID, rec)
+        for i in range(5):
+            data = f"file-{i:02d}".encode().ljust(64, b"x")
+            part = temp.create_part(i, 64, fast_small=True)
+            assert not (temp.path / f"{i}.state").exists()
+            part.write_at(0, data)
+            part.commit([(0, h.block_hashes(data)[0])])
+            final = rd.finalize(part, f"f{i:02d}.bin")
+            assert final.read_bytes() == data
+        # File 5 chưa checkpoint `transfer.json` (mốc 16), tiến độ nằm ở `verified.log`
+        assert (temp.path / "verified.log").is_file()
+        # Giả lập ghi cụt 2 byte cuối của `verified.log` do mất điện
+        with open(temp.path / "verified.log", "ab") as f:
+            f.write(b"\xde\xad")
+        rd.close_temp(temp)
+
+    with storage.ReceiveDir.open(root) as rd:
+        scan = running_scan(storage, rd, h)
+        assert scan.record.verified == 5
+        handle = rd.open_for_resume(scan)
+        assert handle.file_index == 5
+        assert not (handle.temp.path / "verified.log").exists()
+        # Hoàn tất từ file 5 đến 19, kiểm tra cả va chạm tên do tiến trình ngoài chen vào
+        (root / "f06.bin").write_bytes(b"external")
+        for i in range(5, 20):
+            data = f"file-{i:02d}".encode().ljust(64, b"y")
+            part = handle.part if i == 5 else handle.temp.create_part(i, 64, fast_small=True)
+            part.write_at(0, data)
+            part.commit([(0, h.block_hashes(data)[0])])
+            final = rd.finalize(part, f"f{i:02d}.bin")
+            assert final.read_bytes() == data
+            if i == 6:
+                assert final.name == "f06 (1).bin"
+        assert (root / "f06.bin").read_bytes() == b"external"
+        assert handle.temp.record.verified == 20
+        assert handle.temp.record.done_at is not None
+        assert not (handle.temp.path / "verified.log").exists()

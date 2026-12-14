@@ -10,9 +10,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Bộ đệm ảnh thu nhỏ nhẹ trong RAM (tối đa 8 MB, không cần thư viện ngoài). */
+/** Bộ đệm ảnh thu nhỏ và ảnh xem trước nhẹ trong RAM (tối đa 16 MB, không cần thư viện ngoài). */
 internal object ThumbnailCache {
-    private const val MAX_CACHE_KB = 8 * 1024
+    private const val MAX_CACHE_KB = 16 * 1024
     private const val KILOBYTE = 1024
     private const val PREVIEW_MAX_PX = 1440
     private const val THUMB_MAX_PX = 480

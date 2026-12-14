@@ -1189,11 +1189,14 @@ def test_update_state_ui_transitions_and_signals(ui):
     assert not page.check_update_button.isEnabled()
     assert page.download_update_button.isVisibleTo(page)
     assert not page.download_update_button.isEnabled()
+    assert page.cancel_update_button.isVisibleTo(page)
     assert "Đang tải" in page.update_status_label.text()
 
     page.set_update_state(UpdateUiState.READY, info=info)
     assert page.check_update_button.isEnabled()
-    assert not page.download_update_button.isVisibleTo(page)
+    assert page.download_update_button.isVisibleTo(page)
+    assert page.download_update_button.isEnabled()
+    assert "Cài đặt ngay" in page.download_update_button.text()
 
     page.set_update_state(UpdateUiState.ERROR)
     assert page.update_status_label.property(theme.TONE_PROPERTY) == "warning"

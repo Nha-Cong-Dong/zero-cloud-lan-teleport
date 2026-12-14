@@ -24,7 +24,7 @@ from teleport.app.transfers_types import (
     _swarm_origin_end_reason,
     _swarm_recv_end_reason,
 )
-from teleport.core.history import HistoryError, entry_from_info
+from teleport.core.history import MAX_HISTORY_PATHS, HistoryError, entry_from_info
 from teleport.core.transfer import (
     AskUser,
     DataUnreachable,
@@ -166,12 +166,19 @@ async def _timer(self: TransferManager) -> None:
 
 
 def _emit(self: TransferManager, update: TransferUpdate) -> None:
-    if self._closed or self._on_event is None:
+    if self._closed:
         return
-    try:
-        self._on_event(update)
-    except Exception:
-        log.exception("on_transfer_event raise")
+    if self._on_event is not None:
+        try:
+            self._on_event(update)
+        except Exception:
+            log.exception("on_transfer_event raise")
+    extra = getattr(self, "_extra_listeners", ())
+    for listener in tuple(extra):
+        try:
+            listener(update)
+        except Exception:
+            log.exception("transfer extra listener raise")
 
 
 def _report(self: TransferManager, event: TransferEvent) -> None:
@@ -255,21 +262,43 @@ def _record_history(self: TransferManager, info: TransferInfo, result: TransferR
         device = self._store.get(key.device_id)
         device_name = None if device is None else device.name
         saved_path: str | None = None
+        saved_paths_list: list[str] = []
+        source_paths_list: list[str] = []
+        pair = (key.device_id, key.transfer_id)
         if key.direction is Direction.RECEIVE:
-            pair = (key.device_id, key.transfer_id)
-            indexes = [k[2] for k in self._final_paths if k[:2] == pair]
-            if indexes:
-                text = str(self._final_paths[(*pair, min(indexes))])
-                with contextlib.suppress(UnicodeEncodeError):
+            indexes = sorted(k[2] for k in self._final_paths if k[:2] == pair)
+            for idx in indexes[:MAX_HISTORY_PATHS]:
+                text = str(self._final_paths[(*pair, idx)])
+                try:
                     text.encode("utf-8")
-                    saved_path = text
+                except UnicodeEncodeError:
+                    continue
+                saved_paths_list.append(text)
+            if saved_paths_list:
+                saved_path = saved_paths_list[0]
+        else:
+            sources = self._sources.get(pair)
+            if sources:
+                for src in sources[:MAX_HISTORY_PATHS]:
+                    text = str(src.path)
+                    try:
+                        text.encode("utf-8")
+                    except UnicodeEncodeError:
+                        continue
+                    source_paths_list.append(text)
         wall = _transfers._wall_time()
         try:
             entry = entry_from_info(
-                info, result=result, device_name=device_name, wall_now=wall, saved_path=saved_path
+                info,
+                result=result,
+                device_name=device_name,
+                wall_now=wall,
+                saved_path=saved_path,
+                saved_paths=tuple(saved_paths_list),
+                source_paths=tuple(source_paths_list),
             )
         except HistoryError:
-            if saved_path is None:
+            if saved_path is None and not saved_paths_list and not source_paths_list:
                 raise
             # Đường dẫn không lưu được (quá dài, ký tự lạ): vẫn giữ mục, không có đường dẫn.
             entry = entry_from_info(

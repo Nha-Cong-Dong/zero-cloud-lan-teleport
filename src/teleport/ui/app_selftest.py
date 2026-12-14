@@ -171,9 +171,22 @@ async def _push_clipboard(node: app_node.Node, *, device_id: str) -> ClipPushRes
     return await sync.push_now(device_id)
 
 
-async def _send_chat_text(node: app_node.Node, *, device_id: str, text: str) -> str | None:
-    """Thread node: gửi tin nhắn văn bản trực tiếp tới `device_id`."""
-    return await node.send_chat_text(device_id, text)
+async def _send_chat_text(node: app_node.Node, *, device_id: str, text: str) -> tuple[str, str] | None:
+    """Thread node: gửi tin nhắn văn bản trực tiếp (hoặc xếp hàng khi ngoại tuyến)."""
+    msg_id = await node.send_chat_text(device_id, text, queue_if_offline=True)
+    if msg_id is None:
+        return None
+    status = "sent"
+    for entry in node.chat_history(device_id):
+        if entry.msg_id == msg_id:
+            status = entry.status.value
+            break
+    return (msg_id, status)
+
+
+async def _retry_chat_text(node: app_node.Node, *, device_id: str, msg_id: str) -> bool:
+    """Thread node: thử gửi lại tin nhắn đang chờ / lỗi."""
+    return await node.retry_chat_text(device_id, msg_id)
 
 
 def _mark_first_run_done(node: app_node.Node) -> bool:

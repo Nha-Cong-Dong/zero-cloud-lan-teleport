@@ -251,6 +251,15 @@ class ChatTextReceived:
     text: str = field(repr=False)  # N9: repr/log không lộ nội dung
 
 
+@dataclass(frozen=True, slots=True)
+class ChatTextStatusChanged:
+    """Trạng thái giao của một tin nhắn chiều gửi đã đổi (ví dụ `queued` → `sent` / `failed`)."""
+
+    device_id: str
+    msg_id: str
+    status: str
+
+
 NodeEvent = (
     DeviceOnline
     | DeviceOffline
@@ -259,6 +268,7 @@ NodeEvent = (
     | ConnectFailed
     | DeviceRenamed
     | ChatTextReceived
+    | ChatTextStatusChanged
 )
 
 

@@ -26,6 +26,7 @@ from teleport.app.storage_fs import (
 )
 from teleport.app.storage_resume import (
     ResumeLog,
+    _MemoryResumeLog,
 )
 from teleport.app.storage_types import (
     _DIR_NOFOLLOW_FLAGS,
@@ -165,6 +166,8 @@ class TransferTemp:
         self._dir_guard = guards[1] if guards is not None else None
         self._dir_identity = dir_identity
         self._parts: dict[int, PartFile] = {}  # mọi .part đã tạo, kể cả đã finalize
+        self._taken_cache: dict[str, set[str]] = {}  # cache dedupe_key từng thư mục đích trong lượt
+        self._verified_fd: int | None = None  # fd append-only cho verified.log (lô > 16 file)
         self._closed = False
         self._removed = False
 
@@ -187,15 +190,12 @@ class TransferTemp:
         """True sau `remove_temp`, `close_temp` hoặc `ReceiveDir.close`."""
         return self._closed
 
-    def create_part(self, file_index: int, size: int) -> PartFile:
-        """Tạo `<file_index>.part` rỗng bằng `O_EXCL` (quyền `0o666`, umask áp) và header `.state`.
+    def create_part(self, file_index: int, size: int, *, fast_small: bool = False) -> PartFile:
+        """Tạo `<file_index>.part` rỗng bằng `O_EXCL` (quyền `0o666`, umask áp) và nhật ký `.state`.
 
-        Header ghi bằng `_write_atomic_in` (POSIX: `fsync` thư mục tạm sau đó, làm bền cả hai tên);
-        `.state` được mở để nối thêm (`PartFile.log`). Temp đã đóng, `file_index` không phải số
-        nguyên 0…`MAX_OFFER_FILES` − 1, ngoài số file của `record`, hay đã dùng trong temp này,
-        `size` sai (`core.blocks.block_count`) hay khác `size` trong `record` → ValueError. File đã
-        có, kể cả symlink cài sẵn → FileExistsError, không đụng đích của link. Lỗi ghi header →
-        OSError (đã xóa `.part` vừa tạo).
+        Khi `fast_small=True` và file chỉ gồm tối đa 1 khối (`size <= BLOCK_SIZE`), dùng nhật ký
+        trong RAM (`_MemoryResumeLog`) để bỏ tạo/fsync/xóa `<file_index>.state` trên đĩa; sập giữa
+        chừng thì file nhỏ sẽ được nhận lại an toàn mà không ghi đè file đích.
         """
         if self._closed:
             raise ValueError("TransferTemp đã đóng")
@@ -213,16 +213,31 @@ class TransferTemp:
         fd = ref.open(name, _PART_FLAGS)
         identity: tuple[int, int] | None = None
         known = False
+        use_fast = bool(fast_small) and count <= 1
         try:
             identity = _identity(os.fstat(fd))
             known = True
-            resume_log = ResumeLog._create(self, file_index, size, count)
+            resume_log: ResumeLog | _MemoryResumeLog = (
+                _MemoryResumeLog(self, file_index, size, count)
+                if use_fast
+                else ResumeLog._create(self, file_index, size, count)
+            )
         except BaseException:
             _close_quietly(fd)
             if known:
                 self._owner._unlink_own(self, name, identity)
             raise
-        part = PartFile(_PRIVATE, self, file_index, size, count, fd, identity, resume_log)
+        part = PartFile(
+            _PRIVATE,
+            self,
+            file_index,
+            size,
+            count,
+            fd,
+            identity,
+            resume_log,
+            fast_small=use_fast,
+        )
         self._parts[file_index] = part
         return part
 
@@ -253,8 +268,14 @@ class TransferTemp:
             raise ValueError("TransferTemp đã đóng")
         return fd
 
+    def _close_verified_log(self) -> None:
+        vfd, self._verified_fd = self._verified_fd, None
+        if vfd is not None:
+            _close_quietly(vfd)
+
     def _close_dir_handle(self) -> None:
         """Đóng fd (POSIX) hay handle canh (Windows) của chính thư mục; giữ handle canh `.teleport`."""
+        self._close_verified_log()
         fd, self._fd = self._fd, None
         if fd is not None:
             _close_quietly(fd)
@@ -293,13 +314,14 @@ class PartFile:
         count: int,
         fd: int | None,
         identity: tuple[int, int] | None,
-        resume_log: ResumeLog,
+        resume_log: ResumeLog | _MemoryResumeLog,
         *,
         mode: ResumeMode = ResumeMode.NORMAL,
         end: int = 0,
         own_part: bool = True,
         target_name: str | None = None,
         target_identity: tuple[int, int] | None = None,
+        fast_small: bool = False,
     ) -> None:
         _check_key(key)
         self._temp = temp
@@ -310,9 +332,11 @@ class PartFile:
         self._path = temp.path / self._name
         self._fd: int | None = fd
         self._identity = identity
-        self._log = resume_log
+        self._log: ResumeLog | _MemoryResumeLog = resume_log
         self._mode = mode
         self._end = end  # byte cuối của phần đã ghi: write_at không ghi khối bắt đầu sau đây
+        self._synced_end = -1  # byte cuối đã fsync qua commit(); tránh fsync lặp ở _flush_part
+        self._fast_small = fast_small
         self._own_part = own_part  # `.part` do PartFile này tạo hay mở (VERIFY_TARGET: không có)
         # REUSE_PLACEHOLDER: tên và danh tính file giữ chỗ; VERIFY_TARGET: của file đích.
         self._target_name = target_name
@@ -339,8 +363,8 @@ class PartFile:
         return self._path
 
     @property
-    def log(self) -> ResumeLog:
-        """Nhật ký `<file_index>.state` của file này."""
+    def log(self) -> ResumeLog | _MemoryResumeLog:
+        """Nhật ký `<file_index>.state` của file này (hoặc nhật ký RAM với `fast_small`)."""
         return self._log
 
     @property
@@ -397,6 +421,7 @@ class PartFile:
             finally:
                 if written:
                     self._end = max(self._end, offset + written)
+                    self._synced_end = -1
 
     def read_block(self, index: int) -> bytes:
         """Đọc đúng khối `index` đã ghi trong `.part` (hoặc file đích ở chế độ `VERIFY_TARGET`)."""
@@ -461,7 +486,8 @@ class PartFile:
         except OSError:
             self._sync_failed = True
             raise
-        if not items:
+        self._synced_end = self._end
+        if not items or self._fast_small:
             return
         for start in range(0, len(items), MAX_RECORD_BLOCKS):
             self._log.append(encode_mark(items[start : start + MAX_RECORD_BLOCKS]))

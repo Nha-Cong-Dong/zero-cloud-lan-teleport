@@ -4,8 +4,9 @@ import io.github.tungkernel.teleport.core.BlockHeader
 import io.github.tungkernel.teleport.core.Blocks
 import io.github.tungkernel.teleport.core.Cancel
 import io.github.tungkernel.teleport.core.DataOpen
+import io.github.tungkernel.teleport.core.Delta
+import io.github.tungkernel.teleport.core.DeltaMatch
 import io.github.tungkernel.teleport.core.Filenames
-import io.github.tungkernel.teleport.core.Resume
 import io.github.tungkernel.teleport.core.TransferConstants
 import io.github.tungkernel.teleport.core.TransferFailureDetail
 import io.github.tungkernel.teleport.core.TransferStatus
@@ -51,8 +52,15 @@ internal class TransferReceiver(
     private val config: TransferEngineConfig,
     private val scope: CoroutineScope,
     private val callbacks: ReceiverCallbacks,
+    private val resumeSequencer: ResumeSequencer,
     private val beforeVerifyHookProvider: () -> (suspend (String, Int, File) -> Unit)?,
 ) {
+    suspend fun sendResumeForTransferLocked(
+        transfer: ActiveTransfer,
+        fileIndex: Int,
+        bitfieldBase64: String,
+    ): Long = resumeSequencer.sendResume(transfer, fileIndex, bitfieldBase64, config.controlLink)
+
     suspend fun prepareAndRequestFileLocked(
         transfer: ActiveTransfer,
         fileIndex: Int,
@@ -60,7 +68,7 @@ internal class TransferReceiver(
         val st = transfer.state
         val fState = st.files[fileIndex]
         st.currentFileIndex = fileIndex
-        st.resumeSeq += 1L
+        clearPendingDeltaState(transfer)
         val session =
             StagingFileSession(
                 transferDir = File(config.stagingRoot, st.transferId),
@@ -76,7 +84,7 @@ internal class TransferReceiver(
                 peerDeviceId = st.peerDeviceId,
                 peerName = transfer.peerName,
                 currentFileIndex = fileIndex,
-                resumeSeq = st.resumeSeq,
+                resumeSeq = st.resumeSeq.coerceAtLeast(1L),
                 updatedAtMs = System.currentTimeMillis(),
                 files = st.files.map { it.entry },
             )
@@ -87,21 +95,128 @@ internal class TransferReceiver(
         transfer.stagingSession = session
         syncBitfieldSnapshot(fState, session.bitfield)
         callbacks.publish(transfer, TransferNoteKey.RECEIVING)
-        val seq = st.resumeSeq
-        try {
-            config.controlLink.sendControl(
-                st.peerDeviceId,
-                Resume(st.transferId, fileIndex, seq, session.bitfield.toBase64()),
-            )
+        if (tryStartDeltaProbeLocked(transfer, session, fileIndex)) {
+            return
+        }
+        sendResumeAndMaybeOpenDataLocked(transfer, session, fileIndex)
+    }
+
+    private suspend fun sendResumeAndMaybeOpenDataLocked(
+        transfer: ActiveTransfer,
+        session: StagingFileSession,
+        fileIndex: Int,
+    ) {
+        val st = transfer.state
+        val fState = st.files[fileIndex]
+        val seq =
+            try {
+                sendResumeForTransferLocked(transfer, fileIndex, session.bitfield.toBase64())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                st.transitionTo(TransferStatus.RECONNECTING)
+                callbacks.publish(transfer, TransferNoteKey.RECONNECTING)
+                return
+            }
+        if (!fState.entry.isDir && !session.bitfield.allSet()) {
+            maybeClientOpenDataForReceive(transfer, fileIndex, seq)
+        }
+    }
+
+    private suspend fun tryStartDeltaProbeLocked(
+        transfer: ActiveTransfer,
+        session: StagingFileSession,
+        fileIndex: Int,
+    ): Boolean {
+        val deltaStore = config.deltaIndexStore ?: return false
+        val st = transfer.state
+        val fState = st.files[fileIndex]
+        val eligible =
+            transfer.deltaEnabled &&
+                config.settingsProvider().deltaSyncEnabled &&
+                !fState.entry.isDir &&
+                session.blockCount >= 2 &&
+                session.bitfield.count() == 0
+        if (!eligible) {
+            return false
+        }
+        val basis = deltaStore.lookupBasis(fState.entry.name, fState.sanitizedRelPath) ?: return false
+        val sample = Delta.sampleBlockIndices(session.blockCount)
+        val deltaSeq = resumeSequencer.allocateSeq(st.peerDeviceId)
+        val probe =
+            config.diskExecutor.submit {
+                deltaStore.buildProbeForIndices(st.transferId, fileIndex, deltaSeq, basis, session.fileSize, sample)
+            } ?: return false
+        transfer.pendingDeltaBasis = basis
+        transfer.pendingDeltaProbed = sample
+        transfer.pendingDeltaSeq = deltaSeq
+        return try {
+            config.controlLink.sendControl(st.peerDeviceId, probe)
+            true
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            st.transitionTo(TransferStatus.RECONNECTING)
-            callbacks.publish(transfer, TransferNoteKey.RECONNECTING)
-            return
+            clearPendingDeltaState(transfer)
+            false
         }
-        if (!fState.entry.isDir && !session.bitfield.allSet()) {
-            maybeClientOpenDataForReceive(transfer, fileIndex, seq)
+    }
+
+    suspend fun handleDeltaMatch(
+        transfer: ActiveTransfer,
+        match: DeltaMatch,
+    ) {
+        val deltaStore = config.deltaIndexStore ?: return
+        val pending =
+            transfer.stateMutex.withLock {
+                val st = transfer.state
+                val session = transfer.stagingSession
+                val basis = transfer.pendingDeltaBasis
+                val ok =
+                    st.status == TransferStatus.TRANSFERRING &&
+                        session != null &&
+                        basis != null &&
+                        match.fileIndex == st.currentFileIndex &&
+                        match.seq == transfer.pendingDeltaSeq
+                if (!ok) null else Pair(session!!, basis!!)
+            } ?: return
+        val (session, basis) = pending
+        if (match.matched.isNotEmpty()) {
+            config.diskExecutor.submit { deltaStore.copyMatchedBlocks(basis, session, match.matched) }
+        }
+        transfer.stateMutex.withLock {
+            val st = transfer.state
+            if (st.status != TransferStatus.TRANSFERRING || transfer.stagingSession !== session) {
+                return
+            }
+            syncBitfieldSnapshot(st.files[match.fileIndex], session.bitfield)
+            callbacks.publish(transfer, TransferNoteKey.RECEIVING)
+            val nextBatch =
+                if (match.matched.isNotEmpty()) {
+                    Delta.remainingBatches(session.blockCount, transfer.pendingDeltaProbed).firstOrNull()
+                } else {
+                    null
+                }
+            if (nextBatch != null) {
+                val probe =
+                    config.diskExecutor.submit {
+                        deltaStore.buildProbeForIndices(
+                            st.transferId,
+                            match.fileIndex,
+                            transfer.pendingDeltaSeq,
+                            basis,
+                            session.fileSize,
+                            nextBatch,
+                        )
+                    }
+                if (probe != null) {
+                    transfer.pendingDeltaProbed = transfer.pendingDeltaProbed + nextBatch
+                    runCatching { config.controlLink.sendControl(st.peerDeviceId, probe) }
+                        .onSuccess { return }
+                }
+            }
+            transfer.pendingDeltaBasis = null
+            transfer.pendingDeltaProbed = emptyList()
+            sendResumeAndMaybeOpenDataLocked(transfer, session, match.fileIndex)
         }
     }
 
@@ -196,7 +311,10 @@ internal class TransferReceiver(
             return
         }
         when (outcome) {
-            is DiskVerifyOutcome.Valid -> exportAndAdvance(transfer, session, fileIndex)
+            is DiskVerifyOutcome.Valid -> {
+                transfer.verifiedRoots[fileIndex] = expectedRoot
+                exportAndAdvance(transfer, session, fileIndex, expectedRoot)
+            }
             is DiskVerifyOutcome.BadBlocks, DiskVerifyOutcome.RootMismatch -> {
                 val cleanup =
                     transfer.stateMutex.withLock {
@@ -352,13 +470,8 @@ internal class TransferReceiver(
             return cleanup
         }
         st.transitionTo(TransferStatus.TRANSFERRING)
-        st.resumeSeq += 1L
-        val seq = st.resumeSeq
         callbacks.publish(transfer, TransferNoteKey.RETRYING_BAD_BLOCKS)
-        config.controlLink.sendControl(
-            st.peerDeviceId,
-            Resume(st.transferId, fileIndex, seq, session.bitfield.toBase64()),
-        )
+        val seq = sendResumeForTransferLocked(transfer, fileIndex, session.bitfield.toBase64())
         maybeClientOpenDataForReceive(transfer, fileIndex, seq)
         return null
     }
@@ -367,6 +480,7 @@ internal class TransferReceiver(
         transfer: ActiveTransfer,
         session: StagingFileSession,
         fileIndex: Int,
+        verifiedRootHex: String,
     ) {
         val exporter =
             transfer.stateMutex.withLock {
@@ -376,10 +490,12 @@ internal class TransferReceiver(
                 }
                 st.transitionTo(TransferStatus.SAVING)
                 callbacks.publish(transfer, TransferNoteKey.SAVING_FILES)
-                transfer.exporter ?: config.exporterProvider()
+                transfer.exporter
+                    ?: config.exporterForPeerProvider?.invoke(st.peerDeviceId)
+                    ?: config.exporterProvider()
             }
 
-        val exported = runExportJob(transfer, session, exporter) ?: return
+        val exported = runExportJob(transfer, session, exporter, verifiedRootHex) ?: return
 
         val cleanupToRun =
             try {
@@ -400,6 +516,7 @@ internal class TransferReceiver(
         transfer: ActiveTransfer,
         session: StagingFileSession,
         exporter: ReceiveExporter,
+        verifiedRootHex: String,
     ): ExportedFile? =
         try {
             val exportRelPath = resolveExportRelPath(transfer, session.relPath)
@@ -407,6 +524,14 @@ internal class TransferReceiver(
                 session.closeHandles()
                 val mime = guessMimeType(session.relPath)
                 val res = exporter.exportFile(session.partFile, exportRelPath, session.isDir, mime)
+                if (!session.isDir && !res.location.startsWith("content://")) {
+                    config.deltaIndexStore?.record(
+                        name = res.displayName,
+                        relPath = session.relPath,
+                        localFile = File(res.location),
+                        merkleRoot = verifiedRootHex,
+                    )
+                }
                 session.deleteTempFiles()
                 res
             }
@@ -527,16 +652,12 @@ internal class TransferReceiver(
         val st = transfer.state
         val session = transfer.stagingSession ?: return
         config.diskExecutor.submit { session.flushPendingSync() }
-        st.resumeSeq += 1L
         val fIdx = st.currentFileIndex
         syncBitfieldSnapshot(st.files[fIdx], session.bitfield)
         callbacks.publish(transfer)
         try {
-            config.controlLink.sendControl(
-                st.peerDeviceId,
-                Resume(st.transferId, fIdx, st.resumeSeq, session.bitfield.toBase64()),
-            )
-            maybeClientOpenDataForReceive(transfer, fIdx, st.resumeSeq)
+            val seq = sendResumeForTransferLocked(transfer, fIdx, session.bitfield.toBase64())
+            maybeClientOpenDataForReceive(transfer, fIdx, seq)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

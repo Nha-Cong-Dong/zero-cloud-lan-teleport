@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -276,6 +277,23 @@ def _build_advanced(self: SettingsPage) -> None:
     self.routing_list.setVisible(False)
     adv_layout.addWidget(self.routing_list)
 
+    self.routing_test_bar = QFrame(adv_content)
+    self.routing_test_bar.setObjectName("routingTestBar")
+    self.routing_test_bar.setProperty(theme.SURFACE_PROPERTY, "raised")
+    rt_lay = QHBoxLayout(self.routing_test_bar)
+    rt_lay.setContentsMargins(theme.SPACING[3], theme.SPACING[1], theme.SPACING[3], theme.SPACING[1])
+    rt_lay.setSpacing(theme.SPACING[2])
+    self.routing_test_input = QLineEdit(self.routing_test_bar)
+    self.routing_test_input.setObjectName("routingTestInput")
+    self.routing_test_input.setClearButtonEnabled(True)
+    self.routing_test_input.textChanged.connect(self._update_routing_dry_run)
+    self.routing_test_result = _plain(self.routing_test_bar, object_name="routingTestResult")
+    self.routing_test_result.setProperty(theme.TONE_PROPERTY, "muted")
+    rt_lay.addWidget(self.routing_test_input, 1)
+    rt_lay.addWidget(self.routing_test_result, 1)
+    self.routing_test_bar.setVisible(False)
+    adv_layout.addWidget(self.routing_test_bar)
+
     self.watch_row = self._row(Section.ADVANCED, "watchPortalsRow")
     watch_controls = QWidget(self.watch_row)
     watch_box = QHBoxLayout(watch_controls)
@@ -348,13 +366,27 @@ def _build_advanced(self: SettingsPage) -> None:
     self.download_update_button.setProperty(theme.PRIMARY_PROPERTY, True)
     self.download_update_button.setVisible(False)
     self.download_update_button.clicked.connect(self.download_update_requested)
+    self.cancel_update_button = QPushButton(update_controls)
+    self.cancel_update_button.setObjectName("cancelUpdateButton")
+    self.cancel_update_button.setVisible(False)
+    self.cancel_update_button.clicked.connect(self.cancel_update_requested)
+    self.open_release_button = QPushButton(update_controls)
+    self.open_release_button.setObjectName("openReleaseNotesButton")
+    self.open_release_button.setVisible(False)
+    self.open_release_button.clicked.connect(self.open_release_notes_requested)
     update_layout.addWidget(self.check_update_button)
     update_layout.addWidget(self.download_update_button)
+    update_layout.addWidget(self.cancel_update_button)
+    update_layout.addWidget(self.open_release_button)
     update_controls.setProperty("keepAccessible", True)
     self.update_row.set_control(update_controls)
     self.update_status_label = _plain(self.update_row, object_name="updateStatusLabel")
     self.update_status_label.setProperty(theme.TONE_PROPERTY, "muted")
     self.update_status_label.setVisible(False)
     self.update_row.add_line(self.update_status_label)
+    self.update_notes_label = _plain(self.update_row, object_name="updateNotesLabel")
+    self.update_notes_label.setProperty(theme.TONE_PROPERTY, "muted")
+    self.update_notes_label.setVisible(False)
+    self.update_row.add_line(self.update_notes_label)
 
     adv_layout.addStretch(1)

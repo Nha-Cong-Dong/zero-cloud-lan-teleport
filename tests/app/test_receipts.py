@@ -215,3 +215,33 @@ async def test_two_node_transfer_creates_and_verifies_receipts(transfer_nodes, t
         res_bad = app_receipts.verify_receipt(recv_receipt_path, files_dir=saved_root)
         assert res_bad.valid is False
         assert res_bad.files_ok == 2
+
+
+def test_prune_receipts_enforces_file_and_byte_caps(tmp_path: Path) -> None:
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    ident = load_or_create_identity(cfg)
+    folder = app_receipts.receipts_dir(cfg)
+    folder.mkdir()
+
+    paths: list[Path] = []
+    for i in range(6):
+        tid = f"{i:032x}"
+        receipt = app_receipts.create_receipt(
+            ident,
+            transfer_id=tid,
+            direction=Direction.SEND,
+            completed_at=datetime.datetime(2026, 12, 1, 0, 0, i, tzinfo=datetime.UTC),
+            peer_device_id="ab" * 16,
+            peer_name="Peer",
+            files=(),
+        )
+        p = app_receipts.save_receipt(app_receipts.receipt_path_for(cfg, tid, Direction.SEND), receipt)
+        os.utime(p, (1_700_000_000 + i, 1_700_000_000 + i))
+        paths.append(p)
+
+    removed = app_receipts.prune_receipts(cfg, max_files=3, max_bytes=10 * 1024 * 1024)
+    assert removed == 3
+    remaining = app_receipts.list_receipts(cfg)
+    assert len(remaining) == 3
+    assert set(remaining) == set(paths[3:])

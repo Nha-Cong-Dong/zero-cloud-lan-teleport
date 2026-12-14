@@ -18,6 +18,7 @@ import java.util.Locale
 /** Cấu hình cục bộ của ZCL Teleport lưu nguyên tử trong `settings.json`. */
 data class AppSettings(
     val deviceName: String = DEFAULT_DEVICE_NAME,
+    val visible: Boolean = true,
     val stealth: Boolean = false,
     val acceptTimeoutSec: Int = DEFAULT_ACCEPT_TIMEOUT_SEC,
     val autoAccept: Boolean = false,
@@ -33,6 +34,11 @@ data class AppSettings(
     val tempRetentionDays: Int = DEFAULT_TEMP_RETENTION_DAYS,
     val onboardingCompleted: Boolean = false,
     val discoverListMode: Boolean = false,
+    val deltaSyncEnabled: Boolean = true,
+    val clipboardPeerIds: Set<String> = emptySet(),
+    val pinnedPeerIds: Set<String> = emptySet(),
+    val peerNicknames: Map<String, String> = emptyMap(),
+    val peerReceiveTreeUris: Map<String, String> = emptyMap(),
 ) {
     init {
         MessageRules.validateDeviceName(deviceName)
@@ -147,102 +153,149 @@ object AppSettingsStore {
         if (!configDir.exists() && !configDir.mkdirs() && !configDir.exists()) {
             error("Không tạo được thư mục cấu hình: $configDir")
         }
-        val obj =
-            buildJsonObject {
-                put("device_name", settings.deviceName)
-                put("stealth", settings.stealth)
-                put("accept_timeout_sec", settings.acceptTimeoutSec)
-                put("auto_accept", settings.autoAccept)
-                put("speed_limit_bps", settings.speedLimitBytesPerSec)
-                put("theme_mode", settings.themeMode)
-                put("accent_color", settings.accentColor)
-                put("language", settings.language)
-                if (settings.receiveTreeUri != null) {
-                    put("receive_tree_uri", settings.receiveTreeUri)
-                }
-                put("background_listen", settings.backgroundListen)
-                if (settings.autoAcceptPeerIds.isNotEmpty()) {
-                    put(
-                        "auto_accept_peers",
-                        buildJsonArray {
-                            for (id in settings.autoAcceptPeerIds.sorted()) {
-                                add(JsonPrimitive(id))
-                            }
-                        },
-                    )
-                }
-                if (settings.knownPeerOs.isNotEmpty()) {
-                    put(
-                        "known_peer_os",
-                        buildJsonObject {
-                            for ((id, os) in settings.knownPeerOs.toSortedMap()) {
-                                put(id, os)
-                            }
-                        },
-                    )
-                }
-                put("subfolder_per_transfer", settings.subfolderPerTransfer)
-                put("temp_retention_days", settings.tempRetentionDays)
-                put("onboarding_completed", settings.onboardingCompleted)
-                put("discover_list_mode", settings.discoverListMode)
-            }
+        val obj = encodeSettings(settings)
         val payload = jsonFormatter.encodeToString(JsonObject.serializer(), obj) + "\n"
         AtomicFile.writeAtomic(File(configDir, SETTINGS_FILE), payload.toByteArray(Charsets.UTF_8))
     }
 
+    private fun encodeSettings(settings: AppSettings): JsonObject =
+        buildJsonObject {
+            put("device_name", settings.deviceName)
+            put("visible", settings.visible)
+            put("stealth", settings.stealth)
+            put("accept_timeout_sec", settings.acceptTimeoutSec)
+            put("auto_accept", settings.autoAccept)
+            put("speed_limit_bps", settings.speedLimitBytesPerSec)
+            put("theme_mode", settings.themeMode)
+            put("accent_color", settings.accentColor)
+            put("language", settings.language)
+            if (settings.receiveTreeUri != null) {
+                put("receive_tree_uri", settings.receiveTreeUri)
+            }
+            put("background_listen", settings.backgroundListen)
+            putStringSet("auto_accept_peers", settings.autoAcceptPeerIds)
+            putStringMap("known_peer_os", settings.knownPeerOs)
+            put("subfolder_per_transfer", settings.subfolderPerTransfer)
+            put("temp_retention_days", settings.tempRetentionDays)
+            put("onboarding_completed", settings.onboardingCompleted)
+            put("discover_list_mode", settings.discoverListMode)
+            put("delta_sync_enabled", settings.deltaSyncEnabled)
+            putStringSet("clipboard_peers", settings.clipboardPeerIds)
+            putStringSet("pinned_peers", settings.pinnedPeerIds)
+            putStringMap("peer_nicknames", settings.peerNicknames)
+            putStringMap("peer_receive_tree_uris", settings.peerReceiveTreeUris)
+        }
+
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putStringSet(
+        key: String,
+        values: Set<String>,
+    ) {
+        if (values.isNotEmpty()) {
+            put(
+                key,
+                buildJsonArray {
+                    for (id in values.sorted()) {
+                        add(JsonPrimitive(id))
+                    }
+                },
+            )
+        }
+    }
+
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putStringMap(
+        key: String,
+        values: Map<String, String>,
+    ) {
+        if (values.isNotEmpty()) {
+            put(
+                key,
+                buildJsonObject {
+                    for ((k, v) in values.toSortedMap()) {
+                        put(k, v)
+                    }
+                },
+            )
+        }
+    }
+
     private fun parseSettings(obj: JsonObject): AppSettings {
-        val rawName = stringOrNull(obj, "device_name") ?: AppSettings.DEFAULT_DEVICE_NAME
-        val safeName =
-            runCatching { MessageRules.validateDeviceName(rawName) }
-                .getOrDefault(AppSettings.DEFAULT_DEVICE_NAME)
-        val stealth = boolOrNull(obj, "stealth") ?: false
-        val timeout =
-            intOrNull(obj, "accept_timeout_sec")
-                ?.coerceIn(AppSettings.MIN_ACCEPT_TIMEOUT_SEC, AppSettings.MAX_ACCEPT_TIMEOUT_SEC)
-                ?: AppSettings.DEFAULT_ACCEPT_TIMEOUT_SEC
-        val autoAccept = boolOrNull(obj, "auto_accept") ?: false
-        val speed =
-            longOrNull(obj, "speed_limit_bps")
-                ?.coerceIn(0L, AppSettings.MAX_SPEED_LIMIT_BPS)
-                ?: 0L
-        val theme =
-            stringOrNull(obj, "theme_mode")?.takeIf { it in AppSettings.VALID_THEMES }
-                ?: AppSettings.THEME_SYSTEM
-        val accent = AppSettings.accentFromSetting(stringOrNull(obj, "accent_color"))
-        val lang =
-            stringOrNull(obj, "language")?.takeIf { it in AppSettings.VALID_LANGUAGES }
-                ?: AppSettings.LANG_SYSTEM
-        val treeUri = stringOrNull(obj, "receive_tree_uri")?.takeIf { it.isNotBlank() }
-        val backgroundListen = boolOrNull(obj, "background_listen") ?: false
-        val autoAcceptPeers = parseStringSet(obj, "auto_accept_peers")
-        val knownPeerOs = parseStringMap(obj, "known_peer_os")
-        val subfolderPerTransfer = boolOrNull(obj, "subfolder_per_transfer") ?: false
-        val tempRetentionDays =
-            intOrNull(obj, "temp_retention_days")
-                ?.coerceIn(AppSettings.MIN_TEMP_RETENTION_DAYS, AppSettings.MAX_TEMP_RETENTION_DAYS)
-                ?: AppSettings.DEFAULT_TEMP_RETENTION_DAYS
-        // Người dùng cũ đã có `settings.json` từ trước (không có khóa này) không bị ép xem lại màn hình chào.
-        val onboardingCompleted = boolOrNull(obj, "onboarding_completed") ?: true
-        val discoverListMode = boolOrNull(obj, "discover_list_mode") ?: false
+        val stealth = boolOrDefault(obj, "stealth", false)
         return AppSettings(
-            deviceName = safeName,
+            deviceName = parseSafeDeviceName(obj),
+            visible = boolOrDefault(obj, "visible", !stealth),
             stealth = stealth,
-            acceptTimeoutSec = timeout,
-            autoAccept = autoAccept,
-            speedLimitBytesPerSec = speed,
-            themeMode = theme,
-            accentColor = accent,
-            language = lang,
-            receiveTreeUri = treeUri,
-            backgroundListen = backgroundListen,
-            autoAcceptPeerIds = autoAcceptPeers,
-            knownPeerOs = knownPeerOs,
-            subfolderPerTransfer = subfolderPerTransfer,
-            tempRetentionDays = tempRetentionDays,
-            onboardingCompleted = onboardingCompleted,
-            discoverListMode = discoverListMode,
+            acceptTimeoutSec =
+                intInRange(
+                    obj,
+                    "accept_timeout_sec",
+                    AppSettings.MIN_ACCEPT_TIMEOUT_SEC..AppSettings.MAX_ACCEPT_TIMEOUT_SEC,
+                    AppSettings.DEFAULT_ACCEPT_TIMEOUT_SEC,
+                ),
+            autoAccept = boolOrDefault(obj, "auto_accept", false),
+            speedLimitBytesPerSec =
+                longInRange(obj, "speed_limit_bps", 0L..AppSettings.MAX_SPEED_LIMIT_BPS, 0L),
+            themeMode = stringInSet(obj, "theme_mode", AppSettings.VALID_THEMES, AppSettings.THEME_SYSTEM),
+            accentColor = AppSettings.accentFromSetting(stringOrNull(obj, "accent_color")),
+            language = stringInSet(obj, "language", AppSettings.VALID_LANGUAGES, AppSettings.LANG_SYSTEM),
+            receiveTreeUri = nonBlankStringOrNull(obj, "receive_tree_uri"),
+            backgroundListen = boolOrDefault(obj, "background_listen", false),
+            autoAcceptPeerIds = parseStringSet(obj, "auto_accept_peers"),
+            knownPeerOs = parseStringMap(obj, "known_peer_os"),
+            subfolderPerTransfer = boolOrDefault(obj, "subfolder_per_transfer", false),
+            tempRetentionDays =
+                intInRange(
+                    obj,
+                    "temp_retention_days",
+                    AppSettings.MIN_TEMP_RETENTION_DAYS..AppSettings.MAX_TEMP_RETENTION_DAYS,
+                    AppSettings.DEFAULT_TEMP_RETENTION_DAYS,
+                ),
+            onboardingCompleted = boolOrDefault(obj, "onboarding_completed", true),
+            discoverListMode = boolOrDefault(obj, "discover_list_mode", false),
+            deltaSyncEnabled = boolOrDefault(obj, "delta_sync_enabled", true),
+            clipboardPeerIds = parseStringSet(obj, "clipboard_peers"),
+            pinnedPeerIds = parseStringSet(obj, "pinned_peers"),
+            peerNicknames = parseStringMap(obj, "peer_nicknames"),
+            peerReceiveTreeUris = parseStringMap(obj, "peer_receive_tree_uris"),
         )
     }
+
+    private fun parseSafeDeviceName(obj: JsonObject): String {
+        val rawName = stringOrNull(obj, "device_name") ?: AppSettings.DEFAULT_DEVICE_NAME
+        return runCatching { MessageRules.validateDeviceName(rawName) }
+            .getOrDefault(AppSettings.DEFAULT_DEVICE_NAME)
+    }
+
+    private fun boolOrDefault(
+        obj: JsonObject,
+        key: String,
+        fallback: Boolean,
+    ): Boolean = boolOrNull(obj, key) ?: fallback
+
+    private fun nonBlankStringOrNull(
+        obj: JsonObject,
+        key: String,
+    ): String? = stringOrNull(obj, key)?.takeIf { it.isNotBlank() }
+
+    private fun stringInSet(
+        obj: JsonObject,
+        key: String,
+        valid: Set<String>,
+        fallback: String,
+    ): String = stringOrNull(obj, key)?.takeIf { it in valid } ?: fallback
+
+    private fun intInRange(
+        obj: JsonObject,
+        key: String,
+        range: IntRange,
+        fallback: Int,
+    ): Int = intOrNull(obj, key)?.coerceIn(range.first, range.last) ?: fallback
+
+    private fun longInRange(
+        obj: JsonObject,
+        key: String,
+        range: LongRange,
+        fallback: Long,
+    ): Long = longOrNull(obj, key)?.coerceIn(range.first, range.last) ?: fallback
 
     private fun parseStringSet(
         obj: JsonObject,

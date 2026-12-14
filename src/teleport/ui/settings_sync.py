@@ -205,16 +205,23 @@ def _update_update_ui(self: SettingsPage) -> None:
     self.download_update_button.setAccessibleName(t("Settings", "Tải bản cập nhật"))
     self.download_update_button.setAccessibleDescription(hint)
 
+    self.check_update_button.setText(t("Settings", "Kiểm tra"))
+    self.download_update_button.setVisible(False)
+    self.cancel_update_button.setVisible(False)
+    self.cancel_update_button.setText(t("Settings", "Hủy tải"))
+    self.open_release_button.setVisible(False)
+    self.open_release_button.setText(t("Settings", "Xem chi tiết"))
     if state is UpdateUiState.CHECKING:
         self.check_update_button.setEnabled(False)
         self.check_update_button.setText(t("Settings", "Đang kiểm tra…"))
-        self.download_update_button.setVisible(False)
     elif state is UpdateUiState.DOWNLOADING:
         self.check_update_button.setEnabled(False)
         self.check_update_button.setText(t("Settings", "Kiểm tra lại"))
         self.download_update_button.setVisible(True)
         self.download_update_button.setEnabled(False)
         self.download_update_button.setText(t("Settings", "Đang tải…"))
+        self.cancel_update_button.setVisible(True)
+        self.cancel_update_button.setEnabled(True)
         if progress is not None and progress[1] > 0:
             status_text = texts.fill(
                 t("Settings", "Đang tải bản cập nhật ({done} / {total})…"),
@@ -226,7 +233,6 @@ def _update_update_ui(self: SettingsPage) -> None:
     elif state is UpdateUiState.UP_TO_DATE:
         self.check_update_button.setEnabled(True)
         self.check_update_button.setText(t("Settings", "Kiểm tra lại"))
-        self.download_update_button.setVisible(False)
         status_text = t("Settings", "Bạn đang dùng phiên bản mới nhất.")
     elif state is UpdateUiState.AVAILABLE:
         self.check_update_button.setEnabled(True)
@@ -234,6 +240,7 @@ def _update_update_ui(self: SettingsPage) -> None:
         self.download_update_button.setVisible(True)
         self.download_update_button.setEnabled(True)
         self.download_update_button.setText(t("Settings", "Tải về"))
+        self.open_release_button.setVisible(bool(info is not None and info.release_url))
         status_text = (
             texts.fill(t("Settings", "Đã có bản {version}."), version=info.version)
             if info is not None
@@ -242,21 +249,29 @@ def _update_update_ui(self: SettingsPage) -> None:
     elif state is UpdateUiState.READY:
         self.check_update_button.setEnabled(True)
         self.check_update_button.setText(t("Settings", "Kiểm tra lại"))
-        self.download_update_button.setVisible(False)
+        self.download_update_button.setVisible(True)
+        self.download_update_button.setEnabled(True)
+        self.download_update_button.setText(t("Settings", "Cài đặt ngay"))
+        self.open_release_button.setVisible(bool(info is not None and info.release_url))
         status_text = t("Settings", "Đã tải xong bộ cài cập nhật.")
     elif state is UpdateUiState.ERROR:
         self.check_update_button.setEnabled(True)
         self.check_update_button.setText(t("Settings", "Thử lại"))
-        self.download_update_button.setVisible(False)
+        self.open_release_button.setVisible(bool(info is not None and info.release_url))
         status_text = t("Settings", "Không thể kiểm tra hoặc tải bản cập nhật. Hãy thử lại sau.")
         tone = "warning"
     else:
         self.check_update_button.setEnabled(True)
         self.check_update_button.setText(t("Settings", "Kiểm tra"))
-        self.download_update_button.setVisible(False)
 
     self.update_status_label.setText(status_text)
     self.update_status_label.setVisible(bool(status_text))
+    notes_text = ""
+    if state in (UpdateUiState.AVAILABLE, UpdateUiState.READY) and info is not None and info.release_notes:
+        raw_notes = " ".join(info.release_notes.split())
+        notes_text = raw_notes[:240].rstrip() + ("…" if len(raw_notes) > 240 else "")
+    self.update_notes_label.setText(notes_text)
+    self.update_notes_label.setVisible(bool(notes_text))
     if self.update_status_label.property(theme.TONE_PROPERTY) != tone:
         self.update_status_label.setProperty(theme.TONE_PROPERTY, tone)
         _repolish(self.update_status_label)
@@ -375,6 +390,7 @@ def _sync_devices(self: SettingsPage) -> None:
             created.unpair_requested.connect(self.unpair_requested)
             created.set_ask(self._ask_of(view.device_id))
             created.set_clipboard(self._clipboard_of(view.device_id))
+            created.set_receive_dir(self._receive_dir_of(view.device_id))
             self._rows[view.device_id] = created
         elif existing.view != view:
             existing.set_view(view)

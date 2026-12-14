@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QEvent, QSignalBlocker, Qt, Signal
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtGui import QAction, QContextMenuEvent
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QMenu, QPushButton, QVBoxLayout, QWidget
 
 from teleport.app.transfers import (
     Direction,
@@ -67,7 +68,7 @@ from teleport.ui.transfers_view import (
     verifying_text,
     waiting_detail,
 )
-from teleport.ui.widgets import BubbleEmphasis, IconButton
+from teleport.ui.widgets import BubbleEmphasis, IconButton, safe_tooltip
 from teleport.ui.widgets import Direction as Side
 
 
@@ -232,6 +233,9 @@ class TransferBubble(_Bubble):
     """Bong bóng của một lượt trong phiên (xem docstring module)."""
 
     cancel_clicked = Signal()
+    pause_clicked = Signal()
+    resume_clicked = Signal()
+    prioritize_clicked = Signal()
     open_clicked = Signal()
     open_file_clicked = Signal()
     export_receipt_clicked = Signal()
@@ -281,6 +285,14 @@ class TransferBubble(_Bubble):
         self.offer_panel: OfferPanel | None = None
         self._offer_flashed = False  # viền đã nháy cho lời mời (tối đa một lần mỗi bong bóng)
 
+        self.pause_button = IconButton(
+            "pause", QCoreApplication.translate("Chat", "Tạm dừng"), self, show_text=False
+        )
+        self.pause_button.setObjectName("pauseBubbleButton")
+        self.pause_button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.pause_button.setVisible(False)
+        self.pause_button.clicked.connect(self._on_pause_toggle)
+        self.head.addWidget(self.pause_button, 0, Qt.AlignmentFlag.AlignTop)
         self.cancel_button = IconButton("dismiss", QCoreApplication.translate("Chat", "Hủy"), self)
         self.cancel_button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.cancel_button.clicked.connect(self._on_cancel)
@@ -311,8 +323,10 @@ class TransferBubble(_Bubble):
         self.receipt_button.setObjectName("exportReceiptBubbleButton")
         self.receipt_button.clicked.connect(self.export_receipt_clicked)
         self.receipt_button.setVisible(False)
-        buttons = QHBoxLayout()
-        buttons.setContentsMargins(0, theme.SPACING[0], 0, 0)
+        self._actions_bar = QWidget(self)
+        self._actions_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        buttons = QHBoxLayout(self._actions_bar)
+        buttons.setContentsMargins(0, 2, 0, 0)
         buttons.setSpacing(theme.SPACING[1])
         buttons.addWidget(self.open_file_button)
         buttons.addWidget(self.open_button)
@@ -325,11 +339,11 @@ class TransferBubble(_Bubble):
         self.extension_slot.setContentsMargins(0, 0, 0, 0)
         body = self.body()
         body.addWidget(self.progress_bar)
-        body.addLayout(self.status_row)
+        body.addWidget(self._status_bar)
         body.addWidget(self.detail_label)
         body.addWidget(self.sparkline)
         body.addWidget(self.files_list_label)
-        body.addLayout(buttons)
+        body.addWidget(self._actions_bar)
         body.addLayout(self.extension_slot)
         self.icon_label.set_icon("document")
         self._render()
@@ -383,14 +397,13 @@ class TransferBubble(_Bubble):
         self._update_resend()
 
     def resendable(self) -> bool:
-        """Nút “Gửi lại” đang được phép hiện (đủ bốn điều kiện, chưa bấm)."""
+        """Nút “Gửi lại” đang được phép hiện."""
         result = None if self.result is None else self.result.result
         return (
             self.key.direction is Direction.SEND
             and self.finished
             and result not in (None, TransferResult.DONE, TransferResult.UNPAIRED)
             and self._resend_known
-            and not self._resend_used
         )
 
     def set_current_receive_dir(self, path: Path | None) -> None:
@@ -411,6 +424,7 @@ class TransferBubble(_Bubble):
 
     def focus_buttons(self) -> list[QWidget]:
         candidates: list[QWidget] = [
+            self.pause_button,
             self.cancel_button,
             self.open_file_button,
             self.open_button,
@@ -453,6 +467,7 @@ class TransferBubble(_Bubble):
                 self._offer_flashed = True  # đặt cả khi không được hoạt ảnh: không nháy muộn
             panel.set_entry(entry, receive_dir, pending)
             self.cancel_button.setVisible(False)
+            self.pause_button.setVisible(False)
         else:
             panel = self.offer_panel
             if panel is not None:
@@ -463,6 +478,7 @@ class TransferBubble(_Bubble):
                 panel.deleteLater()
                 changed = True
             self.cancel_button.setVisible(not self.finished)
+            self._update_pause_button()
         if changed:
             self._update_file_list()
             self.render_status()
@@ -589,6 +605,8 @@ class TransferBubble(_Bubble):
         self.sparkline.setVisible(False)
         self.cancel_button.setEnabled(False)
         self.cancel_button.setVisible(False)
+        self.pause_button.setEnabled(False)
+        self.pause_button.setVisible(False)
         self.open_button.setVisible(
             update.result is TransferResult.DONE
             and self.key.direction is Direction.RECEIVE
@@ -677,6 +695,16 @@ class TransferBubble(_Bubble):
             base = stalled_text(percent, self.key.direction, peer)
         else:
             base = progress_text(progress, self.shown_bytes)
+        if self.info is not None and self.file_count > 1 and self.info.names:
+            idx = min(max(self.info.file_index, 0), self.file_count - 1)
+            cur_name = texts.file_label(self.info.names[idx])
+            file_part = texts.fill(
+                QCoreApplication.translate("Chat", "file {index}/{total} · {name}"),
+                index=str(idx + 1),
+                total=str(self.file_count),
+                name=cur_name,
+            )
+            base = f"{file_part} · {base}" if base else file_part
         if self.info is not None and self.info.swarm_group_id is not None and self.info.swarm_peers > 0:
             group = swarm_group_text(self.info.swarm_peers)
             return f"{base} · {group}" if base else group
@@ -721,7 +749,20 @@ class TransferBubble(_Bubble):
         set_tone(self.detail_label, None if kind is Kind.ERROR else "muted")
         self.status_label.setText(status)
         self.detail_label.setText(detail)
-        self.detail_label.setVisible(bool(detail))
+        if kind is Kind.DONE:
+            # Ẩn dòng “Đã lưu / Đã gửi” và chi tiết kỹ thuật khi đã xong để thẻ gọn như bản Web;
+            # chỉ giữ dòng phụ khi file bị đổi tên (tránh trùng), chi tiết đầy đủ đưa vào tooltip.
+            self._status_bar.setVisible(False)
+            self.status_icon.setVisible(False)
+            self.status_label.setVisible(False)
+            show_rename = bool(self.renamed)
+            self.detail_label.setVisible(show_rename)
+            self.setToolTip(safe_tooltip(detail) if detail else "")
+        else:
+            self._status_bar.setVisible(True)
+            self.status_label.setVisible(True)
+            self.detail_label.setVisible(bool(detail))
+            self.setToolTip("")
         self.progress_bar.setAccessibleDescription(status)
         self._update_summary(ctx, kind, status, detail)
 
@@ -779,7 +820,9 @@ class TransferBubble(_Bubble):
             return  # `ChatBubble.__init__` gọi trước khi lớp con dựng xong
         title = self._title()
         self.title_label.set_full_text(title)
-        self.size_label.setText(texts.format_size(max(0, self.total_bytes)))
+        when = clock_text(self.at)
+        size = texts.format_size(max(0, self.total_bytes))
+        self.size_label.setText(f"{size} · {when}" if when else size)
         names = self.info.names if self.info is not None else self.offer_names
         self.icon_label.set_icon(file_icon(names, self.file_count))
         self.progress_bar.setAccessibleName(t("Chat", "Tiến độ"))
@@ -797,15 +840,32 @@ class TransferBubble(_Bubble):
             button.setAccessibleDescription(title)
         self._summary_key = None
         self.render_status()
+        self._update_pause_button()
         self._update_open_file()
         self._update_resend()
         self._update_change_dir()
         self._update_file_list()
         self._update_receipt()
+        self._sync_actions_bar()
+
+    def _sync_actions_bar(self) -> None:
+        any_btn = any(
+            not btn.isHidden()
+            for btn in (
+                self.open_file_button,
+                self.open_button,
+                self.resend_button,
+                self.change_dir_button,
+                self.files_toggle_button,
+                self.receipt_button,
+            )
+        )
+        self._actions_bar.setVisible(any_btn)
 
     def set_receipt_available(self, available: bool) -> None:
         self._receipt_available = bool(available)
         self._update_receipt()
+        self._sync_actions_bar()
 
     def searchable_text(self) -> str:
         names = self.info.names if self.info is not None else self.offer_names
@@ -824,6 +884,7 @@ class TransferBubble(_Bubble):
             and shell.is_safe_to_open(self.last_path)
         )
         self.open_file_button.setVisible(can_open)
+        self._sync_actions_bar()
 
     def _update_receipt(self) -> None:
         can_export = (
@@ -833,6 +894,7 @@ class TransferBubble(_Bubble):
             and self.result.result is TransferResult.DONE
         )
         self.receipt_button.setVisible(can_export)
+        self._sync_actions_bar()
 
     def _toggle_file_list(self) -> None:
         self._files_expanded = not self._files_expanded
@@ -844,6 +906,7 @@ class TransferBubble(_Bubble):
         self.files_toggle_button.setVisible(can_toggle)
         if not can_toggle:
             self.files_list_label.setVisible(False)
+            self._sync_actions_bar()
             return
         t = QCoreApplication.translate
         text = (
@@ -857,12 +920,61 @@ class TransferBubble(_Bubble):
         if self._files_expanded:
             self.files_list_label.setText(_format_file_list(names, self.file_count))
         self.files_list_label.setVisible(self._files_expanded)
+        self._sync_actions_bar()
 
     def _update_resend(self) -> None:
         self.resend_button.setVisible(self.resendable())
+        self._sync_actions_bar()
 
     def _update_change_dir(self) -> None:
         self.change_dir_button.setVisible(self.change_dir_available())
+        self._sync_actions_bar()
+
+    def _drag_paths(self) -> Sequence[Path]:
+        if not self.finished or self.result is None or self.result.result is not TransferResult.DONE:
+            return ()
+        if self.saved_paths:
+            return self.saved_paths
+        return (self.last_path,) if self.last_path is not None else ()
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        if (
+            not self.finished
+            and self.key.direction is Direction.SEND
+            and self.status is TransferStatus.QUEUED
+        ):
+            t = QCoreApplication.translate
+            menu = QMenu(self)
+            theme.style_menu(menu)
+            act = QAction(t("Chat", "Ưu tiên gửi trước"), menu)
+            act.triggered.connect(self.prioritize_clicked)
+            menu.addAction(act)
+            menu.popup(event.globalPos())
+            event.accept()
+            return
+        super().contextMenuEvent(event)
+
+    def _update_pause_button(self) -> None:
+        can_pause = (
+            not self.finished
+            and self.offer_panel is None
+            and self.status
+            in (TransferStatus.TRANSFERRING, TransferStatus.RECONNECTING, TransferStatus.PAUSED)
+        )
+        t = QCoreApplication.translate
+        paused = self.status is TransferStatus.PAUSED
+        self.pause_button.set_icon_name("play" if paused else "pause")
+        self.pause_button.set_label(t("Chat", "Tiếp tục") if paused else t("Chat", "Tạm dừng"))
+        self.pause_button.setEnabled(can_pause)
+        self.pause_button.setVisible(can_pause)
+
+    def _on_pause_toggle(self) -> None:
+        if self.finished or self.offer_panel is not None:
+            return
+        if self.status is TransferStatus.PAUSED:
+            self.resume_clicked.emit()
+        else:
+            self.pause_clicked.emit()
 
     def _on_cancel(self) -> None:
         if not self.finished and self.offer_panel is None:  # lời mời chỉ trả lời bằng Nhận / Từ chối
@@ -871,6 +983,4 @@ class TransferBubble(_Bubble):
     def _on_resend(self) -> None:
         if not self.resendable():
             return
-        self._resend_used = True
-        self._update_resend()
         self.resend_clicked.emit()

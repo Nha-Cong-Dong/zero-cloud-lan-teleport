@@ -140,6 +140,7 @@ Seam cho test (biến cấp module, đọc lúc gọi): `open_url`, `_wall_now`,
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import secrets
 import tempfile
@@ -284,23 +285,65 @@ def _system_clipboard_mime() -> QMimeData | None:
     return None if clipboard is None else clipboard.mimeData()
 
 
+_TEMP_CLIPBOARD_IMAGES: list[Path] = []
+_MAX_TEMP_CLIPBOARD_IMAGES = 32
+
+
+def cleanup_clipboard_images() -> None:
+    """Xóa toàn bộ tệp PNG tạm sinh từ thao tác dán ảnh `Ctrl+V`."""
+    files = list(_TEMP_CLIPBOARD_IMAGES)
+    _TEMP_CLIPBOARD_IMAGES.clear()
+    for p in files:
+        with contextlib.suppress(OSError):
+            p.unlink(missing_ok=True)
+
+
+def save_png_bytes_to_temp(data: bytes) -> Path | None:
+    """Lưu dữ liệu ảnh PNG tạm (từ lịch sử clipboard) để xếp chờ gửi qua luồng file."""
+    if not data:
+        return None
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    out = Path(tempfile.gettempdir()) / f"clipboard-{stamp}-{secrets.token_hex(3)}.png"
+    try:
+        out.write_bytes(data)
+    except OSError:
+        return None
+    _TEMP_CLIPBOARD_IMAGES.append(out)
+    while len(_TEMP_CLIPBOARD_IMAGES) > _MAX_TEMP_CLIPBOARD_IMAGES:
+        old = _TEMP_CLIPBOARD_IMAGES.pop(0)
+        with contextlib.suppress(OSError):
+            old.unlink(missing_ok=True)
+    return out
+
+
 def save_clipboard_image(mime: QMimeData) -> Path | None:
     """Lưu ảnh bitmap trong clipboard sang tệp PNG tạm để gửi qua luồng truyền file."""
     if not mime.hasImage():
         return None
     raw = mime.imageData()
-    if isinstance(raw, QImage):
+    img: QImage | None = None
+    if isinstance(raw, QImage) and not raw.isNull():
         img = raw
-    elif isinstance(raw, QPixmap):
+    elif isinstance(raw, QPixmap) and not raw.isNull():
         img = raw.toImage()
-    else:
-        return None
-    if img.isNull():
+    if img is None or img.isNull():
+        cb = QGuiApplication.clipboard()
+        if cb is not None:
+            fallback = cb.image()
+            if not fallback.isNull():
+                img = fallback
+    if img is None or img.isNull():
         return None
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path(tempfile.gettempdir()) / f"clipboard-{stamp}-{secrets.token_hex(3)}.png"
-    if not img.save(str(out), b"PNG"):
+    # PySide6 chấp nhận chuỗi `"PNG"` lúc chạy (stub `.pyi` khai báo `bytes` gây ValueError nếu truyền bytes).
+    if not img.save(str(out), "PNG"):  # type: ignore[call-overload]
         return None
+    _TEMP_CLIPBOARD_IMAGES.append(out)
+    while len(_TEMP_CLIPBOARD_IMAGES) > _MAX_TEMP_CLIPBOARD_IMAGES:
+        old = _TEMP_CLIPBOARD_IMAGES.pop(0)
+        with contextlib.suppress(OSError):
+            old.unlink(missing_ok=True)
     return out
 
 
@@ -316,12 +359,17 @@ class ChatView(QWidget):
     """Khung phải: thông báo, đầu luồng, luồng của máy đang chọn, thanh dưới (xem docstring module)."""
 
     cancel_requested = Signal(object)  # TransferKey
+    pause_requested = Signal(object)  # TransferKey
+    resume_requested = Signal(object)  # TransferKey
+    prioritize_requested = Signal(object)  # TransferKey
     resend_requested = Signal(object)  # TransferKey
     pick_files_requested = Signal(str)  # nút “Gửi file”, phím Chọn file
     pick_folder_requested = Signal(str)  # nút “Gửi thư mục”
     send_multi_requested = Signal()  # nút “Gửi tới nhiều máy”
     push_clipboard_requested = Signal(str)  # nút “Gửi clipboard”: device_id
+    clipboard_picker_requested = Signal()  # mở hộp chọn nội dung từ clipboard vào luồng chat
     send_text_requested = Signal(str, str)  # gửi tin nhắn văn bản: device_id, text
+    retry_text_requested = Signal(str, str)  # thử gửi lại tin nhắn lỗi: device_id, msg_id
     send_files_requested = Signal(str, list)  # thả hay dán vào luồng: device_id, list[Path]
     drop_hint_requested = Signal(str)  # thả hay dán khi chưa chọn máy
     clipboard_settings_requested = Signal(str)  # “Mở Cài đặt” của gợi ý khi dán không phải file
@@ -380,6 +428,8 @@ class ChatView(QWidget):
         self._device_clip_enabled: dict[str, bool] = {}
         self._device_auto_accept: dict[str, bool] = {}
         self._device_receive_dirs: dict[str, str | None] = {}
+        self._drafts: dict[str, str] = {}
+        self._staged: dict[str, list[Path]] = {}
         self._floating_bubble_device: str | None = None
         self._thumbs = ThumbnailLoader(self)
         self._preview_dialog: QuickPreviewDialog | None = None
@@ -427,10 +477,16 @@ class ChatView(QWidget):
         self.new_button.setVisible(False)
         self.new_button.clicked.connect(self._on_new_clicked)
         self.composer = ChatComposer(self._main_pane)
+        self.composer.staging_tray.set_thumbnail_loader(self._thumbs)
+        self.composer.staging_tray.add_clicked.connect(self._request_pick)
+        self.composer.staging_tray.remove_clicked.connect(self._remove_staged_current)
         self.composer.send_button.clicked.connect(self._request_pick)
         self.composer.send_folder_button.clicked.connect(self._request_pick_folder)
         self.composer.send_multi_button.clicked.connect(self.send_multi_requested)
         self.composer.push_clipboard_button.clicked.connect(self._request_push_clipboard)
+        self.composer.paste_clipboard_requested.connect(self.paste_clipboard_into_composer)
+        self.composer.clipboard_picker_requested.connect(self.clipboard_picker_requested)
+        self.composer.text_input.set_paste_handler(self._handle_text_input_paste)
         self.composer.text_input.returnPressed.connect(self._request_send_text)
         self.composer.send_text_button.clicked.connect(self._request_send_text)
         self._drop_overlay = DropOverlay(self._main_pane)
@@ -449,6 +505,17 @@ class ChatView(QWidget):
         self.info_panel.device_receive_dir_requested.connect(self._on_header_receive_dir_requested)
         self.info_panel.device_receive_dir_reset_requested.connect(self._on_header_receive_dir_reset)
 
+        self.scroll_bottom_button = IconButton(
+            "arrow_down",
+            QCoreApplication.translate("Chat", "Xuống cuối"),
+            self._main_pane,
+            show_text=False,
+        )
+        self.scroll_bottom_button.setObjectName("chatScrollBottomButton")
+        self.scroll_bottom_button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.scroll_bottom_button.setVisible(False)
+        self.scroll_bottom_button.clicked.connect(self._on_new_clicked)
+
         info_wrap = QVBoxLayout()
         info_wrap.setContentsMargins(_MARGIN, theme.SPACING[2], _MARGIN, 0)
         info_wrap.addWidget(self.info_bar)
@@ -456,6 +523,7 @@ class ChatView(QWidget):
         new_row.setContentsMargins(0, theme.SPACING[0], 0, theme.SPACING[0])
         new_row.addStretch(1)
         new_row.addWidget(self.new_button)
+        new_row.addWidget(self.scroll_bottom_button)
         new_row.addStretch(1)
         pane_layout = QVBoxLayout(self._main_pane)
         self._layout = pane_layout
@@ -534,12 +602,22 @@ class ChatView(QWidget):
         with self._changes():
             old = self._device_id
             if old is not None and old != device_id:
+                draft = self.composer.text_input.toPlainText()
+                if draft:
+                    self._drafts[old] = draft
+                else:
+                    self._drafts.pop(old, None)
                 thread = self._threads.get(old)
                 if thread is not None:
                     thread.motion.finish()  # rời luồng: chuyển động về cuối ngay
                     if thread.unload_history():
                         self._mark_changed()
             self._device_id = device_id
+            if old != device_id:
+                restored = self._drafts.get(device_id, "") if device_id is not None else ""
+                if self.composer.text_input.toPlainText() != restored:
+                    self.composer.text_input.setPlainText(restored)
+                self._sync_staging_tray()
             self._mark_changed()
             if not self.search_bar.isHidden():
                 self.close_search()
@@ -620,6 +698,65 @@ class ChatView(QWidget):
         bubble = self._bubbles.get(key)
         if bubble is not None and bubble.file_count == 1 and is_thumbnailable(path):
             self._request_bubble_thumb(bubble, path)
+
+    def request_thumbnails_for(self, key: TransferKey, paths: Sequence[Path]) -> None:
+        bubble = self._bubbles.get(key)
+        if bubble is None or not paths:
+            return
+        if bubble.file_count == 1 and len(paths) == 1 and is_thumbnailable(paths[0]):
+            self._request_bubble_thumb(bubble, paths[0])
+        elif bubble.file_count > 1:
+            img_paths = [p for p in paths if is_thumbnailable(p)]
+            if len(img_paths) >= 2:
+                self._request_bubble_grid_thumbs(bubble, img_paths)
+
+    def stage_paths(self, device_id: str, paths: Sequence[Path]) -> int:
+        """Xếp chờ danh sách đường dẫn vào khay đính kèm của `device_id` để gửi gộp 1 lượt."""
+        if not paths:
+            return 0
+        bucket = self._staged.setdefault(device_id, [])
+        existing = {str(p) for p in bucket}
+        added = 0
+        for p in paths:
+            key = str(p)
+            if key not in existing:
+                bucket.append(p)
+                existing.add(key)
+                added += 1
+        if added > 0 and device_id == self._device_id:
+            self._sync_staging_tray()
+        return added
+
+    def staged_paths(self, device_id: str | None = None) -> tuple[Path, ...]:
+        target = self._device_id if device_id is None else device_id
+        if target is None:
+            return ()
+        return tuple(self._staged.get(target, ()))
+
+    def remove_staged_path(self, device_id: str, path: Path) -> None:
+        bucket = self._staged.get(device_id)
+        if not bucket:
+            return
+        self._staged[device_id] = [p for p in bucket if p != path]
+        if not self._staged[device_id]:
+            self._staged.pop(device_id, None)
+        if device_id == self._device_id:
+            self._sync_staging_tray()
+
+    def clear_staged(self, device_id: str | None = None) -> None:
+        target = self._device_id if device_id is None else device_id
+        if target is not None and target in self._staged:
+            self._staged.pop(target, None)
+            if target == self._device_id:
+                self._sync_staging_tray()
+
+    def _remove_staged_current(self, path: Path) -> None:
+        if self._device_id is not None:
+            self.remove_staged_path(self._device_id, path)
+
+    def _sync_staging_tray(self) -> None:
+        items = self._staged.get(self._device_id, []) if self._device_id is not None else []
+        self.composer.staging_tray.set_paths(items)
 
     def clear_thumbnail_cache(self) -> None:
         self._thumbs.clear_cache()
@@ -757,7 +894,7 @@ class ChatView(QWidget):
             event.ignore()
             return
         event.acceptProposedAction()
-        self.drop_paths(paths)
+        self.stage_drop_paths(paths)
 
     def retranslate(self) -> None:
         t = QCoreApplication.translate
@@ -776,6 +913,7 @@ class ChatView(QWidget):
         self.threads.setAccessibleName(t("Chat", "Lượt gửi nhận"))
         self.header.retranslate()
         self.search_bar.retranslate()
+        self.scroll_bottom_button.set_label(t("Chat", "Xuống cuối"))
         self._set_new_count(self._new_count(), force=True)
         self._update_header()
 
@@ -834,7 +972,7 @@ class ChatView(QWidget):
             and isinstance(event, QKeyEvent)
             and event.matches(QKeySequence.StandardKey.Paste)
         ):
-            return self._paste_media_or_files()
+            return self._paste_media_or_files(stage=True)
         return super().eventFilter(watched, event)
 
     # ---- Đề nghị, truyền, lịch sử, đếm chưa xem (`chat_offers_history.py`) ----
@@ -858,6 +996,7 @@ class ChatView(QWidget):
     finish_clipboard_retry = _chat_oh.finish_clipboard_retry
     _clipboard_retry_clicked = _chat_oh._clipboard_retry_clicked
     add_text_message = _chat_oh.add_text_message
+    update_text_status = _chat_oh.update_text_status
     load_history = _chat_oh.load_history
     history_failed = _chat_oh.history_failed
     invalidate_history = _chat_oh.invalidate_history
@@ -872,6 +1011,7 @@ class ChatView(QWidget):
     _new_count = _chat_oh._new_count
     _set_new_count = _chat_oh._set_new_count
     _on_unseen = _chat_oh._on_unseen
+    _on_scrolled_up = _chat_oh._on_scrolled_up
     _on_new_clicked = _chat_oh._on_new_clicked
 
     # ---- Thông báo, kéo thả/dán, thao tác và tiêu điểm (`chat_actions.py`) ----
@@ -883,16 +1023,25 @@ class ChatView(QWidget):
     notice_action_text = _chat_actions.notice_action_text
     preview_drop = _chat_actions.preview_drop
     drop_paths = _chat_actions.drop_paths
+    stage_drop_paths = _chat_actions.stage_drop_paths
     paste_from_clipboard = _chat_actions.paste_from_clipboard
     paste_mime = _chat_actions.paste_mime
+    paste_clipboard_into_composer = _chat_actions.paste_clipboard_into_composer
+    insert_text_into_composer = _chat_actions.insert_text_into_composer
+    _handle_text_input_paste = _chat_actions._handle_text_input_paste
     _cancel_clicked = _chat_actions._cancel_clicked
+    _pause_clicked = _chat_actions._pause_clicked
+    _resume_clicked = _chat_actions._resume_clicked
+    _prioritize_clicked = _chat_actions._prioritize_clicked
     _resend_clicked = _chat_actions._resend_clicked
+    _resend_history_clicked = _chat_actions._resend_history_clicked
     _open_transfer = _chat_actions._open_transfer
     _open_transfer_file = _chat_actions._open_transfer_file
     _open_history = _chat_actions._open_history
     _open_history_file = _chat_actions._open_history_file
     _open_single_file = _chat_actions._open_single_file
     _request_bubble_thumb = _chat_actions._request_bubble_thumb
+    _request_bubble_grid_thumbs = _chat_actions._request_bubble_grid_thumbs
     _open_thumb_preview = _chat_actions._open_thumb_preview
     _clear_preview = _chat_actions._clear_preview
     _on_header_clipboard_toggled = _chat_actions._on_header_clipboard_toggled

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QCoreApplication, Qt, QTimer, QUrl
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox, QWidget
 
 from teleport.app import autostart
 from teleport.app import node as app_node
@@ -428,14 +428,19 @@ def _open_device_settings(self: GuiApp, device_id: str) -> None:
 def _on_device_settings_synced(self: GuiApp, devices: object) -> None:
     if not isinstance(devices, dict):
         return
+    pinned_map: dict[str, bool] = {}
+    nickname_map: dict[str, str | None] = {}
     for device_id, setting in devices.items():
         if isinstance(device_id, str) and isinstance(setting, DeviceSettings):
+            pinned_map[device_id] = setting.pinned
+            nickname_map[device_id] = setting.nickname
             self.transfers.view.set_device_quick_state(
                 device_id,
                 clipboard=setting.clipboard,
                 auto_accept=not setting.ask_before_receive,
                 receive_dir=setting.receive_dir,
             )
+    self.window.conversations.model.set_device_meta(pinned=pinned_map, nicknames=nickname_map)
 
 
 def _on_header_clipboard_toggled(self: GuiApp, device_id: str, enabled: bool) -> None:
@@ -458,6 +463,51 @@ def _on_header_auto_accept_toggled(self: GuiApp, device_id: str, enabled: bool) 
         lambda node: node.set_ask_before_receive(device_id, not bool(enabled)),
         functools.partial(self._on_header_setting_done, host),
     )
+
+
+def _on_device_pin_toggled(self: GuiApp, device_id: str, pinned: bool) -> None:
+    host = self.host
+    if host is None or self._quitting:
+        self.settings.refresh()
+        return
+    host.call(
+        lambda node: node.set_device_pinned(device_id, bool(pinned)),
+        functools.partial(self._on_header_setting_done, host),
+    )
+
+
+def _on_device_nickname_requested(self: GuiApp, device_id: str) -> None:
+    host = self.host
+    if host is None or self._quitting:
+        return
+    t = QCoreApplication.translate
+    view = self.window.devices.device(device_id)
+    original = texts.peer_label(None if view is None else view.name, device_id)
+    current_nick = self.window.conversations.model.nickname(device_id) or ""
+    dialog = QInputDialog(self.window)
+    dialog.setWindowTitle(t("GuiApp", "Đặt biệt danh"))
+    dialog.setLabelText(
+        texts.fill(
+            t("GuiApp", "Biệt danh cục bộ cho {name} (để trống để dùng tên gốc):"),
+            name=original,
+        )
+    )
+    dialog.setTextValue(current_nick)
+    dialog.setOkButtonText(t("GuiApp", "Lưu"))
+    dialog.setCancelButtonText(t("GuiApp", "Hủy"))
+
+    def _done(code: int) -> None:
+        val = dialog.textValue()
+        dialog.deleteLater()
+        if code != QInputDialog.DialogCode.Accepted or self._quitting or self.host is not host:
+            return
+        host.call(
+            lambda node: node.set_device_nickname(device_id, val),
+            functools.partial(self._on_header_setting_done, host),
+        )
+
+    dialog.finished.connect(_done)
+    dialog.open()
 
 
 def _on_header_receive_dir_changed(self: GuiApp, device_id: str, path: object) -> None:
@@ -539,8 +589,13 @@ def _clear_device_history_now(self: GuiApp, device_id: str) -> None:
     host = self.host
     if host is None or self._quitting:
         return
+
+    def _clear(node: app_node.Node) -> None:
+        node.transfers.clear_history(device_id)
+        node.clear_chat_history(device_id)
+
     host.call(
-        lambda node: node.transfers.clear_history(device_id),
+        _clear,
         functools.partial(self._on_clear_device_history_done, host, device_id),
     )
 
@@ -653,7 +708,7 @@ def _on_send_clipboard_image(self: GuiApp, device_id: str) -> None:
     try:
         tmp_dir.mkdir(parents=True, exist_ok=True)
         png_path = tmp_dir / f"screenshot-{int(time.time() * 1000)}.png"
-        ok = image.save(os.fspath(png_path), b"PNG")
+        ok = image.save(os.fspath(png_path), "PNG")  # type: ignore[call-overload]
     except OSError:
         ok = False
         png_path = tmp_dir / "screenshot.png"
@@ -668,10 +723,13 @@ def _on_send_clipboard_image(self: GuiApp, device_id: str) -> None:
 
 
 def _cleanup_ui_wave1(self: GuiApp) -> None:
+    from teleport.ui.chat import cleanup_clipboard_images
+
     dialog, self._receipt_dialog = self._receipt_dialog, None
     if dialog is not None:
         dialog.close()
         dialog.deleteLater()
+    cleanup_clipboard_images()
     files, self._temp_clip_files = self._temp_clip_files, []
     for path in files:
         with contextlib.suppress(OSError):

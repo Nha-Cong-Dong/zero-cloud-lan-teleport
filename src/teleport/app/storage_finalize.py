@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import stat
+import struct
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -18,6 +20,7 @@ from teleport.app.storage_fs import (
     _same_identity,
     _set_mtime,
     _units,
+    _write_all,
     _write_atomic_in,
 )
 from teleport.app.storage_part import (
@@ -30,9 +33,13 @@ from teleport.app.storage_types import (
     _NAME_REJECTED_ERRNOS,
     _READ_FLAGS,
     _RESERVE_FLAGS,
+    _STATE_FILE_MODE,
+    _VERIFIED_LOG_FLAGS,
     MOVEFILE_REPLACE_EXISTING,
     MOVEFILE_WRITE_THROUGH,
     TRANSFER_RECORD_NAME,
+    VERIFIED_CHECKPOINT_INTERVAL,
+    VERIFIED_LOG_NAME,
     NameUnavailableError,
     PathTooLongError,
     ResumeMode,
@@ -150,6 +157,7 @@ def finalize(
         if reused is None:
             prefix = ""
             target_name = name
+            sub_dir: Path | None = None
             if rel_path:
                 clean_rel = sanitize_rel_path(rel_path)
                 if "/" in clean_rel:
@@ -158,13 +166,15 @@ def finalize(
                     sub_dir.mkdir(parents=True, exist_ok=True)
                     prefix = dir_part + "/"
                     target_name = base
-                    taken = {dedupe_key(entry) for entry in os.listdir(sub_dir)}
                 else:
                     target_name = clean_rel
-                    taken = {dedupe_key(entry) for entry in self._list_root()}
-            else:
-                taken = {dedupe_key(entry) for entry in self._list_root()}  # F2
+            taken = part._temp._taken_cache.get(prefix)
+            if taken is None:
+                entries = os.listdir(sub_dir) if sub_dir is not None else self._list_root()
+                taken = {dedupe_key(entry) for entry in entries}
+                part._temp._taken_cache[prefix] = taken
             reused = self._place(part, target_name, taken, prefix=prefix)  # bước 1–5
+            taken.add(dedupe_key(reused.rsplit("/", 1)[-1]))
         candidate = reused
     path = self._root / candidate
     self._sync_root()  # bước 6
@@ -182,9 +192,11 @@ def _flush_part(self: ReceiveDir, part: PartFile, fd: int, mtime_ms: int | None)
     """
     import teleport.app.storage as _storage
 
+    already_synced = part._fast_small and part._synced_end == part.size and not part._sync_failed
     if sys.platform == "win32":
         try:
-            _storage._full_fsync(fd)
+            if not already_synced:
+                _storage._full_fsync(fd)
         finally:
             part._close_fd()
         if not self._part_unchanged(part):
@@ -195,7 +207,8 @@ def _flush_part(self: ReceiveDir, part: PartFile, fd: int, mtime_ms: int | None)
     try:
         if mtime_ms is not None:
             _set_mtime(fd, mtime_ms, part)
-        _storage._full_fsync(fd)
+        if not already_synced:
+            _storage._full_fsync(fd)
     finally:
         part._close_fd()
 
@@ -220,6 +233,7 @@ def _place(self: ReceiveDir, part: PartFile, name: str, taken: set[str], *, pref
     fallback = False
     n = 0
     tried = 0
+    refreshed = False
     while True:
         tried += 1
         if tried > _storage.MAX_NAME_CANDIDATES:
@@ -244,6 +258,13 @@ def _place(self: ReceiveDir, part: PartFile, name: str, taken: set[str], *, pref
             fd = self._open_in_root(candidate, _RESERVE_FLAGS)  # bước 2
         except FileExistsError:
             taken.add(key)
+            if not refreshed:
+                refreshed = True
+                try:
+                    cur = os.listdir(self._root / prefix.rstrip("/")) if prefix else self._list_root()
+                    taken.update(dedupe_key(e) for e in cur)
+                except OSError:
+                    pass
             n += 1
             continue
         except PermissionError:
@@ -251,6 +272,13 @@ def _place(self: ReceiveDir, part: PartFile, name: str, taken: set[str], *, pref
             if not self._exists_in_root(candidate):
                 raise
             taken.add(key)
+            if not refreshed:
+                refreshed = True
+                try:
+                    cur = os.listdir(self._root / prefix.rstrip("/")) if prefix else self._list_root()
+                    taken.update(dedupe_key(e) for e in cur)
+                except OSError:
+                    pass
             n += 1
             continue
         except OSError as e:
@@ -468,13 +496,20 @@ def _replace(self: ReceiveDir, part: PartFile, candidate: str) -> None:
 
 
 def _record_verified(self: ReceiveDir, part: PartFile) -> None:
-    """Bước 7: `transfer.json` với `verified` = `file_index` + 1 (`done_at` khi là file cuối)."""
+    """Bước 7: ghi nhận `verified = file_index + 1` (`done_at` khi là file cuối).
+
+    Với lượt lớn (> `VERIFIED_CHECKPOINT_INTERVAL` file), các bước lẻ nối 4 byte vào
+    `verified.log` + `fsync` thay vì viết lại toàn bộ `transfer.json` O(N²); cứ mỗi
+    `VERIFIED_CHECKPOINT_INTERVAL` file và ở file cuối thì ghi lại `transfer.json` nguyên tử
+    và dọn `verified.log`.
+    """
     import teleport.app.storage as _storage
 
     temp = part._temp
     old = temp._record
     verified = part.file_index + 1
-    done = verified == len(old.offer.files)
+    total = len(old.offer.files)
+    done = verified == total
     new = TransferRecord(
         receiver=old.receiver,
         sender=old.sender,
@@ -482,13 +517,32 @@ def _record_verified(self: ReceiveDir, part: PartFile) -> None:
         verified=verified,
         done_at=_storage._utc_now() if done else None,
     )
+    use_append_log = (
+        not done and total > VERIFIED_CHECKPOINT_INTERVAL and (verified % VERIFIED_CHECKPOINT_INTERVAL) != 0
+    )
+    if use_append_log:
+        temp._check_dir()
+        if temp._verified_fd is None:
+            temp._verified_fd = temp._ref().open(
+                VERIFIED_LOG_NAME, _VERIFIED_LOG_FLAGS, mode=_STATE_FILE_MODE
+            )
+        _write_all(temp._verified_fd, struct.pack(">I", verified))
+        _storage._full_fsync(temp._verified_fd)
+        temp._record = new
+        return
     temp._record_identity = _write_atomic_in(temp, TRANSFER_RECORD_NAME, [encode_transfer_record(new)])
     temp._record = new
+    if temp._verified_fd is not None:
+        temp._close_verified_log()
+        with contextlib.suppress(OSError):
+            temp._ref().unlink(VERIFIED_LOG_NAME)
 
 
 def _drop_state(self: ReceiveDir, part: PartFile) -> None:
     """Bước 8: đóng nhật ký, xóa `<file_index>.state` nếu nó vẫn là của mình; lỗi chỉ log DEBUG."""
     part.log.close()
+    if part._fast_small:
+        return
     self._unlink_own(part._temp, part.log._name, part.log._identity)
 
 

@@ -601,6 +601,7 @@ class TrustedDeviceRow(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         self._view = view
         self._shape: _RowShape | None = None
+        self._receive_dir: str | None = None
         self.avatar = DeviceAvatar(self, diameter=_AVATAR, ring="surface_raised")
         self.name_label = _ElidedLabel(Qt.TextElideMode.ElideRight, self)
         self.name_label.setObjectName("trustedDeviceName")
@@ -676,12 +677,22 @@ class TrustedDeviceRow(QFrame):
         """Đặt ô “Đồng bộ clipboard” (không phát `clipboard_toggled`)."""
         self.clipboard_checkbox.setChecked(bool(enabled))
 
+    def set_receive_dir(self, folder: str | None) -> None:
+        """Đặt thư mục nhận riêng của máy này để hiển thị đồng bộ ở dòng chi tiết."""
+        cleaned = folder.strip() if isinstance(folder, str) and folder.strip() else None
+        if cleaned != self._receive_dir:
+            self._receive_dir = cleaned
+            self.retranslate()
+
     def retranslate(self) -> None:
         view = self._view
         name = texts.peer_label(view.name, view.device_id)
         os_name = texts.os_label(view.os)
         status = device_status_text(view)
         detail = f"{os_name} · {status}" if os_name else status
+        if self._receive_dir:
+            folder_lbl = QCoreApplication.translate("Settings", "Thư mục riêng: {path}")
+            detail = f"{detail} · {texts.fill(folder_lbl, path=self._receive_dir)}"
         self.name_label.set_full_text(name)
         self.detail_label.setText(detail)
         summary = ", ".join(part for part in (name, os_name, status) if part)
