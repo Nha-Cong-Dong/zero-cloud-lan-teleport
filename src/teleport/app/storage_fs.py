@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import datetime
 import errno
 import hashlib
@@ -51,11 +52,9 @@ from teleport.core.filenames import MAX_NAME_BYTES
 from teleport.core.messages import validate_transfer_id
 
 if sys.platform == "win32":
-    import ctypes
     import msvcrt
     from ctypes import wintypes
 elif sys.platform == "darwin":
-    import ctypes
     import fcntl
 
 if TYPE_CHECKING:

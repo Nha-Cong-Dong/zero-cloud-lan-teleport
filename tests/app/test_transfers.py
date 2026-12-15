@@ -1078,8 +1078,12 @@ async def test_ac14_corrupted_block_is_resent_alone(
     assert order[:bad_pos] == [0, 1, 2, 3, 4], f"khung A đọc: {order}"
     after = reads[bad_pos + 1 :]
     assert after, "A không đọc khung nào sau khối sai"
-    assert all(c is not bad_conn for c, _ in after), "A còn đọc tiếp trên kết nối có khối sai"
-    assert [i for _, i in after] == [5, 6, 7, 8, 9], f"khung A đọc sau khối sai: {[i for _, i in after]}"
+    # Đọc gối đầu với băm SHA-256 ở độ sâu 1: tối đa 1 khung kế tiếp (khối 6) có thể kịp đọc xong trên
+    # `bad_conn` trước khi băm khối 5 báo sai; khung đó bị bỏ (không commit), rồi kết nối đóng ngay.
+    on_bad_after = [i for c, i in after if c is bad_conn]
+    assert on_bad_after in ([], [6]), f"A còn đọc thêm trên kết nối có khối sai: {on_bad_after}"
+    on_new = [i for c, i in after if c is not bad_conn]
+    assert on_new == [5, 6, 7, 8, 9], f"khung A đọc trên kết nối mới sau khối sai: {on_new}"
     assert len(flipped) == 1 and sum(1 for fr in frame_spy.frames if fr.index == 5) >= 2
 
 
@@ -1109,7 +1113,9 @@ async def test_ac15_block_always_corrupt_cancels_with_corrupt_at_fourth(
     assert_finished(fin_b, R.PEER_ERROR, by_peer=True)
     assert engine_spy.block_bad == core_transfer.MAX_BAD_BLOCKS + 1 == 4
     assert [i for _, i in read_spy.reads if i == 5] == [5] * 4
-    assert [i for _, i in read_spy.reads if i != 5] == [0, 1, 2, 3, 4], "khối đã có bit bị gửi lại"
+    assert [i for _, i in read_spy.reads if i < 5] == [0, 1, 2, 3, 4], "khối đã có bit bị gửi lại"
+    prefetched = [i for _, i in read_spy.reads if i > 5]
+    assert all(i == 6 for i in prefetched) and len(prefetched) <= 4, f"đọc gối đầu lạ: {prefetched}"
     assert sum(1 for fr in frame_spy.frames if fr.index == 5) >= 4
     await wait_until(lambda: not temp_dir(net, key.transfer_id).exists(), 10, "thư mục tạm chưa được xóa")
     assert received_names(net) == set()

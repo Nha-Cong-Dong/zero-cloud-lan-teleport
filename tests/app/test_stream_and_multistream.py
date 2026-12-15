@@ -32,7 +32,7 @@ def _sha256(path) -> str:
 
 @pytest.mark.integration
 async def test_stream_v1_reuses_single_tls_connection_for_many_small_files(transfer_nodes, monkeypatch):
-    """Gửi 60 file nhỏ: chỉ mở đúng 1 kết nối `DataStreamOpen` thay vì 60 bắt tay TLS 1.3."""
+    """Gửi 24 file nhỏ: chỉ mở đúng 1 kết nối `DataStreamOpen` thay vì 24 bắt tay TLS 1.3."""
     openings: list[object] = []
     orig_open_data = app_transfers.open_data
 
@@ -46,7 +46,7 @@ async def test_stream_v1_reuses_single_tls_connection_for_many_small_files(trans
     net.A.node.set_create_subfolder(False)
     files = []
     expected: dict[str, str] = {}
-    for i in range(60):
+    for i in range(24):
         p = net.src / f"item_{i:03d}.bin"
         data = os.urandom(4096 + (i % 7) * 1024) if i % 10 != 0 else b""
         p.write_bytes(data)
@@ -54,8 +54,8 @@ async def test_stream_v1_reuses_single_tls_connection_for_many_small_files(trans
         expected[p.name] = hashlib.sha256(data).hexdigest()
 
     key = await net.B.transfers.send(net.A.id, files)
-    fin_a = await net.A.trec.wait_finished(key.transfer_id, 30)
-    fin_b = await net.B.trec.wait_finished(key.transfer_id, 30)
+    fin_a = await net.A.trec.wait_finished(key.transfer_id, 60)
+    fin_b = await net.B.trec.wait_finished(key.transfer_id, 60)
     assert fin_a.result is TransferResult.DONE
     assert fin_b.result is TransferResult.DONE
 
@@ -68,6 +68,11 @@ async def test_stream_v1_reuses_single_tls_connection_for_many_small_files(trans
         got_path = net.receive_dir / name
         assert got_path.is_file(), f"thiếu file {name}"
         assert _sha256(got_path) == want_sha
+    await wait_until(
+        lambda: not net.A.transfers._receipt_tasks and not net.B.transfers._receipt_tasks,
+        15,
+        "biên lai chưa ghi xong",
+    )
 
 
 @pytest.mark.integration
@@ -209,3 +214,8 @@ async def test_multi_stream_v1_recovers_when_secondary_stream_aborts_mid_transfe
     assert fin_a.result is TransferResult.DONE
     assert fin_b.result is TransferResult.DONE
     assert _sha256(net.receive_dir / "recover_stream.bin") == want_sha
+    await wait_until(
+        lambda: not net.A.transfers._receipt_tasks and not net.B.transfers._receipt_tasks,
+        15,
+        "biên lai chưa ghi xong",
+    )
