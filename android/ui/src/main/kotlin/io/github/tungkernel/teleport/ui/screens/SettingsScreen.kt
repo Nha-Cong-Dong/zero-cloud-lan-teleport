@@ -117,13 +117,14 @@ private enum class SettingsSection(
                         AppSettings.THEME_DARK -> c.themeDark
                         else -> c.themeSystem
                     }
+                val accentLabel = accentLabelFor(c, s.accentColor)
                 val langLabel =
                     when (s.language) {
                         AppSettings.LANG_VI -> c.languageVi
                         AppSettings.LANG_EN -> c.languageEn
-                        else -> c.languageSystem
+                        else -> null
                     }
-                "$modeLabel · ${accentLabelFor(c, s.accentColor)} · $langLabel"
+                if (langLabel != null) "$modeLabel · $accentLabel · $langLabel" else "$modeLabel · $accentLabel"
             }
             DEVICES_PRIVACY -> {
                 val count = String.format(Locale.US, c.trustedCountTemplate, data.peers.size)

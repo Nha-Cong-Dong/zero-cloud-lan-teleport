@@ -187,8 +187,8 @@ private fun DeviceInfoContent(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {

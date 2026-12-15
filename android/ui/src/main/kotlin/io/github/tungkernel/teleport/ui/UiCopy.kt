@@ -72,6 +72,8 @@ class UiCopy internal constructor(
     val searchChatHint: String = base.searchChatHint
     val searchNoResults: String = base.searchNoResults
     val scrollToBottomLabel: String = base.scrollToBottomLabel
+    val showMoreLabel: String = base.showMoreLabel
+    val showLessLabel: String = base.showLessLabel
     val sendLabel: String = base.sendLabel
     val resendLabel: String = base.resendLabel
     val alwaysAcceptFromPeerLabel: String = base.alwaysAcceptFromPeerLabel
@@ -350,6 +352,8 @@ internal data class UiCopyBase(
     val searchChatHint: String,
     val searchNoResults: String,
     val scrollToBottomLabel: String,
+    val showMoreLabel: String,
+    val showLessLabel: String,
     val sendLabel: String,
     val resendLabel: String,
     val alwaysAcceptFromPeerLabel: String,
@@ -636,6 +640,8 @@ private val VietnameseCopy =
                 searchChatHint = "Tìm tin nhắn hoặc tên file…",
                 searchNoResults = "Không tìm thấy nội dung phù hợp.",
                 scrollToBottomLabel = "Tin mới",
+                showMoreLabel = "Xem thêm",
+                showLessLabel = "Thu gọn",
                 sendLabel = "Gửi",
                 resendLabel = "Gửi lại",
                 alwaysAcceptFromPeerLabel = "Luôn nhận từ thiết bị này",
@@ -856,7 +862,7 @@ private val VietnameseCopy =
                 deltaSyncLabel = "Đồng bộ thông minh (Smart Delta)",
                 deltaSyncHint = "Chỉ truyền phần thay đổi khi gửi lại file cập nhật cùng tên.",
                 receiptsTitle = "Biên lai ký số",
-                receiptsHint = "Xem và kiểm tra chữ ký ECDSA P-256 của các lượt truyền hoàn tất.",
+                receiptsHint = "Xem và kiểm tra biên lai xác thực của các lượt truyền hoàn tất.",
                 receiptsOpenLabel = "Xem biên lai",
                 receiptsEmptyHint = "Chưa có biên lai nào được lưu.",
                 verifyReceiptFileLabel = "Kiểm tra file…",
@@ -945,6 +951,8 @@ private val EnglishCopy =
                 searchChatHint = "Search messages or filenames…",
                 searchNoResults = "No matching messages or files.",
                 scrollToBottomLabel = "New",
+                showMoreLabel = "Show more",
+                showLessLabel = "Show less",
                 sendLabel = "Send",
                 resendLabel = "Resend",
                 alwaysAcceptFromPeerLabel = "Always accept from this device",
@@ -1168,7 +1176,7 @@ private val EnglishCopy =
                 deltaSyncLabel = "Smart Delta sync",
                 deltaSyncHint = "Only transmit changed blocks when sending an updated file with the same name.",
                 receiptsTitle = "Signed receipts",
-                receiptsHint = "Inspect and verify ECDSA P-256 signatures for completed transfers.",
+                receiptsHint = "Inspect and verify signed receipts for completed transfers.",
                 receiptsOpenLabel = "View receipts",
                 receiptsEmptyHint = "No signed receipts saved yet.",
                 verifyReceiptFileLabel = "Verify file…",
