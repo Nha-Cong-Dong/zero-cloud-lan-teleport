@@ -217,8 +217,8 @@ Repo Git: GitHub `Nha-Cong-Dong/zero-cloud-lan-teleport` (public, GPL-3.0-or-lat
 ```
 teleport/                      # ← gốc repo
   README.md  LICENSE  pyproject.toml   # gốc repo chỉ có 3 file này (ngoài các file ẩn .gitignore, .gitattributes)
-  gemini.md                    # hướng dẫn phát triển và quy chuẩn trợ lý AI
-  .agents/                     # đội subagent (danh sách: gemini.md)
+  GEMINI.md                    # hướng dẫn phát triển và quy chuẩn trợ lý AI (cục bộ, .gitignore)
+  .agents/skills/              # bộ skill chuyên sâu theo lĩnh vực (cục bộ, .gitignore)
   .github/workflows/           # ci.yml; build-cli.yml, build-gui.yml (build bản CLI, bản GUI và bộ cài Windows, chạy tay hoặc được `release.yml` gọi lại); release.yml (phát hành khi push tag, gọi lại hai workflow build)
   docs/                        # mọi tài liệu .md: README (mục lục, thuật ngữ), y_tuong, mvp, ke_hoach,
                                #   architecture, protocol, CONTRIBUTING, SECURITY, CHANGELOG,
@@ -434,7 +434,7 @@ Bản chính thức: [CONTRIBUTING.md](../community/CONTRIBUTING.md). Tóm tắt
 - **Nhánh:** `main` luôn chạy được và được bảo vệ (chỉ merge qua Pull Request khi CI xanh). Mỗi việc làm trên nhánh riêng `feat/...`, `fix/...`.
 - **Commit:** theo [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `chore:`), giúp viết `CHANGELOG.md` dễ dàng.
 - **CI** (`.github/workflows/ci.yml`): các bước kiểm tra và ma trận hệ điều hành × Python ở [CONTRIBUTING.md](../community/CONTRIBUTING.md). `mypy` có từ đầu Giai đoạn 2 (cấu hình trong `pyproject.toml`).
-- **Đội subagent** trong `.agents/`: vai trò và quy trình ở `gemini.md`. Chỉ commit và push khi người dùng đồng ý.
+- **Quy chuẩn & skill trợ lý AI** (cục bộ, không đưa lên Git): `GEMINI.md` và `.agents/skills/`. Chỉ commit và push khi người dùng đồng ý.
 - **Phát hành:** các bước, cách đánh số, workflow phát hành và cách chạy khô ở [CONTRIBUTING.md](../community/CONTRIBUTING.md) (“Phát hành”). Push tag thì `release.yml` gọi các workflow build đa nền tảng để build bản CLI, bản GUI (zip), bộ cài Windows (Inno Setup), AppImage cho Linux (`build-linux.yml`) và `.dmg` cho macOS (`build-macos.yml`), rồi tạo GitHub Release kèm `SHA256SUMS.txt` (bản alpha/beta là pre-release). Ký mã tự động qua dịch vụ bên ngoài hiện tạm hoãn sau khi đơn SignPath Foundation bị từ chối.
 - **Theo dõi công việc:** GitHub Issues + Milestones tương ứng từng bản phát hành ở mục 5.1.
 
