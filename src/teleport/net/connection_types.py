@@ -5,13 +5,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import socket
 import ssl
+import sys
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TypeVar
 
-from teleport.core.blocks import BlockHeader, SwarmBlockHeader
+from teleport.core.blocks import BlockHeader, StreamBlockHeader, SwarmBlockHeader
 from teleport.core.framing import MAX_PAIRING_MESSAGE_SIZE
 from teleport.core.messages import ConnectionKind, Hello
 from teleport.trust.identity import PeerCert
@@ -23,9 +25,19 @@ log = logging.getLogger("teleport.net.connection")
 # `TokenBucket` có burst 64 KiB). Được gọi trong lúc giữ khóa gửi, trước khi byte của đoạn
 # đó tới writer; header khung không tính.
 BeforeChunk = Callable[[int], Awaitable[None]]
+OnBytes = Callable[[int], None]
+
+DATA_READER_LIMIT = 512 * 1024
+LISTENER_READER_LIMIT = 256 * 1024
+DATA_WRITE_HIGH = 1024 * 1024
+DATA_WRITE_LOW = 256 * 1024
+
+_TCP_KEEPALIVE_IDLE_S = 10
+_TCP_KEEPALIVE_INTVL_S = 3
+_TCP_KEEPALIVE_CNT = 3
 
 _DISCARD_HOOK = "_teleport_discard_after_close_notify"  # đánh dấu trên SSLProtocol: đã cài móc
-_H = TypeVar("_H", BlockHeader, SwarmBlockHeader)
+_H = TypeVar("_H", BlockHeader, SwarmBlockHeader, StreamBlockHeader)
 
 
 class ConnectError(Exception):
@@ -138,6 +150,51 @@ class PeerInfo:
     @property
     def fingerprint(self) -> str | None:
         return None if self.cert is None else self.cert.fingerprint
+
+
+def _configure_tcp_socket(sock: object, *, enable_keepalive: bool = True) -> None:
+    """Bật TCP_NODELAY và TCP keepalive cấp OS cho socket/TransportSocket TCP thật."""
+    if sock is None:
+        return
+    setsockopt = getattr(sock, "setsockopt", None)
+    if not callable(setsockopt):
+        return
+    try:
+        setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        log.debug("không đặt được TCP_NODELAY", exc_info=True)
+    if not enable_keepalive:
+        return
+    try:
+        setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        if sys.platform == "win32":
+            ioctl_code = getattr(socket, "SIO_KEEPALIVE_VALS", None)
+            raw = getattr(sock, "_sock", sock)
+            ioctl_fn = getattr(raw, "ioctl", None)
+            if ioctl_code is not None and callable(ioctl_fn):
+                ioctl_fn(ioctl_code, (1, _TCP_KEEPALIVE_IDLE_S * 1000, _TCP_KEEPALIVE_INTVL_S * 1000))
+        else:
+            keep_idle = getattr(socket, "TCP_KEEPIDLE", None) or getattr(socket, "TCP_KEEPALIVE", None)
+            if keep_idle is not None:
+                setsockopt(socket.IPPROTO_TCP, keep_idle, _TCP_KEEPALIVE_IDLE_S)
+            keep_intvl = getattr(socket, "TCP_KEEPINTVL", None)
+            if keep_intvl is not None:
+                setsockopt(socket.IPPROTO_TCP, keep_intvl, _TCP_KEEPALIVE_INTVL_S)
+            keep_cnt = getattr(socket, "TCP_KEEPCNT", None)
+            if keep_cnt is not None:
+                setsockopt(socket.IPPROTO_TCP, keep_cnt, _TCP_KEEPALIVE_CNT)
+    except OSError:
+        log.debug("không cấu hình được SO_KEEPALIVE", exc_info=True)
+
+
+def _tune_data_transport(writer: asyncio.StreamWriter) -> None:
+    """Nới bộ đệm ghi asyncio cho kết nối DATA đã xác thực mTLS để lấp đầy BDP Wi-Fi."""
+    set_limits = getattr(writer.transport, "set_write_buffer_limits", None)
+    if callable(set_limits):
+        try:
+            set_limits(high=DATA_WRITE_HIGH, low=DATA_WRITE_LOW)
+        except Exception:
+            log.debug("không đặt được write_buffer_limits cho DATA", exc_info=True)
 
 
 def _abort(writer: asyncio.StreamWriter) -> None:
@@ -293,6 +350,11 @@ def _byte_view(data: object, name: str) -> memoryview:
 def _check_before_chunk(before_chunk: object) -> None:
     if before_chunk is not None and not callable(before_chunk):
         raise ValueError("before_chunk phải là None hoặc hàm async nhận số byte")
+
+
+def _check_on_bytes(on_bytes: object) -> None:
+    if on_bytes is not None and not callable(on_bytes):
+        raise ValueError("on_bytes phải là None hoặc hàm nhận số byte")
 
 
 def _idle_timeout(value: object) -> float:

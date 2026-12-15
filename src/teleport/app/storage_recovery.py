@@ -45,6 +45,7 @@ from teleport.app.storage_types import (
     _LAYOUT_RE,
     _LAYOUT_TMP_RE,
     _PART_FLAGS,
+    _PART_NAME_RE,
     _PART_REOPEN_FLAGS,
     _PRIVATE,
     _READ_FLAGS,
@@ -854,7 +855,7 @@ def _replay_state(
 
 
 def _remove_stale(ref: _DirRef, index: int) -> None:
-    """Pha 2: xóa `.tmp` bố cục sót lại và `<j>.state` của file đã `verified` (j < `index`)."""
+    """Pha 2: xóa `.tmp` bố cục, `<j>.state` khác `index`, và `<j>.part` (j > `index`) sót lại từ pipeline."""
     try:
         names = ref.listdir()
     except OSError as e:
@@ -863,7 +864,10 @@ def _remove_stale(ref: _DirRef, index: int) -> None:
     for entry in names:
         stale = _LAYOUT_TMP_RE.fullmatch(entry) is not None
         match = _STATE_NAME_RE.fullmatch(entry)
-        if match is not None and int(match.group(1)) < index:
+        if match is not None and int(match.group(1)) != index:
+            stale = True
+        pmatch = _PART_NAME_RE.fullmatch(entry)
+        if pmatch is not None and int(pmatch.group(1)) > index:
             stale = True
         if not stale:
             continue

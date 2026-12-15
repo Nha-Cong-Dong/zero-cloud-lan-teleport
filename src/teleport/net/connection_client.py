@@ -12,6 +12,7 @@ from teleport.core.framing import MAX_PAIRING_MESSAGE_SIZE, FramingError, encode
 from teleport.core.messages import (
     ConnectionKind,
     DataOpen,
+    DataStreamOpen,
     Hello,
     MessageError,
     SwarmDataOpen,
@@ -21,6 +22,7 @@ from teleport.core.messages import (
 from teleport.net import tls
 from teleport.net.connection_listener import _check_hello, _check_ipv4, _check_port, _other_protocol
 from teleport.net.connection_types import (
+    DATA_READER_LIMIT,
     ConnectError,
     ConnectionLostError,
     IdentityMismatch,
@@ -29,7 +31,9 @@ from teleport.net.connection_types import (
     Unreachable,
     VersionMismatch,
     _abort,
+    _configure_tcp_socket,
     _ssl_shutdown_timeout,
+    _tune_data_transport,
     _write_chunks,
     most_relevant_error,
 )
@@ -159,13 +163,13 @@ async def _open_any(
     hello: Hello,
     kind: ConnectionKind,
     expected_fingerprint: str | None,
+    *,
+    head_start: float = 0.0,
 ) -> Connection:
     """Thử mọi địa chỉ cùng lúc; giữ kết nối thành công đầu tiên, đóng mọi kết nối thừa.
 
-    Mỗi lần thử chỉ đi tới khi đã kiểm xong `hello` của server; `control_open` chỉ được
-    gửi trên kết nối thắng, sau khi các lần thử khác đã bị hủy và đóng, nên server không
-    bao giờ nhận một kết nối điều khiển thừa. Không để lại task hay socket, kể cả khi
-    chính hàm này bị hủy.
+    Nếu `head_start > 0` và có nhiều địa chỉ, các địa chỉ sau `addresses[0]` trễ `head_start`
+    giây để ưu tiên địa chỉ đứng đầu (vd: dây Ethernet cùng mạng con trước Wi-Fi).
     """
     import teleport.net.connection as _conn
 
@@ -173,12 +177,18 @@ async def _open_any(
     deadline = loop.time() + _conn.OPENING_TIMEOUT  # gửi control_open vẫn nằm trong thời hạn mở kết nối
     hello_frame = encode_message(to_dict(hello))
     task_name = _conn._TASK_NAME
+
+    async def _delayed_attempt(delay: float, address: str) -> Connection:
+        if delay > 0.0:
+            await asyncio.sleep(delay)
+        return await _attempt(address, port, ctx, hello_frame, kind, expected_fingerprint)
+
     tasks = [
         asyncio.create_task(
-            _attempt(address, port, ctx, hello_frame, kind, expected_fingerprint),
+            _delayed_attempt(head_start if i > 0 else 0.0, address),
             name=f"{task_name}.open {address}:{port}",
         )
-        for address in addresses
+        for i, address in enumerate(addresses)
     ]
     winner: Connection | None = None
     try:
@@ -245,7 +255,7 @@ async def open_data(
     identity: Identity,
     hello: Hello,
     expected_cert_pem: str,
-    opening: DataOpen | SwarmDataOpen,
+    opening: DataOpen | DataStreamOpen | SwarmDataOpen,
 ) -> Connection:
     """Mở kết nối dữ liệu (mTLS) tới một thiết bị tin cậy: đúng một địa chỉ, một lần thử.
 
@@ -286,8 +296,8 @@ async def open_data(
         expected = peer_cert_from_pem(expected_cert_pem)
     except InvalidCertificate as e:
         raise ValueError(f"expected_cert_pem không phải chứng chỉ thiết bị hợp lệ: {e}") from e
-    if not isinstance(opening, (DataOpen, SwarmDataOpen)):
-        raise ValueError("opening phải là DataOpen hoặc SwarmDataOpen")
+    if not isinstance(opening, (DataOpen, DataStreamOpen, SwarmDataOpen)):
+        raise ValueError("opening phải là DataOpen, DataStreamOpen hoặc SwarmDataOpen")
     opening_frame = encode_message(to_dict(opening))
     # PEM đã chuẩn hóa: đúng một chứng chỉ làm anchor, fingerprint không lệch PEM.
     ctx = tls.trusted_client_context(identity, expected.pem)
@@ -326,9 +336,14 @@ async def _attempt(
     try:
         async with asyncio.timeout(opening_timeout):
             try:
-                reader, writer = await asyncio.open_connection(
-                    address, port, ssl=ctx, ssl_shutdown_timeout=_ssl_shutdown_timeout(kind)
-                )
+                open_kwargs: dict[str, object] = {
+                    "ssl": ctx,
+                    "ssl_shutdown_timeout": _ssl_shutdown_timeout(kind),
+                }
+                if kind is ConnectionKind.DATA:
+                    open_kwargs["limit"] = DATA_READER_LIMIT
+                reader, writer = await asyncio.open_connection(address, port, **open_kwargs)  # type: ignore[arg-type]
+                _configure_tcp_socket(writer.get_extra_info("socket"))
             except ssl.SSLCertVerificationError as e:  # lớp con của OSError: phải đứng trước
                 # Chứng chỉ server khác chứng chỉ đã lưu: hỏng ở máy này, trước khi gửi chứng chỉ client.
                 raise IdentityMismatch(
@@ -392,6 +407,8 @@ async def _attempt(
             _abort(writer)
         raise
 
+    if kind is ConnectionKind.DATA:
+        _tune_data_transport(writer)
     return _conn.Connection(
         kind=kind,
         peer=PeerInfo(address=address, port=port, hello=server_hello, cert=cert),

@@ -134,7 +134,7 @@ private val ALLOWED_TRANSITIONS: Map<TransferStatus, Set<TransferStatus>> =
     )
 
 object TransferConstants {
-    const val SYNC_EVERY: Int = 16
+    const val SYNC_EVERY: Int = 24
     const val MAX_BAD_BLOCKS: Int = 3
     const val MAX_VERIFY_FAILURES: Int = 3
     const val MAX_QUEUED_OFFERS: Int = 8

@@ -86,16 +86,17 @@ async def test_dual_end_suspend_and_resume_skips_synced_blocks(
     B.connect_hint(A.id, [LOCAL], proxy.port)
     await wait_until(lambda: A.id in B.connected_devices() and B.id in A.connected_devices(), 15)
 
-    size = 20 * BLOCK_SIZE + 321
+    s = core_transfer.SYNC_EVERY
+    size = (s + 8) * BLOCK_SIZE + 321
     src = _make_file(net.src, "video.bin", size)
     expected_sha = _sha256_of(src)
-    proxy.block_at("c2s", 17 * BLOCK_SIZE)
+    proxy.block_at("c2s", (s + 4) * BLOCK_SIZE)
 
     key = await B.transfers.send(A.id, [src])
     tid = key.transfer_id
 
     await wait_until(lambda: proxy.fired, 60, "chưa tới điểm cắt proxy")
-    await wait_until(lambda: _done_bytes_of(A, tid) >= 16 * BLOCK_SIZE, 30, "A chưa sync lô 16 MiB")
+    await wait_until(lambda: _done_bytes_of(A, tid) >= s * BLOCK_SIZE, 30, "A chưa sync lô đầu")
     await wait_until(lambda: len(outbox.load(B.dir)) == 1, 10, "outbox.json chưa lưu lượt gửi")
 
     proxy.rst()
@@ -140,15 +141,16 @@ async def test_sender_crash_abort_now_recovers_from_persisted_outbox(
     B.connect_hint(A.id, [LOCAL], proxy.port)
     await wait_until(lambda: A.id in B.connected_devices() and B.id in A.connected_devices(), 15)
 
-    size = 20 * BLOCK_SIZE + 513
+    s = core_transfer.SYNC_EVERY
+    size = (s + 8) * BLOCK_SIZE + 513
     src = _make_file(net.src, "crash.bin", size)
     expected_sha = _sha256_of(src)
-    proxy.block_at("c2s", 17 * BLOCK_SIZE)
+    proxy.block_at("c2s", (s + 4) * BLOCK_SIZE)
 
     key = await B.transfers.send(A.id, [src])
     tid = key.transfer_id
     await wait_until(lambda: proxy.fired, 60, "chưa tới điểm cắt proxy")
-    await wait_until(lambda: _done_bytes_of(A, tid) >= 16 * BLOCK_SIZE, 30, "A chưa sync lô đầu")
+    await wait_until(lambda: _done_bytes_of(A, tid) >= s * BLOCK_SIZE, 30, "A chưa sync lô đầu")
     await wait_until(lambda: len(outbox.load(B.dir)) == 1, 10, "outbox.json chưa được ghi")
 
     proxy.rst()

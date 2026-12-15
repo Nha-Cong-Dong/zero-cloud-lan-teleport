@@ -242,11 +242,29 @@ async def _flush_outbox(self: TransferManager) -> None:
         )
 
 
-def _schedule_delta_index_save(self: TransferManager) -> None:
-    if self._delta_index_scheduled or self._delta_index_task is not None or self._delta_index_stopped:
+def _schedule_delta_index_save(self: TransferManager, *, immediate: bool = False) -> None:
+    import teleport.app.transfers as _transfers
+
+    if self._delta_index_task is not None or self._delta_index_stopped:
+        return
+    if immediate:
+        handle, self._delta_index_handle = self._delta_index_handle, None
+        if handle is not None:
+            handle.cancel()
+        self._delta_index_scheduled = True
+        self._delta_index_handle = self._loop.call_soon(self._snapshot_delta_index)
+        return
+    if self._delta_index_scheduled:
         return
     self._delta_index_scheduled = True
-    self._delta_index_handle = self._loop.call_soon(self._snapshot_delta_index)
+    delay = 0.0
+    if self._delta_index_last_write is not None:
+        elapsed = self._loop.time() - self._delta_index_last_write
+        delay = max(0.0, _transfers.DELTA_INDEX_MIN_INTERVAL - elapsed)
+    if delay > 0.0:
+        self._delta_index_handle = self._loop.call_later(delay, self._snapshot_delta_index)
+    else:
+        self._delta_index_handle = self._loop.call_soon(self._snapshot_delta_index)
 
 
 def _snapshot_delta_index(self: TransferManager, *, flush: bool = False) -> None:
@@ -287,6 +305,8 @@ async def _write_delta_index(self: TransferManager, store: delta.DeltaIndexStore
     if failed and not self._delta_index_dirty:
         self._delta_index_dirty = True
         return
+    if not failed:
+        self._delta_index_last_write = self._loop.time()
     if self._delta_index_dirty and not self._delta_index_stopped:
         self._schedule_delta_index_save()
 

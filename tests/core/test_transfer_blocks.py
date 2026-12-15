@@ -48,16 +48,18 @@ def bad_round(tx, r, did):
 
 
 def test_sync_part_every_sixteen_blocks_and_when_file_is_complete(tx):
-    r = tx.Recv(tx.entries(40))
+    s = transfer.SYNC_EVERY
+    total = 2 * s + 8
+    r = tx.Recv(tx.entries(total))
     r.accept()
     did, _ = r.open()
-    acts = r.feed(did, 0, range(40))
-    assert writes(tx, acts) == list(range(40))
+    acts = r.feed(did, 0, range(total))
+    assert writes(tx, acts) == list(range(total))
     sps = tx.of(acts, SyncPart)
     assert [[i for i, _ in sp.blocks] for sp in sps] == [
-        list(range(16)),
-        list(range(16, 32)),
-        list(range(32, 40)),
+        list(range(s)),
+        list(range(s, 2 * s)),
+        list(range(2 * s, total)),
     ]
     for sp in sps:
         assert (sp.device_id, sp.transfer_id, sp.file_index) == (tx.PEER, r.T, 0)
@@ -68,12 +70,13 @@ def test_sync_part_every_sixteen_blocks_and_when_file_is_complete(tx):
 
 
 def test_write_block_precedes_the_sync_part_containing_it(tx):
-    r = tx.Recv(tx.entries(16))
+    s = transfer.SYNC_EVERY
+    r = tx.Recv(tx.entries(s))
     r.accept()
     did, _ = r.open()
-    acts = r.feed(did, 0, range(15))
+    acts = r.feed(did, 0, range(s - 1))
     assert tx.of(acts, SyncPart) == []
-    acts = r.call("block_received", tx.PEER, did, 15, r.dg(0, 15))
+    acts = r.call("block_received", tx.PEER, did, s - 1, r.dg(0, s - 1))
     assert [type(a) for a in acts if not isinstance(a, tx.tr.Report)] == [WriteBlock, SyncPart]
 
 
@@ -86,13 +89,14 @@ def test_sync_every_is_read_at_use(tx, monkeypatch):
 
 
 def test_bits_and_progress_change_only_on_synced(tx):
-    r = tx.Recv(tx.entries(20))
+    s = transfer.SYNC_EVERY
+    r = tx.Recv(tx.entries(s + 4))
     r.accept()
     did, _ = r.open()
-    acts = r.feed(did, 0, range(16))
+    acts = r.feed(did, 0, range(s))
     assert r.e.info(r.key).done_bytes == 0  # đã ghi, chưa fsync
     r.sync(acts)
-    assert r.e.info(r.key).done_bytes == 16 * BLOCK_SIZE
+    assert r.e.info(r.key).done_bytes == s * BLOCK_SIZE
 
 
 def test_resume_waits_for_early_sync_of_unsynced_blocks(tx):
@@ -110,18 +114,19 @@ def test_resume_waits_for_early_sync_of_unsynced_blocks(tx):
 
 
 def test_resume_waits_for_every_pending_batch(tx):
-    r = tx.Recv(tx.entries(30))
+    s = transfer.SYNC_EVERY
+    r = tx.Recv(tx.entries(s + 14))
     r.accept()
     did, _ = r.open()
-    a = r.feed(did, 0, range(20))
+    a = r.feed(did, 0, range(s + 4))
     first = tx.of(a, SyncPart)
-    assert batches(tx, a) == [list(range(16))]
+    assert batches(tx, a) == [list(range(s))]
     b = r.call("data_closed", tx.PEER, did, False)
     second = tx.of(b, SyncPart)
-    assert batches(tx, b) == [[16, 17, 18, 19]]
+    assert batches(tx, b) == [list(range(s, s + 4))]
     assert tx.sent(r.sync(first), Resume) == []
     res = tx.one(tx.sent(r.sync(second), Resume), object)
-    assert tx.bits_on(res.bitfield, 30) == set(range(20))
+    assert tx.bits_on(res.bitfield, s + 14) == set(range(s + 4))
 
 
 @pytest.mark.parametrize("client", [False, True])
@@ -141,36 +146,37 @@ def test_old_data_open_is_refused_while_new_resume_waits_for_fsync(tx, trigger, 
     `resume` gửi ở `synced` chứa mọi khối đã ghi (spec 3.6: “`resume` không bao giờ xin lại khối đã
     ghi”; protocol §4.3: `fsync` trước `resume` để `resume` không xin lại chúng).
     """
-    r = tx.Recv(tx.entries(30), client=client)
+    s = transfer.SYNC_EVERY
+    r = tx.Recv(tx.entries(s + 14), client=client)
     r.accept()  # `resume` seq 1
     d1, _ = r.open()
-    first = r.feed(d1, 0, range(20))
-    assert batches(tx, first) == [list(range(16))]
+    first = r.feed(d1, 0, range(s + 4))
+    assert batches(tx, first) == [list(range(s))]
     assert tx.sent(r.sync(first), Resume) == []
     extra = (False,) if trigger == "data_closed" else ()  # `data_closed(finished=False)` / `block_bad`
     acts = r.call(trigger, tx.PEER, d1, *extra)
     second = tx.of(acts, SyncPart)
-    assert batches(tx, second) == [[16, 17, 18, 19]]
-    assert tx.sent(acts, Resume) == []  # chờ `fsync` lô 16..19
+    assert batches(tx, second) == [list(range(s, s + 4))]
+    assert tx.sent(acts, Resume) == []  # chờ `fsync` lô cuối
     assert tx.of(acts, OpenData) == []  # `OpenData` chỉ đi sau `resume` của nó (G3)
     # Kết nối dữ liệu cho `resume` seq 1 tới trong lúc bên nhận chờ `fsync`.
     d2, acts = r.open(seq=1)
     assert tx.of(acts, ReceiveBlocks) == [], "kết nối của `resume` cũ được nhận trong lúc chờ fsync"
     assert CloseData(device_id=tx.PEER, data_id=d2) in acts
     # Khung tới trên kết nối đó (nếu app kịp đọc) không được ghi.
-    assert writes(tx, r.feed(d2, 0, [20])) == []
+    assert writes(tx, r.feed(d2, 0, [s + 4])) == []
     acts = r.sync(second)
     res = tx.one(tx.sent(acts, Resume), object)
     assert res.seq == 2
     if client:
         assert tx.one(acts, OpenData).message.resume_seq == 2
-    on = tx.bits_on(res.bitfield, 30)
+    on = tx.bits_on(res.bitfield, s + 14)
     assert set(writes(tx, r.all_actions())) <= on, "`resume` xin lại khối đã ghi"
-    assert on == set(range(20))
+    assert on == set(range(s + 4))
     # `resume` mới được phục vụ bình thường.
     d3, acts = r.open()
     assert tx.one(acts, ReceiveBlocks).data_id == d3
-    assert writes(tx, r.feed(d3, 0, [20])) == [20]
+    assert writes(tx, r.feed(d3, 0, [s + 4])) == [s + 4]
 
 
 def test_duplicate_blocks_are_not_written_again(tx):
@@ -190,21 +196,23 @@ def test_duplicate_blocks_are_not_written_again(tx):
 
 
 def test_duplicates_of_synced_blocks_are_not_written_again(tx):
-    r = tx.Recv(tx.entries(20))
+    s = transfer.SYNC_EVERY
+    r = tx.Recv(tx.entries(s + 4))
     r.accept()
     d1, _ = r.open()
-    r.sync_all(r.feed(d1, 0, range(16)))
+    r.sync_all(r.feed(d1, 0, range(s)))
     d2, _ = r.open()
-    acts = r.feed(d2, 0, range(16))
+    acts = r.feed(d2, 0, range(s))
     assert writes(tx, acts) == []
-    assert writes(tx, r.feed(d2, 0, [16])) == [16]
+    assert writes(tx, r.feed(d2, 0, [s])) == [s]
 
 
 def test_unknown_or_finished_token_is_ignored(tx):
-    r = tx.Recv(tx.entries(16))
+    s = transfer.SYNC_EVERY
+    r = tx.Recv(tx.entries(s))
     r.accept()
     did, _ = r.open()
-    acts = r.feed(did, 0, range(16))
+    acts = r.feed(did, 0, range(s))
     sp = tx.one(acts, SyncPart)
     assert r.call("synced", tx.PEER, r.T, 0, sp.token + 12345) == []
     assert r.call("synced", tx.PEER, tx.T3, 0, sp.token) == []
@@ -235,22 +243,24 @@ def test_resync_resume_waiting_for_fsync_is_sent_even_when_file_becomes_full(tx,
     Spec 3.7 “chưa có root → chờ `complete`, không gửi gì” (D5) chỉ nói bên nhận không *tự* xin
     `resume` để kéo `complete`; xem `test_full_file_without_complete_waits_silently`.
     """
-    r = tx.Recv(tx.entries(20), client=client)
+    s = transfer.SYNC_EVERY
+    n = s + 4
+    r = tx.Recv(tx.entries(n), client=client)
     r.accept()
     did, _ = r.open()
-    acts = r.feed(did, 0, range(20))
+    acts = r.feed(did, 0, range(n))
     first, last = tx.of(acts, SyncPart)
-    assert [i for i, _ in last.blocks] == list(range(16, 20))
+    assert [i for i, _ in last.blocks] == list(range(s, n))
     r.sync([first])
     waiting = [last]
     if how == "lost":
-        waiting += tx.of(r.lost(), SyncPart)  # lô 16..19 vẫn chờ `fsync` khi kết nối có lại
+        waiting += tx.of(r.lost(), SyncPart)  # lô cuối vẫn chờ `fsync` khi kết nối có lại
     acts = r.up(cid=2, client=client)
-    assert tx.sent(acts) == [tx.Accept(transfer_id=r.T)]  # `resume` chờ `fsync` lô 16..19
+    assert tx.sent(acts) == [tx.Accept(transfer_id=r.T)]  # `resume` chờ `fsync` lô cuối
     assert tx.of(acts, OpenData) == []
     acts = r.sync(waiting)
     assert tx.sent(acts) == [
-        Resume(transfer_id=r.T, file_index=0, seq=1, bitfield=tx.bits(20, range(20)).to_base64())
+        Resume(transfer_id=r.T, file_index=0, seq=1, bitfield=tx.bits(n, range(n)).to_base64())
     ]
     assert tx.of(acts, (OpenData, ReceiveBlocks, transfer.Reread)) == []  # chưa có root: chưa đọc lại
     assert r.e.next_wakeup() is None  # `resume` đủ bit: không chờ `data_open`, không hẹn gì

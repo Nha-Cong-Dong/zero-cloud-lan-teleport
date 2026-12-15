@@ -243,6 +243,9 @@ async def _run_lane(self: TransferManager, lane: _DiskLane) -> None:
                     if isinstance(action, WriteBlock):
                         lane.pending_writes -= 1
                         self._notify_lane(lane)
+                        s_recv = self._stream_recvs.get((lane.device_id, lane.transfer_id))
+                        if s_recv is not None and not s_recv.closed:
+                            s_recv.wake.set()
             else:
                 req = lane.read_ops.popleft()
                 if not lane.failed:
@@ -313,7 +316,7 @@ async def _lane_op(
         elif isinstance(action, OpenPart):
             if lane.temp is None:
                 raise ValueError("chưa có thư mục tạm")
-            fast_small = len(lane.temp.record.offer.files) > 1 and action.size <= BLOCK_SIZE
+            fast_small = action.size <= BLOCK_SIZE
             job = submit(
                 functools.partial(lane.temp.create_part, fast_small=fast_small),
                 action.file_index,
@@ -453,7 +456,10 @@ async def _lane_op(
                         root_hex,
                     )
                     self._delta_index_dirty = True
-                    self._schedule_delta_index_save()
+                    is_last = lane.temp is None or (
+                        action.file_index + 1 >= len(lane.temp.record.offer.files)
+                    )
+                    self._schedule_delta_index_save(immediate=is_last)
                 self._final_paths[(device_id, transfer_id, action.file_index)] = path
                 self._call(self._engine.finalized, device_id, transfer_id, action.file_index, path.name)
                 if lane.swarm_origin is not None and lane.swarm_group is not None:

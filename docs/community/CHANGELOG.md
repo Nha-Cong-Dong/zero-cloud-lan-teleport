@@ -5,6 +5,16 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+### Added
+- **Mở rộng luồng bền vững đa tệp (`stream-v1`) và đa luồng TCP (`multi-stream-v1`) tương thích ngược `protocol = 1` trên Máy tính & Android:** giữ một kết nối dữ liệu bền vững suốt lượt gửi nhiều file kết hợp đường ống 8 file nhỏ / `2 MiB` để bỏ bắt tay TLS lặp lại, và tự chia 2–3 luồng TCP song song cho file lớn từ `16 MiB` trở lên với bộ đệm sắp thứ tự hữu hạn giúp tốc độ truyền Wi-Fi tăng mạnh mà RAM vẫn phẳng và tương thích hoàn toàn với phiên bản cũ.
+- **Bộ đo hiệu năng Wi-Fi mô phỏng (`tools/bench_wifi.py`):** đo so sánh trực tiếp trước/sau cho tệp lớn, lô nhiều file nhỏ và Web Guest HTTP trên hồ sơ Wi-Fi 5 mô phỏng.
+
+### Changed
+- **Tối ưu tầng vận chuyển & đĩa trên Máy tính (`net/connection*.py`, `app/storage*.py`, `app/transfers*.py`):** bật `TCP_NODELAY` + OS `SO_KEEPALIVE`, truyền đoạn `256 KiB` không sao chép đệm thừa khi không giới hạn tốc độ, gối đầu đọc mạng với băm SHA-256 ngoài event loop, cấp phát trước vùng đĩa không đổi kích thước tệp, nâng chu kỳ `fsync` lên `24` khối / hàng đợi ghi `12` khối, bỏ dò delta cho file `<= 1 MiB` và gộp ghi `delta_index.json`.
+- **Tối ưu Web Guest HTTP (`net/web_guest*.py`):** bật HTTP/1.1 Keep-Alive tái sử dụng kết nối TCP, tăng cỡ đoạn đọc/ghi lên `256 KiB`, đẩy toàn bộ I/O đĩa + ZIP CRC32 + ghi/băm tải lên ra ngoài event loop và tiết chế tần suất cập nhật tiến độ.
+- **Tối ưu ứng dụng Android (`android/net/`, `android/app/`):** bật `TCP_NODELAY` / `SO_KEEPALIVE`, bộ đệm I/O `256 KiB` bỏ copy mảng 1 MiB khi gửi khối, đọc trước 1 khối ở chiều gửi, tách đường ống đọc+băm và ghi đĩa ở chiều nhận và bật `useFastSmall` cho file nhỏ.
+- **Chống treo Wi-Fi & ưu tiên dây mạng LAN (`core/keepalive.py`, `net/connection_control.py`, `core/discovery.py`, `app/node*.py`):** tự rút ngắn nhịp kiểm soát kết nối xuống `4 s / 12 s` khi đang truyền file, đo độ trễ RTT trung bình động (EWMA), chủ động gửi `ping` thăm dò hạn `4 s` khi đổi mạng hoặc máy vừa thức dậy và ưu tiên card dây Ethernet trước Wi-Fi.
+
 ## [android-v2.2.0] - 2026-12-14
 
 ### Added

@@ -31,6 +31,7 @@ from teleport.app.node_types import (
 from teleport.app.pairing import PairingFinished, PairingOutcome
 from teleport.app.settings import SettingsSaveError
 from teleport.core.chat_history import ChatDeliveryStatus, ChatDirection, ChatMessageEntry
+from teleport.core.discovery import rank_peer_addresses
 from teleport.core.links import (
     CancelConnect,
     CloseConnection,
@@ -84,6 +85,14 @@ def control_connection(self: Node, device_id: str) -> Connection | None:
     links: LinkTracker = self._need(self._links)
     conn_id = links.connected().get(device_id)
     return None if conn_id is None else self._conns.get(conn_id)
+
+
+def peer_rtt_ms(self: Node, device_id: str) -> float | None:
+    """Độ trễ khứ hồi EWMA (ms) của kết nối điều khiển hiện tại tới thiết bị; None nếu chưa đo được."""
+    links: LinkTracker = self._need(self._links)
+    conn_id = links.connected().get(device_id)
+    ch = None if conn_id is None else self._channels.get(conn_id)
+    return None if ch is None else ch.rtt_ms
 
 
 async def send_chat_text(
@@ -589,11 +598,18 @@ async def _run_control(self: Node, device_id: str, conn_id: int, conn: Connectio
     """Chạy `ControlChannel` tới khi kết nối kết thúc rồi báo tracker."""
     import teleport.app.node as _node
 
+    channel = _node.ControlChannel(conn)
+    if hasattr(channel, "set_active_mode"):
+        channel.set_active_mode(
+            lambda: self._transfers is not None and self._transfers.has_active_for(device_id)
+        )
+    self._channels[conn_id] = channel
     try:
         on_message = functools.partial(self._on_control_message, device_id, conn_id)
-        reason = await _node.ControlChannel(conn).run(on_message)
+        reason = await channel.run(on_message)
         log.debug("kết nối điều khiển %d với %s kết thúc: %s", conn_id, device_id[:8], reason.value)
     finally:
+        self._channels.pop(conn_id, None)
         self._conns.pop(conn_id, None)
         # Báo cả khi đang đóng, để `connected_devices()` rỗng sau `close()`; lúc đó
         # `_emit` không phát sự kiện và `_apply` không mở kết nối mới.
@@ -639,8 +655,12 @@ def _on_control_message(self: Node, device_id: str, conn_id: int, msg: object) -
 
 
 def _transfer_hold(self: Node, device_id: str, held: bool) -> None:
-    """`TransferManager`: thiết bị có/hết lượt truyền dở → giữ/thả địa chỉ ở tracker."""
+    """`TransferManager`: thiết bị có/hết lượt truyền dở → giữ/thả địa chỉ ở tracker và đổi nhịp keepalive."""
     if self._links is not None:
+        conn_id = self._links.connected().get(device_id)
+        ch = None if conn_id is None else self._channels.get(conn_id)
+        if ch is not None and hasattr(ch, "notify_activity_changed"):
+            ch.notify_activity_changed()
         # `hold` chỉ trả `Connect` (không `Notify`), nên không sinh lời gọi lồng vào
         # TransferManager.
         self._apply(self._links.hold(device_id, held, self._now()))
@@ -661,8 +681,9 @@ async def _link_out(self: Node, action: Connect) -> None:
     else:
         try:
             # Gọi trực tiếp (không bọc task): không có khe hở giữa lúc trả về và lúc đăng ký.
+            ranked_addrs, _ = rank_peer_addresses(action.addresses, self._wired_ips)
             conn = await _node.open_control(
-                list(action.addresses), action.port, self._identity, self._hello, device.cert_pem
+                list(ranked_addrs), action.port, self._identity, self._hello, device.cert_pem
             )
         except ConnectError as e:
             for cls, value in _CONNECT_RESULTS:

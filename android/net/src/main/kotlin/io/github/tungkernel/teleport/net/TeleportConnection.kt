@@ -12,6 +12,7 @@ import io.github.tungkernel.teleport.core.MessageError
 import io.github.tungkernel.teleport.core.Messages
 import io.github.tungkernel.teleport.core.Ping
 import io.github.tungkernel.teleport.core.Pong
+import io.github.tungkernel.teleport.core.StreamBlockHeader
 import io.github.tungkernel.teleport.core.UnknownMessageType
 import io.github.tungkernel.teleport.core.WireMessage
 import kotlinx.coroutines.CancellationException
@@ -142,7 +143,7 @@ class TeleportConnection internal constructor(
             }
         }
 
-    /** Ghi một khối dữ liệu theo đoạn tối đa 64 KiB, gọi [beforeChunk] trước mỗi đoạn payload. */
+    /** Ghi một khối dữ liệu: không copy ghép 1 MiB, dùng 1 watchdog duy nhất và giảm flush trên Wi-Fi. */
     suspend fun writeBlock(
         header: BlockHeader,
         payload: ByteArray,
@@ -152,10 +153,59 @@ class TeleportConnection internal constructor(
             "độ dài payload (${payload.size}) khác header (${header.length})"
         }
         val headerBytes = Blocks.packHeader(header.index, header.length, header.sha256)
-        val combined = ByteArray(headerBytes.size + payload.size)
-        headerBytes.copyInto(combined, destinationOffset = 0)
-        payload.copyInto(combined, destinationOffset = headerBytes.size)
-        writeFrameBytes(combined, chunkPayloadOffset = headerBytes.size, beforeChunk = beforeChunk)
+        writeSplitFrame(headerBytes, payload, beforeChunk)
+    }
+
+    /** Đọc khung khối `stream-v1` `[45B header][payload]`; trả `null` khi EOF sạch ở ranh giới khung. */
+    suspend fun readStreamBlock(): Pair<StreamBlockHeader, ByteArray>? =
+        withContext(ioDispatcher) {
+            try {
+                val first = input.read()
+                if (first < 0) {
+                    return@withContext null
+                }
+                onReceived?.invoke()
+                val headerBytes = ByteArray(Blocks.STREAM_BLOCK_HEADER_SIZE)
+                headerBytes[0] = first.toByte()
+                readExactInto(
+                    input = input,
+                    target = headerBytes,
+                    offset = 1,
+                    length = Blocks.STREAM_BLOCK_HEADER_SIZE - 1,
+                    onProgress = { onReceived?.invoke() },
+                )
+                val header = Blocks.parseStreamHeader(headerBytes)
+                val payload = ByteArray(header.length)
+                readExactInto(
+                    input = input,
+                    target = payload,
+                    offset = 0,
+                    length = header.length,
+                    onProgress = { onReceived?.invoke() },
+                )
+                header to payload
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: BlockError) {
+                throw ConnectionLostError("header khối stream không hợp lệ: ${e.message}", e)
+            } catch (e: EOFException) {
+                throw ConnectionLostError("kết nối đứt giữa khung khối stream", e)
+            } catch (e: IOException) {
+                throw ConnectionLostError("đọc khối stream thất bại: ${e.message}", e)
+            }
+        }
+
+    /** Ghi khung khối `stream-v1` (`0x04`) không copy payload 1 MiB. */
+    suspend fun writeStreamBlock(
+        header: StreamBlockHeader,
+        payload: ByteArray,
+        beforeChunk: (suspend (Int) -> Unit)? = null,
+    ) {
+        require(payload.size == header.length) {
+            "độ dài payload (${payload.size}) khác header (${header.length})"
+        }
+        val headerBytes = Blocks.packStreamHeader(header.fileIndex, header.index, header.length, header.sha256)
+        writeSplitFrame(headerBytes, payload, beforeChunk)
     }
 
     /** Đóng kết nối có thứ tự (`close_notify` nếu còn ghi được). An toàn khi gọi lặp. */
@@ -203,6 +253,68 @@ class TeleportConnection internal constructor(
             socket.close()
         } catch (_: IOException) {
             // An toàn khi gọi lặp.
+        }
+    }
+
+    private suspend fun writeSplitFrame(
+        headerBytes: ByteArray,
+        payload: ByteArray,
+        beforeChunk: (suspend (Int) -> Unit)?,
+    ) {
+        if (isClosed) {
+            throw ConnectionLostError("kết nối đã đóng")
+        }
+        writeMutex.withLock {
+            if (isClosed) {
+                throw ConnectionLostError("kết nối đã đóng")
+            }
+            if (beforeChunk == null) {
+                writeWithTimeout {
+                    writeBytesNoFlush(headerBytes, 0, headerBytes.size)
+                    var pos = 0
+                    while (pos < payload.size) {
+                        val len = minOf(SEND_CHUNK_FAST, payload.size - pos)
+                        writeBytesNoFlush(payload, pos, len)
+                        pos += len
+                    }
+                    flushDirect()
+                }
+            } else {
+                writeWithTimeout {
+                    writeBytesNoFlush(headerBytes, 0, headerBytes.size)
+                }
+                var pos = 0
+                while (pos < payload.size) {
+                    val len = minOf(SEND_CHUNK_SIZE, payload.size - pos)
+                    beforeChunk(len)
+                    writeWithTimeout {
+                        writeBytesDirect(payload, pos, len)
+                    }
+                    pos += len
+                }
+            }
+        }
+    }
+
+    private fun writeBytesNoFlush(
+        data: ByteArray,
+        offset: Int,
+        len: Int,
+    ) {
+        try {
+            output.write(data, offset, len)
+            onSent?.invoke()
+        } catch (e: IOException) {
+            throw ConnectionLostError("ghi dữ liệu thất bại: ${e.message}", e)
+        }
+    }
+
+    private fun flushDirect() {
+        try {
+            output.flush()
+            onSent?.invoke()
+        } catch (e: IOException) {
+            throw ConnectionLostError("ghi dữ liệu thất bại: ${e.message}", e)
         }
     }
 
@@ -304,8 +416,9 @@ class TeleportConnection internal constructor(
 
     companion object {
         const val SEND_CHUNK_SIZE: Int = 64 * 1024
+        const val SEND_CHUNK_FAST: Int = 256 * 1024
         const val DEFAULT_IO_TIMEOUT_MS: Int = 30_000
-        private const val IO_BUFFER_SIZE: Int = 64 * 1024
+        private const val IO_BUFFER_SIZE: Int = 256 * 1024
         private const val CLOSE_TIMEOUT_MS: Int = 3_000
         private const val DRAIN_TIMEOUT_MS: Int = 15_000
         private const val DRAIN_BUF_SIZE: Int = 4096

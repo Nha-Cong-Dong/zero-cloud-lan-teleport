@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 from teleport.net import web_guest_auth as _auth
 from teleport.net import web_guest_files as _files
 from teleport.net import web_guest_hub as _hub
+from teleport.net.connection_types import _configure_tcp_socket
 from teleport.net.web_guest_assets import WEB_GUEST_PIN_HTML
 from teleport.net.web_guest_types import (
     _ALLOWED_ACCENTS as _ALLOWED_ACCENTS,
@@ -66,6 +67,12 @@ from teleport.net.web_guest_types import (
     HOST_CHUNK_CACHE_MAX_BYTES as HOST_CHUNK_CACHE_MAX_BYTES,
 )
 from teleport.net.web_guest_types import (
+    KEEP_ALIVE_MAX_REQUESTS as KEEP_ALIVE_MAX_REQUESTS,
+)
+from teleport.net.web_guest_types import (
+    KEEP_ALIVE_TIMEOUT as KEEP_ALIVE_TIMEOUT,
+)
+from teleport.net.web_guest_types import (
     MAX_AUTH_BODY_BYTES as MAX_AUTH_BODY_BYTES,
 )
 from teleport.net.web_guest_types import (
@@ -88,6 +95,15 @@ from teleport.net.web_guest_types import (
 )
 from teleport.net.web_guest_types import (
     UPLOAD_APPROVAL_TIMEOUT as UPLOAD_APPROVAL_TIMEOUT,
+)
+from teleport.net.web_guest_types import (
+    WEB_READER_LIMIT as WEB_READER_LIMIT,
+)
+from teleport.net.web_guest_types import (
+    WEB_WRITE_HIGH as WEB_WRITE_HIGH,
+)
+from teleport.net.web_guest_types import (
+    WEB_WRITE_LOW as WEB_WRITE_LOW,
 )
 from teleport.net.web_guest_types import (
     GuestScope as GuestScope,
@@ -189,6 +205,7 @@ class WebGuestHttpServer:
         self._one_shot_task: asyncio.Task[None] | None = None
         self._active_connections: set[asyncio.StreamWriter] = set()
         self._sse_writers: set[asyncio.StreamWriter] = set()
+        self._keep_alive_writers: set[asyncio.StreamWriter] = set()
         self._last_notified_clients: int = 0
         self._hub = WebHubState()
         self._chunk_cache = _HostChunkCache()
@@ -451,7 +468,7 @@ class WebGuestHttpServer:
     async def start(self, host: str = "0.0.0.0", port: int = 0) -> int:
         """Khởi động máy chủ HTTP trên cổng ngẫu nhiên hoặc chỉ định."""
         self.upload_dir.mkdir(parents=True, exist_ok=True)
-        self._server = await asyncio.start_server(self._handle_client, host, port)
+        self._server = await asyncio.start_server(self._handle_client, host, port, limit=WEB_READER_LIMIT)
         sockets = self._server.sockets
         if not sockets:
             raise RuntimeError("Không thể gắn socket cho máy chủ Web khách")
@@ -651,6 +668,11 @@ class WebGuestHttpServer:
             return
 
         client_ip = peer[0]
+        _configure_tcp_socket(writer.get_extra_info("socket"))
+        set_limits = getattr(writer.transport, "set_write_buffer_limits", None)
+        if callable(set_limits):
+            with contextlib.suppress(Exception):
+                set_limits(high=WEB_WRITE_HIGH, low=WEB_WRITE_LOW)
         try:
             ip_obj = ipaddress.ip_address(client_ip)
             # Chỉ chấp nhận kết nối từ mạng nội bộ, loopback hoặc dải CGNAT (100.64.0.0/10)
@@ -665,165 +687,209 @@ class WebGuestHttpServer:
                 )
                 return
 
-            self._last_activity = time.monotonic()
+            for req_idx in range(KEEP_ALIVE_MAX_REQUESTS):
+                if self._closed or writer.is_closing():
+                    break
+                self._keep_alive_writers.discard(writer)
+                header_timeout = _HTTP_HEADER_TIMEOUT if req_idx == 0 else KEEP_ALIVE_TIMEOUT
 
-            # Đọc dòng yêu cầu đầu tiên và tiêu đề với giới hạn thời gian và số lượng
-            try:
-                async with asyncio.timeout(_HTTP_HEADER_TIMEOUT):
-                    req_line_bytes = await reader.readline()
-                    if not req_line_bytes:
-                        return
-                    req_line = req_line_bytes.decode("latin1", errors="replace").strip()
-                    parts = req_line.split()
-                    if len(parts) < 2:
-                        await self._send_response(writer, 400, "text/plain", b"Bad Request\n")
-                        return
-
-                    method, raw_path = parts[0].upper(), parts[1]
-                    parsed_url = urllib.parse.urlsplit(raw_path)
-                    path = parsed_url.path
-                    query = urllib.parse.parse_qs(parsed_url.query)
-
-                    headers: dict[str, str] = {}
-                    header_count = 0
-                    while True:
-                        line_bytes = await reader.readline()
-                        if not line_bytes or line_bytes in (b"\r\n", b"\n"):
+                # Đọc dòng yêu cầu đầu tiên và tiêu đề với giới hạn thời gian và số lượng
+                try:
+                    async with asyncio.timeout(header_timeout):
+                        req_line_bytes = await reader.readline()
+                        if not req_line_bytes:
                             break
-                        header_count += 1
-                        if header_count > _MAX_HTTP_HEADERS:
-                            await self._send_response(writer, 431, "text/plain", b"Too Many Headers\n")
-                            return
-                        line = line_bytes.decode("latin1", errors="replace").strip()
-                        if ":" in line:
-                            k, v = line.split(":", 1)
-                            headers[k.strip().lower()] = v.strip()
-            except TimeoutError:
-                return
+                        req_line = req_line_bytes.decode("latin1", errors="replace").strip()
+                        parts = req_line.split()
+                        if len(parts) < 2:
+                            await self._send_response(writer, 400, "text/plain", b"Bad Request\n")
+                            break
 
-            # Tài nguyên tĩnh công khai (logo, manifest, biểu tượng PWA & font tiêu đề)
-            if method == "GET" and path in _PUBLIC_STATIC:
-                mime, payload_bytes = _PUBLIC_STATIC[path]
-                await self._send_response(
-                    writer,
-                    200,
-                    mime,
-                    payload_bytes,
-                    extra_headers={"Cache-Control": "public, max-age=3600"},
+                        method, raw_path = parts[0].upper(), parts[1]
+                        http_ver = parts[2].upper() if len(parts) >= 3 else "HTTP/1.0"
+                        parsed_url = urllib.parse.urlsplit(raw_path)
+                        path = parsed_url.path
+                        query = urllib.parse.parse_qs(parsed_url.query)
+
+                        headers: dict[str, str] = {}
+                        header_count = 0
+                        while True:
+                            line_bytes = await reader.readline()
+                            if not line_bytes or line_bytes in (b"\r\n", b"\n"):
+                                break
+                            header_count += 1
+                            if header_count > _MAX_HTTP_HEADERS:
+                                await self._send_response(writer, 431, "text/plain", b"Too Many Headers\n")
+                                return
+                            line = line_bytes.decode("latin1", errors="replace").strip()
+                            if ":" in line:
+                                k, v = line.split(":", 1)
+                                headers[k.strip().lower()] = v.strip()
+                except TimeoutError:
+                    break
+
+                self._last_activity = time.monotonic()
+
+                conn_hdr = headers.get("connection", "").lower()
+                wants_keep_alive = (http_ver == "HTTP/1.1" and "close" not in conn_hdr) or (
+                    http_ver == "HTTP/1.0" and "keep-alive" in conn_hdr
                 )
-                return
-            if method == "GET" and path == "/bricolage.ttf":
-                if self._font_bytes:
+                allow_keep_alive = (
+                    wants_keep_alive
+                    and req_idx + 1 < KEEP_ALIVE_MAX_REQUESTS
+                    and not self.one_shot
+                    and (
+                        (
+                            method == "GET"
+                            and (
+                                path in _PUBLIC_STATIC
+                                or path in ("/bricolage.ttf", "/api/files", "/api/texts")
+                                or path.startswith("/api/download/")
+                            )
+                        )
+                        or (method == "POST" and path == "/api/upload" and "content-length" in headers)
+                    )
+                )
+                if allow_keep_alive:
+                    self._keep_alive_writers.add(writer)
+
+                # Tài nguyên tĩnh công khai (logo, manifest, biểu tượng PWA & font tiêu đề)
+                if method == "GET" and path in _PUBLIC_STATIC:
+                    mime, payload_bytes = _PUBLIC_STATIC[path]
                     await self._send_response(
                         writer,
                         200,
-                        "font/ttf",
-                        self._font_bytes,
-                        extra_headers={"Cache-Control": "public, max-age=86400"},
+                        mime,
+                        payload_bytes,
+                        extra_headers={"Cache-Control": "public, max-age=3600"},
                     )
-                else:
-                    await self._send_response(writer, 404, "text/plain", b"Not Found\n")
-                return
+                    if writer not in self._keep_alive_writers:
+                        break
+                    continue
+                if method == "GET" and path == "/bricolage.ttf":
+                    if self._font_bytes:
+                        await self._send_response(
+                            writer,
+                            200,
+                            "font/ttf",
+                            self._font_bytes,
+                            extra_headers={"Cache-Control": "public, max-age=86400"},
+                        )
+                    else:
+                        await self._send_response(writer, 404, "text/plain", b"Not Found\n")
+                    if writer not in self._keep_alive_writers:
+                        break
+                    continue
 
-            # Xác thực qua PIN 6 số (khi có bật `pin`) hoặc kiểm tra token
-            cookie_token = self._extract_cookie(headers, "teleport_token")
-            if method == "POST" and path == "/api/auth" and self.pin is not None:
-                await self._handle_post_auth(client_ip, headers, reader, writer)
-                return
+                # Xác thực qua PIN 6 số (khi có bật `pin`) hoặc kiểm tra token
+                cookie_token = self._extract_cookie(headers, "teleport_token")
+                if method == "POST" and path == "/api/auth" and self.pin is not None:
+                    await self._handle_post_auth(client_ip, headers, reader, writer)
+                    break
 
-            if (
-                method == "GET"
-                and path in ("/", "/index.html")
-                and self.pin is not None
-                and "token" not in query
-            ):
-                if self._is_ip_locked(client_ip):
-                    log.warning("IP %s bị tạm khóa do nhập sai mã kết nối nhiều lần", client_ip)
-                    await self._send_error(
-                        writer,
-                        429,
-                        headers,
-                        path,
-                        "Bạn đã nhập sai mã kết nối quá nhiều lần. Vui lòng thử lại sau.",
-                    )
-                    return
-                if not self._token_matches(cookie_token):
-                    if self._consumed:
+                if (
+                    method == "GET"
+                    and path in ("/", "/index.html")
+                    and self.pin is not None
+                    and "token" not in query
+                ):
+                    if self._is_ip_locked(client_ip):
+                        log.warning("IP %s bị tạm khóa do nhập sai mã kết nối nhiều lần", client_ip)
                         await self._send_error(
                             writer,
-                            410,
+                            429,
                             headers,
                             path,
-                            "Phiên chỉ dùng 1 lượt đã kết thúc.",
-                            json_error=True,
+                            "Bạn đã nhập sai mã kết nối quá nhiều lần. Vui lòng thử lại sau.",
                         )
-                        return
+                        break
+                    if not self._token_matches(cookie_token):
+                        if self._consumed:
+                            await self._send_error(
+                                writer,
+                                410,
+                                headers,
+                                path,
+                                "Phiên chỉ dùng 1 lượt đã kết thúc.",
+                                json_error=True,
+                            )
+                            break
+                        await self._send_response(
+                            writer,
+                            200,
+                            "text/html; charset=utf-8",
+                            self._inject_appearance(WEB_GUEST_PIN_HTML),
+                            extra_headers={"Cache-Control": "no-store"},
+                        )
+                        break
+                    req_token = cookie_token
+                else:
+                    req_token = query.get("token", [""])[0] or cookie_token
+
+                auth_error = self._verify_client_auth(client_ip, req_token)
+                if auth_error is not None:
+                    if auth_error == 429:
+                        log.warning("IP %s bị tạm khóa do nhập sai mã kết nối nhiều lần", client_ip)
+                        await self._send_error(
+                            writer,
+                            429,
+                            headers,
+                            path,
+                            "Bạn đã nhập sai mã kết nối quá nhiều lần. Vui lòng thử lại sau.",
+                        )
+                    else:
+                        log.warning("Yêu cầu từ %s có mã token không hợp lệ hoặc bị thiếu", client_ip)
+                        await self._send_error(
+                            writer,
+                            403,
+                            headers,
+                            path,
+                            "Liên kết không hợp lệ hoặc đã hết hạn. Hãy quét lại mã QR trên máy chia sẻ.",
+                        )
+                    break
+
+                # Xử lý các tuyến đường
+                if method != "OPTIONS" and self._consumed:
+                    await self._send_error(
+                        writer,
+                        410,
+                        headers,
+                        path,
+                        "Phiên chỉ dùng 1 lượt đã kết thúc.",
+                        json_error=True,
+                    )
+                    break
+
+                peer_id = self._resolve_peer_id(headers)
+
+                if method == "GET":
+                    await self._handle_get(client_ip, peer_id, path, query, headers, reader, writer)
+                elif method == "POST":
+                    await self._handle_post(client_ip, peer_id, path, query, headers, reader, writer)
+                elif method == "OPTIONS":
                     await self._send_response(
                         writer,
                         200,
-                        "text/html; charset=utf-8",
-                        self._inject_appearance(WEB_GUEST_PIN_HTML),
-                        extra_headers={"Cache-Control": "no-store"},
-                    )
-                    return
-                req_token = cookie_token
-            else:
-                req_token = query.get("token", [""])[0] or cookie_token
-
-            auth_error = self._verify_client_auth(client_ip, req_token)
-            if auth_error is not None:
-                if auth_error == 429:
-                    log.warning("IP %s bị tạm khóa do nhập sai mã kết nối nhiều lần", client_ip)
-                    await self._send_error(
-                        writer,
-                        429,
-                        headers,
-                        path,
-                        "Bạn đã nhập sai mã kết nối quá nhiều lần. Vui lòng thử lại sau.",
+                        "text/plain",
+                        b"",
+                        extra_headers={"Allow": "GET, POST, OPTIONS"},
                     )
                 else:
-                    log.warning("Yêu cầu từ %s có mã token không hợp lệ hoặc bị thiếu", client_ip)
-                    await self._send_error(
-                        writer,
-                        403,
-                        headers,
-                        path,
-                        "Liên kết không hợp lệ hoặc đã hết hạn. Hãy quét lại mã QR trên máy chia sẻ.",
-                    )
-                return
+                    await self._send_response(writer, 405, "text/plain", b"Method Not Allowed\n")
 
-            # Xử lý các tuyến đường
-            if method != "OPTIONS" and self._consumed:
-                await self._send_error(
-                    writer,
-                    410,
-                    headers,
-                    path,
-                    "Phiên chỉ dùng 1 lượt đã kết thúc.",
-                    json_error=True,
-                )
-                return
-
-            peer_id = self._resolve_peer_id(headers)
-
-            if method == "GET":
-                await self._handle_get(client_ip, peer_id, path, query, headers, reader, writer)
-            elif method == "POST":
-                await self._handle_post(client_ip, peer_id, path, query, headers, reader, writer)
-            elif method == "OPTIONS":
-                await self._send_response(
-                    writer,
-                    200,
-                    "text/plain",
-                    b"",
-                    extra_headers={"Allow": "GET, POST, OPTIONS"},
-                )
-            else:
-                await self._send_response(writer, 405, "text/plain", b"Method Not Allowed\n")
+                if (
+                    writer in self._sse_writers
+                    or writer not in self._keep_alive_writers
+                    or self._consumed
+                    or self._closed
+                    or writer.is_closing()
+                ):
+                    break
 
         except Exception as e:
             log.error("Lỗi xử lý yêu cầu HTTP từ %s: %s", client_ip, e)
         finally:
+            self._keep_alive_writers.discard(writer)
             if writer not in self._sse_writers:
                 await self._close_writer(writer, reader=reader)
                 self._active_connections.discard(writer)

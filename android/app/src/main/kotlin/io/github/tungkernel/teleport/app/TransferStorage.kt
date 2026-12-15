@@ -26,6 +26,7 @@ internal class StagingFileSession(
     val partFile: File = File(transferDir, "file_$fileIndex.part")
     val stateFile: File = File(transferDir, "file_$fileIndex.state")
     val blockCount: Int = Blocks.blockCount(fileSize)
+    private val useFastSmall: Boolean = blockCount <= 1
 
     var bitfield: Bitfield = Bitfield(blockCount)
         private set
@@ -44,6 +45,10 @@ internal class StagingFileSession(
         }
         if (!transferDir.exists() && !transferDir.mkdirs() && !transferDir.exists()) {
             error("Không tạo được thư mục tạm: $transferDir")
+        }
+        if (useFastSmall) {
+            resetCleanState()
+            return
         }
         val canReplay = partFile.exists() && stateFile.exists() && stateFile.length() >= ResumeState.HEADER_SIZE
         if (canReplay && tryReplayExistingState()) {
@@ -81,8 +86,10 @@ internal class StagingFileSession(
             return
         }
         partRaf?.fd?.sync()
-        val markRecord = ResumeState.encodeMark(pendingMarks)
-        appendToStateFile(markRecord)
+        if (!useFastSmall) {
+            val markRecord = ResumeState.encodeMark(pendingMarks)
+            appendToStateFile(markRecord)
+        }
         pendingMarks.clear()
         unsyncedCount = 0
     }
@@ -143,13 +150,17 @@ internal class StagingFileSession(
         for (idx in indices) {
             bitfield.clear(idx)
         }
-        appendToStateFile(ResumeState.encodeClear(indices))
+        if (!useFastSmall) {
+            appendToStateFile(ResumeState.encodeClear(indices))
+        }
     }
 
     fun clearAllBlocks() {
         bitfield = Bitfield(blockCount)
         leaves = ByteArray(blockCount * Blocks.DIGEST_SIZE)
-        appendToStateFile(ResumeState.encodeClearAll())
+        if (!useFastSmall) {
+            appendToStateFile(ResumeState.encodeClearAll())
+        }
     }
 
     fun closeHandles() {
@@ -216,17 +227,24 @@ internal class StagingFileSession(
         if (partFile.exists()) {
             partFile.delete()
         }
-        val header = ResumeState.encodeHeader(transferId, fileIndex, fileSize)
-        FileOutputStream(stateFile, false).use { fos ->
-            fos.write(header)
-            fos.flush()
-            fos.fd.sync()
-        }
-        partRaf =
-            RandomAccessFile(partFile, "rw").also { raf ->
-                raf.setLength(fileSize)
-                raf.fd.sync()
+        if (useFastSmall) {
+            if (stateFile.exists()) {
+                stateFile.delete()
             }
+            partRaf = RandomAccessFile(partFile, "rw")
+        } else {
+            val header = ResumeState.encodeHeader(transferId, fileIndex, fileSize)
+            FileOutputStream(stateFile, false).use { fos ->
+                fos.write(header)
+                fos.flush()
+                fos.fd.sync()
+            }
+            partRaf =
+                RandomAccessFile(partFile, "rw").also { raf ->
+                    raf.setLength(fileSize)
+                    raf.fd.sync()
+                }
+        }
         bitfield = Bitfield(blockCount)
         leaves = ByteArray(blockCount * Blocks.DIGEST_SIZE)
     }

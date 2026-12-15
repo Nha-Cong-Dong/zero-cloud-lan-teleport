@@ -19,6 +19,7 @@ from teleport.core.messages import (
     Cancel,
     Complete,
     DataOpen,
+    DataStreamOpen,
     DeltaMatch,
     DeltaProbe,
     FileEntry,
@@ -32,7 +33,17 @@ from teleport.core.messages import (
 )
 
 # Đọc lúc dùng để test chỉnh được bằng monkeypatch. Thời gian tính bằng giây.
-SYNC_EVERY = 16  # protocol §4.3: `fsync` `.part` mỗi 16 khối (và khi đủ file)
+SYNC_EVERY = 24  # protocol §4.3: `fsync` `.part` mỗi 24 khối (và khi đủ file)
+DELTA_MIN_FILE_SIZE = BLOCK_SIZE + 1  # file ≤ 1 MiB (1 khối) bỏ qua dò delta để tránh tốn RTT Wi-Fi
+PIPE_MAX_FILES = 8  # stream-v1: số file mở song song tối đa trong cửa sổ pipeline
+PIPE_MAX_BYTES = 2 * 1024 * 1024  # stream-v1: trần byte mở song song trong pipeline (tập trung file nhỏ)
+MULTI_STREAM_MIN_BYTES = 16 * 1024 * 1024  # multi-stream-v1: ngưỡng kích hoạt ≥ 2 luồng TCP
+MULTI_STREAM_LARGE_BYTES = 64 * 1024 * 1024  # multi-stream-v1: ngưỡng kích hoạt 3 luồng TCP
+DEFAULT_LARGE_STREAMS = 3  # multi-stream-v1: số luồng mặc định cho file ≥ 64 MiB (an toàn AdmissionGate)
+MAX_REORDER_WINDOW = 8  # multi-stream-v1: trần lệch khối tối đa trong bộ đệm sắp thứ tự
+TOTAL_INFLIGHT_BLOCKS = 16  # trần chung (reorder + hàng ghi + băm) giữ RAM < 50 MB (mvp N3)
+STREAM_OPEN_STAGGER = 0.35  # giây rải khi mở luồng TCP phụ để không chạm PRIORITY_BURST_PER_IP
+STREAM_STALL_TIMEOUT = 8.0  # giây phát hiện lỗ hổng treo trong multi-stream để xin Resume bù
 MAX_BAD_BLOCKS = 3  # protocol §4.2: lần khối sai liên tiếp thứ 4 → hủy
 MAX_VERIFY_FAILURES = 3  # protocol §4.4 bước 5: lần đọc lại / Merkle sai thứ 4 → hủy
 MAX_QUEUED_OFFERS = 8  # protocol §3.3, §4.1: `offer` chưa trả lời mỗi thiết bị
@@ -272,6 +283,48 @@ class ReceiveBlocks:
 
 
 @dataclass(frozen=True, slots=True)
+class OpenDataStream:
+    """Mở kết nối dữ liệu bền vững `DataStreamOpen` cho lượt `stream-v1` / `multi-stream-v1`."""
+
+    device_id: str
+    control_id: int
+    message: DataStreamOpen
+
+
+@dataclass(frozen=True, slots=True)
+class StreamSendFile:
+    """Đẩy yêu cầu gửi các khối thiếu của `file_index` vào phiên luồng bền vững của lượt."""
+
+    device_id: str
+    transfer_id: str
+    file_index: int
+    seq: int
+    size: int
+    have: Bitfield
+    streams: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class StreamRecvReady:
+    """Báo phiên luồng nhận rằng `file_index` đã sẵn sàng nhận khung `0x04` cho các khối thiếu."""
+
+    device_id: str
+    transfer_id: str
+    file_index: int
+    size: int
+    have: Bitfield
+    streams: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class CloseDataStreams:
+    """Đóng/cắt toàn bộ kết nối `DataStreamOpen` gắn với lượt `(device_id, transfer_id)`."""
+
+    device_id: str
+    transfer_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class CreateTemp:
     """Tạo `.teleport/<transfer_id>/` và ghi `transfer.json` từ `offer`; thư mục đã có thì lỗi."""
 
@@ -464,6 +517,10 @@ TransferAction = (
     | CloseData
     | SendBlocks
     | ReceiveBlocks
+    | OpenDataStream
+    | StreamSendFile
+    | StreamRecvReady
+    | CloseDataStreams
     | CreateTemp
     | OpenPart
     | WriteBlock
@@ -873,6 +930,37 @@ class _Send:
     reported: TransferStatus | None = None
     delta_reused_bytes: int = 0
     paused: bool = False
+    stream_mode: bool = False
+    stream_seq: int = 0
+    stream_files_sent: set[int] = field(default_factory=set)
+    stream_retry_msg: DataStreamOpen | None = None
+
+
+@dataclass(slots=True, eq=False)
+class _PipeFile:
+    """Trạng thái một file nằm trong cửa sổ pipeline `stream-v1` của lượt nhận."""
+
+    file_index: int
+    size: int
+    n: int
+    bits: Bitfield
+    leaves: bytearray
+    have_count: int = 0
+    have_bytes: int = 0
+    pending: set[int] = field(default_factory=set)
+    pending_bytes: int = 0
+    unbatched: list[tuple[int, bytes]] = field(default_factory=list)
+    batches: dict[int, list[tuple[int, bytes]]] = field(default_factory=dict)
+    hw: int = -1
+    root: bytes | None = None
+    bad_count: int = 0
+    verify_failures: int = 0
+    rereading: bool = False
+    reread_ok: bool = False
+    finalizing: bool = False
+    delta_pending: bool = False
+    resume_sent: bool = False
+    streams: int = 1
 
 
 class _Phase(StrEnum):
@@ -928,6 +1016,13 @@ class _Recv:
     swarm_active: bool = False
     conn: _DataConn | None = None  # kết nối đang nhận
     reported: TransferStatus | None = None
+    stream_mode: bool = False
+    stream_seq: int = 0
+    stream_retry_msg: DataStreamOpen | None = None
+    pipe: dict[int, _PipeFile] = field(default_factory=dict)
+    early_roots: dict[int, bytes] = field(default_factory=dict)
+    pipe_next: int = 0
+    next_finalize: int = 0
 
 
 _Transfer = _Send | _Recv
@@ -939,6 +1034,7 @@ class _Peer:
 
     device_id: str
     control: tuple[int, bool] | None = None  # (control_id, máy này là client)
+    caps: frozenset[str] = frozenset()
     next_seq: int = 1  # bên nhận
     max_seq: int = 0  # bên gửi
     pending: list[_DataConn] = field(default_factory=list)  # chờ `resume` (≤ MAX_PENDING_DATA)

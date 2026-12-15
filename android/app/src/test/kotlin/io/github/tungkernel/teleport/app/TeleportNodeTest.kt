@@ -142,6 +142,8 @@ class TeleportNodeTest {
                 listOf(
                     io.github.tungkernel.teleport.core.MessageRules.CAP_SWARM_V1,
                     io.github.tungkernel.teleport.core.MessageRules.CAP_PAUSE_V1,
+                    io.github.tungkernel.teleport.core.MessageRules.CAP_STREAM_V1,
+                    io.github.tungkernel.teleport.core.MessageRules.CAP_MULTI_STREAM_V1,
                 ),
                 conn.peer.hello.capabilities,
             )

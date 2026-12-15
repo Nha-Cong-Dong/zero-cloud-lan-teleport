@@ -155,6 +155,9 @@ from teleport.core import (
 from teleport.core import (
     transfer_sender as _sender,
 )
+from teleport.core import (
+    transfer_stream as _stream,
+)
 from teleport.core.messages import (
     Accept,
     Cancel,
@@ -195,6 +198,12 @@ from teleport.core.transfer_types import (
     DATA_RETRY_MAX as DATA_RETRY_MAX,
 )
 from teleport.core.transfer_types import (
+    DEFAULT_LARGE_STREAMS as DEFAULT_LARGE_STREAMS,
+)
+from teleport.core.transfer_types import (
+    DELTA_MIN_FILE_SIZE as DELTA_MIN_FILE_SIZE,
+)
+from teleport.core.transfer_types import (
     MAX_BAD_BLOCKS as MAX_BAD_BLOCKS,
 )
 from teleport.core.transfer_types import (
@@ -207,7 +216,22 @@ from teleport.core.transfer_types import (
     MAX_REMEMBERED as MAX_REMEMBERED,
 )
 from teleport.core.transfer_types import (
+    MAX_REORDER_WINDOW as MAX_REORDER_WINDOW,
+)
+from teleport.core.transfer_types import (
     MAX_VERIFY_FAILURES as MAX_VERIFY_FAILURES,
+)
+from teleport.core.transfer_types import (
+    MULTI_STREAM_LARGE_BYTES as MULTI_STREAM_LARGE_BYTES,
+)
+from teleport.core.transfer_types import (
+    MULTI_STREAM_MIN_BYTES as MULTI_STREAM_MIN_BYTES,
+)
+from teleport.core.transfer_types import (
+    PIPE_MAX_BYTES as PIPE_MAX_BYTES,
+)
+from teleport.core.transfer_types import (
+    PIPE_MAX_FILES as PIPE_MAX_FILES,
 )
 from teleport.core.transfer_types import (
     RECONNECT_GRACE as RECONNECT_GRACE,
@@ -216,7 +240,16 @@ from teleport.core.transfer_types import (
     REMEMBER_TTL as REMEMBER_TTL,
 )
 from teleport.core.transfer_types import (
+    STREAM_OPEN_STAGGER as STREAM_OPEN_STAGGER,
+)
+from teleport.core.transfer_types import (
+    STREAM_STALL_TIMEOUT as STREAM_STALL_TIMEOUT,
+)
+from teleport.core.transfer_types import (
     SYNC_EVERY as SYNC_EVERY,
+)
+from teleport.core.transfer_types import (
+    TOTAL_INFLIGHT_BLOCKS as TOTAL_INFLIGHT_BLOCKS,
 )
 from teleport.core.transfer_types import (
     AskUser as AskUser,
@@ -235,6 +268,9 @@ from teleport.core.transfer_types import (
 )
 from teleport.core.transfer_types import (
     CloseData as CloseData,
+)
+from teleport.core.transfer_types import (
+    CloseDataStreams as CloseDataStreams,
 )
 from teleport.core.transfer_types import (
     CreateTemp as CreateTemp,
@@ -262,6 +298,9 @@ from teleport.core.transfer_types import (
 )
 from teleport.core.transfer_types import (
     OpenData as OpenData,
+)
+from teleport.core.transfer_types import (
+    OpenDataStream as OpenDataStream,
 )
 from teleport.core.transfer_types import (
     OpenPart as OpenPart,
@@ -304,6 +343,12 @@ from teleport.core.transfer_types import (
 )
 from teleport.core.transfer_types import (
     StatusChanged as StatusChanged,
+)
+from teleport.core.transfer_types import (
+    StreamRecvReady as StreamRecvReady,
+)
+from teleport.core.transfer_types import (
+    StreamSendFile as StreamSendFile,
 )
 from teleport.core.transfer_types import (
     SuspendTemp as SuspendTemp,
@@ -452,11 +497,17 @@ class TransferEngine:
         receiving: bool,
         delta_enabled: bool = False,
         swarm_enabled: bool = True,
+        stream_enabled: bool = True,
+        multi_stream_enabled: bool = True,
+        max_data_streams: int = DEFAULT_LARGE_STREAMS,
     ) -> None:
         self._own_id = validate_device_id(own_device_id)
         self._receiving = _check_bool("receiving", receiving)
         self._delta_enabled = _check_bool("delta_enabled", delta_enabled)
         self._swarm_enabled = _check_bool("swarm_enabled", swarm_enabled)
+        self._stream_enabled = _check_bool("stream_enabled", stream_enabled)
+        self._multi_stream_enabled = _check_bool("multi_stream_enabled", multi_stream_enabled)
+        self._max_data_streams = max(1, min(int(max_data_streams), 4))
         self._peers: dict[str, _Peer] = {}
         self._transfers: dict[TransferKey, _Transfer] = {}  # lượt chưa kết thúc, thứ tự tạo
         self._conns: dict[int, _DataConn] = {}  # mọi kết nối dữ liệu đang theo dõi
@@ -572,7 +623,15 @@ class TransferEngine:
                 times.append(peer.offline_since + _transfer.RECONNECT_GRACE)
         return min(times) if times else None
 
-    def control_up(self, device_id: str, control_id: int, client: bool, now: float) -> list[TransferAction]:
+    def control_up(
+        self,
+        device_id: str,
+        control_id: int,
+        client: bool,
+        now: float,
+        *,
+        peer_caps: frozenset[str] = frozenset(),
+    ) -> list[TransferAction]:
         """Có kết nối điều khiển `control_id` (đầu tiên hay thay thế): đồng bộ lại (protocol §6.3).
 
         `client`: máy này đã mở kết nối đó (kết nối dữ liệu đi theo chiều này, protocol §4.1).
@@ -597,14 +656,18 @@ class TransferEngine:
                 self._expire(t, now)
         self._drop_data(peer)
         peer.control = (control_id, client)
+        peer.caps = frozenset(peer_caps)
         peer.max_seq = 0
         peer.next_seq = 1
         for t in peer.transfers.values():
             if isinstance(t, _Send):
                 t.latest = None
+                t.stream_seq = 0
+                t.stream_files_sent.clear()
             else:
                 t.sent_resume = False
                 t.last_resume = None
+                t.stream_seq = 0
         peer.offline_since = None
         peer.open_failures = 0
         peer.unreachable_reported = False
@@ -622,7 +685,12 @@ class TransferEngine:
         running = peer.running
         if running is not None and running.created:
             self._send(peer, Accept(running.key.transfer_id))
-            if (
+            if not running.swarm_active and _stream.peer_supports_stream(self, peer):
+                if not running.stream_mode:
+                    _stream.stream_adopt_restored_recv(self, peer, running, now)
+                if not running.paused:
+                    _stream.stream_resync_recv(self, peer, running, now)
+            elif (
                 not running.paused
                 and not running.delta_pending
                 and (not running.swarm_active or running.n_f == 0 or running.have_count == running.n_f)
@@ -642,8 +710,11 @@ class TransferEngine:
         peer.control = None
         self._drop_data(peer)
         running = peer.running
-        if running is not None and running.unbatched:
-            self._push_batch(peer, running)
+        if running is not None:
+            if running.stream_mode:
+                _stream.stream_suspend_flush(self, peer, running)
+            elif running.unbatched:
+                self._push_batch(peer, running)
         if peer.transfers:
             peer.offline_since = now
         return self._finish()
@@ -793,6 +864,12 @@ class TransferEngine:
         t.paused = True
         if t.conn is not None:
             self._close_conn(t.conn)
+        if t.stream_mode:
+            t.stream_seq = 0
+            t.stream_retry_msg = None
+            if isinstance(t, _Send):
+                t.stream_files_sent.clear()
+            self._emit(CloseDataStreams(peer.device_id, t.key.transfer_id))
         if isinstance(t, _Send):
             t.retry_at = None
             t.retry_msg = None
@@ -801,7 +878,9 @@ class TransferEngine:
         t.open_wait_at = None
         t.want_resume = False
         t.last_resume = None
-        if t.unbatched:
+        if t.stream_mode:
+            _stream.stream_suspend_flush(self, peer, t)
+        elif t.unbatched:
             self._push_batch(peer, t)
 
     def _apply_resume(self, peer: _Peer, t: _Transfer, now: float, *, notify_peer: bool) -> None:
@@ -809,6 +888,10 @@ class TransferEngine:
         if notify_peer and peer.control is not None:
             self._send(peer, TransferResume(t.key.transfer_id))
         if isinstance(t, _Recv):
+            if t.stream_mode:
+                if t.phase is _Phase.RUNNING and peer.control is not None and t.created:
+                    _stream.stream_resync_recv(self, peer, t, now)
+                return
             if (
                 t.phase is _Phase.RUNNING
                 and peer.control is not None
@@ -872,17 +955,23 @@ class TransferEngine:
                     continue
                 if isinstance(t, _Send):
                     if t.retry_at is not None and t.retry_at <= now:
-                        msg = t.retry_msg
                         t.retry_at = None
-                        t.retry_msg = None
-                        if (
-                            msg is not None
-                            and peer.control is not None
-                            and peer.control[1]
-                            and t.conn is None
-                            and self._latest_is(t, msg.file_index, msg.resume_seq)
-                        ):
-                            self._emit(OpenData(device_id, peer.control[0], msg))
+                        if t.stream_mode and t.stream_retry_msg is not None:
+                            smsg = t.stream_retry_msg
+                            t.stream_retry_msg = None
+                            if peer.control is not None and peer.control[1] and t.stream_seq == smsg.seq:
+                                self._emit(OpenDataStream(device_id, peer.control[0], smsg))
+                        else:
+                            msg = t.retry_msg
+                            t.retry_msg = None
+                            if (
+                                msg is not None
+                                and peer.control is not None
+                                and peer.control[1]
+                                and t.conn is None
+                                and self._latest_is(t, msg.file_index, msg.resume_seq)
+                            ):
+                                self._emit(OpenData(device_id, peer.control[0], msg))
                     continue
                 if t.open_wait_at is not None and t.open_wait_at <= now:
                     # Máy này là server mà không có `data_open` khớp `resume` vừa gửi: hẹn `resume`
@@ -892,7 +981,17 @@ class TransferEngine:
                     t.resume_at = now + _retry_delay(t.idle_rounds)
                 if t.resume_at is not None and t.resume_at <= now:
                     t.resume_at = None
-                    if t.phase is _Phase.RUNNING:
+                    if t.stream_mode and t.stream_retry_msg is not None:
+                        smsg = t.stream_retry_msg
+                        t.stream_retry_msg = None
+                        if (
+                            t.phase is _Phase.RUNNING
+                            and peer.control is not None
+                            and peer.control[1]
+                            and t.stream_seq == smsg.seq
+                        ):
+                            self._emit(OpenDataStream(device_id, peer.control[0], smsg))
+                    elif t.phase is _Phase.RUNNING:
                         self._request_resume(peer, t, now)
             if (
                 peer.control is None
@@ -1093,6 +1192,10 @@ class TransferEngine:
             return TransferStatus.PAUSED
         if peer.control is None:
             return TransferStatus.RECONNECTING
+        if t.stream_mode:
+            if _stream.stream_is_verifying(t):
+                return TransferStatus.VERIFYING
+            return TransferStatus.RECONNECTING if failing else TransferStatus.TRANSFERRING
         if t.rereading or t.finalizing:
             return TransferStatus.VERIFYING
         return TransferStatus.RECONNECTING if failing else TransferStatus.TRANSFERRING
@@ -1111,6 +1214,11 @@ class TransferEngine:
                 if not t.verified[idx]
             )
             done = t.verified_bytes + in_flight_done
+        elif t.stream_mode:
+            file_index = t.file_index
+            have_b, pend_b = _stream.stream_recv_bytes(t)
+            done = t.verified_bytes + have_b
+            unsynced = pend_b
         else:
             file_index = t.file_index
             done = t.verified_bytes + t.have_bytes
@@ -1171,6 +1279,12 @@ class TransferEngine:
         info = self._info(t, status)
         if t.conn is not None:
             self._close_conn(t.conn)
+        if t.stream_mode:
+            t.stream_seq = 0
+            t.stream_retry_msg = None
+            if isinstance(t, _Send):
+                t.stream_files_sent.clear()
+            self._emit(CloseDataStreams(peer.device_id, t.key.transfer_id))
         for conn in [c for c in peer.pending if c.key == t.key]:
             self._close_conn(conn)
         if isinstance(t, _Send):
@@ -1182,7 +1296,9 @@ class TransferEngine:
             if t.owns_temp:
                 t.owns_temp = False
                 if outcome is Outcome.SUSPENDED:
-                    if t.unbatched:
+                    if t.stream_mode:
+                        _stream.stream_suspend_flush(self, peer, t)
+                    elif t.unbatched:
                         self._push_batch(peer, t)  # `MARK` của các khối đã ghi bền trước khi dừng
                     self._emit(SuspendTemp(peer.device_id, t.key.transfer_id))
                 else:
@@ -1315,3 +1431,10 @@ class TransferEngine:
     _push_batch = _receiver._push_batch
     _bad_block = _receiver._bad_block
     _maybe_reread = _receiver._maybe_reread
+    # ---- Gắn từ _stream (`stream-v1` / `multi-stream-v1`) ----
+    stream_block_read = _stream.stream_block_read
+    stream_block_received = _stream.stream_block_received
+    stream_block_bad = _stream.stream_block_bad
+    stream_recover_recv = _stream.stream_recover_recv
+    outgoing_stream_opened = _stream.outgoing_stream_opened
+    outgoing_stream_failed = _stream.outgoing_stream_failed

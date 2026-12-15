@@ -5,6 +5,7 @@ import io.github.tungkernel.teleport.core.ClipReady
 import io.github.tungkernel.teleport.core.Clipboard
 import io.github.tungkernel.teleport.core.ConnectionKind
 import io.github.tungkernel.teleport.core.DataOpen
+import io.github.tungkernel.teleport.core.DataStreamOpen
 import io.github.tungkernel.teleport.core.DeviceCert
 import io.github.tungkernel.teleport.core.DiscoveredDevice
 import io.github.tungkernel.teleport.core.Hello
@@ -575,8 +576,11 @@ class TeleportNode(
                 runControlSession(conn, name, peerCert)
             }
             ConnectionKind.DATA -> {
-                val opening = conn.opening as? DataOpen ?: return
-                transferEngine.handleIncomingDataConnection(conn, opening)
+                when (val opening = conn.opening) {
+                    is DataOpen -> transferEngine.handleIncomingDataConnection(conn, opening)
+                    is DataStreamOpen -> transferEngine.handleIncomingStreamDataConnection(conn, opening)
+                    else -> conn.abort()
+                }
             }
         }
     }

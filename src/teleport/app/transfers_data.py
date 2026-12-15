@@ -21,7 +21,7 @@ from teleport.app.transfers_types import (
     _ReadJobs,
     _sha256,
 )
-from teleport.core.blocks import BlockError
+from teleport.core.blocks import BlockError, BlockHeader
 from teleport.core.transfer import CheckDelta, CheckSource, CheckSpace, OpenData, ReceiveBlocks, SendBlocks
 from teleport.net.connection import ConnectionLostError, IdentityMismatch, VersionMismatch
 
@@ -118,14 +118,19 @@ async def _before_chunk(self: TransferManager, n: int) -> None:
     bucket.take(n, self._loop.time())
 
 
+def _record_sent_bytes(self: TransferManager, pair: tuple[str, str], n: int) -> None:
+    """Ghi nhận nhanh số byte payload đã đẩy xuống kết nối khi không giới hạn tốc độ."""
+    if pair in self._sources:
+        self._payload_sent[pair] = self._payload_sent.get(pair, 0) + n
+
+
 async def _count_chunk(self: TransferManager, pair: tuple[str, str], n: int) -> None:
     """Móc `before_chunk` của một lượt gửi: giới hạn tốc độ, rồi cộng `n` vào `payload_sent`.
 
     Đếm trước khi đoạn được ghi (cận trên, `TransferFinished`); lượt đã kết thúc thì không đếm.
     """
     await self._before_chunk(n)
-    if pair in self._sources:
-        self._payload_sent[pair] = self._payload_sent.get(pair, 0) + n
+    _record_sent_bytes(self, pair, n)
 
 
 async def _acquire_send_slot(self: TransferManager, slot: _DataSlot) -> bool:
@@ -194,7 +199,9 @@ async def _send_file(self: TransferManager, slot: _DataSlot, a: SendBlocks, jobs
     if files is None or not 0 <= a.file_index < len(files):
         raise RuntimeError("không có file nguồn của lượt")
     source = files[a.file_index]
-    before_chunk = functools.partial(self._count_chunk, (device_id, a.transfer_id))
+    pair = (device_id, a.transfer_id)
+    before_chunk = functools.partial(self._count_chunk, pair)
+    on_bytes = functools.partial(_record_sent_bytes, self, pair)
     jobs.open = self._executor.submit(sources.SourceReader.open, source.path, source.entry)
     reader = await _job_result(jobs.open, _transfers.DISK_OP_TIMEOUT)
     missing = a.have.missing()
@@ -213,7 +220,10 @@ async def _send_file(self: TransferManager, slot: _DataSlot, a: SendBlocks, jobs
             raise RuntimeError("engine từ chối block_read")
         if slot.closed:  # kết quả có `CloseData` của kết nối này: không ghi khung
             return False
-        await slot.conn.write_block(index, digest, payload, before_chunk=before_chunk)
+        if self._bucket is None:
+            await slot.conn.write_block(index, digest, payload, on_bytes=on_bytes)
+        else:
+            await slot.conn.write_block(index, digest, payload, before_chunk=before_chunk)
         del payload
         index = following
     await slot.conn.close()  # hết khối: đóng gọn, bên nhận đọc hết phần đuôi
@@ -239,13 +249,27 @@ async def _close_reader(
         reader.close()
 
 
-async def _wait_write_room(self: TransferManager, slot: _DataSlot, pair: tuple[str, str]) -> None:
-    """Chờ hàng ghi của lượt có chỗ (< `WRITE_QUEUE_BLOCKS`); thức cả khi kết nối / hàng đĩa đóng."""
+def _has_write_room(self: TransferManager, pair: tuple[str, str], *, extra: int = 0) -> bool:
     import teleport.app.transfers as _transfers
 
+    lane = self._lanes.get(pair)
+    return (
+        lane is None
+        or lane.failed
+        or lane.closing
+        or lane.pending_writes + extra < _transfers.WRITE_QUEUE_BLOCKS
+    )
+
+
+async def _wait_write_room(
+    self: TransferManager, slot: _DataSlot, pair: tuple[str, str], *, extra: int = 0
+) -> None:
+    """Chờ hàng ghi của lượt có chỗ (`pending_writes + extra < WRITE_QUEUE_BLOCKS`)."""
     while not slot.closed:
+        if _has_write_room(self, pair, extra=extra):
+            return
         lane = self._lanes.get(pair)
-        if lane is None or lane.failed or lane.closing or lane.pending_writes < _transfers.WRITE_QUEUE_BLOCKS:
+        if lane is None:
             return
         slot.wake.clear()
         lane.waiters.add(slot.wake)
@@ -255,47 +279,148 @@ async def _wait_write_room(self: TransferManager, slot: _DataSlot, pair: tuple[s
             lane.waiters.discard(slot.wake)
 
 
+def _commit_verified_block(
+    self: TransferManager,
+    slot: _DataSlot,
+    a: ReceiveBlocks,
+    header: BlockHeader,
+    payload: bytearray,
+    digest: bytes,
+) -> bool:
+    """Đối chiếu hash và giao khối hợp lệ cho engine; False nếu sai hash."""
+    if digest != header.sha256:
+        return False
+    if slot.closed:
+        return True
+    key = (a.device_id, a.transfer_id, a.file_index, header.index)
+    self._payloads[key] = payload
+    try:
+        self._call(self._engine.block_received, a.device_id, a.data_id, header.index, digest)
+    finally:
+        # Engine không phát `WriteBlock` cho khối trùng, sai thứ tự hay kết nối đã quên:
+        # payload chỉ còn sống trong thao tác `WriteBlock` của hàng đĩa.
+        self._payloads.pop(key, None)
+    return True
+
+
 async def _receive_blocks(self: TransferManager, slot: _DataSlot, a: ReceiveBlocks) -> None:
-    """`ReceiveBlocks` (hợp đồng mục 4): đọc khung, so hash ngoài loop, báo engine."""
+    """`ReceiveBlocks` (hợp đồng mục 4): gối đầu đọc khối kế tiếp với băm SHA-256 ngoài loop."""
     device_id, data_id = a.device_id, a.data_id
     pair = (device_id, a.transfer_id)
     conn = slot.conn
     result: str | None = None  # "closed" | "bad"
+    pending_hash: tuple[BlockHeader, bytearray, asyncio.Task[bytes]] | None = None
+    read_task: asyncio.Task[tuple[BlockHeader, bytearray] | None] | None = None
     try:
         while not slot.closed:
-            await self._wait_write_room(slot, pair)
-            if slot.closed:
-                break
-            try:
-                frame = await conn.read_block(size=a.size)
-            except BlockError:
-                result = "bad"
-                break
-            if frame is None:
-                result = "closed"
-                break
-            header, payload = frame
-            digest = await asyncio.to_thread(_sha256, payload)
-            if slot.closed:
-                break
-            if digest != header.sha256:
-                result = "bad"
-                break
-            key = (device_id, a.transfer_id, a.file_index, header.index)
-            self._payloads[key] = payload
-            try:
-                self._call(self._engine.block_received, device_id, data_id, header.index, digest)
-            finally:
-                # Engine không phát `WriteBlock` cho khối trùng, sai thứ tự hay kết nối đã quên:
-                # payload chỉ còn sống trong thao tác `WriteBlock` của hàng đĩa.
-                self._payloads.pop(key, None)
-            del frame, payload
+            if pending_hash is None:
+                if read_task is None:
+                    await self._wait_write_room(slot, pair)
+                    if slot.closed:
+                        break
+                    read_task = asyncio.create_task(conn.read_block(size=a.size))
+                try:
+                    frame = await read_task
+                except BlockError:
+                    read_task = None
+                    result = "bad"
+                    break
+                read_task = None
+                if frame is None:
+                    result = "closed"
+                    break
+                header, payload = frame
+                pending_hash = (header, payload, asyncio.create_task(asyncio.to_thread(_sha256, payload)))
+                del frame, payload
+                continue
+
+            # Chỉ gối đầu đọc khối kế tiếp khi hàng ghi còn đủ chỗ cho cả khối đang băm lẫn khối mới.
+            if read_task is None and _has_write_room(self, pair, extra=1):
+                read_task = asyncio.create_task(conn.read_block(size=a.size))
+
+            hash_task = pending_hash[2]
+            if read_task is None:
+                prev_hdr, prev_payload, _ = pending_hash
+                pending_hash = None
+                digest = await hash_task
+                ok = _commit_verified_block(self, slot, a, prev_hdr, prev_payload, digest)
+                del prev_payload
+                if not ok:
+                    result = "bad"
+                    break
+                continue
+
+            done, _ = await asyncio.wait({read_task, hash_task}, return_when=asyncio.FIRST_COMPLETED)
+            if hash_task in done:
+                prev_hdr, prev_payload, _ = pending_hash
+                pending_hash = None
+                digest = await hash_task
+                ok = _commit_verified_block(self, slot, a, prev_hdr, prev_payload, digest)
+                del prev_payload
+                if not ok:
+                    result = "bad"
+                    break
+                if slot.closed:
+                    break
+
+            if read_task in done:
+                try:
+                    frame = await read_task
+                except BlockError:
+                    read_task = None
+                    if pending_hash is not None:
+                        prev_hdr, prev_payload, prev_task = pending_hash
+                        pending_hash = None
+                        digest = await prev_task
+                        _commit_verified_block(self, slot, a, prev_hdr, prev_payload, digest)
+                        del prev_payload
+                    result = "bad"
+                    break
+                except ConnectionLostError:
+                    read_task = None
+                    if pending_hash is not None:
+                        prev_hdr, prev_payload, prev_task = pending_hash
+                        pending_hash = None
+                        digest = await prev_task
+                        ok = _commit_verified_block(self, slot, a, prev_hdr, prev_payload, digest)
+                        del prev_payload
+                        if not ok:
+                            result = "bad"
+                            break
+                    result = "closed"
+                    break
+                read_task = None
+                if pending_hash is not None:
+                    prev_hdr, prev_payload, prev_task = pending_hash
+                    pending_hash = None
+                    digest = await prev_task
+                    ok = _commit_verified_block(self, slot, a, prev_hdr, prev_payload, digest)
+                    del prev_payload
+                    if not ok:
+                        result = "bad"
+                        break
+                    if slot.closed:
+                        break
+                if frame is None:
+                    result = "closed"
+                    break
+                header, payload = frame
+                pending_hash = (header, payload, asyncio.create_task(asyncio.to_thread(_sha256, payload)))
+                del frame, payload
     except ConnectionLostError:
         result = "closed"
     except Exception:
         log.exception("lỗi khi nhận khối của lượt %s, file %d", a.transfer_id[:8], a.file_index)
         result = "closed"
     finally:
+        for task in (read_task, pending_hash[2] if pending_hash is not None else None):
+            if task is not None:
+                if not task.done():
+                    task.cancel()
+                with contextlib.suppress(BaseException):
+                    await task
+        pending_hash = None
+        read_task = None
         self._finish_slot(slot, abort=True)
     if result is None or slot.engine_closed:
         return

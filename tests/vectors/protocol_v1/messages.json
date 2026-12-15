@@ -243,6 +243,19 @@
     {
       "connection_kind": "opening",
       "dict": {
+        "seq": 1,
+        "stream_id": 0,
+        "transfer_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "type": "data_stream_open"
+      },
+      "has_client_cert": true,
+      "name": "data_stream_open",
+      "type": "data_stream_open",
+      "wire_hex": "000000627b2274797065223a22646174615f73747265616d5f6f70656e222c227472616e736665725f6964223a226131623263336434653566363037313832393361346235633664376538663930222c2273747265616d5f6964223a302c22736571223a317d"
+    },
+    {
+      "connection_kind": "opening",
+      "dict": {
         "group_id": "11223344556677889900aabbccddeeff",
         "origin_id": "54bdced00f05599a41ddf4d5feea7beb",
         "puller_id": "9e615753209e73a06d94e2aa60f96ede",

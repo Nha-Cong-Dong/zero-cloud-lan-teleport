@@ -6,6 +6,7 @@ import io.github.tungkernel.teleport.core.Blocks
 import io.github.tungkernel.teleport.core.Cancel
 import io.github.tungkernel.teleport.core.Complete
 import io.github.tungkernel.teleport.core.DataOpen
+import io.github.tungkernel.teleport.core.DataStreamOpen
 import io.github.tungkernel.teleport.core.DeltaMatch
 import io.github.tungkernel.teleport.core.DeltaProbe
 import io.github.tungkernel.teleport.core.Direction
@@ -341,6 +342,23 @@ class TransferEngine(
             receiver.receiveBlocksOnConnection(transfer, conn, opening)
         } else {
             sender.servePendingResumeOnServerDataConn(transfer, conn, opening)
+        }
+    }
+
+    /** Xử lý kết nối dữ liệu bền vững `DataStreamOpen` (`stream-v1` / `multi-stream-v1`). */
+    suspend fun handleIncomingStreamDataConnection(
+        conn: TeleportConnection,
+        opening: DataStreamOpen,
+    ) {
+        val transfer = activeTransfers[opening.transferId]
+        if (transfer == null || conn.peer.hello.deviceId != transfer.state.peerDeviceId) {
+            conn.abort()
+            return
+        }
+        if (transfer.state.direction == Direction.RECEIVE) {
+            receiver.attachIncomingStreamRecvConn(transfer, conn, opening)
+        } else {
+            sender.attachIncomingStreamSendConn(transfer, conn, opening)
         }
     }
 
@@ -808,11 +826,20 @@ private suspend fun applyIncomingResume(
         replyUnknownTransferSafely(deps.config.controlLink, peerDeviceId, resume.transferId)
         return
     }
-    val missing: List<Int>
+    val missing = extractMissingForIncomingResume(transfer, peerDeviceId, resume, deps) ?: return
+    dispatchResumeToSender(transfer, peerDeviceId, resume, missing, sender, deps, onFail)
+}
+
+private suspend fun extractMissingForIncomingResume(
+    transfer: ActiveTransfer,
+    peerDeviceId: String,
+    resume: Resume,
+    deps: EngineHelperDeps,
+): List<Int>? =
     transfer.stateMutex.withLock {
         val st = transfer.state
         if (st.direction != Direction.SEND || st.peerDeviceId != peerDeviceId) {
-            return
+            return@withLock null
         }
         if (st.status == TransferStatus.WAITING || st.status == TransferStatus.RECONNECTING) {
             if (st.status == TransferStatus.RECONNECTING && transfer.releasedGuard.compareAndSet(true, false)) {
@@ -821,7 +848,7 @@ private suspend fun applyIncomingResume(
             st.transitionTo(TransferStatus.TRANSFERRING)
         }
         if (st.status != TransferStatus.TRANSFERRING) {
-            return
+            return@withLock null
         }
         st.currentFileIndex = resume.fileIndex
         st.resumeSeq = resume.seq
@@ -829,8 +856,18 @@ private suspend fun applyIncomingResume(
         val fileState = st.files[resume.fileIndex]
         val bf = Bitfield.fromBase64(resume.bitfield, fileState.blockCount)
         transfer.updateLatestResume(resume)
-        missing = bf.missing()
+        bf.missing()
     }
+
+private suspend fun dispatchResumeToSender(
+    transfer: ActiveTransfer,
+    peerDeviceId: String,
+    resume: Resume,
+    missing: List<Int>,
+    sender: TransferSender,
+    deps: EngineHelperDeps,
+    onFail: suspend (ActiveTransfer) -> Unit,
+) {
     if (missing.isEmpty()) {
         try {
             sender.sendCompleteForFile(transfer, resume.fileIndex)
@@ -842,7 +879,9 @@ private suspend fun applyIncomingResume(
         return
     }
     val endpoint = deps.config.controlLink.currentPeerEndpoint(peerDeviceId) ?: return
-    if (!endpoint.controlIsServer) {
+    if (peerSupportsStream(deps.config.controlLink, peerDeviceId)) {
+        sender.enqueueStreamResume(transfer, endpoint, resume, missing)
+    } else if (!endpoint.controlIsServer) {
         sender.launchClientSendDataJob(transfer, endpoint, resume.fileIndex, resume.seq, missing)
     }
 }
@@ -997,19 +1036,11 @@ private suspend fun reconnectReceiveLocked(
         receiver.prepareAndRequestFileLocked(transfer, fIdx)
         return
     }
-    val bfBase64 = session.bitfield.toBase64()
     setNote(transfer, TransferNoteKey.RECEIVING)
     publish()
-    try {
-        val seq = receiver.sendResumeForTransferLocked(transfer, fIdx, bfBase64)
-        receiver.maybeClientOpenDataForReceive(transfer, fIdx, seq)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        st.transitionTo(TransferStatus.RECONNECTING)
-        setNote(transfer, TransferNoteKey.RECONNECTING)
-        publish()
-    }
+    transfer.streamRecv?.close()
+    transfer.streamRecv = null
+    receiver.sendResumeAndMaybeOpenDataLocked(transfer, session, fIdx)
 }
 
 private suspend fun failTransferAndCleanupImpl(
@@ -1162,6 +1193,10 @@ private suspend fun onPeerDisconnectedImpl(
             if (transfer.state.status == TransferStatus.TRANSFERRING) {
                 transfer.activeDataConn?.abort()
                 transfer.activeDataConn = null
+                transfer.streamSend?.close()
+                transfer.streamSend = null
+                transfer.streamRecv?.close()
+                transfer.streamRecv = null
                 transfer.state.transitionTo(TransferStatus.RECONNECTING)
                 deps.setNote(transfer, TransferNoteKey.RECONNECTING)
             }

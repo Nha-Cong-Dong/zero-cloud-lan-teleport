@@ -43,7 +43,7 @@ from teleport.core import ratelimit
 from teleport.core import resume_state as rs
 from teleport.core import transfer as core_transfer
 from teleport.core.discovery import DeviceAdded, DeviceRemoved
-from teleport.core.messages import Cancel, DataOpen, FileEntry
+from teleport.core.messages import Cancel, DataOpen, DataStreamOpen, FileEntry
 from teleport.net import connection
 
 pytestmark = [
@@ -208,6 +208,7 @@ def frame_spy(monkeypatch):
     """
     spy = SimpleNamespace(frames=[], mutate=None)
     real = connection.Connection.write_block
+    real_stream = connection.Connection.write_stream_block
 
     async def write_block(self, index, sha256, payload, *args, **kwargs):
         if spy.mutate is not None:
@@ -219,7 +220,18 @@ def frame_spy(monkeypatch):
         finally:
             rec.t1 = time.monotonic()
 
+    async def write_stream_block(self, file_index, index, sha256, payload, *args, **kwargs):
+        if spy.mutate is not None:
+            payload = spy.mutate(index, payload)
+        rec = SimpleNamespace(conn=self, index=index, file_index=file_index, t0=time.monotonic(), t1=None)
+        spy.frames.append(rec)
+        try:
+            return await real_stream(self, file_index, index, sha256, payload, *args, **kwargs)
+        finally:
+            rec.t1 = time.monotonic()
+
     monkeypatch.setattr(connection.Connection, "write_block", write_block)
+    monkeypatch.setattr(connection.Connection, "write_stream_block", write_stream_block)
     return spy
 
 
@@ -283,6 +295,7 @@ def read_spy(monkeypatch):
     chối sau `data_open` không bao giờ được đọc)."""
     spy = SimpleNamespace(reads=[])
     real = connection.Connection.read_block
+    real_stream = connection.Connection.read_stream_block
 
     async def read_block(self, *args, **kwargs):
         result = await real(self, *args, **kwargs)
@@ -290,21 +303,34 @@ def read_spy(monkeypatch):
             spy.reads.append((self, result[0].index))
         return result
 
+    async def read_stream_block(self, *args, **kwargs):
+        result = await real_stream(self, *args, **kwargs)
+        if result is not None:
+            spy.reads.append((self, result[0].index))
+        return result
+
     monkeypatch.setattr(connection.Connection, "read_block", read_block)
+    monkeypatch.setattr(connection.Connection, "read_stream_block", read_stream_block)
     return spy
 
 
 @pytest.fixture
 def engine_spy(monkeypatch):
-    """Đếm lời gọi `TransferEngine.block_bad` (bên nhận gặp khối sai)."""
+    """Đếm lời gọi `TransferEngine.block_bad` / `stream_block_bad` (bên nhận gặp khối sai)."""
     spy = SimpleNamespace(block_bad=0)
     real = core_transfer.TransferEngine.block_bad
+    real_stream = core_transfer.TransferEngine.stream_block_bad
 
     def block_bad(self, *args, **kwargs):
         spy.block_bad += 1
         return real(self, *args, **kwargs)
 
+    def stream_block_bad(self, *args, **kwargs):
+        spy.block_bad += 1
+        return real_stream(self, *args, **kwargs)
+
     monkeypatch.setattr(core_transfer.TransferEngine, "block_bad", block_bad)
+    monkeypatch.setattr(core_transfer.TransferEngine, "stream_block_bad", stream_block_bad)
     return spy
 
 
@@ -412,7 +438,7 @@ def test_constants_match_plan(T):
     assert T.MIN_RATE_LIMIT == ratelimit.CHUNK_SIZE == 64 * 1024
     assert T.PROGRESS_INTERVAL == 1
     assert T.SPEED_WINDOW == 5
-    assert T.WRITE_QUEUE_BLOCKS == 8
+    assert T.WRITE_QUEUE_BLOCKS == 12
     assert T.TOMBSTONE_FLUSH_TIMEOUT == 2
     assert T.TOMBSTONE_MIN_INTERVAL == 1
     assert T.CLEANUP_INTERVAL == 24 * 3600
@@ -598,8 +624,12 @@ async def test_ac2_three_files_with_empty_one_open_data_only_for_non_empty(
         assert dst.stat().st_size == f.stat().st_size
         assert sha256_of(dst) == sha256_of(f)
     assert [d.file_index for d in net.A.trec.of("FileDone", tid)] == [0, 1, 2]
-    opened = collections.Counter(c.opening.file_index for c in open_data_spy.of(tid))
-    assert set(opened) == {1, 2}, f"data_open theo file: {dict(opened)} (file rỗng không được mở)"
+    calls = open_data_spy.of(tid)
+    if calls and isinstance(calls[0].opening, DataStreamOpen):
+        assert len(calls) == 1 and calls[0].opening.stream_id == 0
+    else:
+        opened = collections.Counter(c.opening.file_index for c in calls)
+        assert set(opened) == {1, 2}, f"data_open theo file: {dict(opened)} (file rỗng không được mở)"
     await wait_done_record(net, tid)
 
 
@@ -1048,8 +1078,12 @@ async def test_ac14_corrupted_block_is_resent_alone(
     assert order[:bad_pos] == [0, 1, 2, 3, 4], f"khung A đọc: {order}"
     after = reads[bad_pos + 1 :]
     assert after, "A không đọc khung nào sau khối sai"
-    assert all(c is not bad_conn for c, _ in after), "A còn đọc tiếp trên kết nối có khối sai"
-    assert [i for _, i in after] == [5, 6, 7, 8, 9], f"khung A đọc sau khối sai: {[i for _, i in after]}"
+    # Đọc gối đầu với băm SHA-256 ở độ sâu 1: tối đa 1 khung kế tiếp (khối 6) có thể kịp đọc xong trên
+    # `bad_conn` trước khi băm khối 5 báo sai; khung đó bị bỏ (không commit), rồi kết nối đóng ngay.
+    on_bad_after = [i for c, i in after if c is bad_conn]
+    assert on_bad_after in ([], [6]), f"A còn đọc thêm trên kết nối có khối sai: {on_bad_after}"
+    on_new = [i for c, i in after if c is not bad_conn]
+    assert on_new == [5, 6, 7, 8, 9], f"khung A đọc trên kết nối mới sau khối sai: {on_new}"
     assert len(flipped) == 1 and sum(1 for fr in frame_spy.frames if fr.index == 5) >= 2
 
 
@@ -1079,7 +1113,9 @@ async def test_ac15_block_always_corrupt_cancels_with_corrupt_at_fourth(
     assert_finished(fin_b, R.PEER_ERROR, by_peer=True)
     assert engine_spy.block_bad == core_transfer.MAX_BAD_BLOCKS + 1 == 4
     assert [i for _, i in read_spy.reads if i == 5] == [5] * 4
-    assert [i for _, i in read_spy.reads if i != 5] == [0, 1, 2, 3, 4], "khối đã có bit bị gửi lại"
+    assert [i for _, i in read_spy.reads if i < 5] == [0, 1, 2, 3, 4], "khối đã có bit bị gửi lại"
+    prefetched = [i for _, i in read_spy.reads if i > 5]
+    assert all(i == 6 for i in prefetched) and len(prefetched) <= 4, f"đọc gối đầu lạ: {prefetched}"
     assert sum(1 for fr in frame_spy.frames if fr.index == 5) >= 4
     await wait_until(lambda: not temp_dir(net, key.transfer_id).exists(), 10, "thư mục tạm chưa được xóa")
     assert received_names(net) == set()
@@ -1779,6 +1815,7 @@ async def test_ac31_write_queue_is_bounded_when_disk_is_slow(T, transfer_nodes, 
     gate = Gate()
     state = SimpleNamespace(reads=0, max_out=0)
     real_read = connection.Connection.read_block
+    real_stream_read = connection.Connection.read_stream_block
 
     async def read_block(self, *args, **kwargs):
         result = await real_read(self, *args, **kwargs)
@@ -1789,7 +1826,17 @@ async def test_ac31_write_queue_is_bounded_when_disk_is_slow(T, transfer_nodes, 
             state.max_out = max(state.max_out, state.reads - written)
         return result
 
+    async def read_stream_block(self, *args, **kwargs):
+        result = await real_stream_read(self, *args, **kwargs)
+        if result is not None:
+            state.reads += 1
+            with write_spy.lock:
+                written = len(write_spy.done)
+            state.max_out = max(state.max_out, state.reads - written)
+        return result
+
     monkeypatch.setattr(connection.Connection, "read_block", read_block)
+    monkeypatch.setattr(connection.Connection, "read_stream_block", read_stream_block)
     first: list[bool] = []
 
     def slow(part, index):
@@ -2069,7 +2116,7 @@ async def test_p33a_transfer_json_durable_before_sender_sees_transferring_and_ma
         commits.append((self.file_index, header, sum(1 for r in records if r[0] == "mark"), len(blocks)))
 
     monkeypatch.setattr(storage.PartFile, "commit", commit)
-    size = 40 * MiB + 5
+    size = (2 * core_transfer.SYNC_EVERY + 9) * MiB + 5
     src = make_file(net.src, "lon.bin", size, mtime_ns=1_600_000_000_123_456_789)
     key, fin_a, fin_b = await run_transfer(net, [src])
     tid = key.transfer_id

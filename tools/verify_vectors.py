@@ -110,6 +110,7 @@ from teleport.core.messages import (
     Complete,
     ControlOpen,
     DataOpen,
+    DataStreamOpen,
     DeltaMatch,
     DeltaProbe,
     FileEntry,
@@ -311,6 +312,7 @@ def _build_messages_vectors() -> dict[str, Any]:
         ("ping", Ping(1_700_000_000_123), "control", None),
         ("pong", Pong(1_700_000_000_123), "control", None),
         ("data_open", DataOpen(_TID_1, 0, 1), "opening", True),
+        ("data_stream_open", DataStreamOpen(_TID_1, 0, 1), "opening", True),
         ("swarm_data_open", SwarmDataOpen(_ID_1, _TID_2, _ID_2, 1), "opening", True),
         (
             "offer_full_features",

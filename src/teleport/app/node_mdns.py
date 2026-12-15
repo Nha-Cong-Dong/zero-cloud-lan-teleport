@@ -193,9 +193,11 @@ async def _netwatch(self: Node) -> None:
     assert opts is not None
     try:
         addresses = tuple(await asyncio.to_thread(net_discovery.local_ipv4_addresses))
+        self._wired_ips = tuple(await asyncio.to_thread(net_discovery.local_wired_ipv4_addresses))
     except Exception as e:
         log.debug("không đọc được địa chỉ IPv4 (%s)", type(e).__name__)
         addresses = ()
+        self._wired_ips = ()
     watch = NetworkWatch(addresses, _node._mono_clock(), _node._wall_clock())
     mdns_retry_failures = 0
     mdns_next_retry = 0.0
@@ -213,6 +215,13 @@ async def _netwatch(self: Node) -> None:
         if change is not NetworkChange.NONE:
             mdns_retry_failures = 0
             mdns_next_retry = 0.0
+            try:
+                self._wired_ips = tuple(await asyncio.to_thread(net_discovery.local_wired_ipv4_addresses))
+            except Exception:
+                self._wired_ips = ()
+            for ch in list(self._channels.values()):
+                if hasattr(ch, "probe_now"):
+                    ch.probe_now()
         attempted_mdns = False
         if self._mdns is None:
             if change is not NetworkChange.NONE or now_mono >= mdns_next_retry:

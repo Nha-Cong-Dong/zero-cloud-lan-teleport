@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import datetime
 import errno
 import hashlib
@@ -51,11 +52,9 @@ from teleport.core.filenames import MAX_NAME_BYTES
 from teleport.core.messages import validate_transfer_id
 
 if sys.platform == "win32":
-    import ctypes
     import msvcrt
     from ctypes import wintypes
 elif sys.platform == "darwin":
-    import ctypes
     import fcntl
 
 if TYPE_CHECKING:
@@ -134,6 +133,68 @@ def _retry_on_permission(action: Callable[[], None]) -> None:
             if attempt >= attempts - 1:
                 raise
             time.sleep(_storage.REPLACE_DELAY)
+
+
+_PREALLOCATE_HEADROOM = 64 * 1024 * 1024  # chừa ít nhất 64 MiB trống cho metadata và hệ thống
+
+
+def _preallocate_extent(fd: int, size: int, fs_type: str | None) -> None:
+    """Cấp phát sẵn extent trên đĩa cho file `.part` lớn (> 1 MiB) mà **không** đổi EOF.
+
+    Giữ nguyên `st_size == 0` để bất biến `PartFile._end` / `WriteGapError` và phục hồi sau
+    sập không bị ảnh hưởng. Chỉ áp dụng trên hệ file hỗ trợ (bỏ qua FAT/exFAT để tránh
+    zero-fill đồng bộ) và khi phân vùng còn đủ dung lượng trống kèm khoảng dự phòng; mọi lỗi
+    đều bỏ qua êm vì đây chỉ là gợi ý tối ưu hiệu năng.
+    """
+    if size <= BLOCK_SIZE:
+        return
+    if fs_type is not None and fs_type.lower() in FAT_FS_TYPES:
+        return
+    try:
+        if sys.platform == "win32":
+            if fs_type is None or fs_type.lower() != "ntfs":
+                return
+            handle = msvcrt.get_osfhandle(fd)
+            info = _FileAllocationInfo(AllocationSize=size)
+            _SetFileInformationByHandle(
+                wintypes.HANDLE(handle),
+                _FILE_ALLOCATION_INFO_CLASS,
+                ctypes.byref(info),
+                ctypes.sizeof(info),
+            )
+        elif sys.platform == "linux":
+            # Tránh gọi fallocate khi vượt dung lượng trống: trên ext4, fallocate(FALLOC_FL_KEEP_SIZE)
+            # có thể giữ lại các extent đã cấp dở dù trả ENOSPC, làm cạn sạch phân vùng.
+            st = os.fstatvfs(fd)
+            if size + _PREALLOCATE_HEADROOM > st.f_bavail * st.f_frsize:
+                return
+            # FALLOC_FL_KEEP_SIZE = 0x01: cấp extent không đổi st_size.
+            libc = ctypes.CDLL(None, use_errno=True)
+            falloc = getattr(libc, "fallocate64", None) or getattr(libc, "fallocate", None)
+            if falloc is not None:
+                falloc.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_int64, ctypes.c_int64)
+                falloc.restype = ctypes.c_int
+                if falloc(fd, 0x01, 0, size) != 0:
+                    os.ftruncate(fd, 0)
+        elif sys.platform == "darwin":
+            st = os.fstatvfs(fd)
+            if size + _PREALLOCATE_HEADROOM > st.f_bavail * st.f_frsize:
+                return
+            # F_PREALLOCATE (42): cấp phát vùng liên tiếp từ EOF, không đổi st_size.
+            import struct as _struct
+
+            f_preallocate = 42
+            f_allocatecontig = 0x02
+            f_allocateall = 0x04
+            f_peofposmode = 3
+            req = _struct.pack("IIqqq", f_allocatecontig | f_allocateall, f_peofposmode, 0, size, 0)
+            try:
+                fcntl.fcntl(fd, f_preallocate, req)
+            except OSError:
+                req_any = _struct.pack("IIqqq", f_allocateall, f_peofposmode, 0, size, 0)
+                fcntl.fcntl(fd, f_preallocate, req_any)
+    except Exception:
+        log.debug("cấp phát trước extent %d byte thất bại, tiếp tục ghi thường", size, exc_info=True)
 
 
 def _full_fsync(fd: int) -> None:
@@ -298,8 +359,15 @@ if sys.platform == "win32":
     _GetFileInformationByHandleEx.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
     _GetFileInformationByHandleEx.restype = wintypes.BOOL
 
+    _SetFileInformationByHandle = _kernel32.SetFileInformationByHandle
+    _SetFileInformationByHandle.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+    _SetFileInformationByHandle.restype = wintypes.BOOL
+
     class _FileAttributeTagInfo(ctypes.Structure):
         _fields_ = (("FileAttributes", wintypes.DWORD), ("ReparseTag", wintypes.DWORD))
+
+    class _FileAllocationInfo(ctypes.Structure):
+        _fields_ = (("AllocationSize", ctypes.c_int64),)
 
     _FS_NAME_CHARS = 261  # MAX_PATH + 1, như tài liệu GetVolumeInformationW
     _FILE_LIST_DIRECTORY = 0x0001
@@ -308,6 +376,7 @@ if sys.platform == "win32":
     _OPEN_EXISTING = 3
     _FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
     _FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+    _FILE_ALLOCATION_INFO_CLASS = 5  # FileAllocationInfo (cấp phát extent, giữ nguyên EOF)
     _FILE_ATTRIBUTE_TAG_INFO_CLASS = 9  # FileAttributeTagInfo
     _INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
 

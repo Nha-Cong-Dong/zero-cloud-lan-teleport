@@ -335,8 +335,8 @@ def _reserve_and_replace(self: ReceiveDir, part: PartFile, candidate: str, fd: i
         try:
             identity = _identity(os.fstat(fd))
             known = True
-            if sys.platform == "win32":
-                os.fsync(fd)  # FlushFileBuffers trên handle của chính file giữ chỗ
+            if sys.platform == "win32" and not part._fast_small:
+                os.fsync(fd)  # FlushFileBuffers trên handle của chính file giữ chỗ (khi có .state)
         finally:
             os.close(fd)
         self._sync_root()  # bước 3 (POSIX)

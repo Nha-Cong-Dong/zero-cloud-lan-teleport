@@ -17,7 +17,7 @@ import time
 import urllib.parse
 import zlib
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from teleport.core.filenames import sanitize_filename, sanitize_rel_path
 from teleport.net.web_guest_assets import WEB_GUEST_HTML
@@ -26,15 +26,68 @@ from teleport.net.web_guest_types import (
     _MAX_TRACKED_AUTH_IPS,
     _ZIP_MAX_UINT32,
     CHUNK_SIZE,
+    KEEP_ALIVE_MAX_REQUESTS,
+    KEEP_ALIVE_TIMEOUT,
     MAX_TEXT_BYTES,
     TEXT_RATE_LIMIT_MAX,
     TEXT_RATE_LIMIT_WINDOW,
     UPLOAD_APPROVAL_TIMEOUT,
+    UPLOAD_PROGRESS_MIN_BYTES,
+    UPLOAD_PROGRESS_MIN_INTERVAL,
     GuestScope,
     _collect_zip_files,
     _dos_timestamp,
 )
 from teleport.net.web_hub_assets import WEB_HUB_CSS, WEB_HUB_JS
+
+
+def _read_at_offset(fh: Any, offset: int, length: int) -> bytes:
+    fh.seek(offset)
+    return fh.read(length)
+
+
+def _read_zip_chunk(fh: Any, length: int, crc: int) -> tuple[bytes, int]:
+    chunk = fh.read(length)
+    if not chunk:
+        return b"", crc
+    return chunk, zlib.crc32(chunk, crc)
+
+
+def _write_and_hash(fh: Any, chunk: bytes, hasher: Any) -> None:
+    fh.write(chunk)
+    hasher.update(chunk)
+
+
+def _scan_zip_entries(
+    entries: list[tuple[str, Path]],
+) -> tuple[list[tuple[str, Path, bytes, int, int, int]], int, int, int]:
+    valid_entries: list[tuple[str, Path, bytes, int, int, int]] = []
+    skipped_large = 0
+    planned_offset = 0
+    planned_cd = 0
+    for arcname, file_path in entries:
+        if not file_path.is_file():
+            continue
+        try:
+            st = file_path.stat()
+        except OSError:
+            continue
+        name_bytes = arcname.replace("\\", "/").encode("utf-8")
+        local_len = 30 + len(name_bytes) + st.st_size + 16
+        if (
+            st.st_size > _ZIP_MAX_UINT32
+            or planned_offset > _ZIP_MAX_UINT32
+            or (planned_offset + local_len > _ZIP_MAX_UINT32)
+        ):
+            skipped_large += 1
+            log.warning("Bỏ qua tệp vượt ngưỡng ZIP 32-bit trong luồng tải ZIP: %s", arcname)
+            continue
+        dos_time, dos_date = _dos_timestamp(st.st_mtime)
+        valid_entries.append((arcname, file_path, name_bytes, st.st_size, dos_time, dos_date))
+        planned_offset += local_len
+        planned_cd += 46 + len(name_bytes)
+    return valid_entries, skipped_large, planned_offset, planned_cd
+
 
 if TYPE_CHECKING:
     from teleport.net.web_guest import WebGuestHttpServer
@@ -392,8 +445,8 @@ async def _serve_file_download(
     *,
     inline: bool = False,
 ) -> None:
-    """Phục vụ tải tệp xuống kèm hỗ trợ HTTP Range ngắt quãng."""
-    st = os.stat(path)
+    """Phục vụ tải tệp xuống kèm hỗ trợ HTTP Range ngắt quãng (đọc đĩa ngoài event loop)."""
+    st = await asyncio.to_thread(os.stat, path)
     size = st.st_size
     range_header = headers.get("range", "")
     start = 0
@@ -430,15 +483,20 @@ async def _serve_file_download(
         resp_headers.append("Cache-Control: private, max-age=300")
     if is_range:
         resp_headers.append(f"Content-Range: bytes {start}-{end}/{size}")
+    if writer in self._keep_alive_writers:
+        resp_headers.append("Connection: keep-alive")
+        resp_headers.append(f"Keep-Alive: timeout={int(KEEP_ALIVE_TIMEOUT)}, max={KEEP_ALIVE_MAX_REQUESTS}")
+    else:
+        resp_headers.append("Connection: close")
     resp_headers.append("\r\n")
 
     writer.write("\r\n".join(resp_headers).encode("latin1"))
     await writer.drain()
 
-    # Đọc qua cache khối 256 KiB dùng chung (<= 8 MiB) và đẩy ra socket theo đoạn 64 KiB
+    # Đọc qua cache khối 256 KiB dùng chung (<= 8 MiB) ngoài event loop và đẩy trọn đoạn ra socket
     path_key = str(path)
-    with contextlib.ExitStack() as stack:
-        fh = None
+    fh: Any = None
+    try:
         pos = start
         while pos <= end and not self._closed:
             chunk_idx = pos // _HOST_CACHE_CHUNK
@@ -446,11 +504,10 @@ async def _serve_file_download(
             blk = self._chunk_cache.get(cache_key)
             if blk is None:
                 if fh is None:
-                    fh = stack.enter_context(open(path, "rb"))
+                    fh = await asyncio.to_thread(open, path, "rb")
                 c_start = chunk_idx * _HOST_CACHE_CHUNK
                 c_len = min(_HOST_CACHE_CHUNK, max(0, st.st_size - c_start))
-                fh.seek(c_start)
-                blk = fh.read(c_len)
+                blk = await asyncio.to_thread(_read_at_offset, fh, c_start, c_len)
                 if not blk:
                     break
                 self._chunk_cache.put(cache_key, blk)
@@ -458,12 +515,16 @@ async def _serve_file_download(
             take = min(len(blk) - offset, end - pos + 1)
             if take <= 0:
                 break
-            for sub in range(0, take, CHUNK_SIZE):
-                sub_end = min(take, sub + CHUNK_SIZE)
-                writer.write(blk[offset + sub : offset + sub_end])
-                await writer.drain()
-                self._last_activity = time.monotonic()
+            writer.write(blk[offset : offset + take])
+            await writer.drain()
+            self._last_activity = time.monotonic()
             pos += take
+        if pos <= end:
+            self._keep_alive_writers.discard(writer)
+    finally:
+        if fh is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(fh.close)
 
 
 async def _serve_zip_stream(
@@ -473,31 +534,10 @@ async def _serve_zip_stream(
     writer: asyncio.StreamWriter,
 ) -> None:
     """Đóng gói và truyền phát nhiều tệp dưới dạng luồng ZIP STORE với RAM O(1) và Content-Length đúng."""
-    valid_entries: list[tuple[str, Path, bytes, int, int, int]] = []
-    skipped_large = 0
-    planned_offset = 0
-    planned_cd = 0
-    for arcname, file_path in entries:
-        if not file_path.is_file():
-            continue
-        try:
-            st = file_path.stat()
-        except OSError:
-            continue
-        name_bytes = arcname.replace("\\", "/").encode("utf-8")
-        local_len = 30 + len(name_bytes) + st.st_size + 16
-        if (
-            st.st_size > _ZIP_MAX_UINT32
-            or planned_offset > _ZIP_MAX_UINT32
-            or (planned_offset + local_len > _ZIP_MAX_UINT32)
-        ):
-            skipped_large += 1
-            log.warning("Bỏ qua tệp vượt ngưỡng ZIP 32-bit trong luồng tải ZIP: %s", arcname)
-            continue
-        dos_time, dos_date = _dos_timestamp(st.st_mtime)
-        valid_entries.append((arcname, file_path, name_bytes, st.st_size, dos_time, dos_date))
-        planned_offset += local_len
-        planned_cd += 46 + len(name_bytes)
+    self._keep_alive_writers.discard(writer)
+    valid_entries, skipped_large, planned_offset, planned_cd = await asyncio.to_thread(
+        _scan_zip_entries, entries
+    )
 
     total_zip_bytes = planned_offset + planned_cd + 22
     ascii_filename = urllib.parse.quote(zip_filename)
@@ -547,17 +587,20 @@ async def _serve_zip_stream(
 
         crc = 0
         file_size = 0
-        with open(file_path, "rb") as f:
+        fh_zip = await asyncio.to_thread(open, file_path, "rb")
+        try:
             while not self._closed and file_size < expected_size:
                 to_read = min(CHUNK_SIZE, expected_size - file_size)
-                chunk = f.read(to_read)
+                chunk, crc = await asyncio.to_thread(_read_zip_chunk, fh_zip, to_read, crc)
                 if not chunk:
                     break
-                crc = zlib.crc32(chunk, crc)
                 file_size += len(chunk)
                 offset += len(chunk)
                 writer.write(chunk)
                 await writer.drain()
+        finally:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(fh_zip.close)
                 self._last_activity = time.monotonic()
 
         crc &= _ZIP_MAX_UINT32
@@ -913,23 +956,51 @@ async def _handle_post(
     received = 0
 
     try:
-        with open(temp_path, "wb") as f:
+        fh_up = await asyncio.to_thread(open, temp_path, "wb")
+        write_task: asyncio.Task[None] | None = None
+        last_prog_t = time.monotonic()
+        last_prog_bytes = 0
+        try:
             remaining = content_length if content_length > 0 else float("inf")
+            if content_length <= 0:
+                self._keep_alive_writers.discard(writer)
             while remaining > 0:
                 read_size = min(CHUNK_SIZE, int(remaining)) if remaining != float("inf") else CHUNK_SIZE
                 chunk = await reader.read(read_size)
+                if write_task is not None:
+                    await write_task
+                    write_task = None
                 if not chunk:
                     break
-                f.write(chunk)
-                hasher.update(chunk)
+                write_task = asyncio.create_task(asyncio.to_thread(_write_and_hash, fh_up, chunk, hasher))
                 received += len(chunk)
-                self._last_activity = time.monotonic()
+                now_t = time.monotonic()
+                self._last_activity = now_t
                 if remaining != float("inf"):
                     remaining -= len(chunk)
 
-                if self.on_upload_progress and content_length > 0:
+                if (
+                    self.on_upload_progress
+                    and content_length > 0
+                    and (
+                        received >= content_length
+                        or (now_t - last_prog_t) >= UPLOAD_PROGRESS_MIN_INTERVAL
+                        or (received - last_prog_bytes) >= UPLOAD_PROGRESS_MIN_BYTES
+                    )
+                ):
+                    last_prog_t = now_t
+                    last_prog_bytes = received
                     with contextlib.suppress(Exception):
                         self.on_upload_progress(display_name, received, content_length)
+            if write_task is not None:
+                await write_task
+                write_task = None
+        finally:
+            if write_task is not None:
+                with contextlib.suppress(Exception):
+                    await write_task
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(fh_up.close)
 
         if content_length > 0 and received < content_length:
             if temp_path.exists():
