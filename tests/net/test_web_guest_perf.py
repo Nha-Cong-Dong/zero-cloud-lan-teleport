@@ -77,3 +77,43 @@ async def test_web_guest_http_keep_alive_multiple_uploads_and_downloads(tmp_path
         assert progress_calls[-1] == (300 * 1024, 300 * 1024)
     finally:
         await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_web_guest_http_keep_alive_info_and_tree(tmp_path: Path) -> None:
+    """`/api/info`, `/api/texts`, `/theme.css` và `/api/shared/<id>/tree` dùng lại cùng kết nối Keep-Alive."""
+    upload_dir = tmp_path / "up"
+    shared_dir = tmp_path / "folder"
+    upload_dir.mkdir()
+    shared_dir.mkdir()
+    (shared_dir / "note.txt").write_text("hello", encoding="utf-8")
+
+    server = WebGuestHttpServer(token="ka_info_token", upload_dir=upload_dir)
+    fid = server.add_shared_file(shared_dir)
+    port = await server.start(host="127.0.0.1", port=0)
+    try:
+
+        def run_checks() -> list[str]:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+            headers: list[str] = []
+            try:
+                for path in (
+                    "/api/info?token=ka_info_token",
+                    "/api/texts?token=ka_info_token",
+                    f"/api/shared/{fid}/tree?token=ka_info_token",
+                    "/theme.css?token=ka_info_token",
+                    "/api/info?token=ka_info_token",
+                ):
+                    conn.request("GET", path)
+                    resp = conn.getresponse()
+                    assert resp.status == 200
+                    headers.append(resp.getheader("Connection", "").lower())
+                    resp.read()
+            finally:
+                conn.close()
+            return headers
+
+        conn_headers = await asyncio.to_thread(run_checks)
+        assert conn_headers == ["keep-alive"] * 5
+    finally:
+        await server.stop()

@@ -144,6 +144,8 @@ _WIFI_SUBSTRINGS = (
     "802.11",
     "airport",
 )
+_BLUETOOTH_PREFIXES = ("bnep", "bt-")
+_BLUETOOTH_SUBSTRINGS = ("bluetooth", "bnep")
 _ZERO_NETWORK = ipaddress.IPv4Network("0.0.0.0/8")
 
 
@@ -414,6 +416,17 @@ def is_wifi_interface(names: Iterable[str]) -> bool:
             continue
         n = name.casefold().strip()
         if n.startswith(_WIFI_PREFIXES) or any(s in n for s in _WIFI_SUBSTRINGS):
+            return True
+    return False
+
+
+def is_bluetooth_interface(names: Iterable[str]) -> bool:
+    """Card mạng có phải Bluetooth PAN không (tránh nhầm với dây Ethernet tốc độ cao)."""
+    for name in names:
+        if not isinstance(name, str):
+            continue
+        n = name.casefold().strip()
+        if n.startswith(_BLUETOOTH_PREFIXES) or any(s in n for s in _BLUETOOTH_SUBSTRINGS):
             return True
     return False
 

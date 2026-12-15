@@ -446,7 +446,10 @@ class _StagingItemTile(QWidget):
         self.path = path
         self._pixmap: QPixmap | None = None
         self._is_image = is_thumbnailable(path)
-        self._is_dir = not self._is_image and not path.suffix
+        try:
+            self._is_dir = not self._is_image and path.is_dir()
+        except OSError:
+            self._is_dir = False
         self.setFixedSize(_STAGING_BOX, _STAGING_BOX)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setToolTip(safe_tooltip(path.name or str(path)))

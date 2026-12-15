@@ -108,7 +108,7 @@ internal class ActiveTransfer(
     var deltaEnabled: Boolean = false
 
     @Volatile
-    var pendingDeltaBasis: File? = null
+    var pendingDeltaBasis: String? = null
 
     @Volatile
     var pendingDeltaProbed: List<Int> = emptyList()
