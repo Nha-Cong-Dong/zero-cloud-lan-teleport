@@ -52,6 +52,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -86,6 +87,7 @@ import io.github.tungkernel.teleport.ui.components.NoticeBanner
 import io.github.tungkernel.teleport.ui.components.PageTopBar
 import io.github.tungkernel.teleport.ui.components.PrimaryButton
 import io.github.tungkernel.teleport.ui.components.QuietButton
+import io.github.tungkernel.teleport.ui.components.SecondaryButton
 import io.github.tungkernel.teleport.ui.components.SettingRow
 import io.github.tungkernel.teleport.ui.components.Tone
 import io.github.tungkernel.teleport.ui.components.ToneText
@@ -149,14 +151,17 @@ fun DiscoverScreen(
             copy = copy,
             scanningFeedback = scanningFeedback,
             onBack = onBack,
-            onOpenQrScan = onOpenQrScan,
-            onOpenManualIp = { showManualSheet = true },
         ) {
             rescanTick += 1
             onRescan()
         }
         DiscoverTopBanners(localEndpoints.isNotEmpty(), stealthEnabled, waitingForPairing, copy, onSetWaitingForPairing)
         DiscoverControlsRow(forceList, listMode, copy) { onSetListMode(!listMode) }
+        DiscoverQuickActionsRow(
+            copy = copy,
+            onOpenQrScan = onOpenQrScan,
+            onOpenManualIp = { showManualSheet = true },
+        )
         DiscoverRadarViewport(
             discovered,
             pairedIds,
@@ -216,8 +221,6 @@ private fun DiscoverTopBar(
     copy: UiCopy,
     scanningFeedback: Boolean,
     onBack: () -> Unit,
-    onOpenQrScan: () -> Unit,
-    onOpenManualIp: () -> Unit,
     onRescanClick: () -> Unit,
 ) {
     PageTopBar(
@@ -225,16 +228,6 @@ private fun DiscoverTopBar(
         onBack = onBack,
         backLabel = copy.backLabel,
         actions = {
-            IconAction(
-                icon = R.drawable.ic_search,
-                contentDescription = copy.qrScanButtonLabel,
-                onClick = onOpenQrScan,
-            )
-            IconAction(
-                icon = R.drawable.ic_globe,
-                contentDescription = copy.manualAddressButtonLabel,
-                onClick = onOpenManualIp,
-            )
             QuietButton(
                 text = if (scanningFeedback) copy.scanningLabel else copy.rescanLabel,
                 icon = R.drawable.ic_arrow_clockwise,
@@ -243,6 +236,31 @@ private fun DiscoverTopBar(
             )
         },
     )
+}
+
+@Composable
+private fun DiscoverQuickActionsRow(
+    copy: UiCopy,
+    onOpenQrScan: () -> Unit,
+    onOpenManualIp: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SecondaryButton(
+            text = copy.qrScanButtonLabel,
+            icon = R.drawable.ic_search,
+            onClick = onOpenQrScan,
+            modifier = Modifier.weight(1f),
+        )
+        SecondaryButton(
+            text = copy.manualAddressButtonLabel,
+            icon = R.drawable.ic_globe,
+            onClick = onOpenManualIp,
+            modifier = Modifier.weight(1f),
+        )
+    }
 }
 
 @Composable
@@ -641,6 +659,7 @@ private const val INNER_RATIO = 0.62f
 private const val SINGLE_RING_HEIGHT_RATIO = 0.65f
 private const val RADAR_PULSE_MS = 2800
 private const val PULSE_MAX_ALPHA = 0.35f
+private const val PAIRED_CARD_CONTENT_ALPHA = 0.55f
 
 @Composable
 private fun DeviceCard(
@@ -653,6 +672,7 @@ private fun DeviceCard(
     val t = Teleport.tokens
     val shape = RoundedCornerShape(TeleportDimens.RadiusBlock)
     val contentTint = if (paired) t.textMuted else t.text
+    val contentAlpha = if (paired) PAIRED_CARD_CONTENT_ALPHA else 1f
     // Giữ nền thẻ đục để đường vòng tròn Radar không đâm xuyên qua chữ.
     Column(
         modifier =
@@ -669,6 +689,7 @@ private fun DeviceCard(
             modifier =
                 Modifier
                     .size(32.dp)
+                    .alpha(contentAlpha)
                     .clip(CircleShape)
                     .background(if (paired) t.surface else t.accentSubtle)
                     .border(TeleportDimens.Hairline, t.border, CircleShape),
@@ -690,12 +711,14 @@ private fun DeviceCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
+            modifier = Modifier.alpha(contentAlpha),
         )
         ToneText(
             text = if (paired) copy.pairedLabel else copy.notPairedLabel,
             tone = if (paired) Tone.MUTED else Tone.ACCENT,
             style = MaterialTheme.typography.bodySmall,
             maxLines = 1,
+            modifier = Modifier.alpha(contentAlpha),
         )
     }
 }

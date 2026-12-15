@@ -28,11 +28,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,7 +58,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
@@ -553,11 +560,56 @@ private fun FileListRow(
 }
 
 private data class AttachOptionSpec(
-    val icon: Int,
+    val icon: Int?,
+    val vectorIcon: ImageVector? = null,
     val title: String,
     val subtitle: String,
     val action: () -> Unit,
 )
+
+/** Biểu tượng máy ảnh nét đơn 20×20 đồng bộ phong cách Fluent cho tùy chọn Chụp ảnh. */
+private val CameraLineIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "CameraLine",
+        defaultWidth = 20.dp,
+        defaultHeight = 20.dp,
+        viewportWidth = 20f,
+        viewportHeight = 20f,
+    ).apply {
+        val stroke = SolidColor(Color.White)
+        path(
+            stroke = stroke,
+            strokeLineWidth = 1.5f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(3.5f, 6.5f)
+            lineTo(6.2f, 6.5f)
+            lineTo(7.4f, 4.5f)
+            lineTo(12.6f, 4.5f)
+            lineTo(13.8f, 6.5f)
+            lineTo(16.5f, 6.5f)
+            arcTo(1.5f, 1.5f, 0f, false, true, 18f, 8f)
+            lineTo(18f, 15f)
+            arcTo(1.5f, 1.5f, 0f, false, true, 16.5f, 16.5f)
+            lineTo(3.5f, 16.5f)
+            arcTo(1.5f, 1.5f, 0f, false, true, 2f, 15f)
+            lineTo(2f, 8f)
+            arcTo(1.5f, 1.5f, 0f, false, true, 3.5f, 6.5f)
+            close()
+        }
+        path(
+            stroke = stroke,
+            strokeLineWidth = 1.5f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(10f, 8.25f)
+            arcTo(3f, 3f, 0f, true, true, 9.99f, 8.25f)
+            close()
+        }
+    }.build()
+}
 
 /** Bottom Sheet chọn nguồn gửi trên Android: Chụp ảnh, Ảnh & Video, File, Thư mục, hoặc Bộ nhớ tạm. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -573,20 +625,23 @@ fun AttachPickerSheet(
     onPushClipboard: () -> Unit,
 ) {
     val t = Teleport.tokens
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val options =
         listOf(
-            AttachOptionSpec(R.drawable.ic_image, copy.attachCameraLabel, copy.attachCameraDesc, onTakePhoto),
-            AttachOptionSpec(R.drawable.ic_image, copy.attachPhotosLabel, copy.attachPhotosDesc, onPickPhotos),
-            AttachOptionSpec(R.drawable.ic_attach, copy.attachFilesLabel, copy.attachFilesDesc, onPickFiles),
-            AttachOptionSpec(R.drawable.ic_folder, copy.attachFolderLabel, copy.attachFolderDesc, onPickFolder),
+            AttachOptionSpec(null, CameraLineIcon, copy.attachCameraLabel, copy.attachCameraDesc, onTakePhoto),
+            AttachOptionSpec(R.drawable.ic_image, null, copy.attachPhotosLabel, copy.attachPhotosDesc, onPickPhotos),
+            AttachOptionSpec(R.drawable.ic_attach, null, copy.attachFilesLabel, copy.attachFilesDesc, onPickFiles),
+            AttachOptionSpec(R.drawable.ic_folder, null, copy.attachFolderLabel, copy.attachFolderDesc, onPickFolder),
             AttachOptionSpec(
                 R.drawable.ic_arrow_upload,
+                null,
                 copy.pushClipboardLabel,
                 copy.pushClipboardDesc,
                 onPushClipboard,
             ),
             AttachOptionSpec(
                 R.drawable.ic_clipboard_paste,
+                null,
                 copy.pasteClipboardLabel,
                 copy.pasteClipboardDesc,
                 onPasteClipboard,
@@ -594,11 +649,17 @@ fun AttachPickerSheet(
         )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = t.surfaceRaised,
         contentColor = t.text,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 4.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(text = copy.attachLabel, style = MaterialTheme.typography.titleMedium, color = t.text)
@@ -606,6 +667,7 @@ fun AttachPickerSheet(
             for (opt in options) {
                 AttachOptionRow(
                     icon = opt.icon,
+                    vectorIcon = opt.vectorIcon,
                     title = opt.title,
                     subtitle = opt.subtitle,
                     onClick = {
@@ -621,7 +683,8 @@ fun AttachPickerSheet(
 
 @Composable
 private fun AttachOptionRow(
-    icon: Int,
+    icon: Int?,
+    vectorIcon: ImageVector?,
     title: String,
     subtitle: String,
     onClick: () -> Unit,
@@ -645,12 +708,21 @@ private fun AttachOptionRow(
                     .background(t.accentSubtle),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                painter = painterResource(icon),
-                contentDescription = null,
-                tint = t.accentText,
-                modifier = Modifier.size(20.dp),
-            )
+            if (vectorIcon != null) {
+                Icon(
+                    imageVector = vectorIcon,
+                    contentDescription = null,
+                    tint = t.accentText,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else if (icon != null) {
+                Icon(
+                    painter = painterResource(icon),
+                    contentDescription = null,
+                    tint = t.accentText,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {

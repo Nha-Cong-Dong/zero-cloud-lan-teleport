@@ -774,6 +774,7 @@ private fun ThisDeviceAddressList(
         )
         return
     }
+    val showRowCopy = displayList.size > 1
     for (endpoint in displayList) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -783,11 +784,13 @@ private fun ThisDeviceAddressList(
                 color = t.accentText,
                 modifier = Modifier.weight(1f),
             )
-            IconAction(
-                icon = R.drawable.ic_copy,
-                contentDescription = copy.copyAddressLabel,
-                onClick = { onCopyEndpoint(endpoint) },
-            )
+            if (showRowCopy) {
+                IconAction(
+                    icon = R.drawable.ic_copy,
+                    contentDescription = copy.copyAddressLabel,
+                    onClick = { onCopyEndpoint(endpoint) },
+                )
+            }
         }
     }
 }

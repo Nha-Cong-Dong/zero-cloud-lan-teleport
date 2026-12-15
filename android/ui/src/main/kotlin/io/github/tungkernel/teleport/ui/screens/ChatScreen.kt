@@ -56,6 +56,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -500,6 +502,8 @@ private fun ChatSearchBar(
     onClose: () -> Unit,
 ) {
     val t = Teleport.tokens
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
     Column(modifier = Modifier.fillMaxWidth().background(t.sidebar)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -516,6 +520,7 @@ private fun ChatSearchBar(
                     Modifier
                         .weight(1f)
                         .heightIn(min = 40.dp)
+                        .focusRequester(focusRequester)
                         .clip(shape)
                         .background(t.surfaceRaised)
                         .border(TeleportDimens.Hairline, t.borderStrong, shape)
@@ -860,6 +865,8 @@ private fun bubbleShape(outgoing: Boolean): RoundedCornerShape {
     }
 }
 
+private const val MAX_COLLAPSED_MESSAGE_LINES = 12
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TextBubble(
@@ -871,6 +878,8 @@ private fun TextBubble(
     val t = Teleport.tokens
     val clipboard = LocalClipboardManager.current
     val shape = bubbleShape(entry.outgoing)
+    var expanded by remember(entry.msgId) { mutableStateOf(false) }
+    var hasOverflow by remember(entry.msgId) { mutableStateOf(false) }
     val copyAction = {
         clipboard.setText(AnnotatedString(entry.text))
         onCopied()
@@ -889,7 +898,25 @@ private fun TextBubble(
                     .combinedClickable(onClickLabel = copy.copyLabel, onLongClick = copyAction, onClick = {})
                     .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
-            LinkableMessageText(text = entry.text)
+            LinkableMessageText(
+                text = entry.text,
+                maxLines = if (expanded) Int.MAX_VALUE else MAX_COLLAPSED_MESSAGE_LINES,
+                onOverflowDetected = { hasOverflow = true },
+            )
+            if (hasOverflow || expanded) {
+                Text(
+                    text = if (expanded) copy.showLessLabel else copy.showMoreLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = t.accentText,
+                    modifier =
+                        Modifier
+                            .padding(top = 6.dp)
+                            .clip(RoundedCornerShape(TeleportDimens.RadiusControl))
+                            .clickable(role = Role.Button) { expanded = !expanded }
+                            .padding(vertical = 2.dp),
+                )
+            }
             Spacer(Modifier.height(4.dp))
             TextBubbleFooter(
                 timestampMs = entry.timestampMs,
@@ -902,10 +929,23 @@ private fun TextBubble(
 }
 
 @Composable
-private fun LinkableMessageText(text: String) {
+private fun LinkableMessageText(
+    text: String,
+    maxLines: Int = Int.MAX_VALUE,
+    onOverflowDetected: () -> Unit = {},
+) {
     val t = Teleport.tokens
     val annotated = remember(text, t.accentText) { buildLinkAnnotatedString(text, t.accentText) }
-    Text(text = annotated, style = MaterialTheme.typography.bodyLarge, color = t.text)
+    Text(
+        text = annotated,
+        style = MaterialTheme.typography.bodyLarge,
+        color = t.text,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        onTextLayout = { layout ->
+            if (layout.hasVisualOverflow) onOverflowDetected()
+        },
+    )
 }
 
 private fun buildLinkAnnotatedString(
