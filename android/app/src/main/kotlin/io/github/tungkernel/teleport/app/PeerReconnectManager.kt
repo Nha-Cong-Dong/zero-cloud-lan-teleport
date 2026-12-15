@@ -122,6 +122,23 @@ internal fun syncTrustedPeerRename(
     }.getOrDefault(currentName)
 }
 
+internal fun isTransferStatusActive(status: TransferStatus): Boolean =
+    status == TransferStatus.QUEUED ||
+        status == TransferStatus.WAITING ||
+        status == TransferStatus.TRANSFERRING ||
+        status == TransferStatus.PAUSED ||
+        status == TransferStatus.VERIFYING ||
+        status == TransferStatus.SAVING ||
+        status == TransferStatus.RECONNECTING
+
+internal fun hasActiveTransferSnapshots(transfers: List<TransferSnapshot>): Boolean =
+    transfers.any { isTransferStatusActive(it.status) }
+
+internal fun hasActiveTransferForPeer(
+    transfers: List<TransferSnapshot>,
+    deviceId: String,
+): Boolean = transfers.any { it.peerDeviceId == deviceId && isTransferStatusActive(it.status) }
+
 internal fun hasPendingTransferForPeer(
     transfers: List<TransferSnapshot>,
     deviceId: String,

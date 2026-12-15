@@ -88,11 +88,20 @@ def connect_failed_text(view: DeviceView, result: ConnectResult) -> str:
             "Radar", "{name} đang dùng phiên bản Teleport khác. Hãy cập nhật cả hai máy lên cùng phiên bản."
         )
     else:  # UNREACHABLE
-        template = t(
-            "Radar",
-            "Thấy {name} nhưng không kết nối được. Mạng Wi-Fi này có thể đang chặn các thiết bị nói "
-            "chuyện với nhau (hay gặp ở quán cà phê, khách sạn). Hãy thử dùng điểm phát Wi-Fi từ điện thoại.",
-        )
+        if view.os == "android":
+            template = t(
+                "Radar",
+                "Thấy {name} nhưng không kết nối được. Ứng dụng trên điện thoại có thể đang bị tạm dừng "
+                "ở nền hoặc mạng Wi-Fi đang chặn các thiết bị nói chuyện với nhau. Hãy mở ZCL Teleport "
+                "trên điện thoại hoặc thử dùng điểm phát Wi-Fi.",
+            )
+        else:
+            template = t(
+                "Radar",
+                "Thấy {name} nhưng không kết nối được. Mạng Wi-Fi này có thể đang chặn các thiết bị nói "
+                "chuyện với nhau (hay gặp ở quán cà phê, khách sạn). Hãy thử dùng điểm phát Wi-Fi từ điện "
+                "thoại.",
+            )
     return texts.fill(template, name=texts.peer_label(view.name, view.device_id))
 
 

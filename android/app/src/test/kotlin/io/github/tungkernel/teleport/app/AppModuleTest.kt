@@ -25,11 +25,13 @@ class AppModuleTest {
     @Test
     fun settingsStorePersistsBackgroundListenAndAcceptTimeout() {
         val dir = tempFolder.newFolder("settings")
-        val saved = AppSettings(acceptTimeoutSec = 120, backgroundListen = true)
+        assertTrue(AppSettings().backgroundListen)
+        assertTrue(AppSettingsStore.load(dir).backgroundListen)
+        val saved = AppSettings(acceptTimeoutSec = 120, backgroundListen = false)
         AppSettingsStore.save(dir, saved)
         val loaded = AppSettingsStore.load(dir)
         assertEquals(120, loaded.acceptTimeoutSec)
-        assertTrue(loaded.backgroundListen)
+        assertFalse(loaded.backgroundListen)
     }
 
     @Test
@@ -107,6 +109,19 @@ class AppModuleTest {
             assertEquals(1, called)
         } finally {
             TeleportService.timeoutHandler = previous
+        }
+    }
+
+    @Test
+    fun teleportServiceOnTaskRemovedInvokesRegisteredHandler() {
+        val previous = TeleportService.taskRemovedHandler
+        var called = 0
+        try {
+            TeleportService.taskRemovedHandler = { called += 1 }
+            TeleportService().onTaskRemoved(null)
+            assertEquals(1, called)
+        } finally {
+            TeleportService.taskRemovedHandler = previous
         }
     }
 

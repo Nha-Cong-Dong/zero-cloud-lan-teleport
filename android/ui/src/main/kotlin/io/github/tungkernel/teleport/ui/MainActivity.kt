@@ -44,7 +44,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        host.setForeground(false)
+        if (!isChangingConfigurations) {
+            host.setForeground(false)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
