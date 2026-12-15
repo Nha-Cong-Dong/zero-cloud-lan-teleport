@@ -135,12 +135,16 @@ def _retry_on_permission(action: Callable[[], None]) -> None:
             time.sleep(_storage.REPLACE_DELAY)
 
 
+_PREALLOCATE_HEADROOM = 64 * 1024 * 1024  # chừa ít nhất 64 MiB trống cho metadata và hệ thống
+
+
 def _preallocate_extent(fd: int, size: int, fs_type: str | None) -> None:
     """Cấp phát sẵn extent trên đĩa cho file `.part` lớn (> 1 MiB) mà **không** đổi EOF.
 
     Giữ nguyên `st_size == 0` để bất biến `PartFile._end` / `WriteGapError` và phục hồi sau
     sập không bị ảnh hưởng. Chỉ áp dụng trên hệ file hỗ trợ (bỏ qua FAT/exFAT để tránh
-    zero-fill đồng bộ); mọi lỗi đều bỏ qua êm vì đây chỉ là gợi ý tối ưu hiệu năng.
+    zero-fill đồng bộ) và khi phân vùng còn đủ dung lượng trống kèm khoảng dự phòng; mọi lỗi
+    đều bỏ qua êm vì đây chỉ là gợi ý tối ưu hiệu năng.
     """
     if size <= BLOCK_SIZE:
         return
@@ -159,14 +163,23 @@ def _preallocate_extent(fd: int, size: int, fs_type: str | None) -> None:
                 ctypes.sizeof(info),
             )
         elif sys.platform == "linux":
+            # Tránh gọi fallocate khi vượt dung lượng trống: trên ext4, fallocate(FALLOC_FL_KEEP_SIZE)
+            # có thể giữ lại các extent đã cấp dở dù trả ENOSPC, làm cạn sạch phân vùng.
+            st = os.fstatvfs(fd)
+            if size + _PREALLOCATE_HEADROOM > st.f_bavail * st.f_frsize:
+                return
             # FALLOC_FL_KEEP_SIZE = 0x01: cấp extent không đổi st_size.
             libc = ctypes.CDLL(None, use_errno=True)
             falloc = getattr(libc, "fallocate64", None) or getattr(libc, "fallocate", None)
             if falloc is not None:
                 falloc.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_int64, ctypes.c_int64)
                 falloc.restype = ctypes.c_int
-                falloc(fd, 0x01, 0, size)
+                if falloc(fd, 0x01, 0, size) != 0:
+                    os.ftruncate(fd, 0)
         elif sys.platform == "darwin":
+            st = os.fstatvfs(fd)
+            if size + _PREALLOCATE_HEADROOM > st.f_bavail * st.f_frsize:
+                return
             # F_PREALLOCATE (42): cấp phát vùng liên tiếp từ EOF, không đổi st_size.
             import struct as _struct
 
