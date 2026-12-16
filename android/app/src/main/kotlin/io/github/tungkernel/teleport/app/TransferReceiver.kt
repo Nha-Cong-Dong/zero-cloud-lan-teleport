@@ -92,13 +92,18 @@ internal class TransferReceiver(
                 updatedAtMs = System.currentTimeMillis(),
                 files = st.files.map { it.entry },
             )
+        val isSmallMidBatch = fileIndex > 0 && !fState.entry.isDir && fState.entry.size <= Blocks.BLOCK_SIZE.toLong()
         config.diskExecutor.submit {
             session.openOrResume()
-            TransferManifestStore.save(session.transferDir, manifest)
+            TransferManifestStore.recordProgress(
+                session.transferDir,
+                manifest,
+                forceFull = !isSmallMidBatch,
+            )
         }
         transfer.stagingSession = session
         syncBitfieldSnapshot(fState, session.bitfield)
-        callbacks.publish(transfer, TransferNoteKey.RECEIVING)
+        callbacks.publish(transfer, if (isSmallMidBatch) null else TransferNoteKey.RECEIVING)
         if (tryStartDeltaProbeLocked(transfer, session, fileIndex)) {
             return
         }
@@ -223,7 +228,9 @@ internal class TransferReceiver(
             } ?: return
         val (session, basis) = pending
         if (match.matched.isNotEmpty()) {
-            config.diskExecutor.submit { deltaStore.copyMatchedBlocksFromLocation(basis, session, match.matched) }
+            config.diskExecutor.submit {
+                deltaStore.copyMatchedBlocksFromLocation(basis, session, match.matched, flushAfter = false)
+            }
         }
         transfer.stateMutex.withLock {
             val st = transfer.state
@@ -231,7 +238,7 @@ internal class TransferReceiver(
                 return
             }
             syncBitfieldSnapshot(st.files[match.fileIndex], session.bitfield)
-            callbacks.publish(transfer, TransferNoteKey.RECEIVING)
+            callbacks.publish(transfer, null)
             val nextBatch =
                 if (match.matched.isNotEmpty()) {
                     Delta.remainingBatches(session.blockCount, transfer.pendingDeltaProbed).firstOrNull()
@@ -256,6 +263,7 @@ internal class TransferReceiver(
                         .onSuccess { return }
                 }
             }
+            config.diskExecutor.submit { session.flushPendingSync() }
             transfer.pendingDeltaBasis = null
             transfer.pendingDeltaProbed = emptyList()
             sendResumeAndMaybeOpenDataLocked(transfer, session, match.fileIndex)
@@ -497,8 +505,10 @@ internal class TransferReceiver(
                 if (st.status != TransferStatus.VERIFYING || transfer.stagingSession !== session) {
                     return
                 }
+                val isSmallFile = !session.isDir && session.fileSize <= Blocks.BLOCK_SIZE.toLong()
+                val savingNote = if (isSmallFile && st.files.size > 1) null else TransferNoteKey.SAVING_FILES
                 st.transitionTo(TransferStatus.SAVING)
-                callbacks.publish(transfer, TransferNoteKey.SAVING_FILES)
+                callbacks.publish(transfer, savingNote)
                 transfer.exporter
                     ?: config.exporterForPeerProvider?.invoke(st.peerDeviceId)
                     ?: config.exporterProvider()

@@ -586,7 +586,7 @@ class _DiskLane:
     keep_record: bool = False  # `RemoveTemp(keep_record=True)` (lượt DONE): giữ `transfer.json`
     jobs: set[DiskJob[Any]] = field(default_factory=set)  # việc đã giao mà chưa `done`
     create_job: DiskJob[TransferTemp] | None = None
-    finalize_job: DiskJob[Path] | None = None  # `Finalize` đã giao cho executor, chưa xong
+    finalize_job: DiskJob[Path] | DiskJob[list[Path]] | None = None  # `Finalize` đã giao, chưa xong
     waiters: set[asyncio.Event] = field(default_factory=set)  # bên đọc khung chờ chỗ trong hàng ghi
     delta_waiters: dict[tuple[int, int], asyncio.Future[tuple[int, ...] | None]] = field(default_factory=dict)
     delta_pending_files: set[int] = field(default_factory=set)

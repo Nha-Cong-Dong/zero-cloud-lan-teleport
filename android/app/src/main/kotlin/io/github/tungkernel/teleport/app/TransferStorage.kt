@@ -37,6 +37,7 @@ internal class StagingFileSession(
     private var unsyncedCount: Int = 0
     private val pendingMarks = ArrayList<Pair<Int, ByteArray>>()
     private var partRaf: RandomAccessFile? = null
+    private var stateFos: FileOutputStream? = null
 
     /** Nạp hoặc khởi tạo cặp `.part`/`.state`; bản ghi hỏng từ đầu trở đi sẽ đặt lại bitfield trống. */
     fun openOrResume() {
@@ -117,15 +118,15 @@ internal class StagingFileSession(
         val badBlocks = ArrayList<Int>()
         val stream = MerkleStream()
         val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(minOf(fileSize, Blocks.BLOCK_SIZE.toLong()).toInt())
         for (i in 0 until blockCount) {
             val len = Blocks.blockLength(fileSize, i)
-            val buf = ByteArray(len)
             raf.seek(i.toLong() * Blocks.BLOCK_SIZE.toLong())
-            raf.readFully(buf)
-            val actualDigest = md.digest(buf)
+            raf.readFully(buf, 0, len)
+            md.update(buf, 0, len)
+            val actualDigest = md.digest()
             val expectedOff = i * Blocks.DIGEST_SIZE
-            val expectedDigest = leaves.copyOfRange(expectedOff, expectedOff + Blocks.DIGEST_SIZE)
-            if (!actualDigest.contentEquals(expectedDigest)) {
+            if (!digestMatchesAt(actualDigest, leaves, expectedOff)) {
                 badBlocks.add(i)
             }
             stream.feed(actualDigest)
@@ -166,6 +167,12 @@ internal class StagingFileSession(
     fun closeHandles() {
         runCatching { partRaf?.close() }
         partRaf = null
+        closeStateFos()
+    }
+
+    private fun closeStateFos() {
+        runCatching { stateFos?.close() }
+        stateFos = null
     }
 
     fun deleteTempFiles() {
@@ -250,11 +257,10 @@ internal class StagingFileSession(
     }
 
     private fun appendToStateFile(record: ByteArray) {
-        FileOutputStream(stateFile, true).use { fos ->
-            fos.write(record)
-            fos.flush()
-            fos.fd.sync()
-        }
+        val fos = stateFos ?: FileOutputStream(stateFile, true).also { stateFos = it }
+        fos.write(record)
+        fos.flush()
+        fos.fd.sync()
         maybeCompactStateFile()
     }
 
@@ -264,6 +270,7 @@ internal class StagingFileSession(
         if (stateFile.length() < threshold) {
             return
         }
+        closeStateFos()
         val tmpFile = File(transferDir, "file_$fileIndex.state.tmp")
         val header = ResumeState.encodeHeader(transferId, fileIndex, fileSize)
         FileOutputStream(tmpFile, false).use { fos ->
@@ -358,6 +365,22 @@ internal fun stagingDirectoryBytes(stagingRoot: File): Long {
     return runCatching {
         stagingRoot.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }.getOrDefault(0L)
+}
+
+private fun digestMatchesAt(
+    actual: ByteArray,
+    leaves: ByteArray,
+    offset: Int,
+): Boolean {
+    if (actual.size != Blocks.DIGEST_SIZE || offset + Blocks.DIGEST_SIZE > leaves.size) {
+        return false
+    }
+    for (i in 0 until Blocks.DIGEST_SIZE) {
+        if (actual[i] != leaves[offset + i]) {
+            return false
+        }
+    }
+    return true
 }
 
 /** Dọn dẹp thư mục tạm `.part`/`.state` còn sót từ phiên chạy trước bị tắt đột ngột. */

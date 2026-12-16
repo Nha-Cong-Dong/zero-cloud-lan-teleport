@@ -5,6 +5,15 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+### Changed
+- **Nâng cấp hiệu năng truyền file đợt 2 trên Máy tính, Android và Web Guest (`core/`, `net/`, `app/`, `android/net/`, `android/app/`):**
+  - **Máy tính (`stream-v1`, đĩa, Smart Delta & Swarm):** mở rộng đường ống tệp cỡ vừa lên `16` tệp / `24 MiB` (`PIPE_MAX_FILES`, `PIPE_MAX_BYTES`), gộp tiêu đề khung khối với đoạn dữ liệu đầu và giảm gọi `drain()`/`idle.reschedule()` thừa ở tầng mạng, đọc 1 lượt cho tệp nhỏ `<= 1 MiB` và đọc trước 2 khối cho tệp lớn, băm đọc kiểm F7 (`Reread`) đa nhân với pool đệm tĩnh `<= 3 MiB`, bật ghi thưa (sparse NTFS/POSIX) cùng băm gốc song song cho Smart Delta, gom `fsync` & xác minh theo lô tối đa 16 tệp nhỏ (`finalize_small_batch`, đạt `101,7 tệp/s` trên NTFS thật) và gối đầu đọc mạng + băm SHA-256 cho `swarm-v1`.
+  - **Android (`TeleportConnection`, `TransferStream`, `TransferStorage`, `TransferManifest`, `FileStorage`, `TransferEngine`):** sửa lỗi chia gói 45 byte trên `BufferedOutputStream` (`SEND_CHUNK_FAST = 128 KiB`), dùng nhật ký `verified.log` + checkpoint manifest mỗi 16 tệp, sao chép qua nhân hệ điều hành `FileUtils.copy` trên API 29+, tái sử dụng bộ đệm đọc kiểm F7 (giảm mức tăng PSS giữa lượt `128 MiB` từ `+22,3 MB` xuống `+5,35 MiB`), gối đầu đọc/băm bằng `select`, bỏ `flushPendingSync` thừa trong Smart Delta (rút lượt `32 MiB` sửa `2 MiB` từ `3,12 s` xuống `1,96 s` trên Wi-Fi 2,4 GHz thật), mở tối đa 3 luồng TCP cho tệp `>= 64 MiB` và tiết chế cập nhật tiến độ giao diện 160 ms (leading + trailing).
+  - **Web Guest HTTP (`net/web_guest_files.py`):** bổ sung đọc trước 256 KiB khi tải tệp đơn hoặc nén ZIP luồng và gom đệm 256 KiB trước khi ghi/băm ở chiều tải lên.
+
+### Fixed
+- **Khắc phục treo 30 giây ở khối cuối trên `multi-stream-v1` (`app/transfers_stream.py`):** không trừ `active_reads` khỏi số khối chưa đọc còn lại trong `_remaining_unread_blocks()`, xóa lỗi kẹt chờ khối cuối khi nhiều luồng dữ liệu kết thúc lệch nhịp.
+
 ## [android-v2.3.0] - 2026-12-16
 
 ### Added

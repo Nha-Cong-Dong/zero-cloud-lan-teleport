@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import logging
 from collections.abc import Callable
@@ -20,7 +21,7 @@ from teleport.app.transfers_types import (
     _JobDropped,
     _sha256,
 )
-from teleport.core.blocks import BlockError, block_count
+from teleport.core.blocks import BlockError, SwarmBlockHeader, block_count
 from teleport.core.merkle import MerkleStream
 from teleport.core.messages import Offer, SwarmDataOpen, SwarmPullReject
 from teleport.core.swarm import (
@@ -313,39 +314,27 @@ async def _swarm_read_loop(
 ) -> None:
     peer_id, origin_id, group_id, puller_id = pkey
     bad_block: tuple[int, int] | None = None
+    pending_hash: tuple[SwarmBlockHeader, bytearray, bytes | None, asyncio.Task[bytes]] | None = None
+    read_task: asyncio.Task[tuple[SwarmBlockHeader, bytearray] | None] | None = None
     try:
-        while not pipe.closed and not conn.closed and not self._closing:
-            file_sizes = self._swarm.receiver_file_sizes(origin_id, group_id)
-            transfer_id = self._swarm.receiver_transfer_id(origin_id, group_id)
-            if file_sizes is None or transfer_id is None:
-                break
-            await self._wait_write_room_swarm((origin_id, transfer_id), pipe)
-            if pipe.closed or conn.closed or self._closing:
-                break
-            try:
-                frame = await conn.read_swarm_block(file_sizes=file_sizes)
-            except BlockError:
-                bad_block = (0, 0)
-                break
-            if frame is None:
-                break
-            header, payload = frame
-            expected = self._swarm.expected_digest(origin_id, group_id, header.file_index, header.index)
-            digest = await asyncio.to_thread(_sha256, payload)
-            if pipe.closed or self._closing:
-                break
+
+        def _commit_hashed(
+            header: SwarmBlockHeader,
+            payload: bytearray,
+            expected: bytes | None,
+            digest: bytes,
+        ) -> bool:
+            nonlocal bad_block
             if digest != header.sha256 or (expected is not None and digest != expected):
                 bad_block = (header.file_index, header.index)
-                break
+                return False
             if expected is None:
                 active = self._swarm.receiver_active_file(origin_id, group_id)
                 if active == header.file_index:
                     bad_block = (header.file_index, header.index)
-                    break
-                del frame, payload
-                continue
+                    return False
+                return True
             data = bytes(payload)
-            del frame, payload
             ckey = (origin_id, group_id, header.file_index, header.index)
             self._swarm_cache.set_max_blocks(SWARM_CACHE_MAX_BLOCKS)
             self._swarm_cache.stage_and_cache(ckey, data)
@@ -360,11 +349,120 @@ async def _swarm_read_loop(
             )
             if not self._swarm.has_staged_block(origin_id, group_id, header.file_index, header.index):
                 self._swarm_cache.unstage(ckey)
+            return True
+
+        while not pipe.closed and not conn.closed and not self._closing:
+            if pending_hash is None:
+                if read_task is None:
+                    file_sizes = self._swarm.receiver_file_sizes(origin_id, group_id)
+                    transfer_id = self._swarm.receiver_transfer_id(origin_id, group_id)
+                    if file_sizes is None or transfer_id is None:
+                        break
+                    await self._wait_write_room_swarm((origin_id, transfer_id), pipe)
+                    if pipe.closed or conn.closed or self._closing:
+                        break
+                    read_task = asyncio.create_task(conn.read_swarm_block(file_sizes=file_sizes))
+                try:
+                    frame = await read_task
+                except BlockError:
+                    bad_block = (0, 0)
+                    break
+                finally:
+                    read_task = None
+                if frame is None:
+                    break
+                header, payload = frame
+                expected = self._swarm.expected_digest(origin_id, group_id, header.file_index, header.index)
+                hash_task = asyncio.create_task(asyncio.to_thread(_sha256, payload))
+                pending_hash = (header, payload, expected, hash_task)
+                del frame, payload
+                continue
+
+            if read_task is None:
+                file_sizes = self._swarm.receiver_file_sizes(origin_id, group_id)
+                transfer_id = self._swarm.receiver_transfer_id(origin_id, group_id)
+                if file_sizes is not None and transfer_id is not None:
+                    lane = self._lanes.get((origin_id, transfer_id))
+                    if lane is None or lane.pending_writes < 12:
+                        read_task = asyncio.create_task(conn.read_swarm_block(file_sizes=file_sizes))
+
+            hash_task = pending_hash[3]
+            if read_task is None:
+                prev_hdr, prev_payload, prev_exp, _ = pending_hash
+                pending_hash = None
+                prev_digest = await hash_task
+                if pipe.closed or self._closing:
+                    del prev_payload
+                    break
+                ok = _commit_hashed(prev_hdr, prev_payload, prev_exp, prev_digest)
+                del prev_payload
+                if not ok:
+                    break
+                continue
+
+            done_set, _ = await asyncio.wait({read_task, hash_task}, return_when=asyncio.FIRST_COMPLETED)
+            if hash_task in done_set:
+                prev_hdr, prev_payload, prev_exp, _ = pending_hash
+                pending_hash = None
+                prev_digest = await hash_task
+                if pipe.closed or self._closing:
+                    del prev_payload
+                    break
+                ok = _commit_hashed(prev_hdr, prev_payload, prev_exp, prev_digest)
+                del prev_payload
+                if not ok:
+                    break
+                if pipe.closed or conn.closed or self._closing:
+                    break
+            if read_task in done_set:
+                try:
+                    frame = await read_task
+                except BlockError:
+                    read_task = None
+                    if pending_hash is not None:
+                        prev_hdr, prev_payload, prev_exp, prev_task = pending_hash
+                        pending_hash = None
+                        prev_digest = await prev_task
+                        if not pipe.closed and not self._closing:
+                            _commit_hashed(prev_hdr, prev_payload, prev_exp, prev_digest)
+                        del prev_payload
+                    bad_block = (0, 0)
+                    break
+                finally:
+                    read_task = None
+                if pending_hash is not None:
+                    prev_hdr, prev_payload, prev_exp, prev_task = pending_hash
+                    pending_hash = None
+                    prev_digest = await prev_task
+                    if pipe.closed or self._closing:
+                        del prev_payload
+                        break
+                    ok = _commit_hashed(prev_hdr, prev_payload, prev_exp, prev_digest)
+                    del prev_payload
+                    if not ok:
+                        break
+                if frame is None:
+                    break
+                header, payload = frame
+                expected = self._swarm.expected_digest(origin_id, group_id, header.file_index, header.index)
+                hash_task = asyncio.create_task(asyncio.to_thread(_sha256, payload))
+                pending_hash = (header, payload, expected, hash_task)
+                del frame, payload
     except ConnectionLostError:
         pass
     except Exception:
         log.exception("lỗi khi đọc khối chuyền tay từ %s", peer_id[:8])
     finally:
+        if read_task is not None:
+            if not read_task.done():
+                read_task.cancel()
+            with contextlib.suppress(BaseException):
+                await read_task
+        if pending_hash is not None:
+            if not pending_hash[3].done():
+                pending_hash[3].cancel()
+            with contextlib.suppress(BaseException):
+                await pending_hash[3]
         conn.abort()
         if self._swarm_pipes.get(pkey) is pipe:
             del self._swarm_pipes[pkey]

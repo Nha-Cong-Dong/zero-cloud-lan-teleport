@@ -28,6 +28,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +37,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /** Bộ điều phối truyền nhận tệp tuần tự hóa sự kiện điều khiển, ghi đĩa đơn luồng, Merkle & nối lại. */
 class TransferEngine(
@@ -50,6 +53,8 @@ class TransferEngine(
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val snapshotLock = Any()
     private val sendQueueLock = Any()
+    private val lastProgressPublishMs = AtomicLong(0L)
+    private val trailingPublishScheduled = AtomicBoolean(false)
     internal val activeTransfers = ConcurrentHashMap<String, ActiveTransfer>()
     private val queuedSendEntries = ConcurrentHashMap<String, List<io.github.tungkernel.teleport.core.FileEntry>>()
     private val historyBuffer = TransferHistoryBuffer()
@@ -69,7 +74,7 @@ class TransferEngine(
             scope = scope,
             onProgress = { transfer, noteKey ->
                 setStatusNote(transfer, noteKey)
-                publishSnapshots()
+                publishProgressSnapshots()
             },
             onSendFailed = { transfer, detail, noteKey ->
                 failTransferAndCleanup(transfer, noteKey, detail)
@@ -90,8 +95,10 @@ class TransferEngine(
                     ) {
                         if (noteKey != null) {
                             setStatusNote(transfer, noteKey)
+                            publishSnapshots()
+                        } else {
+                            publishProgressSnapshots()
                         }
-                        publishSnapshots()
                     }
 
                     override fun recordExported(
@@ -560,7 +567,31 @@ class TransferEngine(
         transfer.statusNote = formatTransferNote(key, settingsProvider().language)
     }
 
+    private fun publishProgressSnapshots() {
+        val now = System.currentTimeMillis()
+        val prev = lastProgressPublishMs.get()
+        val elapsed = now - prev
+        if (elapsed >= SNAPSHOT_THROTTLE_MS) {
+            if (lastProgressPublishMs.compareAndSet(prev, now)) {
+                publishSnapshots()
+            }
+            return
+        }
+        // Trailing edge: đảm bảo tiến độ cuối cùng luôn được phản ánh ra UI sau tối đa SNAPSHOT_THROTTLE_MS.
+        if (trailingPublishScheduled.compareAndSet(false, true)) {
+            val waitMs = (SNAPSHOT_THROTTLE_MS - elapsed).coerceAtLeast(1L)
+            scope.launch {
+                delay(waitMs)
+                if (trailingPublishScheduled.compareAndSet(true, false)) {
+                    publishSnapshots()
+                }
+            }
+        }
+    }
+
     private fun publishSnapshots() {
+        lastProgressPublishMs.set(System.currentTimeMillis())
+        trailingPublishScheduled.set(false)
         val lang = settingsProvider().language
         val activeSnaps = ArrayList<TransferSnapshot>(activeTransfers.size)
         val newlyTerminated = ArrayList<Pair<TransferSnapshot, Map<Int, String>>>()
@@ -598,6 +629,7 @@ class TransferEngine(
         const val LEGACY_REASON_DISK_FULL: String = "disk_full"
         const val REASON_USER_REJECTED: String = "user"
         const val REASON_CANCEL_USER: String = "user"
+        private const val SNAPSHOT_THROTTLE_MS: Long = 160L
         const val REASON_TIMEOUT: String = "timeout"
         const val REASON_ERROR: String = "error"
         const val REASON_SOURCE_CHANGED: String = "source_changed"
