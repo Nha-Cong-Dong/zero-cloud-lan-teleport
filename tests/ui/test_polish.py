@@ -730,6 +730,19 @@ def test_unreachable_text_keeps_old_sentence_and_adds_hotspot_hint():
     assert text.rstrip().endswith(HOTSPOT_HINT)
 
 
+def test_unreachable_text_for_android_mentions_background_app():
+    from dataclasses import replace
+
+    from teleport.core.links import ConnectResult
+    from teleport.ui.radar import connect_failed_text
+
+    v = replace(dview("Redmi", paired=True), os="android")
+    text = connect_failed_text(v, ConnectResult.UNREACHABLE)
+    assert peer_label("Redmi", v.device_id) in text
+    assert "tạm dừng ở nền" in text
+    assert "mở ZCL Teleport trên điện thoại" in text
+
+
 @pytest.mark.parametrize("outcome", ["peer_busy", "rejected"])
 @pytest.mark.parametrize(("name", "port"), [("MacBook", 47474), (None, 47474), (None, None)])
 def test_busy_or_rejected_text_promises_no_seconds(outcome, name, port):

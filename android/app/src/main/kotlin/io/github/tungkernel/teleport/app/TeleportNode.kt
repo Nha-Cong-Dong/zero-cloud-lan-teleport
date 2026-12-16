@@ -52,9 +52,11 @@ data class TeleportNodeConfig(
     val sendSourceResolver: (SendSourceDescriptor, io.github.tungkernel.teleport.core.FileEntry) -> SendFileSource? =
         ::defaultSendSourceResolver,
     val deltaBasisOpener: DeltaBasisOpener = LocalFileDeltaBasisOpener,
+    val backgroundGraceMs: Long = DEFAULT_BACKGROUND_GRACE_MS,
 ) {
     companion object {
         const val DEFAULT_APP_VERSION: String = "0.0.0-dev"
+        const val DEFAULT_BACKGROUND_GRACE_MS: Long = 2_500L
     }
 }
 
@@ -180,6 +182,26 @@ class TeleportNode(
     @Volatile
     private var boundPort: Int = TeleportListener.DEFAULT_PORT
 
+    private val backgroundPresence: BackgroundPresenceController =
+        BackgroundPresenceController(
+            scope = scope,
+            graceMs = config.backgroundGraceMs,
+            callbacks =
+                BackgroundPresenceCallbacks(
+                    isListening = { listener != null },
+                    isForeground = { discoveryController.foregroundActive },
+                    isBackgroundListenEnabled = { _settings.value.backgroundListen },
+                    hasActiveTransfers = ::hasActiveTransfers,
+                    onSyncAdvertising = ::syncAdvertising,
+                    onSuspendPresence = ::suspendBackgroundPresence,
+                    onStopAdvertising = { discoveryController.stopAdvertising() },
+                    onLanReconnected = {
+                        val trustedIds = synchronized(stateLock) { trustStore.devices().map { it.deviceId } }
+                        reconnectManager.scheduleAll(trustedIds)
+                    },
+                ),
+        )
+
     val listeningPort: Int
         get() = boundPort
 
@@ -277,6 +299,7 @@ class TeleportNode(
 
     /** Dừng cổng lắng nghe, tắt mDNS và giải phóng toàn bộ kết nối + tài nguyên truyền tệp. */
     suspend fun stop() {
+        backgroundPresence.cancelPendingSuspend()
         reconnectManager.cancelAll()
         discoveryController.stop()
         pairingCoordinator.cancelActive()
@@ -302,9 +325,41 @@ class TeleportNode(
     /** Bật/tắt chế độ quét mDNS + tự nối máy tin cậy theo vòng đời tiền cảnh của ứng dụng. */
     fun setForegroundDiscovery(active: Boolean) {
         discoveryController.setForeground(active)
+        backgroundPresence.onForegroundChanged(active)
         if (active && listener != null) {
             val trustedIds = synchronized(stateLock) { trustStore.devices().map { it.deviceId } }
             reconnectManager.scheduleAll(trustedIds)
+        }
+    }
+
+    /** Đánh dấu người dùng đã vuốt tắt ứng dụng khỏi danh sách Ứng dụng gần đây hay vừa mở lại. */
+    fun setTaskRemoved(removed: Boolean) = backgroundPresence.onTaskRemovedChanged(removed)
+
+    /** Đồng bộ lại mDNS và tự nối máy tin cậy khi mạng Wi-Fi/Hotspot thay đổi hoặc bị ngắt. */
+    fun onLanNetworkChanged(
+        available: Boolean,
+        endpointsChanged: Boolean = false,
+    ) = backgroundPresence.onLanNetworkChanged(available, endpointsChanged)
+
+    /** Trả về `true` nếu đang có ít nhất một lượt truyền chưa kết thúc. */
+    fun hasActiveTransfers(): Boolean = hasActiveTransferSnapshots(transferEngine.transfers.value)
+
+    private fun suspendBackgroundPresence() {
+        discoveryController.stopAdvertising()
+        reconnectManager.cancelAll()
+        val idleLinks = ArrayList(activeControlLinks.entries)
+        var closedAny = false
+        for ((peerId, link) in idleLinks) {
+            if (hasActiveTransferForPeer(transferEngine.transfers.value, peerId)) {
+                continue
+            }
+            if (activeControlLinks.remove(peerId, link)) {
+                link.connection.abort()
+                closedAny = true
+            }
+        }
+        if (closedAny) {
+            refreshPeersSnapshot()
         }
     }
 
@@ -318,6 +373,9 @@ class TeleportNode(
     }
 
     private fun shouldReconnectPeer(deviceId: String): Boolean {
+        if (backgroundPresence.suspended) {
+            return false
+        }
         val isTrusted = synchronized(stateLock) { trustStore.get(deviceId) != null }
         return isTrusted &&
             (
@@ -337,8 +395,15 @@ class TeleportNode(
         syncAdvertising()
     }
 
-    private fun syncAdvertising() =
-        discoveryController.syncAdvertising(listener != null, _settings.value, _waitingForPairing.value, boundPort)
+    private fun syncAdvertising() {
+        discoveryController.syncAdvertising(
+            listening = listener != null,
+            settings = _settings.value,
+            waitingForPairing = _waitingForPairing.value,
+            boundPort = boundPort,
+            canAdvertise = backgroundPresence.canAdvertise,
+        )
+    }
 
     /** Mở chủ động kết nối điều khiển mTLS tới thiết bị đã ghép đôi [deviceId]. */
     suspend fun connectPeer(
@@ -544,12 +609,18 @@ class TeleportNode(
         if (updated.stealth != previous.stealth) {
             pairingCoordinator.setAccepting(!updated.stealth || _waitingForPairing.value)
         }
+        val backgroundChanged = updated.backgroundListen != previous.backgroundListen
         val advertisingChanged =
             updated.deviceName != previous.deviceName ||
                 updated.stealth != previous.stealth ||
                 updated.visible != previous.visible
-        if (listener != null && advertisingChanged) {
-            syncAdvertising()
+        if (listener != null) {
+            if (backgroundChanged) {
+                backgroundPresence.evaluate(immediate = true)
+            }
+            if (advertisingChanged && !backgroundPresence.suspended) {
+                syncAdvertising()
+            }
         }
         if (updated.knownPeerOs != previous.knownPeerOs) {
             refreshPeersSnapshot()
@@ -687,6 +758,7 @@ class TeleportNode(
         if (isTrusted) {
             historyManager.recordTransfer(snapshot)
         }
+        backgroundPresence.evaluate(immediate = true)
     }
 
     private fun refreshPeersSnapshot() {

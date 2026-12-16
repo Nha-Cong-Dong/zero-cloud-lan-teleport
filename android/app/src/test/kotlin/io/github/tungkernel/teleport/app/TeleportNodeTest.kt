@@ -500,6 +500,130 @@ class TeleportNodeTest {
             }
         }
 
+    @Test
+    fun backgroundPresenceControlsAdvertisingLinksAndLanChanges() =
+        runBlocking {
+            val fakeDiscovery = RecordingDiscoveryService()
+            val (nodeA, nodeB, idB) = createPairedBackgroundNodes("bgA", "bgB", fakeDiscovery)
+            try {
+                val portB = nodeB.start(host = LOOPBACK_IP, port = 0)
+                nodeA.start(host = LOOPBACK_IP, port = 0)
+                nodeA.setForegroundDiscovery(true)
+                nodeA.connectPeer(idB, listOf(LOOPBACK_IP), portB)
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    nodeA.peers.first { list -> list.any { it.deviceId == idB && it.online } }
+                }
+
+                // Mặc định backgroundListen = true: thu nhỏ chỉ tắt quét, vẫn quảng bá & giữ kết nối.
+                assertTrue(nodeA.settings.value.backgroundListen)
+                nodeA.setForegroundDiscovery(false)
+                assertFalse(fakeDiscovery.scanning)
+                assertTrue(fakeDiscovery.advertising)
+                assertTrue(nodeA.peers.value.any { it.deviceId == idB && it.online })
+
+                // Mất Wi-Fi thì dừng quảng bá; có lại Wi-Fi thì tự quảng bá lại.
+                val advBeforeNetDrop = fakeDiscovery.advertised.size
+                nodeA.onLanNetworkChanged(available = false, endpointsChanged = true)
+                assertFalse(fakeDiscovery.advertising)
+                nodeA.onLanNetworkChanged(available = true, endpointsChanged = true)
+                assertTrue(fakeDiscovery.advertising)
+                assertTrue(fakeDiscovery.advertised.size > advBeforeNetDrop)
+
+                // Tắt backgroundListen lúc đang thu nhỏ -> dừng quảng bá & đóng kết nối nhàn rỗi.
+                nodeA.updateSettings { it.copy(backgroundListen = false) }
+                assertFalse(fakeDiscovery.advertising)
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    nodeA.peers.first { list -> list.none { it.deviceId == idB && it.online } }
+                }
+
+                // Quay lại tiền cảnh -> bật lại quảng bá.
+                nodeA.setForegroundDiscovery(true)
+                assertTrue(fakeDiscovery.advertising)
+            } finally {
+                nodeA.stop()
+                nodeB.stop()
+            }
+        }
+
+    @Test
+    fun taskRemovedDefersBackgroundShutdownUntilActiveTransferEnds() =
+        runBlocking {
+            val fakeDiscovery = RecordingDiscoveryService()
+            val (nodeA, nodeB, idB) = createPairedBackgroundNodes("trA", "trB", fakeDiscovery)
+            val idA = nodeA.identity.deviceId
+            try {
+                val portB = nodeB.start(host = LOOPBACK_IP, port = 0)
+                nodeA.start(host = LOOPBACK_IP, port = 0)
+                nodeA.updateSettings { it.copy(backgroundListen = true, autoAccept = false) }
+                nodeA.setForegroundDiscovery(true)
+                nodeA.connectPeer(idB, listOf(LOOPBACK_IP), portB)
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    nodeA.peers.first { list -> list.any { it.deviceId == idB && it.online } }
+                }
+
+                val offerFile = tempFolder.newFile("bg_offer.txt").apply { writeText("du lieu") }
+                val offerTxId = nodeB.sendFiles(idA, listOf(LocalFileSource(offerFile)))
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    nodeA.transfers.first { list ->
+                        list.any { it.transferId == offerTxId && it.status == TransferStatus.WAITING }
+                    }
+                }
+                nodeA.setForegroundDiscovery(false)
+                nodeA.setTaskRemoved(true)
+                assertTrue(fakeDiscovery.advertising)
+
+                nodeA.acceptTransfer(offerTxId)
+                withTimeout(EVENT_TIMEOUT_MS) {
+                    nodeA.transfers.first { list ->
+                        list.any { it.transferId == offerTxId && it.status == TransferStatus.COMPLETED }
+                    }
+                    nodeA.peers.first { list -> list.none { it.deviceId == idB && it.online } }
+                }
+                assertFalse(fakeDiscovery.advertising)
+            } finally {
+                nodeA.stop()
+                nodeB.stop()
+            }
+        }
+
+    private fun createPairedBackgroundNodes(
+        tagA: String,
+        tagB: String,
+        fakeDiscovery: RecordingDiscoveryService,
+    ): Triple<TeleportNode, TeleportNode, String> {
+        val wrapper = PassthroughKeyWrapper()
+        val cfgA = tempFolder.newFolder(tagA)
+        val cfgB = tempFolder.newFolder(tagB)
+        val outA = tempFolder.newFolder("${tagA}Out")
+        val outB = tempFolder.newFolder("${tagB}Out")
+        val idA = DeviceIdentity.loadOrCreateIdentity(cfgA, wrapper)
+        val idB = DeviceIdentity.loadOrCreateIdentity(cfgB, wrapper)
+        TrustStore.load(cfgA).add(DeviceIdentity.peerCertFromPem(idB.certPem), "PeerB")
+        TrustStore.load(cfgB).add(DeviceIdentity.peerCertFromPem(idA.certPem), "PeerA")
+        val nodeA =
+            TeleportNode(
+                TeleportNodeConfig(
+                    configDir = cfgA,
+                    stagingDir = tempFolder.newFolder("${tagA}Stg"),
+                    keyWrapper = wrapper,
+                    exporterProvider = { DirectoryReceiveExporter(outA) },
+                    discoveryFactory = { fakeDiscovery },
+                    backgroundGraceMs = 0L,
+                ),
+            )
+        val nodeB =
+            TeleportNode(
+                TeleportNodeConfig(
+                    configDir = cfgB,
+                    stagingDir = tempFolder.newFolder("${tagB}Stg"),
+                    keyWrapper = wrapper,
+                    exporterProvider = { DirectoryReceiveExporter(outB) },
+                    backgroundGraceMs = 0L,
+                ),
+            )
+        return Triple(nodeA, nodeB, idB.deviceId)
+    }
+
     companion object {
         private const val LOOPBACK_IP = "127.0.0.1"
         private const val GLOBAL_TIMEOUT_SEC = 60L

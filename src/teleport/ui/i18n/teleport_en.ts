@@ -2404,6 +2404,11 @@
     </message>
     <message>
         <location filename="../radar.py"/>
+        <source>Thấy {name} nhưng không kết nối được. Ứng dụng trên điện thoại có thể đang bị tạm dừng ở nền hoặc mạng Wi-Fi đang chặn các thiết bị nói chuyện với nhau. Hãy mở ZCL Teleport trên điện thoại hoặc thử dùng điểm phát Wi-Fi.</source>
+        <translation>Found {name} but could not connect. The app on the phone may be paused in the background or this Wi-Fi network may be blocking devices from talking to each other. Open ZCL Teleport on the phone or try a Wi-Fi hotspot.</translation>
+    </message>
+    <message>
+        <location filename="../radar.py"/>
         <source>không thấy trong mạng</source>
         <translation>not on the network</translation>
     </message>

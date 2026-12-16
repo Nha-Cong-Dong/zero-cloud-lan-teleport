@@ -724,9 +724,10 @@ private val VietnameseCopy =
                         "Nếu không muốn lộ tên mình, hãy đặt tên khác.",
                 stealthLabel = "Ẩn với máy chưa ghép đôi",
                 stealthHint = "Máy lạ không thấy máy này khi tìm; chỉ máy đã ghép đôi kết nối được.",
-                backgroundListenLabel = "Nhận file khi chạy nền",
+                backgroundListenLabel = "Giữ trực tuyến khi thu nhỏ",
                 backgroundListenHint =
-                    "Giữ ứng dụng sẵn sàng nhận file khi tắt màn hình, kèm một thông báo thường trực.",
+                    "Giữ máy luôn trực tuyến để nhận file và ghép đôi khi app còn trong Ứng dụng gần đây; " +
+                        "vuốt tắt app sẽ chạy nốt lượt truyền rồi dừng hẳn.",
                 backgroundListenTimeoutNotice =
                     "Hệ thống đã tạm dừng nhận file khi chạy nền do hết hạn mức chạy nền. Bật lại khi cần.",
                 autoAcceptLabel = "Tự động nhận file",
@@ -1037,9 +1038,10 @@ private val EnglishCopy =
                         "Pick another name if you don't want to reveal yours.",
                 stealthLabel = "Hide from unpaired devices",
                 stealthHint = "Unknown devices can't find this one; only paired devices can connect.",
-                backgroundListenLabel = "Receive files in background",
+                backgroundListenLabel = "Stay online while minimized",
                 backgroundListenHint =
-                    "Keep the app ready to receive files with the screen off, with a persistent notification.",
+                    "Keep this device online for file transfers and pairing while the app stays in Recent Apps; " +
+                        "swiping it away finishes active transfers then stops cleanly.",
                 backgroundListenTimeoutNotice =
                     "Android paused background receiving due to background time limits. Turn it back on when needed.",
                 autoAcceptLabel = "Auto-accept files",

@@ -208,14 +208,15 @@ jobs:
       # Song song theo số lõi của runner; test marker mdns dồn vào một worker (tests/conftest.py).
       # Trên Windows giới hạn 2 worker để tránh 4 worker nghẽn NTFS fsync + Defender trên runner CI
       # (làm tràn hạn 2 s khi đóng tombstones/history/biên lai và timeout các test timing).
+      # Dùng tmp_path_retention_policy=failed để dọn ngay thư mục tạm sau mỗi test xanh, tránh đầy /tmp.
       # Worker crash thì dừng ngay: xdist chạy lại test vừa crash ở worker mới và từng treo tới hết
       # timeout-minutes.
       - if: matrix.suite == 'core' && github.event_name == 'pull_request'
-        run: pytest -q -m "not heavy" -n ${{ runner.os == 'Windows' && '2' || 'auto' }} --dist loadgroup --max-worker-restart=0 --durations=25 -o faulthandler_timeout=180 -o faulthandler_exit_on_timeout=true --ignore=tests/ui --ignore=tests/packaging
+        run: pytest -q -m "not heavy" -n ${{ runner.os == 'Windows' && '2' || 'auto' }} --dist loadgroup --max-worker-restart=0 --durations=25 -o faulthandler_timeout=180 -o faulthandler_exit_on_timeout=true -o tmp_path_retention_policy=failed -o tmp_path_retention_count=1 --ignore=tests/ui --ignore=tests/packaging
       - if: matrix.suite == 'core' && github.event_name != 'pull_request'
-        run: pytest -q -n ${{ runner.os == 'Windows' && '2' || 'auto' }} --dist loadgroup --max-worker-restart=0 --durations=25 -o faulthandler_timeout=180 -o faulthandler_exit_on_timeout=true --ignore=tests/ui --ignore=tests/packaging
+        run: pytest -q -n ${{ runner.os == 'Windows' && '2' || 'auto' }} --dist loadgroup --max-worker-restart=0 --durations=25 -o faulthandler_timeout=180 -o faulthandler_exit_on_timeout=true -o tmp_path_retention_policy=failed -o tmp_path_retention_count=1 --ignore=tests/ui --ignore=tests/packaging
       - if: matrix.suite == 'heavy'
-        run: pytest -q -m heavy --durations=10 -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true tests/app
+        run: pytest -q -m heavy --durations=10 -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true -o tmp_path_retention_policy=failed -o tmp_path_retention_count=1 tests/app
       - if: matrix.suite == 'packaging'
         run: pytest -q --durations=15 -o faulthandler_timeout=180 -o faulthandler_exit_on_timeout=true tests/packaging
       # Test tests/ui không chạy chung lần chạy với test tầng khác, và trên Windows chạy tuần tự: trong

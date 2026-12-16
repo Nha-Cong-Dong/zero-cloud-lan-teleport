@@ -137,7 +137,15 @@ class TeleportAppHost private constructor(
     @Volatile
     private var started = false
 
-    private val foregroundService = HostForegroundController(appContext) { _settings.value }
+    @Volatile
+    private var lastLanIps: List<String> = emptyList()
+
+    private val foregroundService =
+        HostForegroundController(
+            appContext = appContext,
+            isNodeStarted = { started },
+            currentSettings = { _settings.value },
+        )
 
     init {
         initNode()
@@ -149,11 +157,16 @@ class TeleportAppHost private constructor(
 
     fun setForeground(foreground: Boolean) {
         isForeground.set(foreground)
-        activeNode?.setForegroundDiscovery(foreground)
         if (foreground) {
+            foregroundService.setTaskRemoved(false)
+            activeNode?.setTaskRemoved(false)
+            activeNode?.setForegroundDiscovery(true)
+            foregroundService.sync(_transfers.value)
             refreshLocalEndpoints()
             TeleportService.cancelPairingNotification(appContext)
             _selectedPeerId.value?.let { clearUnreadForPeer(it) }
+        } else {
+            activeNode?.setForegroundDiscovery(false)
         }
     }
 
@@ -188,7 +201,15 @@ class TeleportAppHost private constructor(
     }
 
     fun refreshLocalEndpoints() {
-        _localEndpointsFlow.value = localEndpoints()
+        val ips = listLocalLanIpv4Addresses()
+        val prevIps = lastLanIps
+        lastLanIps = ips
+        val port = activeNode?.listeningPort
+        _localEndpointsFlow.value = if (port != null) ips.map { ip -> "$ip:$port" } else emptyList()
+        activeNode?.onLanNetworkChanged(
+            available = ips.isNotEmpty(),
+            endpointsChanged = ips != prevIps,
+        )
     }
 
     fun onIncomingShare(intent: Intent?) {
@@ -557,6 +578,7 @@ class TeleportAppHost private constructor(
         TeleportService.acceptHandler = { transferId -> acceptTransfer(transferId) }
         TeleportService.rejectHandler = { transferId -> rejectTransfer(transferId) }
         TeleportService.timeoutHandler = { handleForegroundServiceTimeout() }
+        TeleportService.taskRemovedHandler = { handleTaskRemoved() }
         scope.launch {
             val defaultName = buildDeviceDefaultName()
             val cur = currentNode.settings.value
@@ -567,10 +589,21 @@ class TeleportAppHost private constructor(
                 .onSuccess {
                     refreshLocalEndpoints()
                     currentNode.setForegroundDiscovery(isForeground.get())
+                    foregroundService.sync(_transfers.value)
                 }
                 .onFailure {
                     _noticeMessage.value = copyForLanguage(_settings.value.language).startNodeError
                 }
+        }
+    }
+
+    internal fun handleTaskRemoved() {
+        foregroundService.setTaskRemoved(true)
+        activeNode?.setTaskRemoved(true)
+        if (!hasActiveTransfer(_transfers.value)) {
+            foregroundService.stopNow()
+        } else {
+            foregroundService.sync(_transfers.value)
         }
     }
 

@@ -163,6 +163,7 @@ internal class HostAlertDispatcher(
 /** Điều phối thông báo Foreground Service của `TeleportService` cho `TeleportAppHost`. */
 internal class HostForegroundController(
     private val appContext: Context,
+    private val isNodeStarted: () -> Boolean = { true },
     private val currentSettings: () -> AppSettings,
 ) {
     private enum class ServiceMode {
@@ -175,12 +176,23 @@ internal class HostForegroundController(
     private var serviceMode = ServiceMode.STOPPED
 
     @Volatile
+    private var taskRemoved = false
+
+    @Volatile
     private var serviceLanguage = currentSettings().language
     private val notifyThrottle = NotificationUpdateThrottle()
+
+    fun setTaskRemoved(removed: Boolean) {
+        taskRemoved = removed
+    }
 
     fun onTimeoutReset() {
         synchronized(notifyThrottle) { notifyThrottle.reset() }
         serviceMode = ServiceMode.STOPPED
+    }
+
+    fun stopNow() {
+        stopForegroundNotification()
     }
 
     fun sync(list: List<TransferSnapshot>) {
@@ -188,7 +200,7 @@ internal class HostForegroundController(
         val lang = currentSettings().language
         when {
             active != null -> emitTransferNotification(active, lang)
-            currentSettings().backgroundListen -> ensureListeningNotification(lang)
+            isNodeStarted() && !taskRemoved && currentSettings().backgroundListen -> ensureListeningNotification(lang)
             serviceMode != ServiceMode.STOPPED -> stopForegroundNotification()
         }
     }
@@ -300,24 +312,38 @@ internal fun resolveHostSendSource(
     )
 }
 
+private fun newLanNetworkCallback(onChanged: () -> Unit): android.net.ConnectivityManager.NetworkCallback =
+    object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) = onChanged()
+
+        override fun onLost(network: android.net.Network) = onChanged()
+
+        override fun onLinkPropertiesChanged(
+            network: android.net.Network,
+            linkProperties: android.net.LinkProperties,
+        ) = onChanged()
+    }
+
 internal fun registerLanNetworkCallback(
     appContext: Context,
     onChanged: () -> Unit,
 ) {
     runCatching {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return
-        cm.registerDefaultNetworkCallback(
-            object : android.net.ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: android.net.Network) = onChanged()
-
-                override fun onLost(network: android.net.Network) = onChanged()
-
-                override fun onLinkPropertiesChanged(
-                    network: android.net.Network,
-                    linkProperties: android.net.LinkProperties,
-                ) = onChanged()
-            },
+        cm.registerDefaultNetworkCallback(newLanNetworkCallback(onChanged))
+        for (
+        transport in intArrayOf(
+            android.net.NetworkCapabilities.TRANSPORT_WIFI,
+            android.net.NetworkCapabilities.TRANSPORT_ETHERNET,
         )
+        ) {
+            val lanRequest =
+                android.net.NetworkRequest.Builder()
+                    .addTransportType(transport)
+                    .removeCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+            runCatching { cm.registerNetworkCallback(lanRequest, newLanNetworkCallback(onChanged)) }
+        }
     }
 }
 

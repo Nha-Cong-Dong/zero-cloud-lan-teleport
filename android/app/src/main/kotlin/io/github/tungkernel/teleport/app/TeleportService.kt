@@ -14,9 +14,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 
 /**
- * Foreground Service loại `dataSync` chạy khi đang truyền nhận tệp hoặc chờ nhận.
- *
- * Tự dừng gọn ngay khi không còn lượt truyền hoạt động để tuân thủ hạn mức Android 14–15.
+ * Foreground Service loại `specialUse` giữ ứng dụng sẵn sàng nhận/ghép đôi khi thu nhỏ
+ * trong Ứng dụng gần đây và hoàn tất lượt truyền đang dở khi người dùng vuốt tắt.
  */
 class TeleportService : Service() {
     @Volatile
@@ -24,7 +23,8 @@ class TeleportService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        ensureChannel(CHANNEL_NAME_VI)
+        ensureTransferChannel(CHANNEL_NAME_VI)
+        ensureListeningChannel(LISTENING_CHANNEL_NAME_VI)
     }
 
     override fun onStartCommand(
@@ -35,54 +35,76 @@ class TeleportService : Service() {
         val lang = intent?.getStringExtra(EXTRA_LANGUAGE) ?: lastLanguage
         lastLanguage = lang
         val strings = resolveServiceStrings(lang)
-        ensureChannel(strings.channelName)
-        when (intent?.action) {
-            ACTION_STOP -> {
-                stopForegroundCompat()
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_CANCEL_TRANSFER -> {
-                val transferId = intent.getStringExtra(EXTRA_TRANSFER_ID)
-                if (!transferId.isNullOrBlank()) {
-                    cancelHandler?.invoke(transferId)
-                }
-                return START_NOT_STICKY
-            }
-            ACTION_ACCEPT_TRANSFER -> {
-                val transferId = intent.getStringExtra(EXTRA_TRANSFER_ID)
-                if (!transferId.isNullOrBlank()) {
-                    cancelOfferNotification(this, transferId)
-                    acceptHandler?.invoke(transferId)
-                }
-                return START_NOT_STICKY
-            }
-            ACTION_REJECT_TRANSFER -> {
-                val transferId = intent.getStringExtra(EXTRA_TRANSFER_ID)
-                if (!transferId.isNullOrBlank()) {
-                    cancelOfferNotification(this, transferId)
-                    rejectHandler?.invoke(transferId)
-                }
-                return START_NOT_STICKY
-            }
+        ensureTransferChannel(strings.channelName)
+        ensureListeningChannel(strings.listeningChannelName)
+        if (handleActionIntent(intent)) {
+            return START_NOT_STICKY
         }
         dismissTimeoutNotification()
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: DEFAULT_TITLE
         val detail = intent?.getStringExtra(EXTRA_DETAIL) ?: strings.defaultDetail
         val progress = intent?.getIntExtra(EXTRA_PROGRESS, INDETERMINATE_PROGRESS) ?: INDETERMINATE_PROGRESS
         val transferId = intent?.getStringExtra(EXTRA_TRANSFER_ID)
-        val notification = buildNotification(title, detail, progress, transferId, strings.cancelLabel)
+        val isSilentListening = progress == NO_PROGRESS && transferId.isNullOrBlank()
+        val notification =
+            buildNotification(title, detail, progress, transferId, strings.cancelLabel, isSilentListening)
         try {
             startForegroundCompat(notification)
+            isRunningForeground = true
+            if (stopRequested) {
+                stopForegroundCompat()
+                stopSelf()
+            }
         } catch (_: SecurityException) {
+            isRunningForeground = false
             stopSelf()
         } catch (_: IllegalStateException) {
+            isRunningForeground = false
             stopSelf()
         }
         return START_NOT_STICKY
     }
 
+    private fun handleActionIntent(intent: Intent?): Boolean {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopForegroundCompat()
+                stopSelf()
+            }
+            ACTION_CANCEL_TRANSFER -> {
+                intent.getStringExtra(EXTRA_TRANSFER_ID)?.takeIf { it.isNotBlank() }?.let { cancelHandler?.invoke(it) }
+            }
+            ACTION_ACCEPT_TRANSFER -> {
+                intent.getStringExtra(EXTRA_TRANSFER_ID)?.takeIf { it.isNotBlank() }?.let {
+                    cancelOfferNotification(this, it)
+                    acceptHandler?.invoke(it)
+                }
+            }
+            ACTION_REJECT_TRANSFER -> {
+                intent.getStringExtra(EXTRA_TRANSFER_ID)?.takeIf { it.isNotBlank() }?.let {
+                    cancelOfferNotification(this, it)
+                    rejectHandler?.invoke(it)
+                }
+            }
+            else -> return false
+        }
+        return true
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val handler = taskRemovedHandler
+        if (handler != null) {
+            handler.invoke()
+            return
+        }
+        val hasContext = runCatching { baseContext != null }.getOrDefault(false)
+        if (hasContext) {
+            stopForegroundCompat()
+            stopSelf()
+        }
+    }
 
     override fun onTimeout(
         startId: Int,
@@ -104,8 +126,8 @@ class TeleportService : Service() {
 
     private fun startForegroundCompat(notification: Notification) {
         val serviceType =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             } else {
                 0
             }
@@ -113,10 +135,11 @@ class TeleportService : Service() {
     }
 
     private fun stopForegroundCompat() {
+        isRunningForeground = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     }
 
-    private fun ensureChannel(channelName: String) {
+    private fun ensureTransferChannel(channelName: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel =
             NotificationChannel(
@@ -127,20 +150,44 @@ class TeleportService : Service() {
         nm.createNotificationChannel(channel)
     }
 
+    private fun ensureListeningChannel(channelName: String) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel =
+            NotificationChannel(
+                LISTENING_CHANNEL_ID,
+                channelName,
+                NotificationManager.IMPORTANCE_MIN,
+            ).apply {
+                setShowBadge(false)
+                enableLights(false)
+                enableVibration(false)
+            }
+        nm.createNotificationChannel(channel)
+    }
+
     private fun buildNotification(
         title: String,
         detail: String,
         progress: Int,
         transferId: String?,
         cancelLabel: String,
+        silentListening: Boolean,
     ): Notification {
+        val channelId = if (silentListening) LISTENING_CHANNEL_ID else CHANNEL_ID
         val builder =
-            NotificationCompat.Builder(this, CHANNEL_ID)
+            NotificationCompat.Builder(this, channelId)
                 .setSmallIcon(R.drawable.ic_stat_teleport)
                 .setContentTitle(title)
                 .setContentText(detail)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
+                .setSilent(true)
+        if (silentListening) {
+            builder
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setShowWhen(false)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
+        }
         if (progress in 0..MAX_PROGRESS) {
             builder.setProgress(MAX_PROGRESS, progress, false)
         } else if (progress == INDETERMINATE_PROGRESS) {
@@ -210,6 +257,7 @@ class TeleportService : Service() {
 
     private data class ServiceStrings(
         val channelName: String,
+        val listeningChannelName: String,
         val defaultDetail: String,
         val listeningDetail: String,
         val cancelLabel: String,
@@ -219,6 +267,7 @@ class TeleportService : Service() {
 
     companion object {
         const val CHANNEL_ID: String = "zcl_teleport_transfer"
+        const val LISTENING_CHANNEL_ID: String = "zcl_teleport_listening"
         const val ALERT_CHANNEL_ID: String = "zcl_teleport_alerts"
         const val ACTION_UPDATE: String = "io.github.tungkernel.teleport.action.UPDATE"
         const val ACTION_CANCEL_TRANSFER: String = "io.github.tungkernel.teleport.action.CANCEL"
@@ -247,17 +296,19 @@ class TeleportService : Service() {
         private const val INDETERMINATE_PROGRESS = -1
         private const val DEFAULT_TITLE = "ZCL Teleport"
         private const val CHANNEL_NAME_VI = "Truyền file ZCL Teleport"
+        private const val LISTENING_CHANNEL_NAME_VI = "Trực tuyến trong mạng LAN"
         private const val ALERT_CHANNEL_NAME_VI = "Tin nhắn và lời mời nhận file"
         private const val DEFAULT_DETAIL_VI = "Đang truyền file trong mạng LAN"
-        private const val LISTENING_DETAIL_VI = "Đang lắng nghe trong mạng LAN"
+        private const val LISTENING_DETAIL_VI = "Đang sẵn sàng trong mạng LAN"
         private const val ACTION_LABEL_CANCEL_VI = "Hủy"
         private const val TIMEOUT_TITLE_VI = "Đã tạm dừng lắng nghe nền"
         private const val TIMEOUT_DETAIL_VI =
             "Hệ thống tạm dừng do hết hạn mức chạy nền. Mở ứng dụng để bật lại khi cần."
         private const val CHANNEL_NAME_EN = "ZCL Teleport File Transfer"
+        private const val LISTENING_CHANNEL_NAME_EN = "LAN background presence"
         private const val ALERT_CHANNEL_NAME_EN = "Messages and file offers"
         private const val DEFAULT_DETAIL_EN = "Transferring files over LAN"
-        private const val LISTENING_DETAIL_EN = "Listening on LAN"
+        private const val LISTENING_DETAIL_EN = "Ready on local network"
         private const val ACTION_LABEL_CANCEL_EN = "Cancel"
         private const val TIMEOUT_TITLE_EN = "Background listening paused"
         private const val TIMEOUT_DETAIL_EN =
@@ -267,6 +318,7 @@ class TeleportService : Service() {
             if (AppSettings.resolvedLanguage(language) == AppSettings.LANG_EN) {
                 ServiceStrings(
                     channelName = CHANNEL_NAME_EN,
+                    listeningChannelName = LISTENING_CHANNEL_NAME_EN,
                     defaultDetail = DEFAULT_DETAIL_EN,
                     listeningDetail = LISTENING_DETAIL_EN,
                     cancelLabel = ACTION_LABEL_CANCEL_EN,
@@ -276,6 +328,7 @@ class TeleportService : Service() {
             } else {
                 ServiceStrings(
                     channelName = CHANNEL_NAME_VI,
+                    listeningChannelName = LISTENING_CHANNEL_NAME_VI,
                     defaultDetail = DEFAULT_DETAIL_VI,
                     listeningDetail = LISTENING_DETAIL_VI,
                     cancelLabel = ACTION_LABEL_CANCEL_VI,
@@ -295,6 +348,15 @@ class TeleportService : Service() {
 
         @Volatile
         var timeoutHandler: (() -> Unit)? = null
+
+        @Volatile
+        var taskRemovedHandler: (() -> Unit)? = null
+
+        @Volatile
+        private var isRunningForeground: Boolean = false
+
+        @Volatile
+        private var stopRequested: Boolean = false
 
         private fun ensureAlertChannel(
             context: Context,
@@ -483,6 +545,7 @@ class TeleportService : Service() {
             transferId: String? = null,
             language: String = AppSettings.LANG_VI,
         ) {
+            stopRequested = false
             val intent =
                 Intent(context, TeleportService::class.java).apply {
                     action = ACTION_UPDATE
@@ -513,7 +576,10 @@ class TeleportService : Service() {
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, TeleportService::class.java))
+            stopRequested = true
+            if (isRunningForeground) {
+                context.stopService(Intent(context, TeleportService::class.java))
+            }
         }
     }
 }
