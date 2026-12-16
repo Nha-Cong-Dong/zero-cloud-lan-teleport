@@ -163,6 +163,7 @@ internal class HostAlertDispatcher(
 /** Điều phối thông báo Foreground Service của `TeleportService` cho `TeleportAppHost`. */
 internal class HostForegroundController(
     private val appContext: Context,
+    private val isNodeStarted: () -> Boolean = { true },
     private val currentSettings: () -> AppSettings,
 ) {
     private enum class ServiceMode {
@@ -199,7 +200,7 @@ internal class HostForegroundController(
         val lang = currentSettings().language
         when {
             active != null -> emitTransferNotification(active, lang)
-            !taskRemoved && currentSettings().backgroundListen -> ensureListeningNotification(lang)
+            isNodeStarted() && !taskRemoved && currentSettings().backgroundListen -> ensureListeningNotification(lang)
             serviceMode != ServiceMode.STOPPED -> stopForegroundNotification()
         }
     }

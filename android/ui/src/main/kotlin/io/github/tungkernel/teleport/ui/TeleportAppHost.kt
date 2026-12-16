@@ -139,7 +139,12 @@ class TeleportAppHost private constructor(
     @Volatile
     private var lastLanIps: List<String> = emptyList()
 
-    private val foregroundService = HostForegroundController(appContext) { _settings.value }
+    private val foregroundService =
+        HostForegroundController(
+            appContext = appContext,
+            isNodeStarted = { started },
+            currentSettings = { _settings.value },
+        )
 
     init {
         initNode()

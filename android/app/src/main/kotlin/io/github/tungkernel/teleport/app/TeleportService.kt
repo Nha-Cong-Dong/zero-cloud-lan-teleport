@@ -50,9 +50,16 @@ class TeleportService : Service() {
             buildNotification(title, detail, progress, transferId, strings.cancelLabel, isSilentListening)
         try {
             startForegroundCompat(notification)
+            isRunningForeground = true
+            if (stopRequested) {
+                stopForegroundCompat()
+                stopSelf()
+            }
         } catch (_: SecurityException) {
+            isRunningForeground = false
             stopSelf()
         } catch (_: IllegalStateException) {
+            isRunningForeground = false
             stopSelf()
         }
         return START_NOT_STICKY
@@ -128,6 +135,7 @@ class TeleportService : Service() {
     }
 
     private fun stopForegroundCompat() {
+        isRunningForeground = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     }
 
@@ -344,6 +352,12 @@ class TeleportService : Service() {
         @Volatile
         var taskRemovedHandler: (() -> Unit)? = null
 
+        @Volatile
+        private var isRunningForeground: Boolean = false
+
+        @Volatile
+        private var stopRequested: Boolean = false
+
         private fun ensureAlertChannel(
             context: Context,
             language: String,
@@ -531,6 +545,7 @@ class TeleportService : Service() {
             transferId: String? = null,
             language: String = AppSettings.LANG_VI,
         ) {
+            stopRequested = false
             val intent =
                 Intent(context, TeleportService::class.java).apply {
                     action = ACTION_UPDATE
@@ -561,7 +576,10 @@ class TeleportService : Service() {
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, TeleportService::class.java))
+            stopRequested = true
+            if (isRunningForeground) {
+                context.stopService(Intent(context, TeleportService::class.java))
+            }
         }
     }
 }
