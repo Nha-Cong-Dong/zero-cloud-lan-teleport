@@ -1,0 +1,4 @@
+ZCL Teleport 2.3.0 for Android:
+- Faster Wi-Fi transfers: persistent multi-file streams (stream-v1), parallel TCP streams for large files (multi-stream-v1), and 256 KiB I/O buffers.
+- Enabled real Smart Delta over MediaStore/SAF (content://), fixed empty folder export, and pipelined read/hash/disk writes.
+- Stay online reliably when minimized, clean up mDNS on exit, and completed F-Droid fastlane metadata assets.

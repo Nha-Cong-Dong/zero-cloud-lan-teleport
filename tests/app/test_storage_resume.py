@@ -534,7 +534,8 @@ def test_commit_of_no_blocks_only_fsyncs_part(storage, rd, record_for, monkeypat
     assert state_path(part).read_bytes() == rs.encode_header(ID, 0, 5)
 
 
-def test_commit_splits_marks_at_65535_blocks(storage, rd, record_for, resume_helpers):
+def test_commit_splits_marks_at_65535_blocks(storage, rd, record_for, resume_helpers, monkeypatch):
+    monkeypatch.setattr(storage, "_preallocate_extent", lambda *a: None)
     n = 70_000
     temp = rd.create_temp(ID, record_for(ID, [n * BS]))
     part = temp.create_part(0, n * BS)  # không ghi gì: commit chỉ cần `.part` fsync được
@@ -640,7 +641,10 @@ def test_clear_appends_clear_without_fsync(storage, rd, record_for, monkeypatch)
     assert r.bits.count() == 0
 
 
-def test_clear_of_many_indices_splits_records_and_stays_under_cap(storage, rd, record_for, resume_helpers):
+def test_clear_of_many_indices_splits_records_and_stays_under_cap(
+    storage, rd, record_for, resume_helpers, monkeypatch
+):
+    monkeypatch.setattr(storage, "_preallocate_extent", lambda *a: None)
     n = 70_000
     temp = rd.create_temp(ID, record_for(ID, [n * BS]))
     part = temp.create_part(0, n * BS)
@@ -826,6 +830,8 @@ def test_property_log_matches_model_and_never_exceeds_max_state_length(
     n = 20_000
     ops = data.draw(log_ops(n), label="ops")
     monkeypatch.setattr(storage, "_full_fsync", lambda fd: None)  # chỉ xét nội dung, bỏ fsync cho nhanh
+    # Chỉ kiểm nhật ký `.state`, không ghi `.part`: tránh cấp phát thật 20 GiB × 25 lượt trên đĩa CI.
+    monkeypatch.setattr(storage, "_preallocate_extent", lambda *a: None)
     with (
         tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d,
         storage.ReceiveDir.open(Path(d) / "recv") as rd,
@@ -1328,11 +1334,12 @@ def test_compact_streaming_multiple_windows_matches_exact_compact_and_resumes(
         rd.close_temp(handle.temp)
 
 
-def test_compact_streaming_large_sparse_file_peak_ram_under_24mib(rd, record_for):
+def test_compact_streaming_large_sparse_file_peak_ram_under_24mib(storage, rd, record_for, monkeypatch):
     import tracemalloc
 
     from teleport.core.blocks import MAX_BLOCKS
 
+    monkeypatch.setattr(storage, "_preallocate_extent", lambda *a: None)
     n = MAX_BLOCKS
     temp = rd.create_temp(ID, record_for(ID, [n * BS]))
     part = temp.create_part(0, n * BS)

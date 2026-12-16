@@ -24,16 +24,21 @@ from teleport.core.blocks import (
     BLOCK_TYPE,
     MAX_BLOCKS,
     MAX_FILE_SIZE,
+    STREAM_BLOCK_HEADER,
+    STREAM_BLOCK_TYPE,
     SWARM_BLOCK_HEADER,
     SWARM_BLOCK_TYPE,
     BlockError,
     block_count,
     block_length,
     check_block,
+    check_stream_block,
     check_swarm_block,
     pack_header,
+    pack_stream_header,
     pack_swarm_header,
     parse_header,
+    parse_stream_header,
     parse_swarm_header,
 )
 from teleport.core.clipboard import (
@@ -101,6 +106,9 @@ from teleport.core.framing import (
 )
 from teleport.core.merkle import MerkleStream, merkle_root
 from teleport.core.messages import (
+    CAP_MULTI_STREAM_V1,
+    CAP_PAUSE_V1,
+    CAP_STREAM_V1,
     CAP_SWARM_V1,
     PROTOCOL_VERSION,
     Accept,
@@ -167,8 +175,6 @@ from teleport.core.receipts import (
 )
 from teleport.core.transfer import Direction
 from teleport.trust.identity import peer_cert_from_pem, verify_pairing_proof, verify_signature
-
-VECTOR_DIR = Path(__file__).resolve().parent.parent / "tests" / "vectors" / "protocol_v1"
 
 VECTOR_DIR = Path(__file__).resolve().parent.parent / "tests" / "vectors" / "protocol_v1"
 
@@ -302,6 +308,19 @@ def _build_messages_vectors() -> dict[str, Any]:
             None,
             None,
         ),
+        (
+            "hello_full_capabilities",
+            Hello(
+                1,
+                _ID_2,
+                "Pixel 9",
+                "2.3.0",
+                "android",
+                (CAP_SWARM_V1, CAP_PAUSE_V1, CAP_STREAM_V1, CAP_MULTI_STREAM_V1),
+            ),
+            None,
+            None,
+        ),
         ("pair_request", PairRequest(_DEVICE_A_PEM), "opening", False),
         ("pair_commit", PairCommit(commitment), "pairing", None),
         ("pair_nonce", PairNonce(na_hex, _CERT_A_PROOF_SIG_HEX), "pairing", None),
@@ -313,6 +332,7 @@ def _build_messages_vectors() -> dict[str, Any]:
         ("pong", Pong(1_700_000_000_123), "control", None),
         ("data_open", DataOpen(_TID_1, 0, 1), "opening", True),
         ("data_stream_open", DataStreamOpen(_TID_1, 0, 1), "opening", True),
+        ("data_stream_open_parallel", DataStreamOpen(_TID_1, 2, 3), "opening", True),
         ("swarm_data_open", SwarmDataOpen(_ID_1, _TID_2, _ID_2, 1), "opening", True),
         (
             "offer_full_features",
@@ -340,6 +360,7 @@ def _build_messages_vectors() -> dict[str, Any]:
         ),
         ("reject_user", Reject(_TID_1, "user"), "control", None),
         ("resume", Resume(_TID_1, 0, 1, "gA=="), "control", None),
+        ("resume_multi_stream", Resume(_TID_1, 0, 2, "gA==", streams=3), "control", None),
         ("complete", Complete(_TID_1, 0, _HASH_LEAF_0), "control", None),
         ("verified", Verified(_TID_1, 0), "control", None),
         ("cancel", Cancel(_TID_1, "user"), "control", None),
@@ -455,6 +476,40 @@ def _build_messages_vectors() -> dict[str, Any]:
                     "data": "AB==",
                 },
             },
+            {
+                "name": "data_stream_open_stream_id_too_large",
+                "error": "MessageError",
+                "dict": {"type": "data_stream_open", "transfer_id": _TID_1, "stream_id": 4, "seq": 1},
+            },
+            {
+                "name": "data_stream_open_stream_id_negative",
+                "error": "MessageError",
+                "dict": {"type": "data_stream_open", "transfer_id": _TID_1, "stream_id": -1, "seq": 1},
+            },
+            {
+                "name": "resume_streams_zero",
+                "error": "MessageError",
+                "dict": {
+                    "type": "resume",
+                    "transfer_id": _TID_1,
+                    "file_index": 0,
+                    "seq": 1,
+                    "bitfield": "gA==",
+                    "streams": 0,
+                },
+            },
+            {
+                "name": "resume_streams_too_large",
+                "error": "MessageError",
+                "dict": {
+                    "type": "resume",
+                    "transfer_id": _TID_1,
+                    "file_index": 0,
+                    "seq": 1,
+                    "bitfield": "gA==",
+                    "streams": 5,
+                },
+            },
         ],
         "wrong_connection_kind": [
             {"name": "offer_on_pairing", "connection_kind": "pairing", "dict": to_dict(Accept(_TID_1))},
@@ -501,8 +556,10 @@ def _build_blocks_vectors() -> dict[str, Any]:
             "BLOCK_SIZE": BLOCK_SIZE,
             "BLOCK_TYPE": BLOCK_TYPE,
             "SWARM_BLOCK_TYPE": SWARM_BLOCK_TYPE,
+            "STREAM_BLOCK_TYPE": STREAM_BLOCK_TYPE,
             "BLOCK_HEADER_SIZE": BLOCK_HEADER.size,
             "SWARM_BLOCK_HEADER_SIZE": SWARM_BLOCK_HEADER.size,
+            "STREAM_BLOCK_HEADER_SIZE": STREAM_BLOCK_HEADER.size,
             "MAX_FILE_SIZE": MAX_FILE_SIZE,
             "MAX_BLOCKS": MAX_BLOCKS,
         },
@@ -535,6 +592,55 @@ def _build_blocks_vectors() -> dict[str, Any]:
                 "file_sizes": [BLOCK_SIZE, len(sample_payload)],
                 "header_hex": pack_swarm_header(1, 0, len(sample_payload), sample_sha).hex(),
             }
+        ],
+        "valid_stream_headers": [
+            {
+                "name": "stream_file_1_block_0",
+                "file_index": 1,
+                "index": 0,
+                "length": len(sample_payload),
+                "sha256_hex": sample_sha.hex(),
+                "file_sizes": [BLOCK_SIZE, len(sample_payload)],
+                "header_hex": pack_stream_header(1, 0, len(sample_payload), sample_sha).hex(),
+            },
+            {
+                "name": "stream_file_0_full_block",
+                "file_index": 0,
+                "index": 1,
+                "length": BLOCK_SIZE,
+                "sha256_hex": full_sha.hex(),
+                "file_sizes": [2 * BLOCK_SIZE, len(sample_payload)],
+                "header_hex": pack_stream_header(0, 1, BLOCK_SIZE, full_sha).hex(),
+            },
+        ],
+        "invalid_stream_headers": [
+            {"name": "too_short", "header_hex": "04" + "00" * 43},
+            {
+                "name": "wrong_type_swarm",
+                "header_hex": pack_swarm_header(0, 0, len(sample_payload), sample_sha).hex(),
+            },
+            {
+                "name": "zero_length",
+                "header_hex": STREAM_BLOCK_HEADER.pack(STREAM_BLOCK_TYPE, 0, 0, 0, sample_sha).hex(),
+            },
+            {
+                "name": "length_exceeds_block_size",
+                "header_hex": STREAM_BLOCK_HEADER.pack(
+                    STREAM_BLOCK_TYPE, 0, 0, BLOCK_SIZE + 1, sample_sha
+                ).hex(),
+            },
+        ],
+        "check_stream_block_errors": [
+            {
+                "name": "file_index_out_of_range",
+                "header_hex": pack_stream_header(2, 0, len(sample_payload), sample_sha).hex(),
+                "file_sizes": [BLOCK_SIZE, len(sample_payload)],
+            },
+            {
+                "name": "length_mismatch_for_tail",
+                "header_hex": pack_stream_header(1, 0, 12, sample_sha).hex(),
+                "file_sizes": [BLOCK_SIZE, len(sample_payload)],
+            },
         ],
         "invalid_headers": [
             {"name": "too_short", "header_hex": "02" + "00" * 39},
@@ -1139,6 +1245,24 @@ def verify_all_in_memory(vectors: dict[str, dict[str, Any]]) -> None:
     for h in bv["valid_swarm_headers"]:
         shdr = parse_swarm_header(bytes.fromhex(h["header_hex"]))
         check_swarm_block(shdr, h["file_sizes"])
+    for h in bv["valid_stream_headers"]:
+        sthdr = parse_stream_header(bytes.fromhex(h["header_hex"]))
+        check_stream_block(sthdr, h["file_sizes"])
+    for bad in bv["invalid_stream_headers"]:
+        try:
+            parse_stream_header(bytes.fromhex(bad["header_hex"]))
+        except BlockError:
+            pass
+        else:
+            raise AssertionError(f"Kỳ vọng BlockError cho stream header {bad['name']}")
+    for bad in bv["check_stream_block_errors"]:
+        sthdr = parse_stream_header(bytes.fromhex(bad["header_hex"]))
+        try:
+            check_stream_block(sthdr, bad["file_sizes"])
+        except BlockError:
+            pass
+        else:
+            raise AssertionError(f"Kỳ vọng BlockError cho stream check {bad['name']}")
     for bad in bv["invalid_headers"]:
         try:
             parse_header(bytes.fromhex(bad["header_hex"]))

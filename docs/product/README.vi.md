@@ -17,14 +17,14 @@
 ![Python](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)
 [![Tài trợ](https://img.shields.io/badge/t%C3%A0i%20tr%E1%BB%A3-tungkernel-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/tungkernel)
 
-**[Trang web chính thức](https://tungkernel.github.io/#apps/teleport)** · **[Tải bản phát hành](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases)** · **[Microsoft Store](https://apps.microsoft.com/detail/9P97Z0HJFV1W)** · **[Tài liệu chi tiết](../README.md)**
+**[Trang web chính thức](https://nha-cong-dong.github.io/zero-cloud-lan-teleport/)** · **[Tải bản phát hành](https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases)** · **[Microsoft Store](https://apps.microsoft.com/detail/9P97Z0HJFV1W)** · **[Tài liệu chi tiết](../README.md)**
 
 </div>
 
 > **Giới thiệu:** ZCL Teleport giúp bạn chuyển các file dung lượng rất lớn và đồng bộ nội dung sao chép giữa các máy tính trong cùng một mạng nội bộ nhanh chóng, bảo mật trực tiếp giữa hai máy mà không đi qua máy chủ bên ngoài hay thu thập thông tin người dùng. Khi đường truyền bị ngắt giữa chừng, ứng dụng tự động gửi tiếp phần còn lại ngay khi kết nối trở lại.
 
 > [!NOTE]
-> **Bản máy tính `v1.12.0` và bản Android `v2.2.0` (`android-v2.2.0`) đã sẵn sàng** cho Windows, macOS, Linux và Android. Chi tiết thay đổi: [docs/community/CHANGELOG.md](../community/CHANGELOG.md). Lộ trình và tiến độ: [docs/product/ke_hoach.md](ke_hoach.md) và [docs/product/ke_hoach_android.md](ke_hoach_android.md). Kết quả đo tốc độ thực tế: [docs/technical/benchmark.md](../technical/benchmark.md).
+> **Bản máy tính `v1.13.0` và bản Android `v2.3.0` (`android-v2.3.0`) đã sẵn sàng** cho Windows, macOS, Linux và Android. Chi tiết thay đổi: [docs/community/CHANGELOG.md](../community/CHANGELOG.md). Lộ trình và tiến độ: [docs/product/ke_hoach.md](ke_hoach.md) và [docs/product/ke_hoach_android.md](ke_hoach_android.md). Kết quả đo tốc độ thực tế: [docs/technical/benchmark.md](../technical/benchmark.md).
 
 ---
 
@@ -278,7 +278,8 @@ Tiến độ chi tiết từng giai đoạn được cập nhật tại [docs/pr
 - **Bản nâng cấp `v1.10.0`:** Gửi nhiều file song song và gộp thẻ nhóm file trên Web Guest, chọn thư mục nhận riêng theo từng máy trên cả ứng dụng máy tính và Web Guest, trình xem ảnh toàn màn hình hỗ trợ thu phóng/kéo vùng ảnh, thu gọn mục Cài đặt nâng cao và chuẩn hóa khung chat (Đã hoàn thành).
 - **Bản nâng cấp `v1.11.0`:** Tối ưu trải nghiệm người dùng, tinh giản nội dung kỹ thuật thừa và đồng bộ giao diện đa nền tảng (Web, máy tính, Android): đồng bộ tự động token màu, font và 26 biểu tượng Fluent cho Web qua `/theme.css` + SSE trực tiếp, gọn 4 mục Cài đặt, màn hình chính và luồng chat sạch sẽ, thống nhất thuật ngữ `file` (Đã hoàn thành).
 - **Bản nâng cấp `v1.12.0`:** Hoàn thiện toàn diện hiệu năng, tính năng và giao diện Máy tính, Web LAN Hub và CLI: nhận nhiều file nhỏ nhanh hơn 3× trên Windows NTFS, tạm dừng/tiếp tục thủ công (`pause-v1`), lưu bền lịch sử chat & hàng chờ ngoại tuyến, khay xếp chờ file/ảnh thống nhất kèm dán `Ctrl+V`, lịch sử clipboard trong RAM (`Ctrl+Shift+V`), trình xem biên lai ký số, mẫu loại trừ & IPC CLI đầy đủ, nâng cấp Web LAN Hub (đổi card mạng trực tiếp, gia hạn phiên, duyệt cây thư mục, xem trước media/gallery) và tinh gọn bong bóng chat kèm nút sao chép cạnh giờ gửi (Đã hoàn thành).
-- **Bản Android (`v2.0.0` – `v2.2.0`):** Ứng dụng Kotlin + Jetpack Compose trong [`android/`](../../android/) chạy trực tiếp trên nền `protocol = 1`; bản `v2.2.0` ngang hàng tính năng cốt lõi với máy tính gồm tạm dừng/tiếp tục (`pause-v1`), Smart Delta, đồng bộ clipboard 2 chiều, gửi nhiều máy, biên lai ký số, tự quét/tự nối tiền cảnh, quét mã QR (CameraX + ZXing), chụp ảnh gửi ngay, ô Cài đặt nhanh, ghim/biệt danh/thư mục riêng, trình xem ảnh vuốt ngang toàn cuộc trò chuyện và ổn định truyền liên tiếp `Resume.seq` (Đã phát hành `android-v2.2.0`; chi tiết xem [ke_hoach_android.md](ke_hoach_android.md)).
+- **Bản nâng cấp `v1.13.0`:** Tăng tốc truyền file qua Wi-Fi bằng luồng bền vững đa tệp (`stream-v1`) và đa luồng TCP song song (`multi-stream-v1`, giữ tương thích ngược `protocol = 1`), tối ưu đọc/ghi `256 KiB` và Web Guest HTTP/1.1 Keep-Alive, chống treo Wi-Fi kèm ưu tiên dây mạng LAN, gộp trang giới thiệu tĩnh `site/` + GitHub Pages, khóa bổ sung bộ vector `protocol_v1` và kiểm tra tự động chống lệch phiên bản (Đã hoàn thành).
+- **Bản Android (`v2.0.0` – `v2.3.0`):** Ứng dụng Kotlin + Jetpack Compose trong [`android/`](../../android/) chạy trực tiếp trên nền `protocol = 1`; bản `v2.3.0` bổ sung tăng tốc Wi-Fi (`stream-v1` / `multi-stream-v1`), bật Smart Delta thật qua `content://` (`MediaStore`/SAF), xuất đúng thư mục rỗng, giữ máy trực tuyến ổn định khi thu nhỏ kèm tự dọn mDNS khi tắt và hoàn thiện tài sản phát hành F-Droid (Đã phát hành `android-v2.3.0`; chi tiết xem [ke_hoach_android.md](ke_hoach_android.md)).
 
 ---
 

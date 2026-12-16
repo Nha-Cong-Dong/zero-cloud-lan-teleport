@@ -5,6 +5,7 @@ Chạy từ gốc repo, chỉ cần thư viện chuẩn của Python (không cà
     python packaging/release/release.py info          # version=, tag=, prerelease= (cho GITHUB_OUTPUT)
     python packaging/release/release.py check-tag v0.1.0-alpha   # dừng nếu tag không khớp __version__
     python packaging/release/release.py notes v0.1.0-alpha --out notes.md [--allow-missing]
+    python packaging/release/release.py android-notes android-v2.3.0 --out notes.md [--allow-missing]
     python packaging/release/release.py fetch-sources --out sources/
     python packaging/release/release.py update-manifests v1.8.1 --checksums SHA256SUMS.txt --out manifests/
 
@@ -48,6 +49,9 @@ _CHECKSUM_LINE_RE = re.compile(r"^([0-9A-Fa-f]{64}) [ *](.+)$")
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 _PEP440 = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:(a|b)0)?")
+_ANDROID_TAG = re.compile(
+    r"android-v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(alpha|beta|rc[0-9]+))?)"
+)
 _PRE_TAG = {"a": "-alpha", "b": "-beta"}
 # Giới hạn độ dài nội dung một GitHub Release (ký tự).
 _BODY_LIMIT = 125_000
@@ -96,6 +100,25 @@ SIGNED_FIXED_NOTES = "\n".join(
         " bản zip lẫn thư mục cài). Mã nguồn thư viện LGPL đóng kèm: {sources}.",
         "- Ủng hộ dự án: ZCL Teleport miễn phí, mã nguồn mở và không thu thập dữ liệu. Nếu ứng dụng"
         " hữu ích, bạn có thể ủng hộ tự nguyện tại https://github.com/sponsors/tungkernel hoặc"
+        " https://tungkernel.github.io/#apps/teleport.",
+        "",
+    )
+)
+
+ANDROID_FIXED_NOTES = "\n".join(
+    (
+        "---",
+        "",
+        "**Trước khi tải và cài đặt (Android 10+)**",
+        "",
+        "- {kind} Tệp cài đặt: `{apk}` (đã ký bằng khóa phát hành chính thức,"
+        " không phụ thuộc Google Play Services).",
+        "- Kiểm tra toàn vẹn bằng `SHA256SUMS.txt`: dùng `sha256sum -c SHA256SUMS.txt` (Linux/macOS)"
+        " hoặc `Get-FileHash` (PowerShell) trước khi cài.",
+        "- Cài đè trực tiếp lên bản cũ để giữ nguyên danh sách máy tin cậy và lịch sử trò chuyện.",
+        "- Giấy phép: ZCL Teleport theo `GPL-3.0-or-later`, miễn phí, mã nguồn mở"
+        " và không gửi dữ liệu ra đám mây.",
+        "- Ủng hộ dự án: https://github.com/sponsors/tungkernel hoặc"
         " https://tungkernel.github.io/#apps/teleport.",
         "",
     )
@@ -188,6 +211,28 @@ def release_notes(
     template = SIGNED_FIXED_NOTES if use_signed else FIXED_NOTES
     body = f"{section}\n\n" + template.format(
         kind=kind, setup=f"teleport-setup-{version}-x64.exe", sources=sources
+    )
+    if len(body) > _BODY_LIMIT:
+        raise ReleaseError(f"nội dung Release dài {len(body)} ký tự, vượt giới hạn {_BODY_LIMIT} của GitHub")
+    return body
+
+
+def android_release_notes(tag: str, *, allow_missing: bool = False) -> str:
+    """Trích nội dung GitHub Release cho tag Android `android-vX.Y.Z` từ `CHANGELOG.md`."""
+    match = _ANDROID_TAG.fullmatch(tag)
+    if match is None:
+        raise ReleaseError(f"tag Android không hợp lệ: {tag!r} (cần dạng android-vX.Y.Z)")
+    version = match.group(1)
+    is_pre = match.group(5) is not None
+    section = changelog_section(tag, CHANGELOG.read_text(encoding="utf-8"))
+    if section is None:
+        if not allow_missing:
+            raise ReleaseError(f"CHANGELOG.md không có mục “## [{tag}] - YYYY-MM-DD”")
+        section = f"(Chạy khô: CHANGELOG.md chưa có mục [{tag}].)"
+    kind = "Bản thử nghiệm Android (pre-release)." if is_pre else "Bản phát hành Android."
+    body = f"{section}\n\n" + ANDROID_FIXED_NOTES.format(
+        kind=kind,
+        apk=f"zcl-teleport-android-{version}.apk",
     )
     if len(body) > _BODY_LIMIT:
         raise ReleaseError(f"nội dung Release dài {len(body)} ký tự, vượt giới hạn {_BODY_LIMIT} của GitHub")
@@ -410,6 +455,10 @@ def main(argv: list[str] | None = None) -> int:
     p_notes.add_argument("--out", type=Path, required=True)
     p_notes.add_argument("--allow-missing", action="store_true", help="chỉ cho chạy khô")
     p_notes.add_argument("--signed", action="store_true", help="ghi chú bản phát hành đã ký mã số")
+    p_android_notes = sub.add_parser("android-notes", help="ghi nội dung Release Android từ CHANGELOG")
+    p_android_notes.add_argument("tag")
+    p_android_notes.add_argument("--out", type=Path, required=True)
+    p_android_notes.add_argument("--allow-missing", action="store_true", help="chỉ cho chạy khô")
     p_fetch = sub.add_parser("fetch-sources", help="tải sdist của thư viện LGPL và kiểm hash")
     p_fetch.add_argument("--out", type=Path, required=True)
     p_manifests = sub.add_parser("update-manifests", help="tạo manifest Winget và Homebrew từ SHA256SUMS.txt")
@@ -419,6 +468,12 @@ def main(argv: list[str] | None = None) -> int:
     p_manifests.add_argument("--date", default=None, help="ngày phát hành YYYY-MM-DD (mặc định UTC hôm nay)")
     args = parser.parse_args(argv)
     try:
+        if args.cmd == "android-notes":
+            notes = android_release_notes(args.tag, allow_missing=args.allow_missing)
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(notes, encoding="utf-8")
+            print(f"{args.out}: {len(notes)} ký tự")
+            return 0
         version = app_version()
         if args.cmd == "info":
             print(f"version={version}")

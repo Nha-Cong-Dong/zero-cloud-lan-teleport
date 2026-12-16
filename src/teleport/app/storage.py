@@ -99,8 +99,9 @@ Seam cho test (biến cấp module, đọc lúc dùng): `REPLACE_ATTEMPTS`, `REP
 `STATE_READ_CHUNK`, `_fs_type_of`, `_MOUNTINFO_PATH`, `_parse_mountinfo`, `_path_limits`,
 `_after_target`, `_after_reserve`, `_after_reserved`, `_after_replace`, `_after_record`,
 `_before_atomic_replace`, `_move_file_ex` và `_hold_dir` (chỉ Windows), `_full_fsync`,
-`_fsync_dir`, `_utc_now`. Thư viện chuẩn luôn được gọi qua module (`os.open`, `os.replace`,
-`shutil.disk_usage`, `time.sleep`…). `core.transfer.RECONNECT_GRACE` / `REMEMBER_TTL` đọc lúc dùng.
+`_fsync_dir`, `_preallocate_extent`, `_utc_now`. Thư viện chuẩn luôn được gọi qua module (`os.open`,
+`os.replace`, `shutil.disk_usage`, `time.sleep`…). `core.transfer.RECONNECT_GRACE` / `REMEMBER_TTL`
+đọc lúc dùng.
 """
 
 from __future__ import annotations
@@ -201,6 +202,9 @@ from teleport.app.storage_fs import (
 )
 from teleport.app.storage_fs import (
     _path_limits as _path_limits,
+)
+from teleport.app.storage_fs import (
+    _preallocate_extent as _preallocate_extent,
 )
 from teleport.app.storage_fs import (
     _raise_if_unsafe_open as _raise_if_unsafe_open,

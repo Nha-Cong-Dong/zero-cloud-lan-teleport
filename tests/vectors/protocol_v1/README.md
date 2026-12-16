@@ -15,8 +15,8 @@ Thư mục này chứa 10 tệp JSON tất định khóa hợp đồng định d
 | Tệp | Module tham chiếu | Nội dung |
 |---|---|---|
 | `framing.json` | `teleport.core.framing` | Khung 4 byte + JSON UTF-8, giới hạn kích thước điều khiển/ghép đôi, giới hạn độ sâu lồng JSON 64 cấp. |
-| `messages.json` | `teleport.core.messages` | Toàn bộ 30 loại message điều khiển (bao gồm `hello` với `os: "android"`), phân loại kết nối và các ca từ chối. |
-| `blocks.json` | `teleport.core.blocks` | Công thức tính số khối/độ dài khối và mã hóa/giải mã header khối 41 byte / 45 byte. |
+| `messages.json` | `teleport.core.messages` | Toàn bộ 33 loại message điều khiển (bao gồm `hello` với `os: "android"` và đủ capability `swarm-v1`/`pause-v1`/`stream-v1`/`multi-stream-v1`, `data_stream_open`, `resume.streams`, `transfer_pause`/`transfer_resume`), phân loại kết nối và các ca từ chối. |
+| `blocks.json` | `teleport.core.blocks` | Công thức tính số khối/độ dài khối và mã hóa/giải mã header khối 41 byte (`0x02`) / 45 byte (`0x03` swarm, `0x04` stream bền vững). |
 | `merkle.json` | `teleport.core.merkle` | Merkle root SHA-256 (0, 1, 2, 3, 4, 5, 7, 8 lá) với quy ước đẩy thẳng nút lẻ lên tầng trên. |
 | `bitfield.json` | `teleport.core.bitfield` | Bitfield thứ tự MSB-first trong từng byte và quy tắc kiểm tra bit thừa bằng 0. |
 | `pairing_code.json` | `teleport.core.pairing_code`, `teleport.trust.identity` | Cam kết nonce, mã ghép đôi 6 số, chứng minh giữ khóa ECDSA P-256 và xác thực chứng chỉ X.509 v3. |

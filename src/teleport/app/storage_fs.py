@@ -135,7 +135,7 @@ def _retry_on_permission(action: Callable[[], None]) -> None:
             time.sleep(_storage.REPLACE_DELAY)
 
 
-_PREALLOCATE_HEADROOM = 64 * 1024 * 1024  # chừa ít nhất 64 MiB trống cho metadata và hệ thống
+_PREALLOCATE_HEADROOM = 256 * 1024 * 1024  # chừa ít nhất 256 MiB trống cho metadata và hệ thống
 
 
 def _preallocate_extent(fd: int, size: int, fs_type: str | None) -> None:

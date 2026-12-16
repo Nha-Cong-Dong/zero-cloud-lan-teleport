@@ -11,14 +11,19 @@ import pytest
 
 from teleport.core.bitfield import Bitfield
 from teleport.core.blocks import (
+    STREAM_BLOCK_HEADER,
+    STREAM_BLOCK_TYPE,
     BlockError,
     block_count,
     block_length,
     check_block,
+    check_stream_block,
     check_swarm_block,
     pack_header,
+    pack_stream_header,
     pack_swarm_header,
     parse_header,
+    parse_stream_header,
     parse_swarm_header,
 )
 from teleport.core.clipboard import (
@@ -152,6 +157,8 @@ def test_messages_vectors_cover_all_types() -> None:
 
 def test_blocks_vectors() -> None:
     data = _load("blocks.json")
+    assert data["constants"]["STREAM_BLOCK_TYPE"] == STREAM_BLOCK_TYPE
+    assert data["constants"]["STREAM_BLOCK_HEADER_SIZE"] == STREAM_BLOCK_HEADER.size
     for m in data["metrics"]:
         assert block_count(m["size"]) == m["block_count"]
         if "index" in m:
@@ -173,6 +180,26 @@ def test_blocks_vectors() -> None:
         assert packed.hex() == sh["header_hex"]
         parsed = parse_swarm_header(packed)
         check_swarm_block(parsed, sh["file_sizes"])
+
+    for st in data["valid_stream_headers"]:
+        packed = pack_stream_header(
+            st["file_index"],
+            st["index"],
+            st["length"],
+            bytes.fromhex(st["sha256_hex"]),
+        )
+        assert packed.hex() == st["header_hex"]
+        parsed = parse_stream_header(packed)
+        check_stream_block(parsed, st["file_sizes"])
+
+    for bad in data["invalid_stream_headers"]:
+        with pytest.raises(BlockError):
+            parse_stream_header(bytes.fromhex(bad["header_hex"]))
+
+    for bad in data["check_stream_block_errors"]:
+        parsed = parse_stream_header(bytes.fromhex(bad["header_hex"]))
+        with pytest.raises(BlockError):
+            check_stream_block(parsed, bad["file_sizes"])
 
     for bad in data["invalid_headers"]:
         with pytest.raises(BlockError):

@@ -5,21 +5,35 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [android-v2.3.0] - 2026-12-16
+
 ### Added
-- **Gộp và nâng cấp trang giới thiệu tĩnh trong cùng kho mã nguồn (`site/`, `.github/workflows/pages.yml`):** chuyển trang giới thiệu vào `site/` kèm workflow xuất bản GitHub Pages tự động; cập nhật đủ nền tảng Desktop `v1.12.0` (Windows gồm Microsoft Store, macOS `.dmg`, Linux `AppImage`) và Android `v2.2.0` (APK đã ký), bổ sung trình xem 4 ảnh giao diện thật tự đổi theo ngôn ngữ EN/VI, nút chuyển Sáng/Tối thủ công, trình đơn di động và vùng bấm chuẩn `>= 44 px`, đồng bộ thanh tiến trình minh họa, sửa 3 đường dẫn tài liệu cũ và bỏ câu so sánh phần mềm bên thứ ba trong FAQ.
+- **Mở rộng luồng bền vững đa tệp (`stream-v1`) và đa luồng TCP (`multi-stream-v1`) tương thích ngược `protocol = 1` trên Android (`android/core/`, `android/net/`, `android/app/`):** giữ một kết nối dữ liệu bền vững cho lượt nhiều file (khung `0x04`) và tự chia 2–3 luồng TCP song song cho file lớn từ `16 MiB` trở lên với bộ đệm sắp thứ tự hữu hạn giúp truyền qua Wi-Fi nhanh hơn rõ rệt mà vẫn giữ RAM phẳng.
+- **Tài sản phát hành F-Droid & trích ghi chú phát hành tự động (`android/fastlane/`, `.github/workflows/release-android.yml`):** bổ sung biểu tượng `icon.png` (`512×512`) và nhật ký phát hành `20300.txt` song ngữ Việt/Anh cho F-Droid; nâng cấp workflow phát hành Android tự trích nội dung từ `CHANGELOG.md`.
+
+### Changed
+- **Tối ưu hiệu năng vận chuyển và đĩa trên Android (`android/net/`, `android/app/`):** bật `TCP_NODELAY` / `SO_KEEPALIVE`, nâng bộ đệm I/O lên `256 KiB` bỏ sao chép mảng `1 MiB` khi gửi khối, đọc trước 1 khối ở chiều gửi, tách đường ống đọc+băm và ghi đĩa ở chiều nhận và bật `useFastSmall` cho file nhỏ.
+- **Khóa vector kiểm thử cho mở rộng mới (`tests/vectors/protocol_v1/`, `BlocksVectorTest.kt`):** bổ sung bộ vector tất định cho `hello` đủ capability, `data_stream_open`, `resume.streams` và khung khối `0x04`.
+
+### Fixed
+- **Bật Smart Delta thật trên Android (`MediaStore`/SAF `content://`) & tạo thư mục rỗng (`DeltaIndexStore.kt`, `FileStorage.kt`, `TransferReceiver.kt`, `TransferSession.kt`, `TeleportNode.kt`, `TeleportAppHost.kt`):** bổ sung `DeltaBasisHandle` và `AndroidDeltaBasisOpener` đọc khối ngẫu nhiên qua `ContentResolver` (`content://`) thay vì bỏ qua URI nội dung (bỏ qua file `<= 1 MiB`), giúp Smart Delta hoạt động trên Android 10–15 (đo thực tế PC ↔ Xiaomi Android 15 nhanh hơn **5,96×** với file `32 MiB` sửa `2 MiB`); tạo đúng thư mục rỗng khi xuất qua `AndroidMediaStoreExporter` theo chuẩn Scoped Storage và nâng đệm chép lên `256 KiB`.
+- **Giữ trực tuyến khi thu nhỏ, dọn mDNS khi tắt & sửa cảnh báo Kotlin (`TeleportService.kt`, `TeleportNode.kt`, `DiscoverScreen.kt`, `QrScanScreen.kt`):** giữ dịch vụ trực tuyến ổn định khi thu nhỏ, hủy quảng bá mDNS sạch khi đóng ứng dụng, làm rõ cảnh báo Android và chuyển `LocalLifecycleOwner` sang `androidx.lifecycle.compose`.
+
+## [1.13.0] - 2026-12-16
+
+### Added
+- **Gộp và nâng cấp trang giới thiệu tĩnh trong cùng kho mã nguồn (`site/`, `.github/workflows/pages.yml`):** chuyển trang giới thiệu vào `site/` kèm workflow xuất bản GitHub Pages tự động; cập nhật đủ nền tảng Desktop `v1.13.0` (Windows gồm Microsoft Store, macOS `.dmg`, Linux `AppImage`) và Android `v2.3.0` (APK đã ký), bổ sung trình xem 4 ảnh giao diện thật tự đổi theo ngôn ngữ EN/VI, nút chuyển Sáng/Tối thủ công, trình đơn di động và vùng bấm chuẩn `>= 44 px`, đồng bộ thanh tiến trình minh họa, sửa 3 đường dẫn tài liệu cũ và bỏ câu so sánh phần mềm bên thứ ba trong FAQ.
 - **Mở rộng luồng bền vững đa tệp (`stream-v1`) và đa luồng TCP (`multi-stream-v1`) tương thích ngược `protocol = 1` trên Máy tính & Android:** giữ một kết nối dữ liệu bền vững suốt lượt gửi nhiều file kết hợp đường ống 8 file nhỏ / `2 MiB` để bỏ bắt tay TLS lặp lại, và tự chia 2–3 luồng TCP song song cho file lớn từ `16 MiB` trở lên với bộ đệm sắp thứ tự hữu hạn giúp tốc độ truyền Wi-Fi tăng mạnh mà RAM vẫn phẳng và tương thích hoàn toàn với phiên bản cũ.
-- **Bộ đo hiệu năng Wi-Fi mô phỏng (`tools/bench_wifi.py`):** đo so sánh trực tiếp trước/sau cho tệp lớn, lô nhiều file nhỏ và Web Guest HTTP trên hồ sơ Wi-Fi 5 mô phỏng.
+- **Bộ đo hiệu năng Wi-Fi mô phỏng (`tools/bench_wifi.py`), khóa vector mới & kiểm tra đồng bộ phiên bản (`tools/verify_vectors.py`, `packaging/release/release.py`, `tests/packaging/test_version_parity.py`):** đo so sánh trực tiếp trước/sau trên hồ sơ Wi-Fi 5 mô phỏng; khóa vector `protocol_v1` cho `stream-v1`, `multi-stream-v1`, `pause-v1` và khung `0x04`; bổ sung kiểm tra tự động chống lệch phiên bản giữa mã nguồn, AppStream, `site/` và F-Droid.
 
 ### Changed
 - **Tối ưu tầng vận chuyển & đĩa trên Máy tính (`net/connection*.py`, `app/storage*.py`, `app/transfers*.py`):** bật `TCP_NODELAY` + OS `SO_KEEPALIVE`, truyền đoạn `256 KiB` không sao chép đệm thừa khi không giới hạn tốc độ, gối đầu đọc mạng với băm SHA-256 ngoài event loop, cấp phát trước vùng đĩa không đổi kích thước tệp, nâng chu kỳ `fsync` lên `24` khối / hàng đợi ghi `12` khối, bỏ dò delta cho file `<= 1 MiB` và gộp ghi `delta_index.json`.
 - **Tối ưu Web Guest HTTP (`net/web_guest*.py`):** bật HTTP/1.1 Keep-Alive tái sử dụng kết nối TCP, tăng cỡ đoạn đọc/ghi lên `256 KiB`, đẩy toàn bộ I/O đĩa + ZIP CRC32 + ghi/băm tải lên ra ngoài event loop và tiết chế tần suất cập nhật tiến độ.
-- **Tối ưu ứng dụng Android (`android/net/`, `android/app/`):** bật `TCP_NODELAY` / `SO_KEEPALIVE`, bộ đệm I/O `256 KiB` bỏ copy mảng 1 MiB khi gửi khối, đọc trước 1 khối ở chiều gửi, tách đường ống đọc+băm và ghi đĩa ở chiều nhận và bật `useFastSmall` cho file nhỏ.
 - **Chống treo Wi-Fi & ưu tiên dây mạng LAN (`core/keepalive.py`, `net/connection_control.py`, `core/discovery.py`, `app/node*.py`):** tự rút ngắn nhịp kiểm soát kết nối xuống `4 s / 12 s` khi đang truyền file, đo độ trễ RTT trung bình động (EWMA), chủ động gửi `ping` thăm dò hạn `4 s` khi đổi mạng hoặc máy vừa thức dậy và ưu tiên card dây Ethernet trước Wi-Fi.
 
 ### Fixed
-- **Bật Smart Delta thật trên Android (`MediaStore`/SAF `content://`) & tạo thư mục rỗng (`DeltaIndexStore.kt`, `FileStorage.kt`, `TransferReceiver.kt`, `TransferSession.kt`, `TeleportNode.kt`, `TeleportAppHost.kt`):** bổ sung `DeltaBasisHandle` và `AndroidDeltaBasisOpener` đọc khối ngẫu nhiên qua `ContentResolver` (`content://`) thay vì bỏ qua URI nội dung (bỏ qua file `<= 1 MiB`), giúp Smart Delta hoạt động trên Android 10–15 (đo thực tế PC ↔ Xiaomi Android 15 nhanh hơn **5,96×** với file `32 MiB` sửa `2 MiB`); tạo đúng thư mục rỗng khi xuất qua `AndroidMediaStoreExporter` theo chuẩn Scoped Storage và nâng đệm chép lên `256 KiB`.
 - **Sửa Keep-Alive Web Guest & lọc card dây mạng (`net/web_guest.py`, `core/discovery.py`, `net/discovery.py`):** sửa đường dẫn Keep-Alive từ `/api/files` sang `/api/info`, bổ sung `/theme.css`, `/hub.css`, `/hub.js` và `/api/shared/.../tree`; loại địa chỉ link-local `169.254.x.x` và card `Bluetooth PAN` (`is_bluetooth_interface`) khỏi `local_wired_ipv4_addresses()`.
-- **Sửa log giả Proactor Windows, thông báo hủy CLI IPC & cảnh báo Kotlin (`ui/errorlog.py`, `cli/send.py`, `DiscoverScreen.kt`, `QrScanScreen.kt`):** hạ `ConnectionResetError` trong `_call_connection_lost` của `ProactorEventLoop` xuống mức `DEBUG`; ánh xạ trạng thái hủy/lỗi IPC của `teleport send` sang câu tiếng Việt thân thiện; chuyển `LocalLifecycleOwner` sang `androidx.lifecycle.compose`.
+- **Sửa log giả Proactor Windows, thông báo hủy CLI IPC & ổn định CI (`ui/errorlog.py`, `cli/send.py`, `core/transfer_stream.py`, `app/transfers_stream.py`, `.github/workflows/ci.yml`):** hạ `ConnectionResetError` trong `_call_connection_lost` của `ProactorEventLoop` xuống mức `DEBUG`; ánh xạ trạng thái hủy/lỗi IPC của `teleport send` sang câu tiếng Việt thân thiện; khắc phục 4 lỗi gây đỏ CI (`stream-v1`, TLS trên Python 3.14, kiểm thử SSE và tmpfs Ubuntu).
 
 ## [android-v2.2.0] - 2026-12-14
 

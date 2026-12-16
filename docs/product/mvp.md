@@ -99,7 +99,7 @@ Từ 03/11 tới hết buổi demo, `main` đóng băng tính năng: chỉ nhậ
 
 Kịch bản demo hackathon (5 phút): các dòng 0:00–3:00 của mục 13, thêm H4 (đóng app nhận rồi mở lại) và dòng 4:00 (tắt Internet của router). Bỏ clipboard và so sánh với lưu trữ đám mây.
 
-### 4.2. Các tính năng mở rộng sau v1.0 (v1.1.0 – v1.12.0)
+### 4.2. Các tính năng mở rộng sau v1.0 (v1.1.0 – v1.13.0)
 
 Bảng phạm vi ở mục 4 là mốc chuẩn của bản `v1.0.0`. Từ sau `v1.0.0`, các mục từng nằm ở cột “Không có trong MVP” dưới đây đã được hoàn thành và phát hành:
 
@@ -115,6 +115,7 @@ Bảng phạm vi ở mục 4 là mốc chuẩn của bản `v1.0.0`. Từ sau `v
 - **v1.8.5 — Web LAN Hub & PWA, nhắn tin trực tiếp nhiều dòng & bong bóng nổi:** chia sẻ qua trình duyệt cho cả điện thoại và máy tính bằng mã QR hoặc mã PIN 6 số, hỗ trợ cài đặt Web App độc lập (PWA), ghép đôi và truyền file qua RAM giữa các trình duyệt, nhắn tin trực tiếp kèm khung nhập nhiều dòng tự giãn, dán ảnh/video từ clipboard trên cả Web và App, công tắc duyệt nhận file trên trình duyệt, bong bóng thả file nổi luôn trên màn hình và hoàn thiện tiêu điểm + menu ngữ cảnh bo tròn.
 - **v1.9.0 – v1.11.0 — Bộ vector giao thức, đa nền tảng & đồng bộ hệ thiết kế:** khóa hợp đồng `protocol = 1` bằng 10 bộ vector tất định, bổ sung tự khởi động Linux/macOS, xử lý clipboard nền macOS/Wayland, tải lên song song Web Guest, thư mục nhận riêng theo từng máy, đồng bộ hệ thiết kế tự động Web/Desktop/Android, phát hành ứng dụng Android (`v2.0.0` – `v2.1.1`) và tinh giản Cài đặt còn 4 mục.
 - **v1.12.0 & Android v2.2.0 — Hiệu năng đĩa, tạm dừng thủ công, hàng chờ đính kèm & ngang hàng di động:** tăng tốc nhận nhiều file nhỏ 3× trên NTFS, tạm dừng/tiếp tục thủ công (`pause-v1`), lưu bền lịch sử trò chuyện & hàng chờ ngoại tuyến, khay xếp chờ file/ảnh thống nhất trước khi bấm gửi, lịch sử clipboard trong RAM (`Ctrl+Shift+V`), trình xem biên lai ký số, mẫu loại trừ & IPC CLI đầy đủ, nâng cấp Web LAN Hub (đổi card mạng/IP trực tiếp, gia hạn phiên, duyệt cây thư mục, xem trước media/gallery), bong bóng chat gọn đồng nhất nút sao chép cạnh giờ gửi và Android `v2.2.0` ngang hàng tính năng máy tính (Smart Delta, clipboard 2 chiều, gửi nhóm, biên lai, quét QR CameraX + ZXing, chụp ảnh, xem ảnh vuốt ngang toàn cuộc trò chuyện).
+- **v1.13.0 & Android v2.3.0 — Tăng tốc truyền qua Wi-Fi, ổn định thực địa & chuẩn hóa phát hành:** luồng bền vững đa tệp (`stream-v1`, khung `0x04`) và đa luồng TCP song song cho tệp lớn (`multi-stream-v1`, tương thích ngược `protocol = 1`), tối ưu vận chuyển/đĩa `256 KiB` và Web Guest HTTP/1.1 Keep-Alive, chống treo Wi-Fi kèm ưu tiên dây mạng LAN, bật Smart Delta thật trên Android `content://`, giữ trực tuyến nền khi thu nhỏ và tự dọn mDNS khi tắt, gộp trang giới thiệu tĩnh `site/` + GitHub Pages, khóa bộ vector `protocol_v1` mở rộng, kiểm tra tự động chống lệch phiên bản và chuẩn hóa tài sản F-Droid.
 
 ---
 
