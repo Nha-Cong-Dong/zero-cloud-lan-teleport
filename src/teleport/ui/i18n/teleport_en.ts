@@ -567,6 +567,11 @@
         <translation>Clear history with this device…</translation>
     </message>
     <message>
+        <location filename="../chat_bubbles_items.py"/>
+        <source>Xóa tin nhắn</source>
+        <translation>Delete message</translation>
+    </message>
+    <message>
         <location filename="../chat_bubbles_base.py"/>
         <source>dd/MM</source>
         <translation>d MMM</translation>

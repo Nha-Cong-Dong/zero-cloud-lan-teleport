@@ -32,7 +32,10 @@
   --dur-slow: 640ms;
 }
 
-*, *::before, *::after { box-sizing: border-box; }
+*, *::before, *::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
 html { scroll-behavior: smooth; }
 
 /* Custom Scrollbar — Graphite Mint */
@@ -143,6 +146,7 @@ button { font: inherit; color: inherit; }
 }
 .skip:focus { left: 8px; }
 
+:focus:not(:focus-visible) { outline: none; }
 :focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; border-radius: 6px; }
 code, kbd { font-family: var(--mono); font-size: .88em; }
 section[id], .hero[id] { scroll-margin-top: 76px; }

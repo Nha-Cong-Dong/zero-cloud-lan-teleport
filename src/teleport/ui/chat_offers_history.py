@@ -358,6 +358,7 @@ def add_text_message(
         bubble.retry_clicked.connect(
             lambda d=device_id, m=msg_id: self.retry_text_requested.emit(d, m) if m else None
         )
+        bubble.delete_clicked.connect(lambda b=bubble: self._delete_text_bubble(b))
         self._show_thread_page(thread)
         thread.add(bubble, self._next_seq(), new=not from_history, reveal=not outgoing and not from_history)
         self._mark_changed()
@@ -374,6 +375,36 @@ def update_text_status(self: ChatView, device_id: str, msg_id: str, status: str)
     bubble = thread.text_bubble_for(msg_id)
     if bubble is not None:
         bubble.set_status(status)
+
+
+def remove_text_message(
+    self: ChatView,
+    device_id: str,
+    msg_id: str = "",
+    *,
+    bubble: TextBubble | None = None,
+) -> bool:
+    """Gỡ một bong bóng tin nhắn văn bản khỏi luồng của `device_id`."""
+    thread = self._threads.get(device_id)
+    if thread is None:
+        return False
+    target = bubble if bubble is not None else thread.text_bubble_for(msg_id)
+    if target is None:
+        return False
+    with self._changes():
+        removed = thread.remove(target)
+        if removed:
+            self._mark_changed()
+            self._update_page()
+        return removed
+
+
+def _delete_text_bubble(self: ChatView, bubble: TextBubble) -> None:
+    device_id = bubble.device_id
+    msg_id = bubble.msg_id
+    outgoing = bubble.outgoing
+    if self.remove_text_message(device_id, msg_id, bubble=bubble) and msg_id:
+        self.delete_text_requested.emit(device_id, msg_id, outgoing)
 
 
 # ---- Lịch sử --------------------------------------------------------------------------------
@@ -431,6 +462,7 @@ def load_history(
                 tb.retry_clicked.connect(
                     lambda d=device_id, m=item.msg_id: self.retry_text_requested.emit(d, m)
                 )
+                tb.delete_clicked.connect(lambda b=tb: self._delete_text_bubble(b))
                 batch.append((tb, self._next_seq()))
                 continue
             bubble = HistoryBubble(item, peer=peer, receive_dir=self._receive_dir)

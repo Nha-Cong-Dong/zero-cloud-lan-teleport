@@ -180,6 +180,24 @@ def remove_chat_device(
     return [e for e in entries if e.device_id != device_id]
 
 
+def remove_chat_entry(
+    entries: Sequence[ChatMessageEntry],
+    device_id: str,
+    msg_id: str,
+    direction: ChatDirection | None = None,
+) -> list[ChatMessageEntry]:
+    """Bỏ một tin nhắn theo `device_id` và `msg_id` (lọc thêm `direction` nếu có)."""
+    return [
+        e
+        for e in entries
+        if not (
+            e.device_id == device_id
+            and e.msg_id == msg_id
+            and (direction is None or e.direction is direction)
+        )
+    ]
+
+
 def encode_chat_history(entries: Sequence[ChatMessageEntry]) -> bytes:
     """Mã hóa danh sách tin nhắn ra UTF-8 JSON trong trần `MAX_CHAT_HISTORY_FILE`."""
     trimmed = trim_chat_history(entries)

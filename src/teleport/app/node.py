@@ -285,7 +285,7 @@ from teleport.app.transfers import ReceiveDirBusy as ReceiveDirBusy
 from teleport.app.transfers import TransferManager, TransferUpdate
 from teleport.app.watch import WatchPortalEvent, WatchPortalService
 from teleport.app.web_guest import GuestSessionInfo, WebGuestManager
-from teleport.core.chat_history import ChatMessageEntry
+from teleport.core.chat_history import ChatDirection, ChatMessageEntry
 from teleport.core.discovery import PROBE_INTERVAL as PROBE_INTERVAL
 from teleport.core.discovery import RESOLVE_TIMEOUT as RESOLVE_TIMEOUT
 from teleport.core.discovery import DeviceAdded as DeviceAdded
@@ -1246,6 +1246,19 @@ class Node:
             device_id = validate_device_id(device_id)
         if self._chat_history is not None:
             self._chat_history.clear(device_id)
+
+    def delete_chat_message(
+        self,
+        device_id: str,
+        msg_id: str,
+        direction: ChatDirection | None = None,
+    ) -> bool:
+        """Xóa một tin nhắn văn bản khỏi lịch sử cục bộ."""
+        device_id = validate_device_id(device_id)
+        msg_id = validate_device_id(msg_id)
+        if self._chat_history is None:
+            return False
+        return self._chat_history.remove(device_id, msg_id, direction)
 
     set_name = _settings.set_name
     set_receive_dir = _settings.set_receive_dir

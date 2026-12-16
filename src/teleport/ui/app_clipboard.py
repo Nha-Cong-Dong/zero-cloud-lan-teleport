@@ -11,6 +11,7 @@ from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
 
 from teleport.app.clipboard import ClipboardEvent, ClipOutcome, ClipPushResult
+from teleport.core.chat_history import ChatDirection
 from teleport.core.messages import MAX_CHAT_TEXT_BYTES, ClipKind
 from teleport.ui import sounds, texts
 from teleport.ui.app_selftest import (
@@ -353,6 +354,15 @@ def _on_retry_chat_text_done(
         self.transfers.view.update_text_status(device_id, msg_id, "failed")
         return
     self.transfers.view.update_text_status(device_id, msg_id, "sent" if result else "queued")
+
+
+def _on_delete_chat_text(self: GuiApp, device_id: str, msg_id: str, outgoing: bool) -> None:
+    """Xóa một tin nhắn văn bản khỏi lịch sử cục bộ của `device_id`."""
+    host = self.host
+    if host is None or self._quitting or not host.running:
+        return
+    direction = ChatDirection.SEND if outgoing else ChatDirection.RECEIVE
+    host.call(lambda node: node.delete_chat_message(device_id, msg_id, direction))
 
 
 def _send_targets(self: GuiApp) -> list[SendTarget]:
