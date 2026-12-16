@@ -21,7 +21,6 @@ from teleport.app.storage_fs import (
     _hash_blocks,
     _identity,
     _is_link,
-    _preallocate_extent,
     _read_exact_at,
     _retry_on_permission,
     _same_identity,
@@ -220,10 +219,12 @@ class TransferTemp:
         use_fast = bool(fast_small) and count <= 1
         try:
             if size > BLOCK_SIZE:
+                import teleport.app.storage as _storage
+
                 if not self._fs_type_probed:
                     self._fs_type_probed = True
                     self._fs_type = _fs_type_of(str(self._path))
-                _preallocate_extent(fd, size, self._fs_type)
+                _storage._preallocate_extent(fd, size, self._fs_type)
             identity = _identity(os.fstat(fd))
             known = True
             resume_log: ResumeLog | _MemoryResumeLog = (

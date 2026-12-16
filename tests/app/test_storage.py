@@ -1129,7 +1129,8 @@ def test_create_part_creates_empty_file(rd, record_for):
 
 
 @pytest.mark.parametrize("size", [0, 1, BS, BS + 1, 1 << 42])
-def test_create_part_block_count_matches_core(rd, size, record_for):
+def test_create_part_block_count_matches_core(storage, rd, size, record_for, monkeypatch):
+    monkeypatch.setattr(storage, "_preallocate_extent", lambda *a: None)
     part = rd.create_temp(ID, record_for(ID, {0: size})).create_part(0, size)
     assert part.block_count == block_count(size)
     assert os.path.getsize(part.path) == 0  # không cấp trước dung lượng

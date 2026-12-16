@@ -119,3 +119,26 @@ async def test_delta_index_debounced_on_multi_small_files(transfer_nodes, monkey
     sample = net.receive_dir / "f00.txt"
     assert hashlib.sha256(sample.read_bytes()).digest() == hashlib.sha256(files[0].read_bytes()).digest()
     assert storage_fs._preallocate_extent is not None
+
+
+def test_create_part_routes_preallocate_through_storage_seam(tmp_path, monkeypatch):
+    """`create_part` đọc seam `storage._preallocate_extent` lúc dùng để test giả lập file lớn."""
+    import teleport.app.storage as storage_mod
+
+    seen: list[int] = []
+    monkeypatch.setattr(storage_mod, "_preallocate_extent", lambda fd, size, fs_type: seen.append(size))
+    size = 3 * BLOCK_SIZE
+    offer = Offer(
+        transfer_id="b" * 32,
+        block_size=BLOCK_SIZE,
+        files=(FileEntry(name="seam.bin", size=size, mtime=0),),
+    )
+    record = TransferRecord(receiver="1" * 32, sender="2" * 32, offer=offer, verified=0, done_at=None)
+    with ReceiveDir.open(tmp_path) as rd:
+        temp = rd.create_temp(offer.transfer_id, record)
+        part = temp.create_part(0, size)
+        try:
+            assert seen == [size]
+        finally:
+            part.close()
+        rd.remove_temp(temp)
