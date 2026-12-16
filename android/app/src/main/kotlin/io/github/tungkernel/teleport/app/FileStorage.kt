@@ -529,6 +529,7 @@ class AndroidMediaStoreExporter(
     ): ExportedFile {
         val cleanRel = Filenames.sanitizeRelPath(relPath)
         if (isDir) {
+            ensureMediaStoreDirectory(resolver, cleanRel)
             return ExportedFile(cleanRel.substringAfterLast('/'), cleanRel, "$BASE_SUBDIR/$cleanRel")
         }
         val displayName = cleanRel.substringAfterLast('/')
@@ -850,7 +851,76 @@ private fun queryActualDisplayName(
         }
     }.getOrNull()
 
-private const val STREAM_COPY_BUFFER_SIZE = 64 * 1024
+private const val STREAM_COPY_BUFFER_SIZE = 256 * 1024
+
+/** Tạo thư mục rỗng trong `Downloads/ZCL Teleport/<cleanRel>` tương thích Scoped Storage Android 10–15. */
+private fun ensureMediaStoreDirectory(
+    resolver: ContentResolver,
+    cleanRel: String,
+) {
+    val relDir = "${Environment.DIRECTORY_DOWNLOADS}/${AndroidMediaStoreExporter.BASE_SUBDIR}/$cleanRel"
+    val values =
+        ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, ".zcl_dir_init")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+    runCatching {
+        val placeholder = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
+        resolver.delete(placeholder, null, null)
+    }
+}
+
+/** Bộ mở bản nền Smart Delta cho Android, hỗ trợ đọc khối ngẫu nhiên qua `ContentResolver` (`content://`). */
+class AndroidDeltaBasisOpener(
+    context: Context,
+) : DeltaBasisOpener {
+    private val resolver: ContentResolver = context.applicationContext.contentResolver
+
+    override fun open(location: String): DeltaBasisHandle? {
+        if (!location.startsWith("content://")) {
+            return LocalFileDeltaBasisOpener.open(location)
+        }
+        return runCatching {
+            val uri = Uri.parse(location)
+            val pfd = resolver.openFileDescriptor(uri, "r") ?: return null
+            val stream = FileInputStream(pfd.fileDescriptor)
+            val channel = stream.channel
+            val totalSize = channel.size()
+            object : DeltaBasisHandle {
+                override val size: Long = totalSize
+
+                override fun readExact(
+                    offset: Long,
+                    length: Int,
+                ): ByteArray? {
+                    if (offset < 0L || length <= 0 || offset + length > size) {
+                        return null
+                    }
+                    return runCatching {
+                        val buf = ByteArray(length)
+                        val bb = ByteBuffer.wrap(buf)
+                        var pos = offset
+                        while (bb.hasRemaining()) {
+                            val n = channel.read(bb, pos)
+                            if (n <= 0) {
+                                return null
+                            }
+                            pos += n.toLong()
+                        }
+                        buf
+                    }.getOrNull()
+                }
+
+                override fun close() {
+                    runCatching { channel.close() }
+                    runCatching { stream.close() }
+                    runCatching { pfd.close() }
+                }
+            }
+        }.getOrNull()
+    }
+}
 
 private fun writeFileViaDescriptor(
     resolver: ContentResolver,

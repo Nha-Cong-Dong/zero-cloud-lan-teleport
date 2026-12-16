@@ -743,8 +743,16 @@ class WebGuestHttpServer:
                             method == "GET"
                             and (
                                 path in _PUBLIC_STATIC
-                                or path in ("/bricolage.ttf", "/api/files", "/api/texts")
-                                or path.startswith("/api/download/")
+                                or path
+                                in (
+                                    "/bricolage.ttf",
+                                    "/theme.css",
+                                    "/hub.css",
+                                    "/hub.js",
+                                    "/api/info",
+                                    "/api/texts",
+                                )
+                                or path.startswith(("/api/download/", "/api/shared/"))
                             )
                         )
                         or (method == "POST" and path == "/api/upload" and "content-length" in headers)

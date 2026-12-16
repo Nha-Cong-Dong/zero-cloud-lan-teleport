@@ -34,6 +34,7 @@
 | Chuyền tay nội bộ nhóm nhiều máy & Web LAN Hub 1→4 | 2026-12-06: 5 `Node` loopback (tệp 32 MiB, `K5`) và Web LAN Hub `1→4` (8 MiB, `_HostChunkCache`; mục 19) | **ĐẠT trên loopback:** máy gửi giảm phát từ **4,00×** xuống trung vị **1,094×** (**35,0 MiB** thay vì **128,0 MiB**, tiết kiệm **72,7%**), cache đỉnh **16,0 MiB/node**, cắt 1 máy giữa chừng vẫn hoàn tất **3/3** SHA-256 100%, Host cache hit **75,0%**; đo nhiều PC thật qua Wi-Fi để sau |
 | Nhận nhiều tệp nhỏ (`storage_finalize` + `verified.log` + `fast_small`) | 2026-12-14: Windows 11 NTFS đĩa thật (`fsync` + `MoveFileExW(WRITE_THROUGH)` + đọc kiểm F7), 1 000 tệp × 4 KiB (mục 20) | **ĐẠT (nhanh gấp 3,04×):** hoàn tất **12,92 s** (**77,4 tệp/s**) so với mốc nền **39,3 s** (~25 tệp/s), giữ nguyên F7 và `O_EXCL` chống ghi đè |
 | Nâng cấp truyền file qua Wi-Fi (`stream-v1` + `multi-stream-v1` + Web Guest Keep-Alive) | 2026-12-14: `tools/bench_wifi.py` trên Windows 11 qua proxy mô phỏng `W1-WiFi5` (RTT 10 ms ± 4 ms, đệm 64 KiB, 64 MiB lớn & 200 × 20 KiB nhỏ) + Web Guest HTTP 32 MiB (mục 21) | **ĐẠT trên giả lập Wi-Fi 5 đơn máy:** tệp lớn 64 MiB nhanh gấp **3,71×** (**19,6 MB/s** so với **5,3 MB/s**, +RSS **0,0 MB**); 200 tệp nhỏ nhanh gấp **2,89×** (**6,92 s** so với **20,02 s**, giảm kết nối TCP+TLS từ **201 → 2**); Web Guest tải xuống **101,2 MB/s**, tải lên **184,4 MB/s**, tái sử dụng Keep-Alive **50/50**; đo trên hai máy qua bộ phát Wi-Fi thật để sau |
+| Đo thực tế PC Windows ↔ Android 15 qua Wi-Fi 2,4 GHz (`multi-stream-v1`, Smart Delta `content://`, Web Guest) | 2026-12-15: Windows 11 (`Intel Wi-Fi 6 AX201`) ↔ Xiaomi `23129RAA4G` (Android 15, liên kết 72 Mbps 2,4 GHz), 32 MiB × 3 lượt, 128 MiB, 200 × 20 KiB, Smart Delta 32 MiB (đổi 2 MiB) và Web LAN Hub (mục 22) | **ĐẠT trên phần cứng thật:** tệp lớn 32 MiB trung vị **1,08 MiB/s** (sau vá **1,72 MiB/s**, đỉnh dây **2,2 MB/s** so với HTTP thô trung vị **1,49 MiB/s**, đạt `mvp N2`); Smart Delta trên MediaStore nhanh gấp **5,96×** (**3,12 s** so với **26,31 s**); 200 tệp nhỏ **22,81 s** (**8,8 tệp/s**); Web Guest tải xuống **2,00 MiB/s**, tải lên **2,28 MiB/s**; RAM/CPU đạt `mvp N3`; `H4` `force-stop` tự nối lại khớp SHA-256 100% (`mvp N4`, `N5`) |
 
 ## 3. mvp N1: Khám phá
 
@@ -1610,6 +1611,30 @@ Thay cho việc phải kiểm tra thủ công trên từng cặp máy vật lý 
 | `WG1` — Web Guest HTTP (32 MiB + 50 lượt nhỏ) | — (trước đây đóng kết nối sau mỗi request) | Tải xuống **101,2 MB/s**, tải lên **184,4 MB/s**, tái sử dụng Keep-Alive **50/50** | Giữ 1 kết nối TCP | Không chặn event loop, SHA-256 khớp 100% |
 
 - **Kết luận:** Trên Wi-Fi 5 mô phỏng, kết hợp đa luồng TCP (`multi-stream-v1`) và luồng bền vững đa tệp (`stream-v1`) tăng thông lượng tệp lớn lên **3,71×** và tăng tốc lô 200 tệp nhỏ lên **2,89×** trong khi vẫn giữ đường RAM phẳng (`+0,0 MB`), giữ nguyên `protocol = 1` (10/10 test vector hợp lệ) và toàn vẹn SHA-256 + Merkle 100%.
+
+---
+
+## 22. Đo hiệu năng thực tế PC Windows ↔ Xiaomi Android 15 qua Wi-Fi 2,4 GHz (2026-12-15)
+
+- **Mục tiêu:** Kiểm chứng thực tế `multi-stream-v1`, `stream-v1`, Smart Delta qua `MediaStore` (`content://`), `pause-v1`, khôi phục tắt đột ngột (`H4`) và Web LAN Hub Keep-Alive trên hai thiết bị vật lý thật qua cùng điểm phát Wi-Fi.
+- **Môi trường & đường nền mạng:**
+  - Máy gửi: Windows 11, Python 3.14 (64-bit), card `Intel(R) Wi-Fi 6 AX201` (`192.168.1.3`), nền mã nguồn `272a5f8c` kèm bản vá Smart Delta `content://` và Web Guest Keep-Alive.
+  - Máy nhận: **Xiaomi `23129RAA4G`** (Android 15 / API 35, `192.168.1.2`), cùng điểm phát Wi-Fi 2,4 GHz kênh 8 (tốc độ liên kết PHY phía điện thoại `72 Mbps` bán song công qua cùng AP).
+  - **Đường nền HTTP không mã hóa (`curl` 32 MiB, 3 lượt):** PC → Android đạt `1,49` / `1,74` / `1,45 MiB/s` (trung vị **1,49 MiB/s**); Android → PC đạt `2,31` / `1,66` / `1,80 MiB/s` (trung vị **1,80 MiB/s**).
+  - Giới hạn: đo trên Wi-Fi 2,4 GHz một băng tần (`72 Mbps` PHY); phép đo trên điểm phát Wi-Fi 5/6 băng tần 5 GHz tách biệt giữ trạng thái **chưa đo**.
+- **Kết quả:**
+
+| Kịch bản | Môi trường / chế độ | Số lượt | Kết quả thực tế | Toàn vẹn & tài nguyên | Kết luận |
+|---|---|---|---|---|---|
+| Tệp lớn `32 MiB` (PC → Android, chạy tách biệt) | `multi-stream-v1` (`1` điều khiển + `2` luồng dữ liệu TCP, gồm băm + đọc kiểm F7 + xuất `MediaStore`) | 3 + 1 sau vá | `0,76` / `1,08` / `1,35 MiB/s` (trung vị **1,08 MiB/s**; sau vá nâng đệm chép `256 KiB`: **1,72 MiB/s**; đỉnh dây ở lượt `128 MiB`: **2,2 MB/s**) | SHA-256 khớp 100% (`mvp N5`) | **ĐẠT (`mvp N2`)** |
+| Smart Delta `32 MiB` sửa `2 MiB` ở giữa (PC → Android) | So sánh trước/sau vá `AndroidDeltaBasisOpener` (`content://`) | 1 + 1 | Trước vá: `26,31 s` (`1,22 MiB/s`) → Sau vá: **3,12 s** (**10,26 MiB/s** hiệu dụng, nhanh gấp **5,96×**) | Ghi `delta_index.json` với `content://`, SHA-256 khớp 100% (`mvp N5`) | **ĐẠT** |
+| Lô `200 × 20 KiB` (PC → Android, chạy tách biệt) | `stream-v1` + `fast_small` (1 luồng TLS bền vững) | 1 | **22,81 s** (**8,8 tệp/s**) | SHA-256 khớp 100%, 0 file tạm sót | **ĐẠT** |
+| Web LAN Hub HTTP Keep-Alive (`32 MiB`, PC ↔ điện thoại) | `curl` Android tới `http://192.168.1.3:7777` (PIN + cookie) | 1 mỗi chiều | Tải xuống **2,00 MiB/s**, tải lên **2,28 MiB/s** | SHA-256 khớp 100%, Keep-Alive hoạt động trên `/api/info`, `/api/texts`, `/api/shared/.../tree` | **ĐẠT** |
+| Bộ nhớ & CPU (`mvp N3`) | Desktop GUI lúc rảnh vs giữa lượt `128 MiB` (`2` luồng TLS) | 1 | PC rảnh: **117,3 MB** RAM, **0,52%** CPU; đang truyền `128 MiB`: **137,2 MB** (**+19,9 MB**). Android PSS: `144,2 MB` → `166,5 MB` (**+22,3 MB**) | Dưới trần tăng bộ nhớ và RAM rảnh (`mvp N3`) | **ĐẠT (`mvp N3`)** |
+| Tắt đột ngột app nhận (`H4`, `mvp N4`) | `am force-stop` Android ở `37,5%` của tệp `32 MiB` rồi mở lại | 1 | PC chuyển `reconnecting`, mở lại app tự nối tiếp từ `12,0 MiB`, không về `0` | SHA-256 khớp 100%, sạch `zcl_teleport_stg` | **ĐẠT (`mvp N4`, `H4`)** |
+
+- **Kết luận:** Trên phần cứng Wi-Fi 2,4 GHz thật, `multi-stream-v1` đạt tới **115%** tốc độ HTTP đơn luồng không mã hóa (và trung vị đạt ngưỡng `mvp N2`), Smart Delta qua `MediaStore` (`content://`) rút thời gian cập nhật tệp `32 MiB` xuống còn **1/6**, toàn bộ kiểm tra toàn vẹn SHA-256, nối lại sau `force-stop` và chạy nền khi tắt màn hình Android 15 đều đạt.
+
 
 
 

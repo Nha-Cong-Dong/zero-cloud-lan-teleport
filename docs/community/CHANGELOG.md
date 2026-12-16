@@ -15,6 +15,11 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 - **Tối ưu ứng dụng Android (`android/net/`, `android/app/`):** bật `TCP_NODELAY` / `SO_KEEPALIVE`, bộ đệm I/O `256 KiB` bỏ copy mảng 1 MiB khi gửi khối, đọc trước 1 khối ở chiều gửi, tách đường ống đọc+băm và ghi đĩa ở chiều nhận và bật `useFastSmall` cho file nhỏ.
 - **Chống treo Wi-Fi & ưu tiên dây mạng LAN (`core/keepalive.py`, `net/connection_control.py`, `core/discovery.py`, `app/node*.py`):** tự rút ngắn nhịp kiểm soát kết nối xuống `4 s / 12 s` khi đang truyền file, đo độ trễ RTT trung bình động (EWMA), chủ động gửi `ping` thăm dò hạn `4 s` khi đổi mạng hoặc máy vừa thức dậy và ưu tiên card dây Ethernet trước Wi-Fi.
 
+### Fixed
+- **Bật Smart Delta thật trên Android (`MediaStore`/SAF `content://`) & tạo thư mục rỗng (`DeltaIndexStore.kt`, `FileStorage.kt`, `TransferReceiver.kt`, `TransferSession.kt`, `TeleportNode.kt`, `TeleportAppHost.kt`):** bổ sung `DeltaBasisHandle` và `AndroidDeltaBasisOpener` đọc khối ngẫu nhiên qua `ContentResolver` (`content://`) thay vì bỏ qua URI nội dung (bỏ qua file `<= 1 MiB`), giúp Smart Delta hoạt động trên Android 10–15 (đo thực tế PC ↔ Xiaomi Android 15 nhanh hơn **5,96×** với file `32 MiB` sửa `2 MiB`); tạo đúng thư mục rỗng khi xuất qua `AndroidMediaStoreExporter` theo chuẩn Scoped Storage và nâng đệm chép lên `256 KiB`.
+- **Sửa Keep-Alive Web Guest & lọc card dây mạng (`net/web_guest.py`, `core/discovery.py`, `net/discovery.py`):** sửa đường dẫn Keep-Alive từ `/api/files` sang `/api/info`, bổ sung `/theme.css`, `/hub.css`, `/hub.js` và `/api/shared/.../tree`; loại địa chỉ link-local `169.254.x.x` và card `Bluetooth PAN` (`is_bluetooth_interface`) khỏi `local_wired_ipv4_addresses()`.
+- **Sửa log giả Proactor Windows, thông báo hủy CLI IPC & cảnh báo Kotlin (`ui/errorlog.py`, `cli/send.py`, `DiscoverScreen.kt`, `QrScanScreen.kt`):** hạ `ConnectionResetError` trong `_call_connection_lost` của `ProactorEventLoop` xuống mức `DEBUG`; ánh xạ trạng thái hủy/lỗi IPC của `teleport send` sang câu tiếng Việt thân thiện; chuyển `LocalLifecycleOwner` sang `androidx.lifecycle.compose`.
+
 ## [android-v2.2.0] - 2026-12-14
 
 ### Added

@@ -8,6 +8,7 @@ import pytest
 
 from teleport.core.discovery import (
     InterfaceAddress,
+    is_bluetooth_interface,
     is_wifi_interface,
     rank_peer_addresses,
     select_local_addresses,
@@ -99,3 +100,40 @@ def test_wifi_detection_and_wired_ethernet_priority():
     same, pref_same = rank_peer_addresses(("10.0.0.22", "10.0.0.23"), ("192.168.1.50",))
     assert same == ("10.0.0.22", "10.0.0.23")
     assert pref_same is False
+
+
+def test_bluetooth_detection_and_wired_filter_excludes_link_local_and_bluetooth(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from types import SimpleNamespace
+
+    from teleport.net import discovery as net_discovery
+
+    assert is_bluetooth_interface(("Bluetooth Device (Personal Area Network)",))
+    assert is_bluetooth_interface(("bnep0",))
+    assert not is_bluetooth_interface(("Intel(R) Ethernet Connection",))
+
+    fake_adapters = [
+        SimpleNamespace(
+            name="eth-unplugged",
+            nice_name="Intel(R) Ethernet Connection",
+            ips=[SimpleNamespace(ip="169.254.149.160", nice_name="Ethernet")],
+        ),
+        SimpleNamespace(
+            name="bt-pan",
+            nice_name="Bluetooth Device (Personal Area Network)",
+            ips=[SimpleNamespace(ip="192.168.44.5", nice_name="Bluetooth")],
+        ),
+        SimpleNamespace(
+            name="wlan0",
+            nice_name="Intel(R) Wi-Fi 6 AX201",
+            ips=[SimpleNamespace(ip="192.168.1.3", nice_name="Wi-Fi")],
+        ),
+        SimpleNamespace(
+            name="eth0",
+            nice_name="Realtek PCIe GbE",
+            ips=[SimpleNamespace(ip="192.168.10.20", nice_name="Ethernet 3")],
+        ),
+    ]
+    monkeypatch.setattr(net_discovery.ifaddr, "get_adapters", lambda: fake_adapters)
+    assert net_discovery.local_wired_ipv4_addresses() == ("192.168.10.20",)

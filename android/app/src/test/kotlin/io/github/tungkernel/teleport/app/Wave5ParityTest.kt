@@ -121,6 +121,66 @@ class Wave5ParityTest {
     }
 
     @Test
+    fun deltaIndexStoreSupportsContentUriBasisViaOpener() {
+        val cfg = tempFolder.newFolder("delta_uri_cfg")
+        val block0 = ByteArray(Blocks.BLOCK_SIZE) { 0x41 }
+        val block1 = ByteArray(Blocks.BLOCK_SIZE) { 0x42 }
+        val basisBytes = block0 + block1
+        val contentUri = "content://media/external/downloads/999"
+        val opener =
+            DeltaBasisOpener { location ->
+                if (location != contentUri) {
+                    null
+                } else {
+                    object : DeltaBasisHandle {
+                        override val size: Long = basisBytes.size.toLong()
+
+                        override fun readExact(
+                            offset: Long,
+                            length: Int,
+                        ): ByteArray? {
+                            val start = offset.toInt()
+                            if (start < 0 || length <= 0 || start + length > basisBytes.size) {
+                                return null
+                            }
+                            return basisBytes.copyOfRange(start, start + length)
+                        }
+
+                        override fun close() = Unit
+                    }
+                }
+            }
+        val store = DeltaIndexStore(cfg, opener)
+        // Bỏ qua tệp <= 1 MiB
+        store.recordLocation("tiny.bin", "tiny.bin", contentUri, Blocks.BLOCK_SIZE.toLong())
+        assertEquals(null, store.lookupBasisLocation("tiny.bin", "tiny.bin"))
+
+        // Ghi & tra cứu tệp > 1 MiB qua URI content://
+        store.recordLocation(
+            "video.mp4",
+            "video.mp4",
+            contentUri,
+            basisBytes.size.toLong(),
+            merkleRoot = "a".repeat(64),
+        )
+        assertEquals(contentUri, store.lookupBasisLocation("video.mp4", "video.mp4"))
+
+        val probe =
+            store.buildProbeForLocation(
+                transferId = "22222222222222222222222222222222",
+                fileIndex = 0,
+                seq = 1L,
+                basisLocation = contentUri,
+                targetSize = basisBytes.size.toLong(),
+                indices = listOf(0, 1),
+            )
+        assertNotNull(probe)
+        val updatedFile = File(tempFolder.newFolder("src_uri"), "video.mp4")
+        updatedFile.writeBytes(block0 + ByteArray(Blocks.BLOCK_SIZE) { 0x55 })
+        assertEquals(listOf(0), store.evaluateProbe(LocalFileSource(updatedFile), probe!!))
+    }
+
+    @Test
     fun clipboardSyncManagerReassemblesAndEnforcesPerPeerOptIn() =
         runBlocking {
             val peerId = "1234567890abcdef1234567890abcdef"
