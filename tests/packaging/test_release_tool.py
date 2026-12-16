@@ -744,3 +744,40 @@ def test_main_update_manifests_writes_files_and_validates_inputs(
         rel.render_winget_manifests("1.8.1", "v1.8.1", _SETUP_SHA, "2026-99-99")
     with pytest.raises(ReleaseError):
         rel.render_homebrew_cask("1.8.1", "bad")
+
+
+# ---------------------------------------------------------------- android-notes
+
+
+def test_android_release_notes_extracts_changelog_and_handles_missing(
+    fake_changelog, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_changelog(
+        "# Changelog\n\n"
+        "## [Unreleased]\n\n"
+        "## [android-v2.3.0] - 2026-12-16\n\n"
+        "### Added\n"
+        "- Hỗ trợ đa luồng TCP qua Wi-Fi.\n\n"
+        "## [1.13.0] - 2026-12-16\n\n"
+        "### Added\n"
+        "- Bản máy tính.\n"
+    )
+    out = tmp_path / "out" / "notes-android.md"
+    assert rel.main(["android-notes", "android-v2.3.0", "--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+    assert "Hỗ trợ đa luồng TCP qua Wi-Fi." in text
+    assert "Bản máy tính." not in text
+    assert "zcl-teleport-android-2.3.0.apk" in text
+    assert "SHA256SUMS.txt" in text
+
+    # Thiếu mục trong CHANGELOG → lỗi trừ khi truyền --allow-missing
+    assert rel.main(["android-notes", "android-v9.9.9", "--out", str(out)]) == 1
+    assert capsys.readouterr().err.strip()
+    assert rel.main(["android-notes", "android-v9.9.9", "--out", str(out), "--allow-missing"]) == 0
+    assert "Chạy khô" in out.read_text(encoding="utf-8")
+
+    # Tag sai định dạng hoặc pre-release
+    with pytest.raises(ReleaseError):
+        rel.android_release_notes("v2.3.0")
+    pre_text = rel.android_release_notes("android-v2.4.0-beta", allow_missing=True)
+    assert "pre-release" in pre_text

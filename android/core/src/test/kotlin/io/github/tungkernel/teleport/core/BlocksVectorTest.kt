@@ -21,6 +21,8 @@ class BlocksVectorTest {
         assertEquals(c["MAX_FILE_SIZE"]!!.jsonPrimitive.long, Blocks.MAX_FILE_SIZE)
         assertEquals(c["SWARM_BLOCK_HEADER_SIZE"]!!.jsonPrimitive.int, Blocks.SWARM_BLOCK_HEADER_SIZE)
         assertEquals(c["SWARM_BLOCK_TYPE"]!!.jsonPrimitive.int, Blocks.SWARM_BLOCK_TYPE)
+        assertEquals(c["STREAM_BLOCK_HEADER_SIZE"]!!.jsonPrimitive.int, Blocks.STREAM_BLOCK_HEADER_SIZE)
+        assertEquals(c["STREAM_BLOCK_TYPE"]!!.jsonPrimitive.int, Blocks.STREAM_BLOCK_TYPE)
 
         for (item in root.array("metrics")) {
             val m = item.jsonObject
@@ -72,6 +74,35 @@ class BlocksVectorTest {
             val hdr = Blocks.parseHeader(bad["header_hex"]!!.jsonPrimitive.content.hexToBytesStrict())
             val size = bad["file_size"]!!.jsonPrimitive.long
             assertThrows<BlockError> { Blocks.checkBlock(hdr, size) }
+        }
+    }
+
+    @Test
+    fun streamHeadersMatchVector() {
+        val root = VectorLoader.loadObject("blocks.json")
+        for (item in root.array("valid_stream_headers")) {
+            val st = item.jsonObject
+            val raw = st["header_hex"]!!.jsonPrimitive.content.hexToBytesStrict(requireLowercase = true)
+            val parsed = Blocks.parseStreamHeader(raw)
+            val fileSizes = st.array("file_sizes").map { it.jsonPrimitive.long }
+            assertEquals(st["file_index"]!!.jsonPrimitive.long, parsed.fileIndex)
+            assertEquals(st["index"]!!.jsonPrimitive.long, parsed.index)
+            assertEquals(st["length"]!!.jsonPrimitive.int, parsed.length)
+            Blocks.checkStreamBlock(parsed, fileSizes)
+            assertEquals(
+                raw.toHexLower(),
+                Blocks.packStreamHeader(parsed.fileIndex, parsed.index, parsed.length, parsed.sha256).toHexLower(),
+            )
+        }
+        for (item in root.array("invalid_stream_headers")) {
+            val raw = item.jsonObject["header_hex"]!!.jsonPrimitive.content.hexToBytesStrict()
+            assertThrows<BlockError> { Blocks.parseStreamHeader(raw) }
+        }
+        for (item in root.array("check_stream_block_errors")) {
+            val bad = item.jsonObject
+            val hdr = Blocks.parseStreamHeader(bad["header_hex"]!!.jsonPrimitive.content.hexToBytesStrict())
+            val fileSizes = bad.array("file_sizes").map { it.jsonPrimitive.long }
+            assertThrows<BlockError> { Blocks.checkStreamBlock(hdr, fileSizes) }
         }
     }
 }

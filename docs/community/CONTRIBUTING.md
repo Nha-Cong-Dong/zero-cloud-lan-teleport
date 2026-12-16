@@ -161,7 +161,7 @@ Khắc phục sự cố: hai rule tường lửa của bản cài cho cả máy 
 ## Phát hành
 1. Chuyển mục `[Unreleased]` trong `CHANGELOG.md` thành `[X.Y.Z] - YYYY-MM-DD`, đúng số của tag (bản thử nghiệm: `[0.1.0-alpha] - YYYY-MM-DD`). Workflow phát hành lấy nội dung Release từ đúng mục này.
 2. Cập nhật `__version__` trong `src/teleport/__init__.py`. Đây là nguồn duy nhất của số phiên bản; `pyproject.toml` tự đọc từ đó.
-3. Sửa các câu nói về hiện trạng nếu bản này làm chúng đổi: khung NOTE và bảng Lộ trình của `README.md`, mục “Phiên bản được hỗ trợ” của [SECURITY.md](SECURITY.md).
+3. Sửa các chỗ ghi nhận hiện trạng và phiên bản nếu bản này làm chúng đổi: khung NOTE và bảng Lộ trình của `README.md` / `docs/product/README.vi.md`, `packaging/linux/io.github.nhacongdong.teleport.metainfo.xml`, `site/index.html`, mục “Phiên bản được hỗ trợ” của [SECURITY.md](SECURITY.md), rồi chạy `pytest tests/packaging/test_version_parity.py` để xác nhận không bị lệch.
 4. Sau khi merge vào `main`, chạy khô workflow phát hành trên `main` (bên dưới) và xem file trong artifact.
 5. Gắn tag `vX.Y.Z` lên commit đó của `main` rồi push tag. Workflow phát hành tự build và tạo GitHub Release.
 
@@ -177,7 +177,7 @@ Bản thử nghiệm (alpha, beta) được phát hành thành GitHub Release đ
 
 ### Phát hành bản Android (`android-v*`)
 Bản Android dùng quy trình và tag riêng (`android-vX.Y.Z`) trong [.github/workflows/release-android.yml](../../.github/workflows/release-android.yml) để không kích hoạt workflow của Desktop:
-1. Cập nhật `versionCode` và `versionName` trong `android/ui/build.gradle.kts`, đồng bộ ghi chú phát hành tại `android/fastlane/metadata/android/{vi,en-US}/changelogs/<versionCode>.txt` và `CHANGELOG.md`.
+1. Cập nhật `versionCode` và `versionName` trong `android/ui/build.gradle.kts`, đồng bộ ghi chú phát hành tại `android/fastlane/metadata/android/{vi,en-US}/changelogs/<versionCode>.txt`, mục `## [android-vX.Y.Z] - YYYY-MM-DD` trong `CHANGELOG.md` và phiên bản Android trong `site/index.html` (kiểm tra tự động bằng `pytest tests/packaging/test_version_parity.py`). Workflow `release-android.yml` tự trích nội dung Release từ `CHANGELOG.md` qua `packaging/release/release.py android-notes`.
 2. Đảm bảo đã cấu hình đủ 4 GitHub Secrets ký APK (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) trong cài đặt repo (workflow sẽ từ chối phát hành APK chưa ký).
 3. Merge lên `main`, chạy khô (`dry_run: true`) workflow `Android Release` để kiểm tra APK và `SHA256SUMS.txt`.
 4. Gắn tag `android-vX.Y.Z` (khớp đúng `versionName`) lên commit trên `main` rồi push tag để tự động đóng gói và xuất bản GitHub Release.

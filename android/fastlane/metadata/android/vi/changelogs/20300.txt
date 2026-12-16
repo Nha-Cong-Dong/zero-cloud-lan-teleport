@@ -1,0 +1,4 @@
+ZCL Teleport 2.3.0 cho Android:
+- Tăng tốc truyền qua Wi-Fi: luồng bền vững đa file (stream-v1), đa luồng TCP song song cho file lớn (multi-stream-v1) và đệm I/O 256 KiB.
+- Bật Smart Delta thật qua MediaStore/SAF (content://), tạo đúng thư mục rỗng và tách ống đọc/băm/ghi đĩa.
+- Giữ máy trực tuyến ổn định khi thu nhỏ, tự dọn mDNS khi tắt ứng dụng và chuẩn hóa tài sản phát hành F-Droid.
