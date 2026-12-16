@@ -27,6 +27,7 @@ from teleport.core.chat_history import (
     decode_chat_history,
     encode_chat_history,
     remove_chat_device,
+    remove_chat_entry,
 )
 
 CHAT_HISTORY_NAME = "chat_history.json"
@@ -191,6 +192,21 @@ class ChatHistoryStore:
                 self._schedule_save()
                 return updated
         return None
+
+    def remove(
+        self,
+        device_id: str,
+        msg_id: str,
+        direction: ChatDirection | None = None,
+    ) -> bool:
+        """Xóa một tin nhắn khỏi lịch sử; trả True nếu có mục bị xóa."""
+        before = len(self._entries)
+        self._entries = remove_chat_entry(self._entries, device_id, msg_id, direction)
+        if len(self._entries) == before:
+            return False
+        self._writable = True
+        self._schedule_save()
+        return True
 
     def clear(self, device_id: str | None = None) -> None:
         """Xóa lịch sử tin nhắn với một máy hoặc toàn bộ."""

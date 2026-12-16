@@ -467,3 +467,102 @@ def test_text_bubble_long_unbroken_text_has_compact_height_and_footer_copy_butto
     assert copy_rect.top() >= msg_rect.bottom()
     assert copy_rect.left() >= time_rect.right()
     assert abs(copy_rect.center().y() - time_rect.center().y()) <= 6
+
+
+def test_text_bubble_delete_button_and_chat_view_removal(qtbot) -> None:
+    from teleport.ui.chat import ChatView
+    from teleport.ui.radar import DeviceListModel
+
+    devices = DeviceListModel()
+    view = ChatView(devices)
+    qtbot.addWidget(view)
+    view.set_device(DEV_A)
+
+    m1 = "1" * 32
+    m2 = "2" * 32
+    b1 = view.add_text_message(DEV_A, "Tin nhắn 1", outgoing=True, msg_id=m1)
+    b2 = view.add_text_message(DEV_A, "Tin nhắn 2", outgoing=False, msg_id=m2)
+
+    deleted: list[tuple[str, str, bool]] = []
+    view.delete_text_requested.connect(lambda d, m, out: deleted.append((d, m, out)))
+
+    b1.delete_button.click()
+    assert deleted == [(DEV_A, m1, True)]
+    thread = view._threads[DEV_A]
+    assert thread.text_bubble_for(m1) is None
+    assert thread.text_bubble_for(m2) is b2
+
+    b2.delete_button.click()
+    assert deleted == [(DEV_A, m1, True), (DEV_A, m2, False)]
+    assert not thread.has_bubbles()
+
+
+def test_text_bubble_right_click_no_black_focus_ring_and_has_delete(qtbot) -> None:
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QContextMenuEvent, QFocusEvent
+    from PySide6.QtWidgets import QApplication, QMenu
+
+    from teleport.ui import theme
+
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+    theme.apply(app)
+
+    bubble = TextBubble(DEV_A, text="Tin nhắn kiểm tra chuột phải", outgoing=True, msg_id="a" * 32)
+    qtbot.addWidget(bubble)
+    bubble.resize(420, 120)
+    bubble.show()
+    qtbot.waitExposed(bubble)
+
+    lbl = bubble.message_label
+    pos = lbl.rect().center()
+    gpos = lbl.mapToGlobal(pos)
+    ev = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, pos, gpos)
+    QApplication.sendEvent(lbl, ev)
+    qtbot.wait(10)
+
+    # Chuột phải mở menu: phải đặt mouseFocus="true" để không hiện viền đen QLabel:focus.
+    assert lbl.property(theme.MOUSE_FOCUS_PROPERTY) == "true"
+    assert not theme.shows_focus_ring(lbl)
+
+    # Menu chuột phải phải chứa mục "Xóa tin nhắn".
+    menus = [
+        w
+        for w in QApplication.topLevelWidgets()
+        if isinstance(w, QMenu) and w.objectName() == "textContextMenu"
+    ]
+    assert menus
+    actions = [a.text() for a in menus[-1].actions() if not a.isSeparator()]
+    assert "Xóa tin nhắn" in actions
+
+    # Khi menu đóng và trả focus qua PopupFocusReason, vẫn giữ mouseFocus="true".
+    QApplication.sendEvent(lbl, QFocusEvent(QEvent.Type.FocusOut, Qt.FocusReason.PopupFocusReason))
+    QApplication.sendEvent(lbl, QFocusEvent(QEvent.Type.FocusIn, Qt.FocusReason.PopupFocusReason))
+    assert lbl.property(theme.MOUSE_FOCUS_PROPERTY) == "true"
+    assert not theme.shows_focus_ring(lbl)
+    menus[-1].close()
+
+
+def test_chat_history_remove_single_entry() -> None:
+    import datetime
+
+    from teleport.core.chat_history import (
+        ChatDeliveryStatus,
+        ChatDirection,
+        ChatMessageEntry,
+        remove_chat_entry,
+    )
+
+    now = datetime.datetime(2026, 4, 1, 12, 0, tzinfo=datetime.UTC)
+    e1 = ChatMessageEntry("1" * 32, DEV_A, ChatDirection.SEND, "Một", now, ChatDeliveryStatus.SENT)
+    e2 = ChatMessageEntry("2" * 32, DEV_A, ChatDirection.RECEIVE, "Hai", now, ChatDeliveryStatus.RECEIVED)
+    e3 = ChatMessageEntry("3" * 32, DEV_A, ChatDirection.SEND, "Ba", now, ChatDeliveryStatus.QUEUED)
+
+    after = remove_chat_entry([e1, e2, e3], DEV_A, "2" * 32, ChatDirection.RECEIVE)
+    assert [e.msg_id for e in after] == ["1" * 32, "3" * 32]
+    # Sai direction thì không xóa
+    unchanged = remove_chat_entry(after, DEV_A, "1" * 32, ChatDirection.RECEIVE)
+    assert [e.msg_id for e in unchanged] == ["1" * 32, "3" * 32]
+    # Không truyền direction thì xóa theo (device_id, msg_id)
+    after2 = remove_chat_entry(after, DEV_A, "3" * 32)
+    assert [e.msg_id for e in after2] == ["1" * 32]

@@ -653,6 +653,10 @@ class _FocusUXFilter(QObject):
                 enabled=bool(raw),
                 slot=lambda _=False, lbl=target: lbl.setSelection(0, len(lbl.text())),
             )
+            parent = target.parentWidget()
+            extend = getattr(parent, "extend_text_context_menu", None) if parent is not None else None
+            if callable(extend):
+                extend(menu)
         else:
             read_only = target.isReadOnly()
             is_password = isinstance(target, QLineEdit) and target.echoMode() != QLineEdit.EchoMode.Normal
@@ -707,17 +711,23 @@ class _FocusUXFilter(QObject):
                     if isinstance(target, QLabel) and bool(
                         target.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
                     ):
+                        if event.reason() == QContextMenuEvent.Reason.Mouse:
+                            self._set_mouse_focus(target, True)
                         self._open_text_context_menu(target, event.globalPos())
                         event.accept()
                         return True
                     if isinstance(target, QLineEdit | QPlainTextEdit):
+                        if event.reason() == QContextMenuEvent.Reason.Mouse:
+                            self._set_mouse_focus(target, True)
                         self._open_text_context_menu(target, event.globalPos())
                         event.accept()
                         return True
             elif etype == QEvent.Type.FocusIn and isinstance(event, QFocusEvent):
-                self._set_mouse_focus(watched, event.reason() == Qt.FocusReason.MouseFocusReason)
-            elif etype == QEvent.Type.FocusOut:
-                self._set_mouse_focus(watched, False)
+                if event.reason() != Qt.FocusReason.PopupFocusReason:
+                    self._set_mouse_focus(watched, event.reason() == Qt.FocusReason.MouseFocusReason)
+            elif etype == QEvent.Type.FocusOut and isinstance(event, QFocusEvent):
+                if event.reason() != Qt.FocusReason.PopupFocusReason:
+                    self._set_mouse_focus(watched, False)
             elif (
                 etype == QEvent.Type.MouseButtonRelease
                 and isinstance(event, QMouseEvent)

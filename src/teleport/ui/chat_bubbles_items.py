@@ -8,8 +8,28 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QEvent, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFocusEvent, QFont, QImage, QPainter, QPaintEvent, QPen, QPixmap
-from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QContextMenuEvent,
+    QFocusEvent,
+    QFont,
+    QImage,
+    QPainter,
+    QPaintEvent,
+    QPen,
+    QPixmap,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from teleport.app.transfers import Direction, TransferKey, TransferResult
 from teleport.core.history import HistoryEntry
@@ -657,6 +677,7 @@ class TextBubble(_Bubble):
     """Bong bóng tin nhắn văn bản trực tiếp giữa hai máy đã ghép đôi."""
 
     retry_clicked = Signal()
+    delete_clicked = Signal()
 
     def __init__(
         self,
@@ -730,6 +751,19 @@ class TextBubble(_Bubble):
         self.copy_button.clicked.connect(self._on_copy_clicked)
         footer.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
+        self.delete_button = IconButton(
+            "delete",
+            QCoreApplication.translate("Chat", "Xóa tin nhắn"),
+            self,
+            show_text=False,
+        )
+        self.delete_button.setObjectName("textBubbleDeleteButton")
+        self.delete_button.setFixedSize(24, 24)
+        self.delete_button.setIconSize(QSize(16, 16))
+        self.delete_button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.delete_button.clicked.connect(self.delete_clicked)
+        footer.addWidget(self.delete_button, 0, Qt.AlignmentFlag.AlignVCenter)
+
         self.status_label = _label(caption=True, tone="muted")
         self.status_label.setObjectName("textBubbleStatus")
         self.status_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -764,6 +798,8 @@ class TextBubble(_Bubble):
         out: list[QWidget] = []
         if self.copy_button.isEnabled() and not self.copy_button.isHidden():
             out.append(self.copy_button)
+        if self.delete_button.isEnabled() and not self.delete_button.isHidden():
+            out.append(self.delete_button)
         if self.retry_button.isEnabled() and not self.retry_button.isHidden():
             out.append(self.retry_button)
         return out
@@ -789,6 +825,30 @@ class TextBubble(_Bubble):
     def _on_copy_feedback(self, active: bool) -> None:
         self._render_copy_button(active)
 
+    def extend_text_context_menu(self, menu: QMenu) -> None:
+        """Gắn mục “Xóa tin nhắn” vào menu chuột phải của `message_label`."""
+        t = QCoreApplication.translate
+        menu.addSeparator()
+        act = QAction(t("Chat", "Xóa tin nhắn"), menu)
+        act.triggered.connect(self.delete_clicked)
+        menu.addAction(act)
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        t = QCoreApplication.translate
+        menu = QMenu(self)
+        menu.setObjectName("textBubbleContextMenu")
+        theme.style_menu(menu)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        copy_act = QAction(t("Chat", "Sao chép"), menu)
+        copy_act.triggered.connect(self._on_copy_clicked)
+        menu.addAction(copy_act)
+        menu.addSeparator()
+        del_act = QAction(t("Chat", "Xóa tin nhắn"), menu)
+        del_act.triggered.connect(self.delete_clicked)
+        menu.addAction(del_act)
+        menu.popup(event.globalPos())
+        event.accept()
+
     def _render_copy_button(self, copied: bool) -> None:
         t = QCoreApplication.translate
         self.copy_button.set_icon_name("checkmark" if copied else "copy")
@@ -812,6 +872,7 @@ class TextBubble(_Bubble):
         self.status_label.setVisible(bool(status_note))
         self.retry_button.setText(t("Chat", "Thử lại"))
         self.retry_button.setVisible(self.outgoing and self._status == "failed")
+        self.delete_button.set_label(t("Chat", "Xóa tin nhắn"))
         self._render_copy_button(self._copy_feedback.active)
         peer = texts.peer_label(self._peer, self.device_id)
         who = (

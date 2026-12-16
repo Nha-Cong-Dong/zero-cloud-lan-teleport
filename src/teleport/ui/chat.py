@@ -370,6 +370,7 @@ class ChatView(QWidget):
     clipboard_picker_requested = Signal()  # mở hộp chọn nội dung từ clipboard vào luồng chat
     send_text_requested = Signal(str, str)  # gửi tin nhắn văn bản: device_id, text
     retry_text_requested = Signal(str, str)  # thử gửi lại tin nhắn lỗi: device_id, msg_id
+    delete_text_requested = Signal(str, str, bool)  # xóa từng tin nhắn: device_id, msg_id, outgoing
     send_files_requested = Signal(str, list)  # thả hay dán vào luồng: device_id, list[Path]
     drop_hint_requested = Signal(str)  # thả hay dán khi chưa chọn máy
     clipboard_settings_requested = Signal(str)  # “Mở Cài đặt” của gợi ý khi dán không phải file
@@ -997,6 +998,8 @@ class ChatView(QWidget):
     _clipboard_retry_clicked = _chat_oh._clipboard_retry_clicked
     add_text_message = _chat_oh.add_text_message
     update_text_status = _chat_oh.update_text_status
+    remove_text_message = _chat_oh.remove_text_message
+    _delete_text_bubble = _chat_oh._delete_text_bubble
     load_history = _chat_oh.load_history
     history_failed = _chat_oh.history_failed
     invalidate_history = _chat_oh.invalidate_history
