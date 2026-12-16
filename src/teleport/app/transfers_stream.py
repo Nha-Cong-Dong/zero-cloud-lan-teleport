@@ -82,7 +82,8 @@ class _StreamSendSession:
     file_queue: deque[StreamSendFile] = field(default_factory=deque)
     file_wake: asyncio.Event = field(default_factory=asyncio.Event)
     retry_queue: deque[_SendItem] = field(default_factory=deque)
-    ready_queue: asyncio.Queue[_SendItem] = field(default_factory=lambda: asyncio.Queue(maxsize=6))
+    ready_queue: deque[_SendItem] = field(default_factory=deque)
+    send_wake: asyncio.Event = field(default_factory=asyncio.Event)
     inflight: dict[int, set[int]] = field(default_factory=dict)
     skew_wake: asyncio.Event = field(default_factory=asyncio.Event)
     reader_task: asyncio.Task[None] | None = None
@@ -151,6 +152,12 @@ def _notify_stream_recv_room(self: TransferManager, pair: tuple[str, str]) -> No
         session.wake.set()
 
 
+def _remaining_unread_blocks(session: _StreamRecvSession) -> int:
+    """Số khối còn chờ từ mạng mà chưa nằm trong `buf`, đang băm hay đang có worker đọc."""
+    needed = sum(max(0, len(rb.missing) - len(rb.buf)) for rb in session.reorders.values())
+    return max(0, needed - session.active_hashes - session.active_reads)
+
+
 def _has_stream_budget(
     self: TransferManager, session: _StreamRecvSession, pair: tuple[str, str], *, extra: int = 0
 ) -> bool:
@@ -170,10 +177,11 @@ async def _wait_stream_budget(
 ) -> None:
     pair = (session.device_id, session.transfer_id)
     while not session.closed and not conn.closed:
-        if _has_stream_budget(self, session, pair, extra=extra):
+        if _remaining_unread_blocks(session) > 0 and _has_stream_budget(self, session, pair, extra=extra):
             return
         session.wake.clear()
-        await session.wake.wait()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(session.wake.wait(), timeout=0.5)
 
 
 def _is_control_client(self: TransferManager, device_id: str) -> bool:
@@ -373,6 +381,9 @@ def _attach_stream_conn(
         session_s.seq = max(session_s.seq, opening.seq)
         old_conn = session_s.conns.pop(sid, None)
         old_done = session_s.conn_dones.pop(sid, None)
+        old_worker = session_s.worker_tasks.pop(sid, None)
+        if old_worker is not None and not old_worker.done():
+            old_worker.cancel()
         if old_conn is not None:
             old_conn.abort()
         if old_done is not None:
@@ -396,6 +407,9 @@ def _attach_stream_conn(
         session_r.seq = max(session_r.seq, opening.seq)
         old_conn = session_r.conns.pop(sid, None)
         old_done = session_r.conn_dones.pop(sid, None)
+        old_worker = session_r.worker_tasks.pop(sid, None)
+        if old_worker is not None and not old_worker.done():
+            old_worker.cancel()
         if old_conn is not None:
             old_conn.abort()
         if old_done is not None:
@@ -459,19 +473,28 @@ def _handle_stream_recv_ready(self: TransferManager, a: StreamRecvReady) -> None
         rb.missing_set = set(miss)
     session.last_progress = self._loop.time()
     session.wake.set()
+    if miss and (session.stall_task is None or session.stall_task.done()):
+        session.stall_task = self._spawn(
+            _recv_stall_watchdog(self, session),
+            f"transfer-stream-watch {a.transfer_id[:8]}",
+        )
     _maybe_open_extra_streams(self, session, is_send=False)
 
 
 def _handle_close_data_streams(self: TransferManager, a: CloseDataStreams) -> None:
-    _close_stream_pair(self, (a.device_id, a.transfer_id))
+    _close_stream_pair(self, (a.device_id, a.transfer_id), before_seq=a.before_seq)
 
 
-def _close_stream_pair(self: TransferManager, pair: tuple[str, str]) -> None:
-    send_s = self._stream_sends.pop(pair, None)
-    if send_s is not None:
+def _close_stream_pair(
+    self: TransferManager, pair: tuple[str, str], *, before_seq: int | None = None
+) -> None:
+    send_s = self._stream_sends.get(pair)
+    if send_s is not None and (before_seq is None or send_s.seq < before_seq):
+        self._stream_sends.pop(pair, None)
         _teardown_send_session(send_s)
-    recv_s = self._stream_recvs.pop(pair, None)
-    if recv_s is not None:
+    recv_s = self._stream_recvs.get(pair)
+    if recv_s is not None and (before_seq is None or recv_s.seq < before_seq):
+        self._stream_recvs.pop(pair, None)
         _teardown_recv_session(recv_s)
 
 
@@ -490,6 +513,7 @@ def _teardown_send_session(session: _StreamSendSession) -> None:
     session.closed = True
     session.file_wake.set()
     session.skew_wake.set()
+    session.send_wake.set()
     for conn in list(session.conns.values()):
         conn.abort()
     session.conns.clear()
@@ -506,9 +530,7 @@ def _teardown_send_session(session: _StreamSendSession) -> None:
     session.worker_tasks.clear()
     session.file_queue.clear()
     session.retry_queue.clear()
-    while not session.ready_queue.empty():
-        with contextlib.suppress(asyncio.QueueEmpty):
-            session.ready_queue.get_nowait()
+    session.ready_queue.clear()
 
 
 def _teardown_recv_session(session: _StreamRecvSession) -> None:
@@ -570,17 +592,19 @@ async def _send_reader_loop(self: TransferManager, session: _StreamSendSession) 
                         ahead_job = self._executor.submit(reader.read_block, following)
                     if session.closed:
                         break
-                    # Bảo vệ độ lệch tối đa giữa các luồng TCP (giữ bộ đệm nhận <= MAX_REORDER_WINDOW)
+                    # Bảo vệ độ lệch tối đa giữa các luồng TCP và giới hạn hàng đợi đọc trước (6 khối).
                     while not session.closed:
                         active = session.inflight.get(action.file_index)
-                        if not active or idx < min(active) + MAX_REORDER_WINDOW:
+                        skew_ok = not active or idx < min(active) + MAX_REORDER_WINDOW
+                        if skew_ok and len(session.ready_queue) < 6:
                             break
                         session.skew_wake.clear()
                         await session.skew_wake.wait()
                     if session.closed:
                         break
                     session.inflight.setdefault(action.file_index, set()).add(idx)
-                    await session.ready_queue.put((action.file_index, idx, payload, digest))
+                    session.ready_queue.append((action.file_index, idx, payload, digest))
+                    session.send_wake.set()
                     del payload
                     idx = following
             except SourceChanged:
@@ -640,8 +664,14 @@ async def _send_stream_worker(
         while not session.closed and not conn.closed:
             if session.retry_queue:
                 item = session.retry_queue.popleft()
+            elif session.ready_queue:
+                item = session.ready_queue.popleft()
+                session.skew_wake.set()
             else:
-                item = await session.ready_queue.get()
+                session.send_wake.clear()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(session.send_wake.wait(), timeout=0.5)
+                continue
             current_item = item
             file_index, idx, payload, digest = item
             if self._bucket is None:
@@ -668,6 +698,7 @@ async def _send_stream_worker(
     except ConnectionLostError:
         if current_item is not None and not session.closed:
             session.retry_queue.appendleft(current_item)
+            session.send_wake.set()
             session.skew_wake.set()
     except asyncio.CancelledError:
         pass
@@ -680,9 +711,13 @@ async def _send_stream_worker(
             del session.conns[sid]
         if session.conn_dones.get(sid) is done:
             del session.conn_dones[sid]
-        session.worker_tasks.pop(sid, None)
+        if session.worker_tasks.get(sid) is asyncio.current_task():
+            del session.worker_tasks[sid]
         conn.abort()
         done.set()
+
+    if not session.closed and not self._closing and not session.conns and not session.opener_tasks:
+        self._call(self._engine.stream_send_disconnected, session.device_id, session.transfer_id)
 
 
 def _commit_stream_block(
@@ -803,7 +838,11 @@ async def _recv_stream_worker(
                 del frame, payload
                 continue
 
-            if read_task is None and _has_stream_budget(self, session, pair):
+            if (
+                read_task is None
+                and _remaining_unread_blocks(session) > 0
+                and _has_stream_budget(self, session, pair)
+            ):
                 session.active_reads += 1
                 read_task = asyncio.create_task(conn.read_stream_block(file_sizes=session.file_sizes))
 
@@ -815,6 +854,8 @@ async def _recv_stream_worker(
                 session.active_hashes -= 1
                 ok = await _deliver_verified_stream_block(self, session, conn, prev_hdr, prev_payload, digest)
                 del prev_payload
+                if not session.closed:
+                    session.wake.set()
                 if not ok:
                     hit_bad = True
                     bad_file = prev_hdr.file_index
@@ -829,6 +870,8 @@ async def _recv_stream_worker(
                 session.active_hashes -= 1
                 ok = await _deliver_verified_stream_block(self, session, conn, prev_hdr, prev_payload, digest)
                 del prev_payload
+                if not session.closed:
+                    session.wake.set()
                 if not ok:
                     hit_bad = True
                     bad_file = prev_hdr.file_index
@@ -915,7 +958,9 @@ async def _recv_stream_worker(
             del session.conns[sid]
         if session.conn_dones.get(sid) is done:
             del session.conn_dones[sid]
-        session.worker_tasks.pop(sid, None)
+        if session.worker_tasks.get(sid) is asyncio.current_task():
+            del session.worker_tasks[sid]
+        session.wake.set()
         conn.abort()
         done.set()
 
@@ -934,6 +979,8 @@ async def _recv_stream_worker(
 
 async def _recv_stall_watchdog(self: TransferManager, session: _StreamRecvSession) -> None:
     """Phát hiện lỗ hổng hoặc khối đuôi bị treo trong đa luồng TCP để xin `Resume` bù."""
+    import teleport.core.transfer as _core_transfer
+
     try:
         while not session.closed and not self._closing:
             await asyncio.sleep(0.5)
@@ -942,15 +989,18 @@ async def _recv_stall_watchdog(self: TransferManager, session: _StreamRecvSessio
             info = self._engine.info(TransferKey(session.device_id, Direction.RECEIVE, session.transfer_id))
             if info is None or info.done_bytes >= info.total_bytes:
                 continue
+            has_missing = any(rb.missing for rb in session.reorders.values())
             idle = self._loop.time() - session.last_progress
-            stalled_drop = session.had_stream_drop and idle >= 1.0
+            stalled_drop = session.had_stream_drop and has_missing and idle >= 1.0
             stalled_hole = session.reorder_count > 0 and idle >= STREAM_STALL_TIMEOUT
-            if stalled_drop or stalled_hole:
+            stalled_no_conn = has_missing and not session.conns and idle >= _core_transfer.DATA_OPEN_WAIT
+            if stalled_drop or stalled_hole or stalled_no_conn:
                 log.info(
-                    "phát hiện luồng nhận %s bị treo (drop=%s, hole=%d, idle=%.1fs), đồng bộ lại",
+                    "phát hiện luồng nhận %s bị treo (drop=%s, hole=%d, conns=%d, idle=%.1fs), đồng bộ lại",
                     session.transfer_id[:8],
                     session.had_stream_drop,
                     session.reorder_count,
+                    len(session.conns),
                     idle,
                 )
                 self._call(self._engine.stream_recover_recv, session.device_id, session.transfer_id)

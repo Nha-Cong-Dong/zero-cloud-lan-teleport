@@ -62,8 +62,8 @@ class _HubPeerClient:
         self.token = token
         self.cookies: dict[str, str] = {}
         self.peer_id = ""
-        self.queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
         self.history: list[tuple[str, dict[str, Any]]] = []
+        self._new_event = asyncio.Event()
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._sse_task: asyncio.Task[None] | None = None
@@ -119,9 +119,8 @@ class _HubPeerClient:
                         data_lines.append(line.split(":", 1)[1].strip())
                 if data_lines:
                     payload = json.loads("\n".join(data_lines))
-                    item = (ev_name, payload)
-                    self.history.append(item)
-                    await self.queue.put(item)
+                    self.history.append((ev_name, payload))
+                    self._new_event.set()
 
     async def wait_event(
         self,
@@ -130,19 +129,18 @@ class _HubPeerClient:
         predicate: Any = None,
         timeout: float = 8.0,
     ) -> dict[str, Any]:
-        for idx, (ev, pl) in enumerate(list(self.history)):
-            if ev == event_name and (predicate is None or predicate(pl)):
-                self.history.pop(idx)
-                return pl
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
         while True:
-            rem = max(0.05, deadline - loop.time())
-            ev, pl = await asyncio.wait_for(self.queue.get(), timeout=rem)
-            if ev == event_name and (predicate is None or predicate(pl)):
-                if (ev, pl) in self.history:
-                    self.history.remove((ev, pl))
-                return pl
+            for idx, (ev, pl) in enumerate(self.history):
+                if ev == event_name and (predicate is None or predicate(pl)):
+                    self.history.pop(idx)
+                    return pl
+            rem = deadline - loop.time()
+            if rem <= 0:
+                raise TimeoutError(f"hết {timeout} s chưa nhận sự kiện {event_name}")
+            self._new_event.clear()
+            await asyncio.wait_for(self._new_event.wait(), timeout=rem)
 
     async def request(
         self,
@@ -233,7 +231,11 @@ class _HubPeerClient:
 async def _pair(a: _HubPeerClient, b: _HubPeerClient) -> None:
     st, _, raw = await a.post_json("/api/peers/pair-request", {"target_id": b.peer_id})
     assert st == 200, raw
-    req = await b.wait_event("pair_request", predicate=lambda p: p.get("from_id") == a.peer_id)
+    req_id = str(json.loads(raw)["request_id"])
+    req = await b.wait_event(
+        "pair_request",
+        predicate=lambda p: p.get("from_id") == a.peer_id and p.get("request_id") == req_id,
+    )
     st2, _, raw2 = await b.post_json(
         "/api/peers/pair-respond", {"request_id": req["request_id"], "accept": True}
     )

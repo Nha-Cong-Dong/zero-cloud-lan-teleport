@@ -244,6 +244,9 @@ class RawPeer:
         self.reader = reader
         self.writer = writer
         self.server_hello: dict | None = None
+        ssl_obj = writer.get_extra_info("ssl_object")
+        der = ssl_obj.getpeercert(binary_form=True) if ssl_obj is not None else None
+        self._server_fingerprint: str | None = hashlib.sha256(der).hexdigest() if der is not None else None
 
     @classmethod
     async def connect(
@@ -398,9 +401,15 @@ class PairingClient(RawPeer):
 
     @property
     def server_fingerprint(self) -> str:
-        """fp của server lấy từ bắt tay TLS của chính kết nối này."""
-        der = self.writer.get_extra_info("ssl_object").getpeercert(binary_form=True)
-        return hashlib.sha256(der).hexdigest()
+        """fp của server lấy từ bắt tay TLS của chính kết nối này (đã lưu sẵn phòng khi TLS đóng)."""
+        if self._server_fingerprint is not None:
+            return self._server_fingerprint
+        ssl_obj = self.writer.get_extra_info("ssl_object")
+        assert ssl_obj is not None, "kết nối không có ssl_object để lấy fingerprint server"
+        der = ssl_obj.getpeercert(binary_form=True)
+        assert der is not None, "server không gửi chứng chỉ TLS"
+        self._server_fingerprint = hashlib.sha256(der).hexdigest()
+        return self._server_fingerprint
 
     def proof_payload(self, nonce: bytes | None = None) -> bytes:
         commitment = self.commitment if self.commitment is not None else "00" * 32
