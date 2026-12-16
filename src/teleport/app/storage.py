@@ -1049,6 +1049,7 @@ class ReceiveDir:
 
     # ---- Gắn từ _finalize ----
     finalize = _finalize.finalize
+    finalize_small_batch = _finalize.finalize_small_batch
     _flush_part = _finalize._flush_part
     _list_root = _finalize._list_root
     _place = _finalize._place

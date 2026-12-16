@@ -922,6 +922,34 @@ class AndroidDeltaBasisOpener(
     }
 }
 
+private fun tryKernelCopy(
+    inFd: java.io.FileDescriptor,
+    outFd: java.io.FileDescriptor,
+): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        return false
+    }
+    return try {
+        android.os.FileUtils.copy(inFd, outFd)
+        true
+    } catch (_: Throwable) {
+        false
+    }
+}
+
+private fun copyStreamWithFallback(
+    input: FileInputStream,
+    outFd: java.io.FileDescriptor,
+) {
+    if (tryKernelCopy(input.fd, outFd)) {
+        return
+    }
+    FileOutputStream(outFd).use { output ->
+        copyInputToOutput(input, output)
+        output.flush()
+    }
+}
+
 private fun writeFileViaDescriptor(
     resolver: ContentResolver,
     src: File,
@@ -929,11 +957,8 @@ private fun writeFileViaDescriptor(
 ): Boolean {
     val pfd = resolver.openFileDescriptor(targetUri, "w") ?: return false
     pfd.use { desc ->
-        FileOutputStream(desc.fileDescriptor).use { output ->
-            FileInputStream(src).use { input ->
-                copyInputToOutput(input, output)
-            }
-            output.flush()
+        FileInputStream(src).use { input ->
+            copyStreamWithFallback(input, desc.fileDescriptor)
             desc.fileDescriptor.sync()
         }
     }

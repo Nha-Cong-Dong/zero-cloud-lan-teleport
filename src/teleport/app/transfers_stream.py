@@ -28,7 +28,7 @@ from teleport.app.transfers_types import (
     _JobDropped,
     _sha256,
 )
-from teleport.core.blocks import BlockError, StreamBlockHeader
+from teleport.core.blocks import BLOCK_SIZE, BlockError, StreamBlockHeader
 from teleport.core.messages import DataStreamOpen
 from teleport.core.transfer import (
     MAX_REORDER_WINDOW,
@@ -46,6 +46,7 @@ from teleport.net.connection import (
     Connection,
     ConnectionLostError,
     IdentityMismatch,
+    ValidatedFileSizes,
     VersionMismatch,
 )
 
@@ -55,7 +56,11 @@ if TYPE_CHECKING:
 log = logging.getLogger("teleport.app.transfers")
 
 # (file_index, block_index, payload, sha256)
-_SendItem = tuple[int, int, bytearray, bytes]
+_SendItem = tuple[int, int, bytes | bytearray, bytes]
+
+# Trần hàng đọc trước bên gửi cho `stream-v1`/`multi-stream-v1`.
+STREAM_READY_QUEUE_BLOCKS = 8
+_SEND_READAHEAD = 2  # số khối đọc trước tối đa cho tệp lớn để nuôi đủ 3 luồng TCP
 
 
 @dataclass(slots=True, eq=False)
@@ -95,7 +100,7 @@ class _StreamSendSession:
 class _StreamRecvSession:
     device_id: str
     transfer_id: str
-    file_sizes: list[int]
+    file_sizes: ValidatedFileSizes
     seq: int = 0
     closed: bool = False
     target_streams: int = 1
@@ -138,7 +143,7 @@ def _get_or_create_recv_session(
     session = _StreamRecvSession(
         device_id=device_id,
         transfer_id=transfer_id,
-        file_sizes=[f.size for f in offer.files],
+        file_sizes=ValidatedFileSizes([f.size for f in offer.files]),
         last_progress=self._loop.time(),
     )
     self._stream_recvs[pair] = session
@@ -153,9 +158,14 @@ def _notify_stream_recv_room(self: TransferManager, pair: tuple[str, str]) -> No
 
 
 def _remaining_unread_blocks(session: _StreamRecvSession) -> int:
-    """Số khối còn chờ từ mạng mà chưa nằm trong `buf`, đang băm hay đang có worker đọc."""
+    """Số khối còn chờ từ mạng mà chưa nằm trong `buf` và chưa được worker nào đọc xong để băm.
+
+    Chú ý: KHÔNG trừ `session.active_reads` vì với đa luồng TCP (`multi-stream-v1`), bên nhận
+    không biết khối kế tiếp sẽ đến trên socket nào — trừ `active_reads` sẽ chặn worker trên luồng
+    đang giữ khối cuối gây deadlock chờ `IdleTimeout` 30 s.
+    """
     needed = sum(max(0, len(rb.missing) - len(rb.buf)) for rb in session.reorders.values())
-    return max(0, needed - session.active_hashes - session.active_reads)
+    return max(0, needed - session.active_hashes)
 
 
 def _has_stream_budget(
@@ -575,38 +585,72 @@ async def _send_reader_loop(self: TransferManager, session: _StreamSendSession) 
                 continue
             source = files[action.file_index]
             open_job: DiskJob[SourceReader] | None = None
-            cur_job: DiskJob[tuple[bytearray, bytes]] | None = None
-            ahead_job: DiskJob[tuple[bytearray, bytes]] | None = None
+            ahead_jobs: deque[tuple[int, DiskJob[tuple[bytes | bytearray, bytes]]]] = deque()
+            small_job: DiskJob[tuple[bytes, bytes]] | None = None
+            unpatched_source = (
+                sources.SourceReader.open == sources._ORIG_SOURCE_OPEN
+                and sources.SourceReader.read_block is sources._ORIG_SOURCE_READ_BLOCK
+            )
             try:
-                open_job = self._executor.submit(sources.SourceReader.open, source.path, source.entry)
-                reader = await _job_result(open_job, _transfers.DISK_OP_TIMEOUT)
-                missing = action.have.missing()
-                idx = next(missing, None)
-                if idx is not None:
-                    ahead_job = self._executor.submit(reader.read_block, idx)
-                while idx is not None and ahead_job is not None and not session.closed:
-                    cur_job, ahead_job = ahead_job, None
-                    payload, digest = await _job_result(cur_job, _transfers.DISK_OP_TIMEOUT)
-                    following = next(missing, None)
-                    if following is not None and not session.closed:
-                        ahead_job = self._executor.submit(reader.read_block, following)
+                # Đường đi nhanh 1-shot cho tệp nhỏ ≤ 1 MiB chưa có khối nào: gộp mở/stat/đọc/băm/đóng
+                # vào đúng 1 lệnh DiskExecutor thay vì 4 lượt qua vòng lặp sự kiện.
+                if (
+                    unpatched_source
+                    and not source.entry.is_dir
+                    and 0 < source.entry.size <= BLOCK_SIZE
+                    and action.have.count() == 0
+                ):
+                    small_job = self._executor.submit(sources.read_small_file_once, source.path, source.entry)
+                    payload, digest = await _job_result(small_job, _transfers.DISK_OP_TIMEOUT)
+                    small_job = None
                     if session.closed:
                         break
-                    # Bảo vệ độ lệch tối đa giữa các luồng TCP và giới hạn hàng đợi đọc trước (6 khối).
+                    while not session.closed and len(session.ready_queue) >= STREAM_READY_QUEUE_BLOCKS:
+                        session.skew_wake.clear()
+                        await session.skew_wake.wait()
+                    if session.closed:
+                        break
+                    session.inflight.setdefault(action.file_index, set()).add(0)
+                    session.ready_queue.append((action.file_index, 0, payload, digest))
+                    session.send_wake.set()
+                    del payload
+                    continue
+
+                open_job = self._executor.submit(sources.SourceReader.open, source.path, source.entry)
+                reader = await _job_result(open_job, _transfers.DISK_OP_TIMEOUT)
+                use_bytes_fast = type(reader).read_block is sources._ORIG_SOURCE_READ_BLOCK
+                read_fn = reader.read_block_bytes if use_bytes_fast else reader.read_block
+                readahead_depth = _SEND_READAHEAD if use_bytes_fast else 1
+                missing = action.have.missing()
+                while len(ahead_jobs) < readahead_depth and not session.closed:
+                    nxt = next(missing, None)
+                    if nxt is None:
+                        break
+                    ahead_jobs.append((nxt, self._executor.submit(read_fn, nxt)))
+                while ahead_jobs and not session.closed:
+                    idx, cur_job = ahead_jobs.popleft()
+                    payload_blk, digest = await _job_result(cur_job, _transfers.DISK_OP_TIMEOUT)
+                    while len(ahead_jobs) < readahead_depth and not session.closed:
+                        following = next(missing, None)
+                        if following is None:
+                            break
+                        ahead_jobs.append((following, self._executor.submit(read_fn, following)))
+                    if session.closed:
+                        break
+                    # Bảo vệ độ lệch tối đa giữa các luồng TCP và giới hạn hàng đợi đọc trước.
                     while not session.closed:
                         active = session.inflight.get(action.file_index)
                         skew_ok = not active or idx < min(active) + MAX_REORDER_WINDOW
-                        if skew_ok and len(session.ready_queue) < 6:
+                        if skew_ok and len(session.ready_queue) < STREAM_READY_QUEUE_BLOCKS:
                             break
                         session.skew_wake.clear()
                         await session.skew_wake.wait()
                     if session.closed:
                         break
                     session.inflight.setdefault(action.file_index, set()).add(idx)
-                    session.ready_queue.append((action.file_index, idx, payload, digest))
+                    session.ready_queue.append((action.file_index, idx, payload_blk, digest))
                     session.send_wake.set()
-                    del payload
-                    idx = following
+                    del payload_blk
             except SourceChanged:
                 if not session.closed:
                     self._call(
@@ -634,8 +678,11 @@ async def _send_reader_loop(self: TransferManager, session: _StreamSendSession) 
                     )
                 break
             finally:
+                if small_job is not None:
+                    small_job.cancel()
                 if open_job is not None:
-                    pending = [j for j in (open_job, cur_job, ahead_job) if j is not None]
+                    pending: list[DiskJob[object]] = [open_job]
+                    pending.extend(job for _, job in ahead_jobs)
                     self._spawn(
                         _close_reader(self, open_job, pending), "transfer-stream-source-close", disk=True
                     )

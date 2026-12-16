@@ -37,6 +37,7 @@ import io
 import os
 import stat
 import sys
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -265,6 +266,65 @@ def _read_block_digest(file: io.FileIO, file_size: int, index: int) -> tuple[byt
     return payload, hashlib.sha256(payload).digest()
 
 
+def _read_block_bytes_digest(
+    file: io.FileIO,
+    file_size: int,
+    index: int,
+    read_lock: threading.Lock | None = None,
+) -> tuple[bytes, bytes]:
+    """Đọc khối `index` và trả `bytes` bất biến cùng SHA-256 để tránh copy 1 MiB khi ghi mạng.
+
+    Khi nhiều thread đọc trước trên cùng một `SourceReader`, khóa chỉ bao quanh `seek+read`
+    (POSIX dùng `os.pread` không cần khóa) và nhả khóa trước khi băm SHA-256 để băm song song.
+    """
+    length = block_length(file_size, index)
+    offset = index * BLOCK_SIZE
+    chunks: list[bytes] = []
+    got = 0
+    if sys.platform != "win32" and hasattr(os, "pread"):
+        fd = file.fileno()
+        while got < length:
+            piece = os.pread(fd, length - got, offset + got)
+            if not piece:
+                break
+            chunks.append(piece)
+            got += len(piece)
+    elif read_lock is not None:
+        with read_lock:
+            file.seek(offset)
+            while got < length:
+                piece = file.read(length - got)
+                if not piece:
+                    break
+                chunks.append(piece)
+                got += len(piece)
+    else:
+        file.seek(offset)
+        while got < length:
+            piece = file.read(length - got)
+            if not piece:
+                break
+            chunks.append(piece)
+            got += len(piece)
+    if got < length:
+        raise SourceChanged("file nguồn ngắn hơn manifest")
+    data = chunks[0] if len(chunks) == 1 else b"".join(chunks)
+    return data, hashlib.sha256(data).digest()
+
+
+def read_small_file_once(path: Path, entry: FileEntry) -> tuple[bytes, bytes]:
+    """Đọc trọn file nhỏ (`0 < size <= BLOCK_SIZE`) trong 1 lệnh đĩa: mở → stat → đọc → băm → đóng."""
+    if not isinstance(entry, FileEntry):
+        raise TypeError("entry phải là FileEntry")
+    if entry.is_dir or not 0 < entry.size <= BLOCK_SIZE:
+        raise ValueError("read_small_file_once chỉ áp dụng cho file thường 1 khối")
+    with _open_regular(path) as file:
+        st = os.fstat(file.fileno())
+        if st.st_size != entry.size or mtime_ms(st.st_mtime_ns) != entry.mtime:
+            raise SourceChanged("file nguồn đã đổi kích thước hay thời gian sửa")
+        return _read_block_bytes_digest(file, entry.size, 0)
+
+
 def check_source(
     path: Path,
     leaves: bytes | bytearray,
@@ -356,6 +416,7 @@ class SourceReader:
         self._file: io.FileIO | None = file
         self._block_count = block_count(entry.size)
         self._closed = False
+        self._read_lock = threading.Lock()
 
     @classmethod
     def open(cls, path: Path, entry: FileEntry) -> SourceReader:
@@ -415,6 +476,19 @@ class SourceReader:
             raise ValueError(f"index phải là số nguyên 0…{self._block_count - 1}")
         return _read_block_digest(file, self._entry.size, index)
 
+    def read_block_bytes(self, index: int) -> tuple[bytes, bytes]:
+        """Tương tự `read_block` nhưng trả `bytes` bất biến cho fast-path ghi mạng không copy."""
+        if self._closed:
+            raise ValueError("SourceReader đã đóng")
+        if self._entry.is_dir:
+            raise ValueError("thư mục không có khối dữ liệu")
+        file = self._file
+        if file is None:
+            raise ValueError("SourceReader đã đóng")
+        if type(index) is not int or not 0 <= index < self._block_count:
+            raise ValueError(f"index phải là số nguyên 0…{self._block_count - 1}")
+        return _read_block_bytes_digest(file, self._entry.size, index, self._read_lock)
+
     def close(self) -> None:
         """Đóng handle. Gọi lại được."""
         self._closed = True
@@ -432,3 +506,8 @@ class SourceReader:
         tb: TracebackType | None,
     ) -> None:
         self.close()
+
+
+# Tham chiếu gốc để fast-path trong `transfers_stream` tự động lùi về seam khi test monkeypatch.
+_ORIG_SOURCE_OPEN = SourceReader.open
+_ORIG_SOURCE_READ_BLOCK = SourceReader.read_block

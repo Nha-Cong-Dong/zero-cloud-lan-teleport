@@ -18,6 +18,8 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
 
 /** Bản ghi bền lưu thông tin lượt truyền đang dở (`transfer.json`) để nối lại sau khi khởi động lại app. */
 internal data class PendingTransferManifest(
@@ -35,9 +37,44 @@ internal data class PendingTransferManifest(
 /** Đọc/ghi nguyên tử `transfer.json` trong thư mục tạm của từng lượt truyền. */
 internal object TransferManifestStore {
     const val MANIFEST_FILE: String = "transfer.json"
+    const val VERIFIED_LOG_FILE: String = "verified.log"
+    const val MANIFEST_CHECKPOINT_INTERVAL: Int = 16
     const val RESUME_TTL_MS: Long = 24L * 60L * 60L * 1000L
     const val FUTURE_SKEW_MS: Long = 5L * 60L * 1000L
-    private val jsonFormatter = Json { prettyPrint = true }
+    private const val VERIFIED_ENTRY_BYTES: Int = 4
+    private val jsonFormatter = Json { prettyPrint = false }
+
+    /**
+     * Ghi nhận tiến độ tệp hiện tại: chỉ ghi đầy đủ `transfer.json` tại các mốc checkpoint
+     * (mỗi 16 tệp, tệp đầu/lớn hoặc khi `forceFull=true`), còn ở giữa nối 4 byte vào `verified.log`
+     * để tránh viết lại nguyên tử toàn bộ danh sách tệp O(N²) trên lô hàng trăm tệp nhỏ.
+     */
+    fun recordProgress(
+        transferDir: File,
+        manifest: PendingTransferManifest,
+        forceFull: Boolean = false,
+    ) {
+        val manifestFile = File(transferDir, MANIFEST_FILE)
+        val needFull =
+            forceFull ||
+                !manifestFile.isFile ||
+                manifest.currentFileIndex == 0 ||
+                manifest.files.size <= MANIFEST_CHECKPOINT_INTERVAL ||
+                manifest.currentFileIndex % MANIFEST_CHECKPOINT_INTERVAL == 0
+        if (needFull) {
+            save(transferDir, manifest)
+            val logFile = File(transferDir, VERIFIED_LOG_FILE)
+            if (logFile.exists()) {
+                logFile.delete()
+            }
+            return
+        }
+        val buf = ByteBuffer.allocate(VERIFIED_ENTRY_BYTES).putInt(manifest.currentFileIndex).array()
+        FileOutputStream(File(transferDir, VERIFIED_LOG_FILE), true).use { fos ->
+            fos.write(buf)
+            fos.flush()
+        }
+    }
 
     fun save(
         transferDir: File,
@@ -104,7 +141,37 @@ internal object TransferManifestStore {
             } catch (_: Exception) {
                 return null
             }
-        return parseManifest(obj)
+        val parsed = parseManifest(obj) ?: return null
+        val loggedIndex = readLatestVerifiedLogIndex(transferDir, parsed.files.size)
+        return if (loggedIndex != null && loggedIndex > parsed.currentFileIndex) {
+            parsed.copy(currentFileIndex = loggedIndex)
+        } else {
+            parsed
+        }
+    }
+
+    private fun readLatestVerifiedLogIndex(
+        transferDir: File,
+        fileCount: Int,
+    ): Int? {
+        val logFile = File(transferDir, VERIFIED_LOG_FILE)
+        if (!logFile.isFile) {
+            return null
+        }
+        val raw = runCatching { logFile.readBytes() }.getOrNull() ?: return null
+        val entries = raw.size / VERIFIED_ENTRY_BYTES
+        if (entries <= 0) {
+            return null
+        }
+        val bb = ByteBuffer.wrap(raw, 0, entries * VERIFIED_ENTRY_BYTES)
+        var best: Int? = null
+        repeat(entries) {
+            val idx = bb.int
+            if (idx in 0 until fileCount && (best == null || idx > best!!)) {
+                best = idx
+            }
+        }
+        return best
     }
 
     private fun parseManifest(obj: JsonObject): PendingTransferManifest? {

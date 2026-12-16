@@ -105,6 +105,9 @@ WIFI5 = WifiProfile(
 WIFI6 = WifiProfile(
     "W2-WiFi6", one_way_ms=2.5, jitter_ms=1.0, per_conn_mb_s=55.0, total_mb_s=150.0, sock_buf=131072
 )
+LAN_1G = WifiProfile(
+    "G1-DirectLoopback", one_way_ms=0.0, jitter_ms=0.0, per_conn_mb_s=0.0, total_mb_s=0.0, sock_buf=0
+)
 
 
 class WifiSimProxy:
@@ -202,7 +205,7 @@ class WifiSimProxy:
                     self.s2c_bytes += n
                 now = loop.time()
                 # Mô phỏng độ trễ truyền dẫn + rung trễ khi mở kết nối hoặc khi kênh rảnh
-                if first_chunk or now > conn_next_slot + 0.02:
+                if self.profile.one_way_ms > 0 and (first_chunk or now > conn_next_slot + 0.02):
                     first_chunk = False
                     jitter = self._rng.uniform(-self.profile.jitter_ms, self.profile.jitter_ms)
                     delay_s = max(0.0005, (self.profile.one_way_ms + jitter) / 1000.0)
@@ -292,10 +295,15 @@ async def _run_node_transfer(
             if n._transfers is not None:
                 n._transfers._hello = n._hello
 
-    proxy = WifiSimProxy(node_a.port, profile)
-    await proxy.start()
+    if profile.one_way_ms <= 0 and profile.per_conn_mb_s <= 0 and profile.total_mb_s <= 0:
+        target_port = node_a.port
+        proxy: WifiSimProxy | None = None
+    else:
+        proxy = WifiSimProxy(node_a.port, profile)
+        await proxy.start()
+        target_port = proxy.port
     try:
-        node_b.connect_hint(id_a, ["127.0.0.1"], proxy.port)
+        node_b.connect_hint(id_a, ["127.0.0.1"], target_port)
         for _ in range(100):
             if id_a in node_b.connected_devices() and id_b in node_a.connected_devices():
                 break
@@ -319,9 +327,11 @@ async def _run_node_transfer(
             got = done_paths.get(idx)
             assert got is not None and got.is_file() and _sha256_file(got) == _sha256_file(files[idx])
         mb_s = (total_bytes / MIB) / max(elapsed, 1e-6)
-        return elapsed, mb_s, proxy.connections_opened, max(0.0, peak_rss - rss_before)
+        conns_count = proxy.connections_opened if proxy is not None else 0
+        return elapsed, mb_s, conns_count, max(0.0, peak_rss - rss_before)
     finally:
-        await proxy.close()
+        if proxy is not None:
+            await proxy.close()
         await node_b.close()
         await node_a.close()
 
@@ -399,7 +409,96 @@ async def _bench_web_guest(tmp_root: Path, size_mb: int) -> tuple[float, float, 
         await srv.stop()
 
 
-async def main_async(quick: bool) -> None:
+async def _bench_delta(tmp_root: Path, size_mb: int, diff_mb: int) -> tuple[float, float, float]:
+    """Đo Smart Delta khi sửa `diff_mb` ở ĐẦU tệp `size_mb` (kiểm tra sparse bỏ qua zero-fill)."""
+    home_a = tmp_root / "a"
+    home_b = tmp_root / "b"
+    recv_dir = tmp_root / "recv"
+    recv_dir.mkdir(parents=True, exist_ok=True)
+    id_a, id_b = _setup_trust(home_a, "Receiver", home_b, "Sender")
+
+    src_v1 = tmp_root / "archive.bin"
+    raw = bytearray(os.urandom(size_mb * MIB))
+    src_v1.write_bytes(raw)
+
+    done_a = asyncio.Event()
+    done_b = asyncio.Event()
+    res_a: list[TransferFinished] = []
+    res_b: list[TransferFinished] = []
+    done_paths: dict[int, Path] = {}
+
+    def on_a(u: TransferUpdate) -> None:
+        if isinstance(u, FileDone) and u.path is not None:
+            done_paths[u.file_index] = u.path
+        elif isinstance(u, TransferFinished):
+            res_a.append(u)
+            done_a.set()
+
+    def on_b(u: TransferUpdate) -> None:
+        if isinstance(u, TransferFinished):
+            res_b.append(u)
+            done_b.set()
+
+    node_a = Node(
+        home_a,
+        name="Receiver",
+        host="127.0.0.1",
+        port=0,
+        mdns=None,
+        auto_connect=False,
+        receive_dir=recv_dir,
+        auto_accept=True,
+        on_transfer_event=on_a,
+    )
+    node_b = Node(
+        home_b,
+        name="Sender",
+        host="127.0.0.1",
+        port=0,
+        mdns=None,
+        auto_connect=False,
+        receive_dir=None,
+        on_transfer_event=on_b,
+    )
+    await node_a.start()
+    await node_b.start()
+    proxy = WifiSimProxy(node_a.port, WIFI5)
+    await proxy.start()
+    try:
+        node_b.connect_hint(id_a, ["127.0.0.1"], proxy.port)
+        for _ in range(100):
+            if id_a in node_b.connected_devices() and id_b in node_a.connected_devices():
+                break
+            await asyncio.sleep(0.05)
+        # Lượt 1: gieo bản nền trên máy nhận (ghi vào delta_index)
+        t0 = time.perf_counter()
+        await node_b.transfers.send(id_a, [src_v1])
+        await asyncio.gather(done_a.wait(), done_b.wait())
+        t_full = time.perf_counter() - t0
+        assert res_a[-1].result is TransferResult.DONE and res_b[-1].result is TransferResult.DONE
+
+        # Lượt 2: sửa `diff_mb` ở ĐẦU tệp rồi gửi lại để kích hoạt Smart Delta + sparse
+        raw[: diff_mb * MIB] = os.urandom(diff_mb * MIB)
+        src_v1.write_bytes(raw)
+        done_a.clear()
+        done_b.clear()
+        done_paths.clear()
+        t1 = time.perf_counter()
+        await node_b.transfers.send(id_a, [src_v1])
+        await asyncio.gather(done_a.wait(), done_b.wait())
+        t_delta = time.perf_counter() - t1
+        assert res_a[-1].result is TransferResult.DONE and res_b[-1].result is TransferResult.DONE
+        got = done_paths.get(0)
+        assert got is not None and got.is_file() and _sha256_file(got) == _sha256_file(src_v1)
+        eff_mbs = size_mb / max(t_delta, 1e-6)
+        return t_full, t_delta, eff_mbs
+    finally:
+        await proxy.close()
+        await node_b.close()
+        await node_a.close()
+
+
+async def main_async(quick: bool, extended: bool = False) -> None:
     large_mb = 32 if quick else 64
     small_count = 80 if quick else 200
     wg_mb = 16 if quick else 32
@@ -457,12 +556,79 @@ async def main_async(quick: bool) -> None:
             f"  Download: {dl_mbs:6.1f} MB/s | Upload: {ul_mbs:6.1f} MB/s | Keep-Alive reused: {reused}/50"
         )
 
+        if extended:
+            # M1: Thư mục tệp cỡ vừa (20 × 4 MiB) trên Wi-Fi 5 (kiểm chứng PIPE_MAX_BYTES = 24 MiB)
+            med_count = 10 if quick else 20
+            med_dir = root / "med_src"
+            med_dir.mkdir()
+            med_files: list[Path] = []
+            for i in range(med_count):
+                p = med_dir / f"photo_{i:03d}.bin"
+                p.write_bytes(os.urandom(4 * MIB))
+                med_files.append(p)
+            tm_leg, mbm_leg, cm_leg, _ = await _run_node_transfer(
+                med_files, WIFI5, legacy=True, tmp_root=root / "m1_leg"
+            )
+            tm_upg, mbm_upg, cm_upg, rss_m = await _run_node_transfer(
+                med_files, WIFI5, legacy=False, tmp_root=root / "m1_upg"
+            )
+            print(
+                f"[M1 {WIFI5.name} {med_count}x4 MiB]\n"
+                f"  Legacy  : {mbm_leg:6.1f} MB/s ({tm_leg:5.2f}s, {cm_leg} TCP conns)\n"
+                f"  Upgraded: {mbm_upg:6.1f} MB/s ({tm_upg:5.2f}s, {cm_upg} TCP conns, +RSS {rss_m:4.1f} MB) "
+                f"-> {mbm_upg / max(mbm_leg, 1e-6):.2f}x"
+            )
+
+            # S2: Lô 1 000 × 4 KiB trên đĩa thật NTFS qua loopback (kiểm chứng Batch fsync + verified)
+            s2_count = 200 if quick else 1000
+            s2_dir = root / "s2_src"
+            s2_dir.mkdir()
+            s2_files: list[Path] = []
+            for i in range(s2_count):
+                p = s2_dir / f"tiny_{i:04d}.txt"
+                p.write_bytes(os.urandom(4 * 1024))
+                s2_files.append(p)
+            ts2, _mbs2, cs2, rss_s2 = await _run_node_transfer(
+                s2_files, LAN_1G, legacy=False, tmp_root=root / "s2_upg"
+            )
+            print(
+                f"[S2 Đĩa thật NTFS {s2_count}x4 KiB]\n"
+                f"  Upgraded: {ts2:5.2f}s ({s2_count / max(ts2, 1e-6):6.1f} file/s, {cs2} TCP conns, "
+                f"+RSS {rss_s2:4.1f} MB)"
+            )
+
+            # G1: Tệp lớn 128 MiB trên LAN tốc độ cao (không chặn proxy) gồm cả F7 Reread đa nhân
+            g1_mb = 64 if quick else 128
+            g1_file = root / f"lan_{g1_mb}m.bin"
+            g1_file.write_bytes(os.urandom(g1_mb * MIB))
+            tg1, mbg1, cg1, rss_g1 = await _run_node_transfer(
+                [g1_file], LAN_1G, legacy=False, tmp_root=root / "g1_upg"
+            )
+            print(
+                f"[G1 {LAN_1G.name} {g1_mb} MiB (end-to-end gồm F7 Reread)]\n"
+                f"  Upgraded: {mbg1:6.1f} MB/s ({tg1:5.2f}s, {cg1} TCP conns, +RSS {rss_g1:4.1f} MB)"
+            )
+
+            # D1: Smart Delta 32 MiB đổi 2 MiB ở đầu tệp (sparse bỏ zero-fill)
+            d1_mb = 16 if quick else 32
+            t_full, t_delta, eff_mbs = await _bench_delta(root / "d1", d1_mb, diff_mb=2)
+            print(
+                f"[D1 Smart Delta {d1_mb} MiB (sửa 2 MiB đầu tệp)]\n"
+                f"  Full: {t_full:5.2f}s | Delta: {t_delta:5.2f}s ({eff_mbs:6.1f} MB/s hiệu dụng, "
+                f"{t_full / max(t_delta, 1e-6):.2f}x nhanh hơn)"
+            )
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Đo hiệu năng truyền file Wi-Fi mô phỏng cho ZCL Teleport.")
     parser.add_argument("--quick", action="store_true", help="Chạy nhanh với kích thước nhỏ hơn.")
+    parser.add_argument(
+        "--extended",
+        action="store_true",
+        help="Chạy thêm M1 (tệp vừa), S2 (1000 tệp nhỏ), G1 (LAN) và D1 (Delta).",
+    )
     args = parser.parse_args()
-    asyncio.run(main_async(quick=args.quick))
+    asyncio.run(main_async(quick=args.quick, extended=args.extended))
 
 
 if __name__ == "__main__":

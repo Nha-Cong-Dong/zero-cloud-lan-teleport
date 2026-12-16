@@ -159,6 +159,7 @@ from teleport.net.connection_types import (
 )
 from teleport.net.connection_types import (
     _H,
+    DATA_WRITE_LOW,
     _abort,
     _byte_view,
     _check_before_chunk,
@@ -195,6 +196,9 @@ from teleport.net.connection_types import (
 )
 from teleport.net.connection_types import (
     Unreachable as Unreachable,
+)
+from teleport.net.connection_types import (
+    ValidatedFileSizes as ValidatedFileSizes,
 )
 from teleport.net.connection_types import (
     VersionMismatch as VersionMismatch,
@@ -666,10 +670,27 @@ class Connection:
             fast_path = before_chunk is None and _SEND_CHUNK == 64 * 1024
             chunk_size = _DATA_SEND_CHUNK if fast_path else _SEND_CHUNK
             try:
-                if header is not None:
+                total = view.nbytes
+                if header is not None and fast_path and total > 0:
+                    # Gộp header với mảnh payload đầu tiên (đủ 1 đoạn `chunk_size`) để giảm từ 5 xuống 4 lần
+                    # `_put` mỗi khối 1 MiB và tránh phát 1 TLS record/TCP packet 41–45 B rời.
+                    first_end = min(total, chunk_size)
+                    if on_bytes is not None:
+                        on_bytes(first_end)
                     written = True
-                    self._put(header)
-                start, total = 0, view.nbytes
+                    if immutable_src is not None:
+                        first_body = immutable_src if first_end == total else immutable_src[:first_end]
+                    else:
+                        first_body = bytes(view[:first_end])
+                    self._put(header + first_body)
+                    if first_end == total or self._writer.transport.get_write_buffer_size() > DATA_WRITE_LOW:
+                        await self._drain_data()
+                    start = first_end
+                else:
+                    if header is not None:
+                        written = True
+                        self._put(header)
+                    start = 0
                 while start < total:
                     end = min(total, start + chunk_size)
                     n = end - start
@@ -683,7 +704,12 @@ class Connection:
                     else:
                         chunk = bytes(view[start:end])  # chép: không giữ buffer của bên gọi
                     self._put(chunk)
-                    await self._drain_data()
+                    if (
+                        not fast_path
+                        or end == total
+                        or self._writer.transport.get_write_buffer_size() > DATA_WRITE_LOW
+                    ):
+                        await self._drain_data()
                     start = end
             except BaseException:
                 # Lỗi gửi (`_put`, `_drain_data`) đã cắt kết nối. Còn lại là móc raise (kể cả
@@ -798,14 +824,19 @@ class Connection:
     ) -> tuple[SwarmBlockHeader, bytearray] | None:
         """Đọc một khung khối swarm (header 45 byte + payload) đối chiếu bảng `file_sizes`."""
         self._require_data("read_swarm_block")
-        if isinstance(file_sizes, (str, bytes, bytearray)) or not isinstance(file_sizes, Sequence):
-            raise ValueError("file_sizes phải là danh sách kích thước file")
-        sizes = list(file_sizes)
-        if not sizes:
-            raise ValueError("file_sizes không được rỗng")
-        for s in sizes:
-            if type(s) is not int or not 0 <= s <= MAX_FILE_SIZE:
-                raise ValueError(f"size phải là số nguyên 0…{MAX_FILE_SIZE}")
+        sizes: Sequence[int]
+        if isinstance(file_sizes, ValidatedFileSizes):
+            sizes = file_sizes.sizes
+        else:
+            if isinstance(file_sizes, (str, bytes, bytearray)) or not isinstance(file_sizes, Sequence):
+                raise ValueError("file_sizes phải là danh sách kích thước file")
+            checked = list(file_sizes)
+            if not checked:
+                raise ValueError("file_sizes không được rỗng")
+            for s in checked:
+                if type(s) is not int or not 0 <= s <= MAX_FILE_SIZE:
+                    raise ValueError(f"size phải là số nguyên 0…{MAX_FILE_SIZE}")
+            sizes = checked
 
         def _parse_and_check(raw: bytearray) -> tuple[SwarmBlockHeader, int]:
             header = parse_swarm_header(raw)
@@ -822,14 +853,19 @@ class Connection:
     ) -> tuple[StreamBlockHeader, bytearray] | None:
         """Đọc một khung khối `0x04` trên luồng bền vững `DataStreamOpen`."""
         self._require_data("read_stream_block")
-        if isinstance(file_sizes, (str, bytes, bytearray)) or not isinstance(file_sizes, Sequence):
-            raise ValueError("file_sizes phải là danh sách kích thước file")
-        sizes = list(file_sizes)
-        if not sizes:
-            raise ValueError("file_sizes không được rỗng")
-        for s in sizes:
-            if type(s) is not int or not 0 <= s <= MAX_FILE_SIZE:
-                raise ValueError(f"size phải là số nguyên 0…{MAX_FILE_SIZE}")
+        sizes: Sequence[int]
+        if isinstance(file_sizes, ValidatedFileSizes):
+            sizes = file_sizes.sizes
+        else:
+            if isinstance(file_sizes, (str, bytes, bytearray)) or not isinstance(file_sizes, Sequence):
+                raise ValueError("file_sizes phải là danh sách kích thước file")
+            checked = list(file_sizes)
+            if not checked:
+                raise ValueError("file_sizes không được rỗng")
+            for s in checked:
+                if type(s) is not int or not 0 <= s <= MAX_FILE_SIZE:
+                    raise ValueError(f"size phải là số nguyên 0…{MAX_FILE_SIZE}")
+            sizes = checked
 
         def _parse_and_check(raw: bytearray) -> tuple[StreamBlockHeader, int]:
             header = parse_stream_header(raw)
@@ -894,23 +930,42 @@ class Connection:
             if (not at_boundary and _READ_CHUNK == 64 * 1024 and reader_limit >= _DATA_READ_CHUNK)
             else _READ_CHUNK
         )
-        buf = bytearray()  # lớn dần theo byte thực nhận, không cấp sẵn `n` byte
-        while len(buf) < n:
+        chunks: list[bytes] = []  # chỉ tích lũy byte thực nhận, không cấp sẵn `n` byte (chống DoS OOM)
+        got = 0
+        last_reschedule = loop.time()
+        reschedule_step = min(0.5, timeout * 0.25)
+        while got < n:
             try:
-                chunk = await self._reader.read(min(n - len(buf), read_chunk))
+                chunk = await self._reader.read(min(n - got, read_chunk))
             except OSError as e:  # gồm ssl.SSLError, ConnectionResetError
                 self._abort()
                 raise ConnectionLostError(f"đọc thất bại: {type(e).__name__}") from e
             if self._closed:
                 raise ConnectionLostError("kết nối đã đóng")
             if not chunk:
-                if at_boundary and not buf:
+                if at_boundary and not got:
                     return None
                 self._abort()
-                raise ConnectionLostError(f"kết nối bị cắt giữa khung: mới nhận {len(buf)}/{n} byte")
-            buf += chunk
+                raise ConnectionLostError(f"kết nối bị cắt giữa khung: mới nhận {got}/{n} byte")
+            chunks.append(chunk)
+            got += len(chunk)
             self._frame_started = True
-            idle.reschedule(loop.time() + timeout)
+            now = loop.time()
+            if now - last_reschedule >= reschedule_step:
+                idle.reschedule(now + timeout)
+                last_reschedule = now
+        if not chunks:
+            return bytearray()
+        if len(chunks) == 1:
+            return bytearray(chunks[0])
+        buf = bytearray(got)
+        mv = memoryview(buf)
+        pos = 0
+        for part in chunks:
+            end = pos + len(part)
+            mv[pos:end] = part
+            pos = end
+        mv.release()
         return buf
 
     def _idle_error(self, idle: asyncio.Timeout, timeout: float) -> ConnectionLostError:

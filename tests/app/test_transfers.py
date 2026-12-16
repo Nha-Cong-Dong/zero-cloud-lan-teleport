@@ -938,6 +938,10 @@ async def test_ac13_cancel_matrix(T, transfer_nodes, write_spy, monkeypatch, pha
     gate = Gate()
     try:
         if phase == "giua-file-2":
+            from teleport.core import transfer_stream as core_transfer_stream
+
+            # Tách tuần tự từng tệp 3 MiB để kiểm chứng bất biến: file 0 đã `FileDone` trước khi hủy ở file 1.
+            monkeypatch.setattr(core_transfer_stream, "PIPE_MAX_BYTES", 2 * MiB)
             files = [make_file(net.src, f"f{i}.bin", 3 * MiB) for i in range(3)]
             write_spy.hooks.append(
                 lambda part, index: gate.wait() if (part.file_index, index) == (1, 1) else None

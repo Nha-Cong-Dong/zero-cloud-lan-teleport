@@ -142,3 +142,146 @@ def test_create_part_routes_preallocate_through_storage_seam(tmp_path, monkeypat
         finally:
             part.close()
         rd.remove_temp(temp)
+
+
+def test_parallel_hash_blocks_detects_single_byte_flip_and_honors_stop(tmp_path):
+    """`_hash_blocks` đa nhân (≥ 16 khối) khớp SHA-256 chuẩn, phát hiện lật 1 byte và dừng khi `stop` bật."""
+    import threading
+
+    from teleport.core.blocks import DIGEST_SIZE
+
+    n_blocks = 18
+    size = (n_blocks - 1) * BLOCK_SIZE + 12345
+    data = os.urandom(size)
+    p = tmp_path / "big18.bin"
+    p.write_bytes(data)
+
+    expected = bytearray()
+    for i in range(n_blocks):
+        chunk = data[i * BLOCK_SIZE : (i + 1) * BLOCK_SIZE]
+        expected.extend(hashlib.sha256(chunk).digest())
+
+    fd = os.open(p, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    try:
+        got = storage_fs._hash_blocks(fd, size, n_blocks, None, "test")
+        assert got == expected
+
+        # Dừng ngay khi stop Event đã bật
+        ev = threading.Event()
+        ev.set()
+        with pytest.raises(storage_fs.RereadStopped):
+            storage_fs._hash_blocks(fd, size, n_blocks, ev, "test")
+    finally:
+        os.close(fd)
+
+    # Lật 1 byte ở giữa khối 9 -> chỉ khối 9 sai digest
+    corrupted = bytearray(data)
+    corrupted[9 * BLOCK_SIZE + 42] ^= 0xFF
+    p.write_bytes(corrupted)
+    fd2 = os.open(p, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    try:
+        got2 = storage_fs._hash_blocks(fd2, size, n_blocks, None, "test")
+        bad = [
+            i
+            for i in range(n_blocks)
+            if got2[i * DIGEST_SIZE : (i + 1) * DIGEST_SIZE]
+            != expected[i * DIGEST_SIZE : (i + 1) * DIGEST_SIZE]
+        ]
+        assert bad == [9]
+    finally:
+        os.close(fd2)
+
+
+def test_finalize_small_batch_preserves_o_excl_and_integrity(tmp_path):
+    """`finalize_small_batch` ghi bền 10 tệp `fast_small`, giữ `O_EXCL` và cập nhật `verified`."""
+    count = 10
+    payloads = [os.urandom(4096) for _ in range(count)]
+    entries = tuple(
+        FileEntry(name=f"b_{i:02d}.bin", size=len(payloads[i]), mtime=1000 + i) for i in range(count)
+    )
+    offer = Offer(transfer_id="f" * 32, block_size=BLOCK_SIZE, files=entries)
+    record = TransferRecord(receiver="1" * 32, sender="2" * 32, offer=offer, verified=0, done_at=None)
+
+    # Tạo sẵn tệp trùng tên b_03.bin để kiểm chống ghi đè O_EXCL
+    existing = tmp_path / "b_03.bin"
+    existing.write_bytes(b"KEEP_EXISTING")
+
+    with ReceiveDir.open(tmp_path) as rd:
+        temp = rd.create_temp(offer.transfer_id, record)
+        parts = []
+        items = []
+        for i in range(count):
+            part = temp.create_part(i, len(payloads[i]), fast_small=True)
+            part.write_at(0, payloads[i])
+            part.commit([(0, hashlib.sha256(payloads[i]).digest())], defer_small_sync=True)
+            parts.append(part)
+            items.append((part, entries[i].name, entries[i].mtime, ""))
+        paths = rd.finalize_small_batch(items)
+        assert len(paths) == count
+        assert existing.read_bytes() == b"KEEP_EXISTING"
+        assert paths[3].name == "b_03 (1).bin"
+        for i, out_path in enumerate(paths):
+            assert out_path.read_bytes() == payloads[i]
+        assert temp.record.verified == count
+        assert temp.record.done_at is not None
+
+
+def test_seed_part_from_basis_with_leading_gap_sparse(tmp_path):
+    """Smart Delta sửa phần đầu (khối 0..1 khác, khối 2..3 khớp) vẫn ghi khớp và cho phép điền khe hở."""
+    import threading
+
+    size = 4 * BLOCK_SIZE
+    basis_blocks = [os.urandom(BLOCK_SIZE) for _ in range(4)]
+    basis_path = tmp_path / "basis.bin"
+    basis_path.write_bytes(b"".join(basis_blocks))
+
+    offer = Offer(
+        transfer_id="e" * 32,
+        block_size=BLOCK_SIZE,
+        files=(FileEntry(name="delta.bin", size=size, mtime=0),),
+    )
+    record = TransferRecord(receiver="1" * 32, sender="2" * 32, offer=offer, verified=0, done_at=None)
+    matched_hex = {
+        2: hashlib.sha256(basis_blocks[2]).hexdigest(),
+        3: hashlib.sha256(basis_blocks[3]).hexdigest(),
+    }
+    with ReceiveDir.open(tmp_path / "recv") as rd:
+        temp = rd.create_temp(offer.transfer_id, record)
+        part = temp.create_part(0, size)
+        try:
+            committed, part_blocks = delta.seed_part_from_basis(
+                part, basis_path, size, matched_hex, threading.Event()
+            )
+            assert [idx for idx, _ in committed] == [2, 3]
+            assert part_blocks == 4
+            # Mạng ghi bù 2 khối đầu bị sửa
+            new0, new1 = os.urandom(BLOCK_SIZE), os.urandom(BLOCK_SIZE)
+            part.write_at(0, new0)
+            part.write_at(1, new1)
+            part.commit([(0, hashlib.sha256(new0).digest()), (1, hashlib.sha256(new1).digest())])
+            digests = part.reread()
+            expected_all = b"".join(
+                hashlib.sha256(b).digest() for b in (new0, new1, basis_blocks[2], basis_blocks[3])
+            )
+            assert bytes(digests) == expected_all
+        finally:
+            part.close()
+        rd.remove_temp(temp)
+
+
+def test_read_small_file_once_returns_immutable_bytes_and_detects_change(tmp_path):
+    """`read_small_file_once` trả `bytes` bất biến khớp SHA-256 và báo `SourceChanged` khi file thay đổi."""
+    from teleport.app import sources
+
+    p = tmp_path / "tiny.bin"
+    raw = os.urandom(8192)
+    p.write_bytes(raw)
+    [src] = sources.prepare_sources([p])
+    data, digest = sources.read_small_file_once(src.path, src.entry)
+    assert type(data) is bytes
+    assert data == raw
+    assert digest == hashlib.sha256(raw).digest()
+
+    p.write_bytes(raw + b"!")
+    with pytest.raises(sources.SourceChanged):
+        sources.read_small_file_once(src.path, src.entry)

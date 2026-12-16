@@ -19,6 +19,7 @@ from teleport.app.storage import (
     ReceiveDir,
     ReceiveDirMissingError,
     RereadStopped,
+    ResumeMode,
     TempExistsError,
     TransferTemp,
 )
@@ -59,6 +60,7 @@ from teleport.core.transfer import (
     TransferKey,
     WriteBlock,
 )
+from teleport.core.transfer_types import SMALL_FINALIZE_BATCH
 
 if TYPE_CHECKING:
     from teleport.app.transfers import TransferManager
@@ -237,6 +239,11 @@ async def _run_lane(self: TransferManager, lane: _DiskLane) -> None:
                 action, payload = lane.ops.popleft()
                 try:
                     if not lane.failed:
+                        if isinstance(action, Finalize) and not action.is_dir:
+                            batch = _take_small_finalize_batch(lane, action)
+                            if len(batch) >= 2:
+                                await _lane_finalize_batch(self, lane, batch)
+                                continue
                         await self._lane_op(lane, action, payload)
                 finally:
                     del payload
@@ -364,8 +371,21 @@ async def _lane_op(
             )
         elif isinstance(action, SyncPart):
             # `fsync` `.part` → nối `MARK` → `fsync` `.state`; `synced` chỉ sau khi `MARK` đã bền.
+            # Với tệp nhỏ `fast_small` trong lượt nhiều tệp `stream-v1`, hoãn `fsync` `.part` sang
+            # bước `finalize_small_batch` (nơi các `.part` cùng lô được `fsync` song song trước rename).
             part = self._part(lane, action.file_index)
-            await self._lane_job(lane, submit(part.commit, action.blocks), _transfers.DISK_SYNC_TIMEOUT)
+            defer_small = (
+                part._fast_small
+                and lane.temp is not None
+                and len(lane.temp.record.offer.files) > 1
+                and (device_id, transfer_id) in self._stream_recvs
+            )
+            commit_fn = (
+                functools.partial(part.commit, action.blocks, defer_small_sync=True)
+                if defer_small
+                else functools.partial(part.commit, action.blocks)
+            )
+            await self._lane_job(lane, submit(commit_fn), _transfers.DISK_SYNC_TIMEOUT)
             if not lane.closing:
                 self._call(self._engine.synced, device_id, transfer_id, action.file_index, action.token)
         elif isinstance(action, ClearBlocks):
@@ -500,6 +520,154 @@ async def _lane_op(
             label = _error_label(e)
             log.warning("%s của lượt %s, file %s lỗi: %s", op.value, transfer_id[:8], index, label)
         self._fail_lane(lane, op)
+
+
+def _take_small_finalize_batch(lane: _DiskLane, first: Finalize) -> list[Finalize]:
+    """Gom tối đa `SMALL_FINALIZE_BATCH` lệnh `Finalize` liền kề cho tệp `fast_small` ở đầu `lane.ops`."""
+    first_part = lane.parts.get(first.file_index)
+    if (
+        lane.temp is None
+        or first_part is None
+        or not first_part._fast_small
+        or first_part.mode is not ResumeMode.NORMAL
+    ):
+        return [first]
+    batch: list[Finalize] = [first]
+    expected_idx = first.file_index + 1
+    while lane.ops and len(batch) < SMALL_FINALIZE_BATCH:
+        nxt_act, _nxt_payload = lane.ops[0]
+        if not isinstance(nxt_act, Finalize) or nxt_act.is_dir or nxt_act.file_index != expected_idx:
+            break
+        nxt_part = lane.parts.get(nxt_act.file_index)
+        if nxt_part is None or not nxt_part._fast_small or nxt_part.mode is not ResumeMode.NORMAL:
+            break
+        lane.ops.popleft()
+        batch.append(nxt_act)
+        expected_idx += 1
+    return batch
+
+
+async def _lane_finalize_batch(self: TransferManager, lane: _DiskLane, actions: Sequence[Finalize]) -> None:
+    """Thực thi gộp một lô `Finalize` tệp nhỏ qua `ReceiveDir.finalize_small_batch`."""
+    import teleport.app.transfers as _transfers
+
+    device_id, transfer_id = lane.device_id, lane.transfer_id
+    rd = lane.rd
+    assert rd is not None
+
+    def submit[R](fn: Callable[..., R], /, *args: object) -> DiskJob[R]:
+        try:
+            return self._executor.submit(fn, *args)
+        except RuntimeError:
+            if lane.closing:
+                raise _JobDropped("executor đã dừng") from None
+            raise
+
+    try:
+        items: list[tuple[PartFile, str, int | None, str]] = []
+        parts: list[PartFile] = []
+        for act in actions:
+            part = self._part(lane, act.file_index)
+            rel_path = act.rel_path
+            if lane.subfolder:
+                prefix = f"{lane.subfolder}/"
+                rel_path = f"{prefix}{rel_path}" if rel_path else f"{prefix}{act.name}"
+            items.append((part, act.name, act.mtime, rel_path))
+            parts.append(part)
+        batch_job = submit(rd.finalize_small_batch, items)
+        lane.finalize_job = batch_job
+        try:
+            paths = await self._lane_job(lane, batch_job, _transfers.DISK_SYNC_TIMEOUT)
+        finally:
+            lane.finalize_job = None
+        if lane.closing:
+            return
+        total_files = len(lane.temp.record.offer.files) if lane.temp is not None else 0
+        finalized_entries: list[tuple[Finalize, Path]] = []
+        delta_dirty = False
+        has_last = False
+        for act, part, path in zip(actions, parts, paths, strict=True):
+            if lane.closing:
+                return
+            rule = match_routing_rule(
+                self._routing_rules,
+                device_id=device_id,
+                filename=act.name,
+                rel_path=act.rel_path,
+            )
+            dest_path: Path | None = None
+            if rule is not None:
+                dest_path = Path(rule.destination)
+            elif device_id in self._device_receive_dirs:
+                dest_path = Path(self._device_receive_dirs[device_id])
+            if dest_path is not None:
+                sub_dir = (rd.root / lane.subfolder) if lane.subfolder else None
+                deliver = functools.partial(
+                    _deliver_routed_and_prune,
+                    path,
+                    dest_path,
+                    name=act.name,
+                    rel_path=act.rel_path,
+                    mtime_ms=act.mtime,
+                    is_dir=act.is_dir,
+                    subfolder_dir=sub_dir,
+                )
+                try:
+                    path = await self._lane_job(lane, submit(deliver), _transfers.DISK_SYNC_TIMEOUT)
+                except (RereadStopped, _JobDropped):
+                    raise
+                except Exception as e:
+                    log.warning(
+                        "chuyển hướng tệp lượt %s, file %d lỗi: %s",
+                        transfer_id[:8],
+                        act.file_index,
+                        _error_label(e),
+                    )
+            if lane.closing:
+                return
+            if part._size > 0:
+                dkey = delta_lookup_key(act.name, act.rel_path)
+                root_hex = self._file_roots.get(
+                    (Direction.RECEIVE, device_id, transfer_id, act.file_index), ""
+                )
+                self._delta_index.record(
+                    dkey,
+                    path,
+                    part._size,
+                    max(0, act.mtime) * 1_000_000,
+                    root_hex,
+                )
+                delta_dirty = True
+                if total_files == 0 or act.file_index + 1 >= total_files:
+                    has_last = True
+            self._final_paths[(device_id, transfer_id, act.file_index)] = path
+            finalized_entries.append((act, path))
+        if delta_dirty and not lane.closing:
+            self._delta_index_dirty = True
+            self._schedule_delta_index_save(immediate=has_last)
+        for act, path in finalized_entries:
+            if lane.closing:
+                return
+            self._call(self._engine.finalized, device_id, transfer_id, act.file_index, path.name)
+    except RereadStopped:
+        return
+    except _JobDropped:
+        if lane.closing:
+            return
+        log.warning("finalize lô của lượt %s bị bỏ khi đóng", transfer_id[:8])
+        self._fail_lane(lane, DiskOp.FINALIZE)
+    except Exception as e:
+        first_idx = actions[0].file_index if actions else None
+        if isinstance(e, ValueError | TypeError):
+            log.exception("lỗi khi finalize lô của lượt %s, từ file %s", transfer_id[:8], first_idx)
+        else:
+            log.warning(
+                "finalize lô của lượt %s, từ file %s lỗi: %s",
+                transfer_id[:8],
+                first_idx,
+                _error_label(e),
+            )
+        self._fail_lane(lane, DiskOp.FINALIZE)
 
 
 def _part(lane: _DiskLane, file_index: int) -> PartFile:

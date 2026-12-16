@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import datetime
 import errno
@@ -9,13 +10,16 @@ import hashlib
 import io
 import logging
 import os
+import queue
 import re
 import secrets
 import stat
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterable
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -622,27 +626,101 @@ def _check_stop(stop: threading.Event | None, what: str) -> None:
         raise RereadStopped(f"{what}: bị dừng")
 
 
+_HASH_PARALLEL_MIN_BLOCKS = 16
+_HASH_POOL_WORKERS = min(3, max(1, (os.cpu_count() or 1) // 2))
+_hash_pool: ThreadPoolExecutor | None = None
+_hash_pool_lock = threading.Lock()
+
+
+def _get_hash_pool() -> ThreadPoolExecutor:
+    """Trả về pool băm SHA-256 dùng chung (khởi tạo lười, không tạo thread lúc rảnh)."""
+    global _hash_pool
+    pool = _hash_pool
+    if pool is None:
+        with _hash_pool_lock:
+            pool = _hash_pool
+            if pool is None:
+                pool = ThreadPoolExecutor(
+                    max_workers=_HASH_POOL_WORKERS,
+                    thread_name_prefix="teleport.hash",
+                )
+                _hash_pool = pool
+    return pool
+
+
 def _hash_blocks(fd: int, size: int, count: int, stop: threading.Event | None, label: str) -> bytearray:
-    """Hash SHA-256 của từng khối đọc từ `fd` (từ đầu), nối liền; khối đọc thiếu giữ 32 byte 0."""
+    """Hash SHA-256 của từng khối đọc từ `fd` (từ đầu), nối liền; khối đọc thiếu giữ 32 byte 0.
+
+    Tệp ≥ 16 khối trên máy đa nhân dùng đọc đĩa tuần tự kết hợp băm SHA-256 song song trên
+    tối đa 4 thread với vòng đệm tĩnh ≤ 4 MiB (giữ mvp N3 và tránh random seek HDD).
+    """
     result = bytearray(DIGEST_SIZE * count)
     if not count:
         return result
-    buffer = bytearray(BLOCK_SIZE)
     os.lseek(fd, 0, os.SEEK_SET)
-    with io.FileIO(fd, "r", closefd=False) as reader, memoryview(buffer) as view:
-        for i in range(count):
+    if count < _HASH_PARALLEL_MIN_BLOCKS or _HASH_POOL_WORKERS <= 1:
+        buffer = bytearray(BLOCK_SIZE)
+        with io.FileIO(fd, "r", closefd=False) as reader, memoryview(buffer) as view:
+            for i in range(count):
+                _check_stop(stop, label)
+                length = block_length(size, i)
+                got = 0
+                while got < length:
+                    n = reader.readinto(view[got:length])
+                    if not n:
+                        break
+                    got += n
+                if got < length:
+                    break  # hết file: khối này và mọi khối sau giữ 32 byte 0
+                start = DIGEST_SIZE * i
+                result[start : start + DIGEST_SIZE] = hashlib.sha256(view[:length]).digest()
+        return result
+
+    pool = _get_hash_pool()
+    free_bufs: queue.SimpleQueue[bytearray] = queue.SimpleQueue()
+    for _ in range(_HASH_POOL_WORKERS):
+        free_bufs.put(bytearray(BLOCK_SIZE))
+    in_flight: deque[tuple[int, Future[bytes]]] = deque()
+
+    def _hash_and_release(buf: bytearray, length: int) -> bytes:
+        try:
+            return hashlib.sha256(memoryview(buf)[:length]).digest()
+        finally:
+            free_bufs.put(buf)
+
+    try:
+        with io.FileIO(fd, "r", closefd=False) as reader:
+            for i in range(count):
+                _check_stop(stop, label)
+                while in_flight and in_flight[0][1].done():
+                    done_idx, done_fut = in_flight.popleft()
+                    start = DIGEST_SIZE * done_idx
+                    result[start : start + DIGEST_SIZE] = done_fut.result()
+                buf = free_bufs.get()
+                length = block_length(size, i)
+                got = 0
+                with memoryview(buf) as view:
+                    while got < length:
+                        n = reader.readinto(view[got:length])
+                        if not n:
+                            break
+                        got += n
+                if got < length:
+                    free_bufs.put(buf)
+                    break  # hết file: khối này và mọi khối sau giữ 32 byte 0
+                in_flight.append((i, pool.submit(_hash_and_release, buf, length)))
+        while in_flight:
             _check_stop(stop, label)
-            length = block_length(size, i)
-            got = 0
-            while got < length:
-                n = reader.readinto(view[got:length])
-                if not n:
-                    break
-                got += n
-            if got < length:
-                break  # hết file: khối này và mọi khối sau giữ 32 byte 0
-            start = DIGEST_SIZE * i
-            result[start : start + DIGEST_SIZE] = hashlib.sha256(view[:length]).digest()
+            done_idx, done_fut = in_flight.popleft()
+            start = DIGEST_SIZE * done_idx
+            result[start : start + DIGEST_SIZE] = done_fut.result()
+    finally:
+        for _, fut in in_flight:
+            fut.cancel()
+        for _, fut in in_flight:
+            if not fut.cancelled():
+                with contextlib.suppress(BaseException):
+                    fut.result()
     return result
 
 
