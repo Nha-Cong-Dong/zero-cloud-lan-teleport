@@ -276,6 +276,29 @@ def stream_recover_recv(
     return engine._finish()
 
 
+def stream_send_disconnected(
+    engine: TransferEngine, device_id: str, transfer_id: str, now: float
+) -> list[TransferAction]:
+    """App báo toàn bộ kết nối gửi đã đứt ở phía client điều khiển: đặt lại `stream_seq` để mở lại."""
+    validate_device_id(device_id)
+    validate_transfer_id(transfer_id)
+    now = engine._check_now(now)
+    engine._accept_now(now)
+    peer = engine._peers.get(device_id)
+    if peer is None or peer.control is None or not peer.control[1]:
+        return []
+    t = peer.transfers.get((Direction.SEND, transfer_id))
+    if not isinstance(t, _Send) or not t.stream_mode or t.stream_seq == 0:
+        return []
+    old_seq = t.stream_seq
+    engine._emit(CloseDataStreams(peer.device_id, transfer_id, before_seq=old_seq + 1))
+    t.stream_seq = 0
+    t.stream_retry_msg = None
+    t.retry_at = None
+    t.stream_files_sent.clear()
+    return engine._finish()
+
+
 def stream_block_received(
     engine: TransferEngine,
     device_id: str,
@@ -589,8 +612,8 @@ def stream_on_resume(
     assert peer.control is not None
     control_id, client = peer.control
     if index in t.stream_files_sent:
-        # Bên nhận xin `Resume` lại cùng file (phục hồi sau đứt luồng/khối sai): mở phiên luồng mới.
-        engine._emit(CloseDataStreams(peer.device_id, tid))
+        # Bên nhận xin `Resume` lại cùng file (phục hồi sau đứt luồng/khối sai): chỉ đóng phiên cũ hơn `seq`.
+        engine._emit(CloseDataStreams(peer.device_id, tid, before_seq=seq))
         t.stream_seq = 0
         t.stream_retry_msg = None
         t.retry_at = None

@@ -318,10 +318,15 @@ class StreamRecvReady:
 
 @dataclass(frozen=True, slots=True)
 class CloseDataStreams:
-    """Đóng/cắt toàn bộ kết nối `DataStreamOpen` gắn với lượt `(device_id, transfer_id)`."""
+    """Đóng/cắt kết nối `DataStreamOpen` của lượt `(device_id, transfer_id)`.
+
+    `before_seq` khác None: chỉ đóng phiên có `seq < before_seq` để tránh cắt nhầm luồng mới đã kịp
+    mở trước khi gói `Resume` tương ứng tới trên kênh điều khiển.
+    """
 
     device_id: str
     transfer_id: str
+    before_seq: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

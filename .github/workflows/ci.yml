@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths-ignore:
       - "android/**"
+      - "site/**"
   pull_request:
 
 permissions:
@@ -82,6 +83,7 @@ jobs:
                       or fnmatch.fnmatch(f, ".agents/*")
                       or fnmatch.fnmatch(f, "docs/*")
                       or fnmatch.fnmatch(f, "android/*")
+                      or fnmatch.fnmatch(f, "site/*")
                   ):
                       continue
                   if (
@@ -197,6 +199,13 @@ jobs:
       - if: runner.os == 'Windows'
         shell: bash
         run: echo "UV_LINK_MODE=copy" >> "$GITHUB_ENV"
+      # Ubuntu 26.04 mount /tmp lên tmpfs (RAM + usrquota); chuyển TMPDIR sang ổ đĩa thật dưới RUNNER_TEMP
+      # để tránh lỗi ENOSPC (Errno 28) / EDQUOT (Errno 122) khi 4 worker pytest ghi file tạm song song.
+      - if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p "${RUNNER_TEMP}/pytest-tmp"
+          echo "TMPDIR=${RUNNER_TEMP}/pytest-tmp" >> "$GITHUB_ENV"
       # Thư viện hệ thống mà Qt cần với nền offscreen (cần ở suite gui và packaging).
       - if: runner.os == 'Linux' && (matrix.suite == 'gui' || matrix.suite == 'packaging')
         run: sudo apt-get update && sudo apt-get install -y libegl1 libxkbcommon0 libgl1 libfontconfig1 libdbus-1-3
@@ -211,10 +220,12 @@ jobs:
       # Dùng tmp_path_retention_policy=failed để dọn ngay thư mục tạm sau mỗi test xanh, tránh đầy /tmp.
       # Worker crash thì dừng ngay: xdist chạy lại test vừa crash ở worker mới và từng treo tới hết
       # timeout-minutes.
-      - if: matrix.suite == 'core' && github.event_name == 'pull_request'
+      # Trên cả PR lẫn main, chạy `core` (-m "not heavy") song song tách bạch khỏi `heavy` để test tải lớn
+      # (1 GiB loopback, 100 lượt soak) không cạnh tranh đĩa/RAM với các test timing trên worker khác.
+      - if: matrix.suite == 'core'
         run: pytest -q -m "not heavy" -n ${{ runner.os == 'Windows' && '2' || 'auto' }} --dist loadgroup --max-worker-restart=0 --durations=25 -o faulthandler_timeout=180 -o faulthandler_exit_on_timeout=true -o tmp_path_retention_policy=failed -o tmp_path_retention_count=1 --ignore=tests/ui --ignore=tests/packaging
       - if: matrix.suite == 'core' && github.event_name != 'pull_request'
-        run: pytest -q -n ${{ runner.os == 'Windows' && '2' || 'auto' }} --dist loadgroup --max-worker-restart=0 --durations=25 -o faulthandler_timeout=180 -o faulthandler_exit_on_timeout=true -o tmp_path_retention_policy=failed -o tmp_path_retention_count=1 --ignore=tests/ui --ignore=tests/packaging
+        run: pytest -q -m heavy --durations=10 -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true -o tmp_path_retention_policy=failed -o tmp_path_retention_count=1 tests/app
       - if: matrix.suite == 'heavy'
         run: pytest -q -m heavy --durations=10 -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true -o tmp_path_retention_policy=failed -o tmp_path_retention_count=1 tests/app
       - if: matrix.suite == 'packaging'

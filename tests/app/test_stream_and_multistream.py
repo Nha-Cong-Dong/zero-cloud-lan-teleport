@@ -224,3 +224,129 @@ async def test_multi_stream_v1_recovers_when_secondary_stream_aborts_mid_transfe
         15,
         "biên lai chưa ghi xong",
     )
+
+
+@pytest.mark.integration
+async def test_stream_v1_does_not_idle_timeout_while_disk_finalizes_small_files(transfer_nodes, monkeypatch):
+    """Đĩa bên nhận chốt file chậm hơn `IDLE_TIMEOUT`: không cắt nhầm `stream-v1` khi hết khối chờ."""
+    import time
+
+    from teleport.app import storage
+    from teleport.net import connection
+
+    monkeypatch.setattr(connection, "IDLE_TIMEOUT", 0.25)
+
+    real_finalize = storage.ReceiveDir.finalize
+
+    def slow_finalize(self_rd, part, name, *args, **kwargs):
+        time.sleep(0.06)
+        return real_finalize(self_rd, part, name, *args, **kwargs)
+
+    monkeypatch.setattr(storage.ReceiveDir, "finalize", slow_finalize)
+
+    openings: list[object] = []
+    orig_open_data = app_transfers.open_data
+
+    async def spy_open_data(*args, **kwargs):
+        openings.append(args[5])
+        return await orig_open_data(*args, **kwargs)
+
+    monkeypatch.setattr(app_transfers, "open_data", spy_open_data)
+
+    net = await transfer_nodes(client="sender")
+    net.A.node.set_create_subfolder(False)
+    files = []
+    expected: dict[str, str] = {}
+    for i in range(12):
+        p = net.src / f"slow_{i:02d}.bin"
+        data = os.urandom(4096) if i % 5 != 0 else b""
+        p.write_bytes(data)
+        files.append(p)
+        expected[p.name] = hashlib.sha256(data).hexdigest()
+
+    key = await net.B.transfers.send(net.A.id, files)
+    fin_a = await net.A.trec.wait_finished(key.transfer_id, 30)
+    fin_b = await net.B.trec.wait_finished(key.transfer_id, 30)
+    assert fin_a.result is TransferResult.DONE
+    assert fin_b.result is TransferResult.DONE
+
+    stream_opens = [o for o in openings if isinstance(o, DataStreamOpen)]
+    assert len(stream_opens) == 1, f"không được mở lại luồng vì IdleTimeout giả: {stream_opens}"
+    for name, want_sha in expected.items():
+        assert _sha256(net.receive_dir / name) == want_sha
+    await wait_until(
+        lambda: not net.A.transfers._receipt_tasks and not net.B.transfers._receipt_tasks,
+        15,
+        "biên lai chưa ghi xong",
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("client", ["sender", "receiver"])
+async def test_stream_v1_recovers_after_primary_stream_drops_between_pipeline_windows(
+    transfer_nodes, monkeypatch, client
+):
+    """Đứt luồng chính `stream-v1` giữa hai cửa sổ pipeline (các file đầu đã đủ khối): không treo."""
+    import threading
+
+    from teleport.app import storage
+
+    net = await transfer_nodes(client=client)
+    net.A.node.set_create_subfolder(False)
+
+    hold_first = threading.Event()
+    entered_first = threading.Event()
+    real_finalize = storage.ReceiveDir.finalize
+
+    def gated_finalize(self_rd, part, name, *args, **kwargs):
+        if part.file_index == 0 and not entered_first.is_set():
+            entered_first.set()
+            hold_first.wait(timeout=10.0)
+        return real_finalize(self_rd, part, name, *args, **kwargs)
+
+    monkeypatch.setattr(storage.ReceiveDir, "finalize", gated_finalize)
+
+    files = []
+    expected: dict[str, str] = {}
+    for i in range(14):
+        p = net.src / f"drop_{i:02d}.bin"
+        data = os.urandom(4096) if i != 0 else b""
+        p.write_bytes(data)
+        files.append(p)
+        expected[p.name] = hashlib.sha256(data).hexdigest()
+
+    key = await net.B.transfers.send(net.A.id, files)
+    try:
+        await wait_until(entered_first.is_set, 15, "chưa tới finalize file 0")
+        # Chờ toàn bộ khối của cửa sổ đầu (file 1..7) đã vào bên nhận, rồi cắt cứng luồng chính 0.
+        await wait_until(
+            lambda: (
+                (sess := net.A.transfers._stream_recvs.get((net.B.id, key.transfer_id))) is not None
+                and 0 in sess.conns
+                and len(sess.reorders) >= 7
+                and all(not rb.missing for rb in sess.reorders.values())
+            ),
+            15,
+            "cửa sổ đầu chưa nhận hết khối",
+        )
+        sess_a = net.A.transfers._stream_recvs[(net.B.id, key.transfer_id)]
+        sess_a.conns[0].abort()
+        await wait_until(
+            lambda: sess_a.closed or not sess_a.conns,
+            10,
+            "bên nhận chưa dọn luồng chính bị cắt",
+        )
+    finally:
+        hold_first.set()
+
+    fin_a = await net.A.trec.wait_finished(key.transfer_id, 20)
+    fin_b = await net.B.trec.wait_finished(key.transfer_id, 20)
+    assert fin_a.result is TransferResult.DONE
+    assert fin_b.result is TransferResult.DONE
+    for name, want_sha in expected.items():
+        assert _sha256(net.receive_dir / name) == want_sha
+    await wait_until(
+        lambda: not net.A.transfers._receipt_tasks and not net.B.transfers._receipt_tasks,
+        15,
+        "biên lai chưa ghi xong",
+    )

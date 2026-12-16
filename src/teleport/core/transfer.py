@@ -1436,5 +1436,6 @@ class TransferEngine:
     stream_block_received = _stream.stream_block_received
     stream_block_bad = _stream.stream_block_bad
     stream_recover_recv = _stream.stream_recover_recv
+    stream_send_disconnected = _stream.stream_send_disconnected
     outgoing_stream_opened = _stream.outgoing_stream_opened
     outgoing_stream_failed = _stream.outgoing_stream_failed
