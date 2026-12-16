@@ -431,6 +431,27 @@ def test_loop_handler_downgrades_accept_failed_to_debug(file_log, caplog):
     assert any("accept socket bị client đóng" in r.message for r in caplog.records)
 
 
+def test_loop_handler_downgrades_proactor_connection_lost_reset_to_debug(file_log, caplog):
+    """ConnectionResetError trong `_call_connection_lost` trên Windows hạ xuống DEBUG."""
+    from teleport.ui.errorlog import loop_exception_handler
+
+    def _call_connection_lost() -> None:
+        raise ConnectionResetError(10054, "An existing connection was forcibly closed")
+
+    loop = asyncio.new_event_loop()
+    try:
+        try:
+            _call_connection_lost()
+        except ConnectionResetError as exc:
+            with caplog.at_level(logging.DEBUG):
+                loop_exception_handler(loop, {"message": "Exception in callback", "exception": exc})
+    finally:
+        loop.close()
+    text = file_log.read()
+    assert _error_lines(text) == [], "không được ghi ERROR khi Proactor đóng kết nối bị reset"
+    assert any("ngắt đột ngột khi đang đóng transport" in r.message for r in caplog.records)
+
+
 # =================================================================================================
 # 5. Khôi phục hook, KeyboardInterrupt
 # =================================================================================================

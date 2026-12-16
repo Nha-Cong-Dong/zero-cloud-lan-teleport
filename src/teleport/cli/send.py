@@ -248,6 +248,33 @@ async def run_send(
     return code
 
 
+def _ipc_send_failure_message(peer_label: str, result: TransferResult) -> str:
+    """Thông điệp tiếng Việt thân thiện khi lượt gửi qua IPC kết thúc không thành công."""
+    if result is TransferResult.CANCELLED_USER:
+        return f"Đã hủy lượt gửi tới {peer_label}. Các file đã gửi xong vẫn nằm trên máy đó."
+    if result is TransferResult.REJECTED_NO_SPACE:
+        return f"{peer_label} không đủ chỗ trống để nhận file."
+    if result is TransferResult.REJECTED_FILE_TOO_LARGE:
+        return f"{peer_label} không chứa được file quá lớn trên ổ lưu hiện tại."
+    if result is TransferResult.REJECTED_NOT_RECEIVING:
+        return f"{peer_label} chưa bật nhận file."
+    if result in (
+        TransferResult.REJECTED_USER,
+        TransferResult.REJECTED_BUSY,
+        TransferResult.REJECTED_OTHER,
+    ):
+        return f"{peer_label} đã từ chối nhận file."
+    if result is TransferResult.SOURCE_CHANGED:
+        return f"File nguồn đã thay đổi trong lúc gửi tới {peer_label}. Hãy gửi lại."
+    if result is TransferResult.EXPIRED:
+        return f"Mất kết nối với {peer_label} quá lâu nên lượt gửi đã dừng. Hãy gửi lại."
+    if result is TransferResult.SOURCE_READ_FAILED:
+        return f"Không đọc được file nguồn khi gửi tới {peer_label}."
+    if result is TransferResult.PEER_ERROR:
+        return f"{peer_label} gặp lỗi khi nhận nên đã dừng lượt gửi."
+    return f"Lượt gửi tới {peer_label} không hoàn tất."
+
+
 async def _run_send_ipc(
     ipc_client: Any,
     output: _Output,
@@ -321,16 +348,24 @@ async def _run_send_ipc(
                         reject=None,
                     )
                 else:
-                    reason = ev.get("reason", ev.get("result", "failed"))
-                    output.error(
-                        "transfer_failed",
-                        f"Lượt gửi tới “{_name_label(d_name)}” thất bại: {reason}",
-                    )
+                    raw_result = str(ev.get("result") or "")
+                    raw_reason = str(ev.get("reason") or "")
+                    try:
+                        tr_res = TransferResult(raw_result)
+                    except ValueError:
+                        tr_res = (
+                            TransferResult.CANCELLED_USER
+                            if raw_reason == "user"
+                            else TransferResult.PEER_ERROR
+                        )
+                    peer_lbl = f"“{_name_label(d_name)}”"
+                    friendly = _ipc_send_failure_message(peer_lbl, tr_res)
+                    output.error("transfer_failed", friendly)
                     session.results[dev_id] = TransferFinished(
                         info=None,  # type: ignore
-                        result=TransferResult.PEER_ERROR,
+                        result=tr_res,
                         by_peer=False,
-                        reason=str(reason),
+                        reason=raw_reason or tr_res.value,
                         file_index=None,
                         reject=None,
                     )

@@ -182,12 +182,12 @@ internal class TransferReceiver(
         if (!eligible) {
             return false
         }
-        val basis = deltaStore.lookupBasis(fState.entry.name, fState.sanitizedRelPath) ?: return false
+        val basis = deltaStore.lookupBasisLocation(fState.entry.name, fState.sanitizedRelPath) ?: return false
         val sample = Delta.sampleBlockIndices(session.blockCount)
         val deltaSeq = resumeSequencer.allocateSeq(st.peerDeviceId)
         val probe =
             config.diskExecutor.submit {
-                deltaStore.buildProbeForIndices(st.transferId, fileIndex, deltaSeq, basis, session.fileSize, sample)
+                deltaStore.buildProbeForLocation(st.transferId, fileIndex, deltaSeq, basis, session.fileSize, sample)
             } ?: return false
         transfer.pendingDeltaBasis = basis
         transfer.pendingDeltaProbed = sample
@@ -223,7 +223,7 @@ internal class TransferReceiver(
             } ?: return
         val (session, basis) = pending
         if (match.matched.isNotEmpty()) {
-            config.diskExecutor.submit { deltaStore.copyMatchedBlocks(basis, session, match.matched) }
+            config.diskExecutor.submit { deltaStore.copyMatchedBlocksFromLocation(basis, session, match.matched) }
         }
         transfer.stateMutex.withLock {
             val st = transfer.state
@@ -241,7 +241,7 @@ internal class TransferReceiver(
             if (nextBatch != null) {
                 val probe =
                     config.diskExecutor.submit {
-                        deltaStore.buildProbeForIndices(
+                        deltaStore.buildProbeForLocation(
                             st.transferId,
                             match.fileIndex,
                             transfer.pendingDeltaSeq,
@@ -533,11 +533,12 @@ internal class TransferReceiver(
                 session.closeHandles()
                 val mime = guessMimeType(session.relPath)
                 val res = exporter.exportFile(session.partFile, exportRelPath, session.isDir, mime)
-                if (!session.isDir && !res.location.startsWith("content://")) {
-                    config.deltaIndexStore?.record(
+                if (!session.isDir && session.fileSize > Blocks.BLOCK_SIZE.toLong()) {
+                    config.deltaIndexStore?.recordLocation(
                         name = res.displayName,
                         relPath = session.relPath,
-                        localFile = File(res.location),
+                        location = res.location,
+                        size = session.fileSize,
                         merkleRoot = verifiedRootHex,
                     )
                 }

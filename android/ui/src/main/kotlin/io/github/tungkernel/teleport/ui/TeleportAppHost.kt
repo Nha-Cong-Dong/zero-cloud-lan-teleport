@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import io.github.tungkernel.teleport.app.AndroidDeltaBasisOpener
 import io.github.tungkernel.teleport.app.AndroidTransferWakeGuard
 import io.github.tungkernel.teleport.app.AppSettings
 import io.github.tungkernel.teleport.app.AppSettingsStore
@@ -486,6 +487,7 @@ class TeleportAppHost private constructor(
                         appVersion = BuildConfig.VERSION_NAME,
                         osName = OS_NAME,
                         sendSourceResolver = { desc, entry -> resolveHostSendSource(appContext, desc, entry) },
+                        deltaBasisOpener = AndroidDeltaBasisOpener(appContext),
                     ),
                 )
             } catch (e: IdentityError) {

@@ -51,6 +51,7 @@ data class TeleportNodeConfig(
     val osName: String = "android",
     val sendSourceResolver: (SendSourceDescriptor, io.github.tungkernel.teleport.core.FileEntry) -> SendFileSource? =
         ::defaultSendSourceResolver,
+    val deltaBasisOpener: DeltaBasisOpener = LocalFileDeltaBasisOpener,
     val backgroundGraceMs: Long = DEFAULT_BACKGROUND_GRACE_MS,
 ) {
     companion object {
@@ -162,7 +163,7 @@ class TeleportNode(
     private val activeControlLinks = ConcurrentHashMap<String, ControlLinkState>()
     private val peerLastErrors = ConcurrentHashMap<String, String>()
     private val tombstoneStore = TombstoneStore(config.configDir)
-    private val deltaIndexStore = DeltaIndexStore(config.configDir)
+    private val deltaIndexStore = DeltaIndexStore(config.configDir, config.deltaBasisOpener)
 
     private val reconnectManager =
         PeerReconnectManager(

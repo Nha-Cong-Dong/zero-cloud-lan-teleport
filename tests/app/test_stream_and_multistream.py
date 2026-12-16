@@ -175,6 +175,11 @@ async def test_multi_stream_v1_parallel_streams_respect_admission_and_sequential
     assert 0 in opened_ids
     assert len(set(opened_ids)) >= 2, f"phải mở nhiều luồng song song, thực tế: {opened_ids}"
     assert _sha256(net.receive_dir / "multi_stream_16m.bin") == want_sha
+    await wait_until(
+        lambda: not net.A.transfers._receipt_tasks and not net.B.transfers._receipt_tasks,
+        15,
+        "biên lai chưa ghi xong",
+    )
 
 
 @pytest.mark.integration

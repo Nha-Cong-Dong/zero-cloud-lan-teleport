@@ -446,6 +446,7 @@ class _StagingItemTile(QWidget):
         self.path = path
         self._pixmap: QPixmap | None = None
         self._is_image = is_thumbnailable(path)
+        # D4: không gọi stat()/is_dir() trên thread Qt khi kéo-thả để tránh treo UI với ổ mạng.
         self._is_dir = not self._is_image and not path.suffix
         self.setFixedSize(_STAGING_BOX, _STAGING_BOX)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)

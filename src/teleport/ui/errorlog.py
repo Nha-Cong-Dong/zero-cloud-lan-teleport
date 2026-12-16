@@ -141,6 +141,12 @@ def loop_exception_handler(loop: asyncio.AbstractEventLoop, context: dict[str, A
             error_name(type(exc)) if exc is not None else "không rõ",
         )
         return
+    is_proactor_close_reset = isinstance(exc, ConnectionResetError) and any(
+        frame.name == "_call_connection_lost" for frame in traceback.extract_tb(exc.__traceback__)
+    )
+    if is_proactor_close_reset:
+        log.debug("kết nối bị máy kia ngắt đột ngột khi đang đóng transport: ConnectionResetError")
+        return
     if isinstance(exc, BaseException):
         log.error(
             "lỗi không bắt được trong loop asyncio: %s\n%s",

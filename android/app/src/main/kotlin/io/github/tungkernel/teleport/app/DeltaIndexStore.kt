@@ -6,13 +6,68 @@ import io.github.tungkernel.teleport.core.DeltaIndexEntry
 import io.github.tungkernel.teleport.core.DeltaProbe
 import io.github.tungkernel.teleport.core.toHexLower
 import io.github.tungkernel.teleport.trust.AtomicFile
+import java.io.Closeable
 import java.io.File
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 
+/** Bộ đọc khối ngẫu nhiên từ bản nền Smart Delta (hỗ trợ cả tệp cục bộ lẫn URI `content://`). */
+interface DeltaBasisHandle : Closeable {
+    val size: Long
+
+    fun readExact(
+        offset: Long,
+        length: Int,
+    ): ByteArray?
+}
+
+/** Mở bản nền Smart Delta từ đường dẫn tệp hoặc URI `content://`. */
+fun interface DeltaBasisOpener {
+    fun open(location: String): DeltaBasisHandle?
+}
+
+/** Bộ mở mặc định dùng `RandomAccessFile` cho đường dẫn tệp cục bộ (JVM test & thư mục nội bộ). */
+object LocalFileDeltaBasisOpener : DeltaBasisOpener {
+    override fun open(location: String): DeltaBasisHandle? {
+        if (location.startsWith("content://")) {
+            return null
+        }
+        val file = File(location)
+        if (!file.isFile || !file.canRead()) {
+            return null
+        }
+        return runCatching {
+            val raf = RandomAccessFile(file, "r")
+            object : DeltaBasisHandle {
+                override val size: Long = raf.length()
+
+                override fun readExact(
+                    offset: Long,
+                    length: Int,
+                ): ByteArray? {
+                    if (offset < 0L || length <= 0 || offset + length > size) {
+                        return null
+                    }
+                    return runCatching {
+                        val buf = ByteArray(length)
+                        raf.seek(offset)
+                        raf.readFully(buf)
+                        buf
+                    }.getOrNull()
+                }
+
+                override fun close() {
+                    raf.close()
+                }
+            }
+        }.getOrNull()
+    }
+}
+
 /** Bảng chỉ mục bản nền Smart Delta (`delta_index.json`) dùng lại các khối trùng khi nhận tệp cập nhật. */
 class DeltaIndexStore(
     private val configDir: File,
+    private val basisOpener: DeltaBasisOpener = LocalFileDeltaBasisOpener,
 ) {
     private val lock = Any()
     private val entries = LinkedHashMap<String, DeltaIndexEntry>()
@@ -30,20 +85,39 @@ class DeltaIndexStore(
         if (!localFile.isFile) {
             return
         }
+        recordLocation(
+            name = name,
+            relPath = relPath,
+            location = localFile.absolutePath,
+            size = localFile.length(),
+            mtimeNs = (localFile.lastModified().coerceAtLeast(0L)) * NS_PER_MS,
+            merkleRoot = merkleRoot,
+        )
+    }
+
+    fun recordLocation(
+        name: String,
+        relPath: String,
+        location: String,
+        size: Long,
+        mtimeNs: Long = 0L,
+        merkleRoot: String = "",
+    ) {
+        if (location.isBlank() || size <= Blocks.BLOCK_SIZE.toLong()) {
+            return
+        }
         val key = Delta.deltaLookupKey(name, relPath)
         if (key.isEmpty()) {
             return
         }
         val entry =
-            runCatching {
-                DeltaIndexEntry(
-                    key = key,
-                    path = localFile.absolutePath,
-                    size = localFile.length(),
-                    mtimeNs = (localFile.lastModified().coerceAtLeast(0L)) * NS_PER_MS,
-                    merkleRoot = merkleRoot,
-                )
-            }.getOrNull() ?: return
+            DeltaIndexEntry(
+                key = key,
+                path = location,
+                size = size,
+                mtimeNs = mtimeNs.coerceAtLeast(0L),
+                merkleRoot = merkleRoot,
+            )
         synchronized(lock) {
             entries.remove(key)
             entries[key] = entry
@@ -59,10 +133,25 @@ class DeltaIndexStore(
         name: String,
         relPath: String,
     ): File? {
+        val location = lookupBasisLocation(name, relPath) ?: return null
+        if (location.startsWith("content://")) {
+            return null
+        }
+        val candidate = File(location)
+        return if (candidate.isFile && candidate.canRead()) candidate else null
+    }
+
+    fun lookupBasisLocation(
+        name: String,
+        relPath: String,
+    ): String? {
         val key = Delta.deltaLookupKey(name, relPath)
         val entry = synchronized(lock) { entries[key] } ?: return null
-        val candidate = File(entry.path)
-        return if (candidate.isFile && candidate.canRead()) candidate else null
+        val readable =
+            runCatching {
+                basisOpener.open(entry.path)?.use { it.size > 0L } == true
+            }.getOrDefault(false)
+        return if (readable) entry.path else null
     }
 
     fun buildProbeForIndices(
@@ -72,24 +161,36 @@ class DeltaIndexStore(
         basisFile: File,
         targetSize: Long,
         indices: List<Int>,
+    ): DeltaProbe? =
+        buildProbeForLocation(
+            transferId = transferId,
+            fileIndex = fileIndex,
+            seq = seq,
+            basisLocation = basisFile.absolutePath,
+            targetSize = targetSize,
+            indices = indices,
+        )
+
+    fun buildProbeForLocation(
+        transferId: String,
+        fileIndex: Int,
+        seq: Long,
+        basisLocation: String,
+        targetSize: Long,
+        indices: List<Int>,
     ): DeltaProbe? {
-        if (indices.isEmpty() || !basisFile.isFile) {
+        if (indices.isEmpty()) {
             return null
         }
-        val basisSize = basisFile.length()
         val hashes = ArrayList<Pair<Int, String>>(indices.size)
         val md = MessageDigest.getInstance("SHA-256")
+        val opened = basisOpener.open(basisLocation) ?: return null
         runCatching {
-            RandomAccessFile(basisFile, "r").use { raf ->
+            opened.use { handle ->
                 for (idx in indices) {
                     val expectedLen = Blocks.blockLength(targetSize, idx)
                     val offset = idx.toLong() * Blocks.BLOCK_SIZE.toLong()
-                    if (offset + expectedLen > basisSize) {
-                        continue
-                    }
-                    val buf = ByteArray(expectedLen)
-                    raf.seek(offset)
-                    raf.readFully(buf)
+                    val buf = handle.readExact(offset, expectedLen) ?: continue
                     hashes.add(idx to md.digest(buf).toHexLower())
                 }
             }
@@ -130,17 +231,23 @@ class DeltaIndexStore(
         basisFile: File,
         session: StagingFileSession,
         matched: List<Int>,
+    ): Int = copyMatchedBlocksFromLocation(basisFile.absolutePath, session, matched)
+
+    internal fun copyMatchedBlocksFromLocation(
+        basisLocation: String,
+        session: StagingFileSession,
+        matched: List<Int>,
     ): Int {
-        if (matched.isEmpty() || !basisFile.isFile) {
+        if (matched.isEmpty()) {
             return 0
         }
-        val basisSize = basisFile.length()
+        val opened = basisOpener.open(basisLocation) ?: return 0
         val md = MessageDigest.getInstance("SHA-256")
         var copied = 0
         runCatching {
-            RandomAccessFile(basisFile, "r").use { raf ->
+            opened.use { handle ->
                 for (idx in matched) {
-                    if (copySingleMatchedBlock(raf, basisSize, session, idx, md)) {
+                    if (copySingleMatchedBlock(handle, session, idx, md)) {
                         copied += 1
                     }
                 }
@@ -151,8 +258,7 @@ class DeltaIndexStore(
     }
 
     private fun copySingleMatchedBlock(
-        raf: RandomAccessFile,
-        basisSize: Long,
+        handle: DeltaBasisHandle,
         session: StagingFileSession,
         idx: Int,
         md: MessageDigest,
@@ -162,12 +268,7 @@ class DeltaIndexStore(
         }
         val expectedLen = Blocks.blockLength(session.fileSize, idx)
         val offset = idx.toLong() * Blocks.BLOCK_SIZE.toLong()
-        if (offset + expectedLen > basisSize) {
-            return false
-        }
-        val buf = ByteArray(expectedLen)
-        raf.seek(offset)
-        raf.readFully(buf)
+        val buf = handle.readExact(offset, expectedLen) ?: return false
         return session.writeVerifiedBlock(idx, buf, md.digest(buf))
     }
 
