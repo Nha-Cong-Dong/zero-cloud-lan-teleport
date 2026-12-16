@@ -3,7 +3,7 @@
 Bắt sớm các vị trí hay quên khi nâng bản Desktop (`src/teleport/__init__.py`) hoặc Android
 (`android/ui/build.gradle.kts`):
 - `packaging/linux/io.github.nhacongdong.teleport.metainfo.xml`
-- `site/index.html` (cả bản tiếng Anh lẫn tiếng Việt)
+- `site/index.html` và `site/assets/app.js` (cả bản tiếng Anh lẫn tiếng Việt)
 - `android/fastlane/metadata/android/{en-US,vi}/changelogs/<versionCode>.txt`
 - `android/fastlane/metadata/android/{en-US,vi}/images/icon.png` (PNG 512×512)
 """
@@ -21,6 +21,7 @@ INIT_PY = REPO / "src" / "teleport" / "__init__.py"
 METAINFO_XML = REPO / "packaging" / "linux" / "io.github.nhacongdong.teleport.metainfo.xml"
 ANDROID_GRADLE = REPO / "android" / "ui" / "build.gradle.kts"
 SITE_INDEX = REPO / "site" / "index.html"
+SITE_APP_JS = REPO / "site" / "assets" / "app.js"
 FASTLANE_DIR = REPO / "android" / "fastlane" / "metadata" / "android"
 
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -63,7 +64,7 @@ def test_metainfo_latest_release_matches_desktop_version() -> None:
 def test_site_index_matches_desktop_and_android_versions() -> None:
     desktop_ver = _desktop_version()
     _, android_ver = _android_version()
-    html = SITE_INDEX.read_text(encoding="utf-8")
+    site_content = SITE_INDEX.read_text(encoding="utf-8") + "\n" + SITE_APP_JS.read_text(encoding="utf-8")
 
     expected_snippets = [
         f"Desktop v{desktop_ver} · Android v{android_ver}",
@@ -79,7 +80,9 @@ def test_site_index_matches_desktop_and_android_versions() -> None:
         f"ZCL Teleport · Máy tính v{desktop_ver}",
     ]
     for snippet in expected_snippets:
-        assert snippet in html, f"Thiếu chuỗi đồng bộ phiên bản {snippet!r} trong site/index.html"
+        assert snippet in site_content, (
+            f"Thiếu chuỗi đồng bộ phiên bản {snippet!r} trong site/index.html hoặc site/assets/app.js"
+        )
 
 
 def test_android_fastlane_changelogs_and_icons_match_version() -> None:

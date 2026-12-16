@@ -4,7 +4,9 @@ Trang tĩnh giới thiệu và cổng tải cho [ZCL Teleport](https://github.co
 
 ## Cấu trúc thư mục
 
-- `index.html`: toàn bộ giao diện, kiểu dáng, kịch bản đổi ngôn ngữ (`EN` / `VI`), đổi Sáng/Tối và tab xem 4 màn hình ứng dụng thực tế. Không framework, không bước build.
+- `index.html`: cấu trúc trang giới thiệu song ngữ (`EN` / `VI`) và cổng tải ZCL Teleport. Không framework, không bước build.
+- `assets/styles.css`: hệ thống token Sáng/Tối, bố cục đáp ứng, chuyển động GPU và tương tác giao diện.
+- `assets/app.js`: kịch bản đổi ngôn ngữ, chuyển đổi Sáng/Tối, lưới LAN Canvas 2D ở Hero, bảng mô phỏng truyền 4 pha, tab xem màn hình kèm phóng to (lightbox), tự nhận diện hệ điều hành và tiện ích sao chép nhanh.
 - `.nojekyll`: tắt xử lý Jekyll khi xuất bản lên GitHub Pages.
 - `assets/logo.svg`: biểu tượng chính thức, đồng bộ từ `src/teleport/ui/logo.py`.
 - `assets/screens/`: 8 ảnh chụp giao diện thật (4 bản tiếng Anh, 4 bản tiếng Việt), đồng bộ từ `docs/assets/`.
