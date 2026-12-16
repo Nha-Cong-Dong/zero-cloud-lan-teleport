@@ -6,6 +6,7 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 ## [Unreleased]
 
 ### Added
+- **Gộp và nâng cấp trang giới thiệu tĩnh trong cùng kho mã nguồn (`site/`, `.github/workflows/pages.yml`):** chuyển trang giới thiệu vào `site/` kèm workflow xuất bản GitHub Pages tự động; cập nhật đủ nền tảng Desktop `v1.12.0` (Windows gồm Microsoft Store, macOS `.dmg`, Linux `AppImage`) và Android `v2.2.0` (APK đã ký), bổ sung trình xem 4 ảnh giao diện thật tự đổi theo ngôn ngữ EN/VI, nút chuyển Sáng/Tối thủ công, trình đơn di động và vùng bấm chuẩn `>= 44 px`, đồng bộ thanh tiến trình minh họa, sửa 3 đường dẫn tài liệu cũ và bỏ câu so sánh phần mềm bên thứ ba trong FAQ.
 - **Mở rộng luồng bền vững đa tệp (`stream-v1`) và đa luồng TCP (`multi-stream-v1`) tương thích ngược `protocol = 1` trên Máy tính & Android:** giữ một kết nối dữ liệu bền vững suốt lượt gửi nhiều file kết hợp đường ống 8 file nhỏ / `2 MiB` để bỏ bắt tay TLS lặp lại, và tự chia 2–3 luồng TCP song song cho file lớn từ `16 MiB` trở lên với bộ đệm sắp thứ tự hữu hạn giúp tốc độ truyền Wi-Fi tăng mạnh mà RAM vẫn phẳng và tương thích hoàn toàn với phiên bản cũ.
 - **Bộ đo hiệu năng Wi-Fi mô phỏng (`tools/bench_wifi.py`):** đo so sánh trực tiếp trước/sau cho tệp lớn, lô nhiều file nhỏ và Web Guest HTTP trên hồ sơ Wi-Fi 5 mô phỏng.
 

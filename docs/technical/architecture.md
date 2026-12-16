@@ -40,6 +40,8 @@ Tài liệu này là **nguồn duy nhất** về trạng thái từng module. Tr
 
 **Bản Android (`android/`):** giữ nguyên ranh giới phụ thuộc một chiều `core <- trust <- net <- app <- ui` bằng 5 module Gradle tách biệt (`android/settings.gradle.kts`), trong đó `:core` là module `kotlin.jvm` sans-IO kiểm thử trên cùng bộ vector `tests/vectors/protocol_v1/`. Chi tiết kiến trúc module và các bẫy kỹ thuật Android xem [ke_hoach_android.md](../product/ke_hoach_android.md).
 
+**Trang giới thiệu tĩnh (`site/`):** trang HTML/CSS/JS thuần độc lập hoàn toàn với các tầng Python/Android (không bước build, không tài nguyên bên thứ ba); `site/assets/logo.svg` đồng bộ từ `src/teleport/ui/logo.py`, ảnh trong `site/assets/screens/` đồng bộ từ `docs/assets/`, xuất bản qua `.github/workflows/pages.yml` ([site/README.md](../../site/README.md)).
+
 ### Vì sao chia như vậy
 
 - **core sans-IO:** logic khó nhất là chọn khối nào gửi lại, xử lý `resume`, lượt đọc lại cuối, quyết định hủy khi file nguồn đổi. Phần này được viết thành **máy trạng thái thuần**: nhận sự kiện (message tới, khối tới), trả về hành động (gửi message, ghi khối, báo lỗi). Khi đó test ngẫu nhiên hàng nghìn kịch bản ngắt kết nối bằng `hypothesis` chạy trong vài mili giây, không cần socket.

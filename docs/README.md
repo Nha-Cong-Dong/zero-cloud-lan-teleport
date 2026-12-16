@@ -39,6 +39,9 @@ Thư mục này chứa toàn bộ tài liệu hướng dẫn, kế hoạch, đ�
 ### Nhóm 4: Hình Ảnh & Tài Nguyên (`docs/assets/`)
 Chứa hình ảnh giao diện thực tế, biểu đồ quy trình và biểu tượng ứng dụng.
 
+### Nhóm 5: Trang Giới Thiệu Tĩnh (`site/`)
+Chứa mã nguồn trang giới thiệu và cổng tải chính thức ([site/README.md](../site/README.md)), không bước build và xuất bản tự động qua [.github/workflows/pages.yml](../.github/workflows/pages.yml).
+
 ---
 
 ## 2. Nguyên Tắc Đồng Bộ Tài Liệu
