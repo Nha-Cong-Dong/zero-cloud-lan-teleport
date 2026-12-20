@@ -385,13 +385,41 @@ class PartFile:
     def closed(self) -> bool:
         return self._closed
 
-    def write_at(self, index: int, data: bytes | bytearray | memoryview) -> None:
+    def try_enable_sparse(self) -> bool:
+        """Bật cờ sparse cho `.part` (Windows NTFS dùng `FSCTL_SET_SPARSE`; POSIX hỗ trợ tự nhiên)."""
+        fd = self._fd
+        if fd is None or self._closed:
+            return False
+        if sys.platform != "win32":
+            return True
+        try:
+            import ctypes
+            import ctypes.wintypes as wt
+            import msvcrt
+
+            handle = wt.HANDLE(msvcrt.get_osfhandle(fd))
+            returned = wt.DWORD(0)
+            ok = ctypes.windll.kernel32.DeviceIoControl(
+                handle,
+                0x000900C4,  # FSCTL_SET_SPARSE
+                None,
+                0,
+                None,
+                0,
+                ctypes.byref(returned),
+                None,
+            )
+            return bool(ok)
+        except Exception:
+            return False
+
+    def write_at(self, index: int, data: bytes | bytearray | memoryview, *, allow_gap: bool = False) -> None:
         """Ghi khối `index` (đủ `block_length(size, index)` byte) tại `index × BLOCK_SIZE`.
 
         Đã đóng (hay `VERIFY_TARGET`), `index` ngoài 0…`block_count` − 1, `data` không phải
         `bytes`/`bytearray`/`memoryview` liền, sai độ dài → ValueError, file không đổi. Khối bắt
-        đầu sau cuối phần đã ghi → `WriteGapError` trước mọi I/O (NTFS, FAT/exFAT sẽ ghi số 0 cho
-        cả khoảng trống). Ghi thiếu thì ghi tiếp tới đủ; không chép `data`. OSError bay ra nguyên trạng.
+        đầu sau cuối phần đã ghi → `WriteGapError` trước mọi I/O (trừ khi `allow_gap=True` cho
+        Smart Delta đã bật sparse). Ghi thiếu thì ghi tiếp tới đủ; không chép `data`. OSError bay ra.
         """
         fd = self._fd
         if fd is None:
@@ -411,7 +439,7 @@ class PartFile:
             if total != block_length(self._size, index):
                 raise ValueError(f"khối {index} phải dài {block_length(self._size, index)} byte")
             offset = index * BLOCK_SIZE
-            if offset > self._end:
+            if not allow_gap and offset > self._end:
                 raise WriteGapError(f"{self._label()}: khối {index} nằm sau cuối phần đã ghi")
             written = 0
             try:
@@ -475,13 +503,15 @@ class PartFile:
             self._sync_failed = True
             raise
 
-    def commit(self, blocks: Sequence[tuple[int, bytes]]) -> None:
+    def commit(self, blocks: Sequence[tuple[int, bytes]], *, defer_small_sync: bool = False) -> None:
         """`SyncPart`: `fsync` `.part` → nối `MARK` các khối `blocks` (`(index, sha256)`) → `fsync` `.state`.
 
         Mỗi `MARK` tối đa 65 535 khối; `blocks` rỗng → chỉ `fsync` `.part`. Bên gọi (engine) chỉ
         đưa khối đã ghi xong. Một lần `fsync` `.part` lỗi thì không bao giờ nối `MARK` nữa:
         lỗi đó bay ra (OSError), mọi `commit` sau → `StorageError` (protocol mục 4.3). Đã đóng (hay
-        `VERIFY_TARGET`), `blocks` sai → ValueError, không I/O.
+        `VERIFY_TARGET`), `blocks` sai → ValueError, không I/O. Khi `defer_small_sync=True` trên
+        tệp `fast_small` (`_MemoryResumeLog`), bước `fsync` `.part` được hoãn sang pha `finalize`
+        (nơi các tệp nhỏ cùng lô được `fsync` song song trước khi đổi tên).
         """
         import teleport.app.storage as _storage
 
@@ -491,6 +521,8 @@ class PartFile:
         items = self._check_blocks(blocks)
         if self._sync_failed:
             raise StorageError(f"{self._label()}: fsync .part đã lỗi, không đánh dấu khối nữa")
+        if defer_small_sync and self._fast_small:
+            return
         try:
             _storage._full_fsync(fd)
         except OSError:

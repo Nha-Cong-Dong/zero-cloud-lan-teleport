@@ -416,7 +416,10 @@ class TeleportConnection internal constructor(
 
     companion object {
         const val SEND_CHUNK_SIZE: Int = 64 * 1024
-        const val SEND_CHUNK_FAST: Int = 256 * 1024
+
+        // Nhỏ hơn `IO_BUFFER_SIZE` (256 KiB) để `BufferedOutputStream` gom header 41–45 B chung với
+        // mảnh payload đầu tiên thay vì xả riêng 1 gói TCP/TLS tí hon ở mỗi khối 1 MiB.
+        const val SEND_CHUNK_FAST: Int = 128 * 1024
         const val DEFAULT_IO_TIMEOUT_MS: Int = 30_000
         private const val IO_BUFFER_SIZE: Int = 256 * 1024
         private const val CLOSE_TIMEOUT_MS: Int = 3_000

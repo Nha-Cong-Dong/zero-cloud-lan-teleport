@@ -3,38 +3,119 @@
 > **Vai trò:** số đo thực tế của các yêu cầu phi chức năng và kết quả kiểm tiêu chí MVP hackathon.
 > **Nguồn duy nhất cho:** định nghĩa từng phép đo, môi trường, kết quả từng lần đo và kết luận so với ngưỡng.
 > **Không chứa:** ngưỡng yêu cầu → [mvp.md](../product/mvp.md) mục 9 (tham chiếu theo mã `mvp N1`…, không chép số). Thiết kế khám phá, TTL, chu kỳ kiểm còn sống và cận trên đã tính → [protocol.md](protocol.md) mục 8. Trạng thái giai đoạn → [ke_hoach.md](../product/ke_hoach.md) mục 5.1.
-> **Cập nhật:** 2026-12-14
+> **Cập nhật:** 2026-12-16
 
 ## 1. Quy ước
 
-- Mỗi lần đo là một mục con riêng, ghi ngày, commit, môi trường hai phía và script đã dùng. Lần đo cũ giữ nguyên, không sửa số.
-- Thống kê: số lần hợp lệ, trung vị, p95, nhỏ nhất, lớn nhất; p95 theo hạng gần nhất (với 10 lần thì bằng lớn nhất). Lần hỏng ghi riêng kèm lý do: **quá hạn** (không thấy sự kiện trong thời gian chờ, tính là không đạt) hoặc **lỗi đo** (môi trường hỏng, không tính vào kết quả).
-- Mỗi giá trị là **cận trên** (bảo thủ); khi có, ghi cả cận dưới. Kết luận dùng cận trên: **ĐẠT** khi đủ số lần hợp lệ tối thiểu, không lần nào quá hạn và mọi cận trên dưới ngưỡng; **KHÔNG ĐẠT** khi có lần quá hạn hoặc cận dưới chạm ngưỡng; còn lại **CHƯA ĐỦ DỮ LIỆU**.
-- Không có số thật thì ghi **chưa đo**, không bao giờ điền số ước lượng.
-- Đo trên máy ảo hoặc môi trường khác máy thật thì ghi rõ giới hạn ngay trong lần đo đó.
-- Số thập phân viết bằng dấu phẩy; thời gian tính bằng giây (s) trừ khi ghi ms.
+- **Bất biến lịch sử:** Mỗi đợt đo là một mục riêng ghi ngày, commit, môi trường và script; số liệu của các lần đo cũ luôn giữ nguyên, không sửa.
+- **Thống kê & phân loại:** Báo số lần hợp lệ, trung vị, p95 (theo hạng gần nhất), min, max; phân biệt **quá hạn** (tính không đạt) và **lỗi đo** (môi trường hỏng, không tính).
+- **Kết luận bảo thủ:** **ĐẠT** khi đủ số lần tối thiểu, không lần nào quá hạn và mọi cận trên dưới ngưỡng; **KHÔNG ĐẠT** khi có lần quá hạn hoặc cận dưới chạm ngưỡng; còn lại **CHƯA ĐỦ DỮ LIỆU**.
+- **Trung thực số liệu:** Thiếu phần cứng đo thì ghi **chưa đo**, không ước lượng; kết quả mô phỏng hoặc máy ảo luôn nêu rõ giới hạn.
+- **Định dạng:** Số thập phân dùng dấu phẩy; thời gian tính bằng giây (`s`) trừ khi ghi `ms`.
 
-## 2. Tổng hợp
+---
 
-| Mã | Lần đo gần nhất | Kết luận |
-|---|---|---|
-| mvp N1 | 2026-11-05: hai máy Windows thật (11 ↔ 10) qua Wi-Fi 2,4 GHz, cùng điểm phát (mục 3.6); trước đó 2026-10-23: host Windows 11 + máy ảo Ubuntu bridged (mục 3.3) | **ĐẠT trên hai máy thật qua Wi-Fi** cho phần xuất hiện, thoát app và mất mạng đột ngột (tắt Wi-Fi, app bị giết); máy **ngủ** thật, mạng dây và kịch bản mất gói ở hai lần resolve đầu chưa đo (mục 3.4) |
-| mvp N2 | 2026-10-29/30: đo tay qua giao diện, hai máy Windows thật qua Wi-Fi 2,4 GHz, một file 1,89 GiB (mục 5.4) | **CHƯA ĐỦ DỮ LIỆU**: lần đo tay cho tỉ số khoảng 0,96 nhưng không theo phương pháp mục 5.1 (1 lần Teleport, 2 lần SMB, một cỡ file, bấm giờ tay); lượt đo theo mục 5.1 và mạng dây chưa đo (mục 5.3) |
-| mvp N3 | 2026-11-27: đo lại lúc rảnh `teleport-gui` bản `1.8.0` (`bench_local_mvp.py`: RSS trung vị 146,12 MiB, max 146,12 MiB, CPU trung vị 0,0%; mục 18). 2026-11-21: đo gộp `.state` dạng streaming PR 2.4 trên dữ liệu 4 TiB và 513 GiB (`bench_pr24_state_compact.py`: RSS delta max 20,46 MiB, `tracemalloc` peak max 19,41 MiB; mục 17). 2026-11-20: đo lúc rảnh `teleport-gui` (RSS trung vị 133,77 MiB, max 133,77 MiB, CPU trung vị 0,0%; mục 16). 2026-11-18: D4 giả lập ổ chậm (`bench_d4_disk.py`). 2026-11-05: 10 GiB Wi-Fi 2,4 GHz. 2026-10-26: loopback CLI 1/5/10 GiB | **ĐẠT:** D4 giả lập, truyền 1–10 GiB và gộp `.state` 4 TiB sau PR 2.4 đều ĐẠT; phần rảnh giao diện `1.8.0` đạt **146,12 MiB** và CPU trung vị **0,0%** |
-| mvp N4 | 2026-11-18: D5 giả lập proxy TCP 64 KiB cắt TCP RST tại 70% lưu lượng (64 MiB × 3 lượt, `bench_d5_d6_d7_sim.py`; mục 7.4). 2026-10-31: loopback 1 GiB cắt theo 6 kiểu (mục 7.3) | **ĐẠT trên giả lập đơn máy & loopback:** D5 gửi thừa trung vị 2,56 MiB (lớn nhất 2,56 MiB ≤ 64 MiB, thời gian 0,86–0,90 s, SHA-256 khớp 3/3); loopback 2026-10-31 lớn nhất 24,31 MiB (49/49 lượt ĐẠT); test tự động chạy trên CI Windows/Linux/macOS (`ci.yml`). Cắt Wi-Fi/mạng thật trên phần cứng rời chưa đo do không có thiết bị thứ hai |
-| mvp N5 | 2026-11-20: đo tự động `bench_local_mvp.py` trên loopback (`Node` ↔ `Node` 4 cỡ tệp 1 KiB–10 MiB + thử lật 1 byte đầu/giữa/cuối tệp 3 MiB + 777 B; mục 12) | **ĐẠT:** 4/4 lượt truyền khớp SHA-256 nguồn 100%; 3/3 điểm lật 1 byte bị phát hiện ở cả kiểm tra khối lẫn `MerkleStream` |
-| mvp N6 | 2026-11-18: D6 giả lập mạng Wi-Fi 5 qua proxy ống dẫn (RTT 4 ms, băng thông 30 MB/s, `bench_d5_d6_d7_sim.py`; mục 9.5). 2026-11-02: hai `Node` loopback với `FakeClipboard` (mục 9.3) và backend Qt offscreen M4 (mục 9.4) | **ĐẠT (giả lập Wi-Fi 5 D6 & loopback M1–M3):** D6 đạt 174,2 ms (1 KiB), 290,8 ms (max 296,3 ms < 500 ms cho 1 MiB văn bản) và 785,4 ms (max 789,0 ms < 2000 ms cho 9,5 MiB PNG). M4 trên nền offscreen **KHÔNG ĐẠT** riêng ca ảnh rất lớn `8192×8192` dễ nén (~4,3–5,0 s do mã hóa PNG của Qt); 1920×1080 (0,18–0,76 s) và 3840×2160 (0,56 s) dưới ngưỡng. Clipboard thật qua phần cứng Wi-Fi rời chưa đo do không có thiết bị thứ hai |
-| mvp N7 | 2026-11-09: test soak tự động trên loopback, hai node thật, 100 lượt truyền liên tiếp gồm các cỡ file 1 KiB, 64 KiB, 512 KiB, 1 MiB, 2 MiB đơn lẻ và nhóm nhiều file (mục 10) | **ĐẠT**: 100/100 lượt hoàn thành DONE không crash trong 22,5 s; 100% file toàn vẹn khớp SHA-256 nguồn; 0 file tạm sót lại trong thư mục .teleport; bộ nhớ không rò rỉ (tăng trưởng < 2 MiB sau 100 lượt) |
-| mvp N8 | 2026-11-20: đo tự động `bench_local_mvp.py` trên `127.0.0.1` (hạ cấp TLS 1.2, chứng chỉ lạ, fuzzing cổng `Node`, Web Guest HTTP brute-force `429`, IPC token sai; mục 13) | **ĐẠT:** Toàn bộ 6/6 kịch bản kiểm tra bảo mật và từ chối đầu vào sai đều đạt, `Node` giữ ổn định sau fuzzing |
-| mvp N9 | 2026-11-20: đo tự động `bench_local_mvp.py` (`Node` ↔ `Node` truyền file + clipboard chứa chuỗi đánh dấu, giám sát `Get-NetTCPConnection` và quét 15 tệp log/cấu hình; mục 14) | **ĐẠT:** 0 kết nối mạng ra ngoài loopback; 0 rò rỉ nội dung file hoặc clipboard trong toàn bộ tệp log và cấu hình |
-| mvp N10 | 2026-11-18: D7 bộ vector tương thích dây & hệ file đa nền tảng (`bench_d5_d6_d7_sim.py`; mục 11) + kiểm thử & đóng gói CI 3 hệ điều hành (Windows, Linux, macOS) | **ĐẠT (trên giả lập vector & CI 3 nền tảng):** 7/7 vector tương thích giao thức Windows/macOS/Linux đạt (NFD→NFC, tên cấm Windows, chặn vượt cấp đường dẫn, header khối 41 byte, `Bitfield` MSB-first, `MerkleStream` O(log2 N), `StateReplay`). Toàn bộ unit/integration test và build AppImage/DMG/Inno Setup chạy tự động trên GitHub Actions 3 hệ điều hành (máy macOS/Linux vật lý rời chưa đo trực tiếp) |
-| mvp N11 | 2026-10-31: bộ cài Inno Setup thử (PR E2), cài/gỡ silent `/CURRENTUSER` 3 lần trên máy dev Windows 11 (mục 8.4); trước đó cỡ zip GUI trước/sau A2 (mục 8.2) | **CHƯA ĐỦ DỮ LIỆU**: cỡ bộ cài dưới trần theo cả hai cách hiểu “MB”, không cần khởi động lại và gỡ sạch thư mục cài, khóa gỡ cài đặt, lối tắt ở chế độ một người dùng; chế độ quản trị (rule tường lửa) và máy ảo sạch chưa đo (mục 8.3) |
-| mvp N12 | 2026-11-20: `bench_local_mvp.py` (336 cặp màu trên 6 bộ nhấn × Sáng/Tối) + `pytest tests/ui/test_tokens.py test_a11y.py test_shortcuts.py test_appearance.py` (mục 15) | **ĐẠT:** Tương phản chữ nhỏ nhất **5,05:1** ($\ge 4{,}5:1$), thành phần UI nhỏ nhất **3,93:1** ($\ge 3{,}0:1$); 479 test tự động UI/a11y/phím tắt đạt (86 skip theo nền tảng) |
-| mvp mục 4.1 (H1–H5) | 2026-11-05: zip RC1 `7824259`, hai máy Windows thật qua Wi-Fi 2,4 GHz (mục 6.1) | **ĐẠT** cả năm tiêu chí (mục 6) |
-| Chuyền tay nội bộ nhóm nhiều máy & Web LAN Hub 1→4 | 2026-12-06: 5 `Node` loopback (tệp 32 MiB, `K5`) và Web LAN Hub `1→4` (8 MiB, `_HostChunkCache`; mục 19) | **ĐẠT trên loopback:** máy gửi giảm phát từ **4,00×** xuống trung vị **1,094×** (**35,0 MiB** thay vì **128,0 MiB**, tiết kiệm **72,7%**), cache đỉnh **16,0 MiB/node**, cắt 1 máy giữa chừng vẫn hoàn tất **3/3** SHA-256 100%, Host cache hit **75,0%**; đo nhiều PC thật qua Wi-Fi để sau |
-| Nhận nhiều tệp nhỏ (`storage_finalize` + `verified.log` + `fast_small`) | 2026-12-14: Windows 11 NTFS đĩa thật (`fsync` + `MoveFileExW(WRITE_THROUGH)` + đọc kiểm F7), 1 000 tệp × 4 KiB (mục 20) | **ĐẠT (nhanh gấp 3,04×):** hoàn tất **12,92 s** (**77,4 tệp/s**) so với mốc nền **39,3 s** (~25 tệp/s), giữ nguyên F7 và `O_EXCL` chống ghi đè |
-| Nâng cấp truyền file qua Wi-Fi (`stream-v1` + `multi-stream-v1` + Web Guest Keep-Alive) | 2026-12-14: `tools/bench_wifi.py` trên Windows 11 qua proxy mô phỏng `W1-WiFi5` (RTT 10 ms ± 4 ms, đệm 64 KiB, 64 MiB lớn & 200 × 20 KiB nhỏ) + Web Guest HTTP 32 MiB (mục 21) | **ĐẠT trên giả lập Wi-Fi 5 đơn máy:** tệp lớn 64 MiB nhanh gấp **3,71×** (**19,6 MB/s** so với **5,3 MB/s**, +RSS **0,0 MB**); 200 tệp nhỏ nhanh gấp **2,89×** (**6,92 s** so với **20,02 s**, giảm kết nối TCP+TLS từ **201 → 2**); Web Guest tải xuống **101,2 MB/s**, tải lên **184,4 MB/s**, tái sử dụng Keep-Alive **50/50**; đo trên hai máy qua bộ phát Wi-Fi thật để sau |
-| Đo thực tế PC Windows ↔ Android 15 qua Wi-Fi 2,4 GHz (`multi-stream-v1`, Smart Delta `content://`, Web Guest) | 2026-12-15: Windows 11 (`Intel Wi-Fi 6 AX201`) ↔ Xiaomi `23129RAA4G` (Android 15, liên kết 72 Mbps 2,4 GHz), 32 MiB × 3 lượt, 128 MiB, 200 × 20 KiB, Smart Delta 32 MiB (đổi 2 MiB) và Web LAN Hub (mục 22) | **ĐẠT trên phần cứng thật:** tệp lớn 32 MiB trung vị **1,08 MiB/s** (sau vá **1,72 MiB/s**, đỉnh dây **2,2 MB/s** so với HTTP thô trung vị **1,49 MiB/s**, đạt `mvp N2`); Smart Delta trên MediaStore nhanh gấp **5,96×** (**3,12 s** so với **26,31 s**); 200 tệp nhỏ **22,81 s** (**8,8 tệp/s**); Web Guest tải xuống **2,00 MiB/s**, tải lên **2,28 MiB/s**; RAM/CPU đạt `mvp N3`; `H4` `force-stop` tự nối lại khớp SHA-256 100% (`mvp N4`, `N5`) |
+## 2. Tổng hợp nhanh
+
+### 2.1. Hiệu năng truyền file mới nhất (Đợt 2 — 2026-12-16)
+
+#### A. Phần cứng thật: PC Windows 11 ↔ Xiaomi Android 15 qua Wi-Fi 2,4 GHz (`72 Mbps` PHY)
+
+*Đường nền HTTP thô không mã hóa đo liền trước trên cùng liên kết: PC → Android trung vị **1,23 MiB/s** (`0,98–1,61 MiB/s`); Android → PC trung vị **2,47 MiB/s** (`2,17–2,52 MiB/s`).*
+
+| Kịch bản | Chế độ | Kết quả mới nhất | So với đường nền / Đợt 1 | Tài nguyên & toàn vẹn | Chi tiết |
+|---|---|---|---|---|---|
+| Tệp lớn `32 MiB` (3 lượt) | `multi-stream-v1` (2 luồng) | Trung vị **1,36 MiB/s** (`1,28–1,62`, đỉnh `4,18 MB/s`) | **110,6%** HTTP thô · **+25,9%** trung vị đợt 1 | SHA-256 100% (`3/3`) | [Mục 23.2](#232-đo-phần-cứng-thật-pc-windows-11--xiaomi-android-15-qua-wi-fi-24-ghz-2026-12-16) |
+| Tệp lớn `64 MiB` (2 lượt) | `multi-stream-v1` (3 luồng) | `0,99` / `1,15 MiB/s` (đỉnh **`7,27 MB/s`**) | Bão hòa đường dây 2,4 GHz bán song công | SHA-256 100% (`2/2`) | [Mục 23.2](#232-đo-phần-cứng-thật-pc-windows-11--xiaomi-android-15-qua-wi-fi-24-ghz-2026-12-16) |
+| Tệp lớn `128 MiB` (1 lượt) | `multi-stream-v1` (3 luồng) | **1,27 MiB/s** (`100,64 s`, đỉnh `3,13 MB/s`) | **103,3%** HTTP thô | Android PSS **`+5,35 MiB`** (`133,0 → 138,4 MiB`) · PC RSS `+28,26 MiB` | [Mục 23.2](#232-đo-phần-cứng-thật-pc-windows-11--xiaomi-android-15-qua-wi-fi-24-ghz-2026-12-16) |
+| Thư mục `20 × 4 MiB` (`80 MiB`) | `stream-v1` (`PIPE 24 MiB`) | **1,76 MiB/s** (`45,36 s`) | **143,1%** HTTP đơn luồng | SHA-256 100% | [Mục 23.2](#232-đo-phần-cứng-thật-pc-windows-11--xiaomi-android-15-qua-wi-fi-24-ghz-2026-12-16) |
+| Thư mục `200 × 20 KiB` | `stream-v1` + `fast_small` | **`16,99 s`** truyền (`11,78 tệp/s`) · `22,11 s` wall | **+33,9%** tốc độ truyền so với đợt 1 (`8,8 tệp/s`) | SHA-256 100%, `0` tệp tạm sót | [Mục 23.2](#232-đo-phần-cứng-thật-pc-windows-11--xiaomi-android-15-qua-wi-fi-24-ghz-2026-12-16) |
+| Smart Delta `32 MiB` sửa `2 MiB` (giữa) | `content://` `DeltaIndexStore` | **`1,96 s`** (**16,33 MiB/s** hiệu dụng) | **11,70×** full · **1,59×** đợt 1 (`3,12 s`) | Tái dùng `30 MiB`, SHA-256 100% | [Mục 23.2](#232-đo-phần-cứng-thật-pc-windows-11--xiaomi-android-15-qua-wi-fi-24-ghz-2026-12-16) |
+| Smart Delta `32 MiB` sửa `2 MiB` (đầu) | `content://` + sparse | **`2,00 s`** (**16,02 MiB/s** hiệu dụng) | **11,48×** full (`22,93 s`) | Tái dùng `30 MiB`, SHA-256 100% | [Mục 23.2](#232-đo-phần-cứng-thật-pc-windows-11--xiaomi-android-15-qua-wi-fi-24-ghz-2026-12-16) |
+| Web LAN Hub HTTP `32 MiB` | Read-ahead + gom đệm `256 KiB` | Tải xuống **2,20 MiB/s** · Tải lên **2,04 MiB/s** | Tải xuống **+10%** đợt 1 (`2,00 MiB/s`) | SHA-256 100% | [Mục 23.2](#232-đo-phần-cứng-thật-pc-windows-11--xiaomi-android-15-qua-wi-fi-24-ghz-2026-12-16) |
+
+#### B. Đĩa thật NVMe NTFS & Mô phỏng Wi-Fi 5 / Loopback (Windows 11, `i7-12800H`, Python 3.14)
+
+| Kịch bản | Môi trường | Kết quả mới nhất | Hệ số cải thiện | Ghi chú | Chi tiết |
+|---|---|---|---|---|---|
+| `L1` — Tệp lớn `64 MiB` | Giả lập `W1-WiFi5` | **19,9–23,5 MB/s** (`2,72–3,22 s`) | **3,68×–4,51×** Legacy | Xóa deadlock khối cuối, +RSS `0,0 MB` | [Mục 23.1](#231-mô-phỏng-wi-fi-5-loopback--đĩa-thật-ntfs) |
+| `S1` — `200 × 20 KiB` | Giả lập `W1-WiFi5` | **5,33 s** (**37,6 tệp/s**) | **6,33×** Legacy (`33,73 s`) | `2` TCP conns (giảm từ `201`) | [Mục 23.1](#231-mô-phỏng-wi-fi-5-loopback--đĩa-thật-ntfs) |
+| `M1` — `20 × 4 MiB` | Giả lập `W1-WiFi5` | **6,2 MB/s** (`12,82 s`) | **1,59×** Legacy (`20,37 s`) | `PIPE_MAX_BYTES = 24 MiB`, +RSS `0,0 MB` | [Mục 23.1](#231-mô-phỏng-wi-fi-5-loopback--đĩa-thật-ntfs) |
+| `G1` — `128 MiB` trực tiếp | Loopback 2 node (gồm F7) | **47,8 MB/s** (`2,68 s`) | RAM phẳng (+RSS `0,0 MB`) | F7 đa nhân, pool đệm tĩnh `3 MiB` | [Mục 23.1](#231-mô-phỏng-wi-fi-5-loopback--đĩa-thật-ntfs) |
+| `D1` — Smart Delta `32 MiB` sửa đầu | Giả lập `W1-WiFi5` | **1,09–1,15 s** (`27,9–29,5 MB/s`) | **2,09×–3,11×** Full | Sparse NTFS bỏ zero-fill | [Mục 23.1](#231-mô-phỏng-wi-fi-5-loopback--đĩa-thật-ntfs) |
+| `ReceiveDir` `1 000 × 4 KiB` | Đĩa thật NVMe NTFS | **9,83 s** (**101,7 tệp/s**) | **4,00×** mốc gốc (`39,3 s`) | `finalize_small_batch` (`15,6/16`), giữ F7 & `O_EXCL` | [Mục 23.1](#231-mô-phỏng-wi-fi-5-loopback--đĩa-thật-ntfs) |
+| `swarm-v1` gửi 1 → 4 máy | Loopback 5 node (`32 MiB`) | Máy gửi chỉ phát **1,094×** (`35,0 MiB`) | Tiết kiệm **72,7%** băng thông | Cache đỉnh `16 MiB/node`, chịu đứt 1 máy | [Mục 19](#19-chuyền-tay-nội-bộ-nhóm-nhiều-máy--web-lan-hub-14-2026-12-06) |
+
+---
+
+### 2.2. Tiến trình tối ưu qua các đợt
+
+| Hạng mục | Mốc gốc (Legacy) | Đợt 1 (2026-12-14/15) | Đợt 2 (2026-12-16) | Cải thiện tổng |
+|---|---|---|---|---|
+| `L1` `64 MiB` (`W1-WiFi5`) | `5,3 MB/s` (`12,08 s`) | `19,6 MB/s` (`3,26 s`) | **19,9–23,5 MB/s** (`2,72–3,22 s`) | **3,7×–4,5×** |
+| `S1` `200 × 20 KiB` (`W1-WiFi5`) | `20,02–33,73 s` | `6,92 s` (`28,9 tệp/s`) | **5,33 s** (**37,6 tệp/s**) | **3,8×–6,3×** |
+| `ReceiveDir` `1 000 × 4 KiB` (NTFS thật) | `39,3 s` (`~25 tệp/s`) | `12,92 s` (`77,4 tệp/s`) | **9,83 s** (**101,7 tệp/s**) | **4,00×** |
+| Smart Delta `32 MiB` sửa `2 MiB` (PC → Android thật) | `26,31 s` (`1,22 MiB/s`) | `3,12 s` (`10,26 MiB/s`) | **1,96 s** (**16,33 MiB/s**) | **13,4×** (vs không delta) / **1,59×** đợt 1 |
+| `200 × 20 KiB` (PC → Android thật) | — | `22,81 s` (`8,8 tệp/s`) | **`16,99 s`** truyền (**`11,78 tệp/s`**) | **+33,9%** tốc độ truyền |
+| Mức tăng Android PSS giữa lượt `128 MiB` | — | `+22,3 MB` (`144,2 → 166,5 MB`) | **`+5,35 MiB`** (`133,0 → 138,4 MiB`) | Giảm **76%** bộ nhớ tăng thêm |
+
+---
+
+### 2.3. Trạng thái yêu cầu phi chức năng (`mvp N1–N12` & `H1–H5`)
+
+| Mã | Hạng mục | Kết luận | Con số then chốt | Môi trường đo gần nhất | Mục |
+|---|---|---|---|---|---|
+| `mvp N1` | Khám phá thiết bị | **ĐẠT (Wi-Fi thật)** | Xuất hiện, thoát app & mất mạng đột ngột đạt trên 2 máy thật | 2 PC Windows thật qua Wi-Fi 2,4 GHz (2026-11-05) | [Mục 3](#3-mvp-n1-khám-phá) |
+| `mvp N2` | Tốc độ so với đường nền | **ĐẠT (PC ↔ Android) / CHƯA ĐỦ (SMB dây)** | PC → Android đạt **110,6%** HTTP thô (`1,36` vs `1,23 MiB/s`); 2 PC tay ~`0,96×` SMB | PC ↔ Android 15 Wi-Fi thật (2026-12-16) · 2 PC tay (2026-10-30) | [Mục 5](#5-mvp-n2-hiệu-năng-so-với-smb), [22](#22-đo-hiệu-năng-thực-tế-pc-windows--xiaomi-android-15-qua-wi-fi-24-ghz-2026-12-15), [23.2](#232-đo-phần-cứng-thật-pc-windows-11--xiaomi-android-15-qua-wi-fi-24-ghz-2026-12-16) |
+| `mvp N3` | Bộ nhớ & CPU | **ĐẠT** | GUI rảnh `146,12 MiB` / CPU `0,0%`; 10 GiB Wi-Fi & `.state` 4 TiB `+20,46 MiB`; Android `128 MiB` `+5,35 MiB` | Windows 11 + Android 15 thật (2026-11-27 → 12-16) | [Mục 4](#4-mvp-n3-bộ-nhớ), [16](#16-mvp-n3-bổ-sung-ram--cpu-giao-diện-lúc-rảnh-2026-11-20)–[18](#18-mvp-n3-bổ-sung-ram--cpu-giao-diện-lúc-rảnh-sau-nâng-cấp-v180-2026-11-27), [23.2](#232-đo-phần-cứng-thật-pc-windows-11--xiaomi-android-15-qua-wi-fi-24-ghz-2026-12-16) |
+| `mvp N4` | Nối lại khi đứt mạng | **ĐẠT (giả lập, loopback & Android `H4`)** | D5 TCP RST gửi thừa max `2,56 MiB`; loopback 1 GiB 49/49 lượt max `24,31 MiB`; Android `force-stop` nối tiếp tại `12,0 MiB` | Proxy D5 (2026-11-18) · Android 15 thật (2026-12-15) | [Mục 7](#7-mvp-n4-nối-lại), [22](#22-đo-hiệu-năng-thực-tế-pc-windows--xiaomi-android-15-qua-wi-fi-24-ghz-2026-12-15) |
+| `mvp N5` | Toàn vẹn dữ liệu (F7) | **ĐẠT** | 100% khớp SHA-256 mọi lượt đo thật & mô phỏng; phát hiện `3/3` điểm lật 1 byte ở cả khối lẫn `MerkleStream` | Loopback + đĩa thật + Android 15 thật (2026-11-20 → 12-16) | [Mục 12](#12-mvp-n5-toàn-vẹn-dữ-liệu-2026-11-20), [23](#23-nâng-cấp-hiệu-năng-truyền-file-đợt-2--desktop-android--web-guest-2026-12-16) |
+| `mvp N6` | Đồng bộ Clipboard | **ĐẠT (D6 Wi-Fi 5 & M1–M3)** | D6: `174,2 ms` (1 KiB), `290,8 ms` (1 MiB text), `785,4 ms` (9,5 MiB PNG); riêng ảnh `8192×8192` trên Qt offscreen vượt ngưỡng do mã hóa PNG | Giả lập D6 Wi-Fi 5 (2026-11-18) · Qt offscreen (2026-11-02) | [Mục 9](#9-mvp-n6-clipboard) |
+| `mvp N7` | Độ bền bỉ (Soak Test) | **ĐẠT** | `100/100` lượt liên tiếp hoàn tất trong `22,5 s`, `0` crash, `0` tệp tạm sót, RAM tăng `< 2 MiB` | 2 node loopback (2026-11-09) | [Mục 10](#10-mvp-n7-độ-tin-cậy-soak-test) |
+| `mvp N8` | Bảo mật | **ĐẠT** | `6/6` ca kiểm tấn công (TLS 1.2, chứng chỉ lạ, fuzzing, Web Guest `429`, IPC token sai) đều chặn sạch | Loopback `127.0.0.1` (2026-11-20) | [Mục 13](#13-mvp-n8-bảo-mật-2026-11-20) |
+| `mvp N9` | Quyền riêng tư (Zero-Cloud) | **ĐẠT** | `0` kết nối ngoài mạng cục bộ; `0` rò rỉ tên/nội dung file hay clipboard trong `15` tệp log/cấu hình | Loopback + `Get-NetTCPConnection` (2026-11-20) | [Mục 14](#14-mvp-n9-quyền-riêng-tư-2026-11-20) |
+| `mvp N10` | Đa nền tảng & vector dây | **ĐẠT (vector + CI 3 HĐH)** | `7/7` vector đa nền tảng + `10/10` vector `protocol_v1` + build/test tự động Windows, Linux, macOS | Vector D7 + GitHub Actions 3 HĐH (2026-11-18 → 12-16) | [Mục 11](#11-mvp-n10-đa-nền-tảng-và-bộ-vector-tương-thích-d7) |
+| `mvp N11` | Bộ cài & gỡ sạch | **CHƯA ĐỦ DỮ LIỆU** | Cỡ bộ cài dưới trần, `/CURRENTUSER` 3/3 lần cài/gỡ sạch; còn thiếu chế độ quản trị & máy sạch | Máy dev Windows 11 (2026-10-31) | [Mục 8](#8-mvp-n11-cài-đặt-cỡ-gói) |
+| `mvp N12` | Trợ năng & tương phản | **ĐẠT** | Tương phản chữ min **5,05:1**, thành phần UI min **3,93:1**; `479` test UI/a11y/phím tắt đạt | `bench_local_mvp.py` + `tests/ui/` (2026-11-20) | [Mục 15](#15-mvp-n12-trợ-năng-2026-11-20) |
+| `mvp H1–H5` | Tiêu chí MVP hackathon | **ĐẠT (5/5)** | Đạt đủ 5 tiêu chí trên 2 máy Windows thật cùng điểm phát Wi-Fi | Zip RC1 `7824259`, 2 PC Windows thật (2026-11-05) | [Mục 6](#6-mvp-hackathon-mvp-mục-41) |
+
+---
+
+### 2.4. Hạng mục còn thiếu (Chưa đo)
+
+Các kịch bản dưới đây cần thêm thiết bị/mạng vật lý nên giữ nguyên trạng thái **chưa đo**:
+
+- **Wi-Fi 5/6 băng tần 5 GHz tách biệt & LAN dây 1 Gbps / 2,5 Gbps:** Chưa có điểm phát 5 GHz/Ethernet rời để đo trần băng thông đa luồng `multi-stream-v1` và so sánh `mvp N2` chuẩn với SMB trên mạng dây.
+- **Một phần `mvp N1` & `N6` trên phần cứng rời:** Ca máy ngủ thật, mạng dây và mất gói ở 2 lần resolve đầu (`N1`); đo độ trễ clipboard thật giữa 2 máy rời (`N6`).
+- **Bộ cài `mvp N11` chế độ quản trị (rule tường lửa) trên máy Windows sạch:** Script sẵn tại `tools/bench_n11_sandbox.wsb` và `tools/bench_n11_installer.ps1`.
+- **Thiết bị macOS / Linux vật lý rời & nhiều PC thật cho `swarm-v1`:** Hiện đã kiểm tự động trên CI 3 HĐH và loopback 5 node.
+
+---
+
+### 2.5. Lệnh chạy lại nhanh & Mục lục chi tiết
+
+```powershell
+# Bộ đo Wi-Fi 5 mô phỏng + mở rộng (L1, S1, M1, G1, D1, WG1)
+.\.venv\Scripts\python.exe tools\bench_wifi.py --extended
+
+# Bộ đo nhanh cục bộ cho N3, N5, N8, N9, N12
+.\.venv\Scripts\python.exe tools\bench_local_mvp.py
+
+# Bộ đo giả lập ổ chậm (D4) và mạng/vector (D5, D6, D7)
+.\.venv\Scripts\python.exe tools\bench_d4_disk.py
+.\.venv\Scripts\python.exe tools\bench_d5_d6_d7_sim.py
+```
+
+<details>
+<summary>Mục lục toàn bộ 23 mục đo chi tiết (bấm để mở)</summary>
+
+- **Yêu cầu phi chức năng cốt lõi:** [Mục 3 (N1 Khám phá)](#3-mvp-n1-khám-phá) · [Mục 4 (N3 Bộ nhớ)](#4-mvp-n3-bộ-nhớ) · [Mục 5 (N2 So với SMB)](#5-mvp-n2-hiệu-năng-so-với-smb) · [Mục 6 (MVP H1–H5)](#6-mvp-hackathon-mvp-mục-41) · [Mục 7 (N4 Nối lại)](#7-mvp-n4-nối-lại) · [Mục 8 (N11 Cài đặt)](#8-mvp-n11-cài-đặt-cỡ-gói) · [Mục 9 (N6 Clipboard)](#9-mvp-n6-clipboard) · [Mục 10 (N7 Soak Test)](#10-mvp-n7-độ-tin-cậy-soak-test) · [Mục 11 (N10 Vector đa nền tảng)](#11-mvp-n10-đa-nền-tảng-và-bộ-vector-tương-thích-d7)
+- **Kiểm chứng cục bộ & tối ưu bộ nhớ:** [Mục 12 (N5 Toàn vẹn)](#12-mvp-n5-toàn-vẹn-dữ-liệu-2026-11-20) · [Mục 13 (N8 Bảo mật)](#13-mvp-n8-bảo-mật-2026-11-20) · [Mục 14 (N9 Quyền riêng tư)](#14-mvp-n9-quyền-riêng-tư-2026-11-20) · [Mục 15 (N12 Trợ năng)](#15-mvp-n12-trợ-năng-2026-11-20) · [Mục 16 (N3 GUI rảnh)](#16-mvp-n3-bổ-sung-ram--cpu-giao-diện-lúc-rảnh-2026-11-20) · [Mục 17 (N3 Gộp `.state` 4 TiB)](#17-mvp-n3-bổ-sung-gộp-state-dạng-streaming--pr-24-2026-11-21) · [Mục 18 (N3 GUI rảnh v1.8.0)](#18-mvp-n3-bổ-sung-ram--cpu-giao-diện-lúc-rảnh-sau-nâng-cấp-v180-2026-11-27)
+- **Hiệu năng truyền file & đo phần cứng Android:** [Mục 19 (Swarm 1→4 & Web LAN Hub)](#19-chuyền-tay-nội-bộ-nhóm-nhiều-máy--web-lan-hub-14-2026-12-06) · [Mục 20 (Đĩa nhận 1 000 tệp nhỏ)](#20-tối-ưu-đĩa-nhận-thư-mục-nhiều-tệp-nhỏ-2026-12-14) · [Mục 21 (Nâng cấp Wi-Fi đợt 1)](#21-nâng-cấp-hiệu-năng-truyền-file-qua-wi-fi-stream-v1-multi-stream-v1-web-guest-keep-alive--2026-12-14) · [Mục 22 (Đo thật PC ↔ Android 15 đợt 1)](#22-đo-hiệu-năng-thực-tế-pc-windows--xiaomi-android-15-qua-wi-fi-24-ghz-2026-12-15) · [Mục 23 (Nâng cấp đợt 2 & đo thật PC ↔ Android 15)](#23-nâng-cấp-hiệu-năng-truyền-file-đợt-2--desktop-android--web-guest-2026-12-16)
+
+</details>
+
+---
 
 ## 3. mvp N1: Khám phá
 
@@ -1634,6 +1715,50 @@ Thay cho việc phải kiểm tra thủ công trên từng cặp máy vật lý 
 | Tắt đột ngột app nhận (`H4`, `mvp N4`) | `am force-stop` Android ở `37,5%` của tệp `32 MiB` rồi mở lại | 1 | PC chuyển `reconnecting`, mở lại app tự nối tiếp từ `12,0 MiB`, không về `0` | SHA-256 khớp 100%, sạch `zcl_teleport_stg` | **ĐẠT (`mvp N4`, `H4`)** |
 
 - **Kết luận:** Trên phần cứng Wi-Fi 2,4 GHz thật, `multi-stream-v1` đạt tới **115%** tốc độ HTTP đơn luồng không mã hóa (và trung vị đạt ngưỡng `mvp N2`), Smart Delta qua `MediaStore` (`content://`) rút thời gian cập nhật tệp `32 MiB` xuống còn **1/6**, toàn bộ kiểm tra toàn vẹn SHA-256, nối lại sau `force-stop` và chạy nền khi tắt màn hình Android 15 đều đạt.
+
+---
+
+## 23. Nâng cấp hiệu năng truyền file đợt 2 — Desktop, Android & Web Guest (2026-12-16)
+
+- **Mục tiêu:** Giải quyết các nút thắt còn lại trên cả 3 nhánh: sửa deadlock đọc khối cuối ở `_remaining_unread_blocks` (`multi-stream-v1`), mở khóa pipeline tệp cỡ vừa (`PIPE_MAX_BYTES = 24 MiB`, `PIPE_MAX_FILES = 16`), tinh chỉnh tầng mạng Desktop (`LISTENER_READER_LIMIT = 512 KiB`, gộp header + payload đầu, bỏ `drain()`/`idle.reschedule()` thừa, `ValidatedFileSizes`), đọc nguồn 1-shot + read-ahead 2 khối, `Reread` F7 đa nhân (pool tĩnh 3 MiB), Smart Delta sparse + băm song song, lô `finalize_small_batch` 16 tệp nhỏ, read-ahead & upload gom đệm Web Guest, cùng gói tối ưu Android (`verified.log` + checkpoint 16 tệp, `FileUtils.copy` kernel, tái sử dụng buffer `verifyOnDisk`, gối đầu đọc/băm `select`, sửa gói 45 B `BufferedOutputStream`, 3 luồng TCP stagger 60 ms và throttle UI 160 ms).
+
+### 23.1. Mô phỏng Wi-Fi 5, Loopback & đĩa thật NTFS
+
+- **Môi trường & giới hạn:** Windows 11, CPU Intel Core i7-12800H (14 nhân / 20 luồng), RAM 16 GiB, Python 3.14.5 (64-bit), `teleport 1.13.0` (`fbc65bc1` + bản nâng cấp đợt 2), ổ NVMe NTFS thật (có Windows Defender Real-Time Protection); chạy `tools/bench_wifi.py --extended` và phép đo `ReceiveDir` trực tiếp `1 000 × 4 KiB`. Mạng dây LAN 1 Gbps/2,5 Gbps vật lý giữ trạng thái **chưa đo**.
+
+| Kịch bản | Mốc trước nâng cấp (`fbc65bc1` / mục 20) | Sau nâng cấp đợt 2 | Hệ số / Ghi chú |
+|---|---|---|---|
+| `L1` — `64 MiB` qua `W1-WiFi5` | `1,8 MB/s` (`34,78 s`, 5 TCP conns — dính deadlock khối cuối) / Legacy `5,4 MB/s` | **19,9–23,5 MB/s** (`2,72–3,22 s`, 4 TCP conns, +RSS **0,0 MB**) | **3,68×–4,51×** Legacy (xóa deadlock 30 s), SHA-256 100% |
+| `S1` — `200 × 20 KiB` qua `W1-WiFi5` | Legacy `33,73 s` (`5,9 tệp/s`, 201 TCP conns) | **5,33 s** (**37,6 tệp/s**, 2 TCP conns) | **6,33×** nhanh hơn Legacy, SHA-256 100% |
+| `M1` — `20 × 4 MiB` (tệp cỡ vừa) qua `W1-WiFi5` | Legacy `3,9 MB/s` (`20,37 s`, 21 TCP conns) | **6,2 MB/s** (`12,82 s`, 2 TCP conns, +RSS **0,0 MB**) | **1,59×** nhanh hơn Legacy nhờ `PIPE_MAX_BYTES = 24 MiB` |
+| `G1` — `128 MiB` loopback trực tiếp (2 node chung tiến trình, gồm F7 `Reread`) | — | **47,8 MB/s** (`2,68 s`, +RSS **0,0 MB**) | Đỉnh RAM phẳng (`mvp N3`), F7 đa nhân 3 MiB pool |
+| `D1` — Smart Delta `32 MiB` sửa `2 MiB` đầu tệp (`W1-WiFi5`) | Full `2,40–3,38 s` | **1,09–1,15 s** (**27,9–29,5 MB/s** hiệu dụng) | **2,09×–3,11×** nhanh hơn Full, sparse bỏ zero-fill |
+| `ReceiveDir` đĩa thật NTFS `1 000 × 4 KiB` (`finalize_small_batch` + F7 + `O_EXCL`) | `39,3 s` (mốc gốc) / `12,92 s` (`77,4 tệp/s`, mục 20) | **9,83 s** (**101,7 tệp/s**) | **4,00×** mốc gốc, **1,31×** so với mục 20; tỷ lệ gom lô end-to-end đạt **15,6 / 16** tệp/lô |
+| `WG1` — Web Guest HTTP (`32 MiB` + 50 req Keep-Alive) | Keep-Alive 50/50 | Tải xuống **61,5 MB/s**, tải lên **100,4 MB/s** (tải đồng thời lúc đo mở rộng), Keep-Alive **50/50** | Read-ahead download/ZIP + upload gom đệm 256 KiB, SHA-256 100% |
+
+### 23.2. Đo phần cứng thật PC Windows 11 ↔ Xiaomi Android 15 qua Wi-Fi 2,4 GHz (2026-12-16)
+
+- **Môi trường & đường nền mạng:**
+  - Máy gửi: Windows 11, Intel Core i7-12800H, 16 GiB RAM, Python 3.14.5, `Intel(R) Wi-Fi 6 AX201` (`192.168.1.3`), mã nguồn đợt 2 trên nền `fbc65bc1`.
+  - Máy nhận: **Xiaomi `23129RAA4G`** (Android 15 / API 35, `192.168.1.2`), cài APK debug build trực tiếp từ nhánh đợt 2 (`:ui:assembleDebug`), bật tự động nhận file; cùng điểm phát Wi-Fi 2,4 GHz (`2447 MHz`, `802.11n`, tốc độ liên kết PHY `72 Mbps` bán song công, RSSI `-59 dBm`).
+  - **Đường nền HTTP thô không mã hóa (`http.server` Python ↔ `/system/bin/curl` Android, `32 MiB` × 3 lượt, đo ngay trước lượt Teleport):**
+    - PC → Android: `1,61` / `0,98` / `1,23 MiB/s` (trung vị **1,23 MiB/s**).
+    - Android → PC: `2,47` / `2,17` / `2,52 MiB/s` (trung vị **2,47 MiB/s**).
+  - Giới hạn: đo trên Wi-Fi 2,4 GHz một băng tần (`72 Mbps` PHY); băng tần 5 GHz (`Wi-Fi 5/6`) tách biệt giữ trạng thái **chưa đo**.
+
+| Kịch bản | Chế độ & thông số | Số lượt | Kết quả đo thực tế (`active` / `wall`) | So với đường nền / Mục 22 | Toàn vẹn & tài nguyên | Kết luận |
+|---|---|---|---|---|---|---|
+| `T1` — Tệp lớn `32 MiB` (PC → Android) | `multi-stream-v1` (2 luồng TCP + F7 + `FileUtils.copy`) | 3 | `1,36` / `1,28` / `1,62 MiB/s` (trung vị **1,36 MiB/s**, `19,73–24,93 s`, đỉnh `4,18 MB/s`) | **110,6%** HTTP thô (`1,23 MiB/s`); **+25,9%** trung vị mục 22 (`1,08 MiB/s`) | SHA-256 khớp `3/3` (`mvp N5`) | **ĐẠT (`mvp N2`)** |
+| `T2` — Tệp lớn `64 MiB` (PC → Android) | `multi-stream-v1` (**3 luồng TCP**, stagger `60 ms`) | 2 | `0,99` / `1,15 MiB/s` (`64,82 s` / `55,46 s`, đỉnh dây **`5,22–7,27 MB/s`**) | Bão hòa airtime Wi-Fi 2,4 GHz `72 Mbps` | SHA-256 khớp `2/2` (`mvp N5`) | **ĐẠT** |
+| `T3` — Tệp lớn `128 MiB` + đo RAM/PSS | `multi-stream-v1` (3 luồng TCP) | 1 | **1,27 MiB/s** (`100,64 s`, đỉnh `3,13 MB/s`) | **103,3%** HTTP thô | PC RSS: `63,04 → 91,30 MiB` (**`+28,26 MiB`**); Android PSS: `133,00 → 138,35 MiB` (**`+5,35 MiB`**, giảm **76%** so với `+22,3 MB` mục 22); SHA-256 100% | **ĐẠT (`mvp N2`, `N3`)** |
+| `T4` — Thư mục `20 × 4 MiB` (`80 MiB`) | `stream-v1` (`PIPE_MAX_BYTES = 24 MiB`) + `verified.log` | 1 | **1,76 MiB/s** (`45,36 s` active / `45,93 s` wall) | **143,1%** HTTP đơn luồng (`1,23 MiB/s`) | SHA-256 khớp 100% | **ĐẠT** |
+| `T5` — Thư mục `200 × 20 KiB` (`4 MiB`) | `stream-v1` + `fast_small` + `verified.log` (checkpoint 16 tệp) | 1 | **`16,99 s`** truyền (**`11,78 tệp/s`**) · `22,11 s` tổng wall | Nhanh hơn **+33,9%** ở pha truyền+ghi+MediaStore so với mục 22 (`22,81 s`, `8,8 tệp/s`) | Đủ `200/200` tệp, SHA-256 khớp 100%, `0` tệp tạm sót | **ĐẠT** |
+| `T6a` — Smart Delta `32 MiB` sửa `2 MiB` (giữa) | `content://` `DeltaIndexStore`, bỏ `flushPendingSync` trung gian | 1 | **`1,96 s`** (**16,33 MiB/s** hiệu dụng; bản đầy đủ `22,93 s`) | Nhanh gấp **11,70×** gửi đầy đủ và **1,59×** so với mục 22 (`3,12 s`) | Tái dùng `30 MiB` (`31 457 280 B`), SHA-256 100% | **ĐẠT** |
+| `T6b` — Smart Delta `32 MiB` sửa `2 MiB` (đầu) | `content://` + băm song song + sparse | 1 | **`2,00 s`** (**16,02 MiB/s** hiệu dụng) | Nhanh gấp **11,48×** gửi đầy đủ | Tái dùng `30 MiB` (`31 457 280 B`), SHA-256 100% | **ĐẠT** |
+| `T7` — Web LAN Hub HTTP (`32 MiB`, PC ↔ Android) | `curl` Android tới `http://192.168.1.3:17777` (PIN + cookie, read-ahead & upload đệm `256 KiB`) | 1 mỗi chiều | Tải xuống **2,20 MiB/s** (`14,58 s`); Tải lên **2,04 MiB/s** (`15,68 s`) | Tải xuống tăng **+10%** so với mục 22 (`2,00 MiB/s`) và đạt **178,9%** HTTP thô đơn giản | SHA-256 khớp 100%, sạch `zcl_teleport_stg` (`0` tệp sót) | **ĐẠT** |
+
+- **Kết luận đợt 2:** Trên cả mô phỏng Wi-Fi 5, đĩa thật NVMe NTFS lẫn phần cứng thật PC Windows 11 ↔ Xiaomi Android 15 qua Wi-Fi 2,4 GHz, toàn bộ tiêu chí `mvp N2` (phần PC ↔ Android), `mvp N3`, `mvp N4`, `mvp N5` và F7 đều **ĐẠT**. Đáng chú ý nhất trên phần cứng thật: Smart Delta `32 MiB` rút từ `3,12 s` xuống **`1,96 s`** (**16,33 MiB/s** hiệu dụng), bộ nhớ Android PSS tăng giữa lượt `128 MiB` giảm từ `+22,3 MB` xuống chỉ còn **`+5,35 MiB`**, thư mục tệp cỡ vừa `20 × 4 MiB` đạt **`1,76 MiB/s`** (**143%** HTTP đơn luồng) và pha truyền `200 × 20 KiB` tăng lên **`11,78 tệp/s`**.
+
 
 
 

@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from teleport.core.bitfield import Bitfield
-from teleport.core.blocks import DIGEST_SIZE, MAX_BLOCKS, block_count
+from teleport.core.blocks import BLOCK_SIZE, DIGEST_SIZE, MAX_BLOCKS, block_count
 from teleport.core.messages import (
     CAP_MULTI_STREAM_V1,
     CAP_STREAM_V1,
@@ -30,6 +30,7 @@ from teleport.core.transfer_types import (
     MULTI_STREAM_MIN_BYTES,
     PIPE_MAX_BYTES,
     PIPE_MAX_FILES,
+    SMALL_FINALIZE_BATCH,
     CheckSource,
     ClearBlocks,
     CloseDataStreams,
@@ -243,6 +244,7 @@ def stream_resync_recv(engine: TransferEngine, peer: _Peer, t: _Recv, now: float
     """Đồng bộ lại sau khi nối lại kênh điều khiển / gỡ tạm dừng / phục hồi luồng bị đứt."""
     if not t.stream_mode:
         return
+    stream_try_finalize(engine, peer, t, flush=True)
     engine._emit(CloseDataStreams(peer.device_id, t.key.transfer_id))
     t.stream_seq = 0
     t.stream_retry_msg = None
@@ -517,24 +519,77 @@ def stream_reread_done(
         stream_resync_recv(engine, peer, t, now)
 
 
-def stream_try_finalize(engine: TransferEngine, peer: _Peer, t: _Recv) -> None:
-    """Phát `Finalize` đúng thứ tự tăng dần `t.next_finalize` để `transfer.json.verified` luôn đơn điệu."""
-    pf = t.pipe.get(t.next_finalize)
-    if pf is None or not pf.reread_ok or pf.finalizing:
+def stream_try_finalize(engine: TransferEngine, peer: _Peer, t: _Recv, *, flush: bool = False) -> None:
+    """Phát `Finalize` đúng thứ tự tăng dần `t.next_finalize` để `transfer.json.verified` luôn đơn điệu.
+
+    Với chuỗi tệp nhỏ `fast_small` (`0 < size <= BLOCK_SIZE`, không phải thư mục) liền kề nhau:
+    khi các tệp nhỏ kế tiếp trong `t.pipe` đã bắt đầu nhận dữ liệu từ peer, đợi chúng hoàn tất
+    `Reread` để phát đồng loạt tối đa `SMALL_FINALIZE_BATCH` lệnh `Finalize` (tránh chia vụn lô
+    thành 2–3 tệp). Nếu tệp kế tiếp chưa có dữ liệu nào (peer cũ chờ `Verified` từng tệp) hoặc
+    `flush=True`, xả ngay các tệp đã `reread_ok` để không bao giờ deadlock.
+    """
+    first = t.pipe.get(t.next_finalize)
+    if first is None or not first.reread_ok:
         return
-    pf.finalizing = True
-    entry = t.offer.files[pf.file_index]
-    engine._emit(
-        Finalize(
-            peer.device_id,
-            t.key.transfer_id,
-            pf.file_index,
-            t.names[pf.file_index],
-            entry.mtime,
-            rel_path=entry.rel_path,
-            is_dir=entry.is_dir,
+    first_entry = t.offer.files[first.file_index]
+    is_small = not first_entry.is_dir and 0 < first_entry.size <= BLOCK_SIZE
+    if not is_small:
+        if first.finalizing:
+            return
+        first.finalizing = True
+        engine._emit(
+            Finalize(
+                peer.device_id,
+                t.key.transfer_id,
+                first.file_index,
+                t.names[first.file_index],
+                first_entry.mtime,
+                rel_path=first_entry.rel_path,
+                is_dir=first_entry.is_dir,
+            )
         )
-    )
+        return
+
+    # Đếm chuỗi tệp nhỏ liền kề đã `reread_ok` từ `t.next_finalize` trở đi.
+    ready: list[_PipeFile] = []
+    idx = t.next_finalize
+    limit = t.next_finalize + SMALL_FINALIZE_BATCH
+    while idx < limit:
+        pf = t.pipe.get(idx)
+        if pf is None:
+            break
+        entry = t.offer.files[pf.file_index]
+        if entry.is_dir or not (0 < entry.size <= BLOCK_SIZE):
+            break
+        if pf.reread_ok:
+            ready.append(pf)
+            idx += 1
+            continue
+        # Tệp nhỏ liền sau chưa `reread_ok`: chỉ đợi gom đủ lô nếu peer thực sự đã đẩy dữ liệu cho nó.
+        if (
+            not flush
+            and not t.paused
+            and not any(p.finalizing for p in ready)
+            and (pf.have_count > 0 or bool(pf.pending) or pf.root is not None or pf.rereading)
+        ):
+            return
+        break
+
+    for pf in ready:
+        if not pf.finalizing:
+            entry = t.offer.files[pf.file_index]
+            pf.finalizing = True
+            engine._emit(
+                Finalize(
+                    peer.device_id,
+                    t.key.transfer_id,
+                    pf.file_index,
+                    t.names[pf.file_index],
+                    entry.mtime,
+                    rel_path=entry.rel_path,
+                    is_dir=entry.is_dir,
+                )
+            )
 
 
 def stream_finalized(
