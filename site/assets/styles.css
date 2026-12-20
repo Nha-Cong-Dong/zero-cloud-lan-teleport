@@ -72,35 +72,28 @@ html { scroll-behavior: smooth; }
   }
 }
 
-/* Selection styling & prevent accidental highlighting on UI chrome */
+/* Selection styling: disable selection across UI by default, allow only copy-worthy content */
 ::selection {
   background: color-mix(in srgb, var(--mint) 26%, transparent);
   color: var(--text);
 }
-header.top,
-.eyebrow,
-h1,
-.zero,
-.btn,
-.icon-btn,
-.zoom-btn,
-.phase-btn,
-.tabs,
-.scene,
-.marquee-strip,
-.path-viz,
-.delta-viz,
-.app-frame-bar,
-.tag-row,
-.section-wm,
-details > summary,
-.back-top,
-.toast,
-.lightbox-bar,
-.intro-scene,
-img,
-svg,
-canvas {
+html,
+body {
+  user-select: none;
+  -webkit-user-select: none;
+}
+code,
+pre,
+kbd,
+.faq-body,
+.note,
+input,
+textarea,
+[contenteditable="true"] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.delta-viz code {
   user-select: none;
   -webkit-user-select: none;
 }
