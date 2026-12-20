@@ -17,7 +17,7 @@ import time
 import urllib.parse
 import zlib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from teleport.core.filenames import sanitize_filename, sanitize_rel_path
 from teleport.net.web_guest_assets import WEB_GUEST_HTML
@@ -39,6 +39,14 @@ from teleport.net.web_guest_types import (
     _dos_timestamp,
 )
 from teleport.net.web_hub_assets import WEB_HUB_CSS, WEB_HUB_JS
+
+
+def _open_read_binary(path: Path) -> BinaryIO:
+    return path.open("rb")
+
+
+def _open_write_binary(path: Path) -> BinaryIO:
+    return path.open("wb")
 
 
 def _read_at_offset(fh: Any, offset: int, length: int) -> bytes:
@@ -504,7 +512,7 @@ async def _serve_file_download(
             blk = self._chunk_cache.get(cache_key)
             if blk is None:
                 if fh is None:
-                    fh = await asyncio.to_thread(open, path, "rb")
+                    fh = await asyncio.to_thread(_open_read_binary, path)
                 c_start = chunk_idx * _HOST_CACHE_CHUNK
                 c_len = min(_HOST_CACHE_CHUNK, max(0, st.st_size - c_start))
                 blk = await asyncio.to_thread(_read_at_offset, fh, c_start, c_len)
@@ -587,7 +595,7 @@ async def _serve_zip_stream(
 
         crc = 0
         file_size = 0
-        fh_zip = await asyncio.to_thread(open, file_path, "rb")
+        fh_zip = await asyncio.to_thread(_open_read_binary, file_path)
         try:
             while not self._closed and file_size < expected_size:
                 to_read = min(CHUNK_SIZE, expected_size - file_size)
@@ -956,7 +964,7 @@ async def _handle_post(
     received = 0
 
     try:
-        fh_up = await asyncio.to_thread(open, temp_path, "wb")
+        fh_up = await asyncio.to_thread(_open_write_binary, temp_path)
         write_task: asyncio.Task[None] | None = None
         last_prog_t = time.monotonic()
         last_prog_bytes = 0

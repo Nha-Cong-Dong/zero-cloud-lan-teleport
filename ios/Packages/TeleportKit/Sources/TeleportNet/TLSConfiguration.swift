@@ -57,7 +57,6 @@ public enum TLSConfiguration {
         sec_protocol_options_set_max_tls_protocol_version(secOpts, .TLSv13)
         sec_protocol_options_set_tls_tickets_enabled(secOpts, false)
         sec_protocol_options_set_peer_authentication_required(secOpts, false)
-        sec_protocol_options_set_peer_authentication_optional(secOpts, true)
 
         if let secId = sec_identity_create(secIdentity) {
             sec_protocol_options_set_local_identity(secOpts, secId)
