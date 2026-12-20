@@ -8,11 +8,15 @@ import os
 import stat
 import struct
 import sys
+from collections.abc import Sequence
+from concurrent.futures import Future
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from teleport.app.storage_fs import (
+    _HASH_POOL_WORKERS,
     _errno_name,
+    _get_hash_pool,
     _has_reparse_point,
     _identity,
     _is_plain_file,
@@ -185,6 +189,170 @@ def finalize(
     return path
 
 
+def finalize_small_batch(
+    self: ReceiveDir,
+    items: Sequence[tuple[PartFile, str, int | None, str]],
+) -> list[Path]:
+    """Đưa một lô tệp nhỏ `fast_small` (`NORMAL`, liên tiếp) ra thư mục nhận trong 1 rào cản bền.
+
+    Thứ tự đảm bảo an toàn mất điện cứng:
+    1. `fsync` song song mọi `.part` trên `_get_hash_pool()` trước khi đổi tên (không bao giờ tạo
+       tệp đích 0 byte hay hỏng nội dung nếu mất điện giữa lô).
+    2. Giữ chỗ `O_CREAT | O_EXCL` và đổi tên nguyên tử cho từng tệp; chỉ tệp cuối lô dùng
+       `MOVEFILE_WRITE_THROUGH` trên Windows (xả journal NTFS 1 lượt), POSIX bỏ `_sync_root()` giữa lô.
+    3. Một lần `_sync_root()` (POSIX) + một lần ghi nguyên tử `transfer.json` (`verified = last + 1`).
+    """
+    import teleport.app.storage as _storage
+
+    self._ensure_open()
+    if not items:
+        return []
+    if len(items) == 1:
+        part0, name0, mtime0, rel0 = items[0]
+        return [self.finalize(part0, name0, mtime_ms=mtime0, rel_path=rel0, is_dir=False)]
+
+    temp = items[0][0]._temp
+    expected_idx = temp._record.verified
+    for part, name, mtime_ms, _rel_path in items:
+        if not isinstance(part, PartFile) or part._temp is not temp or part._temp._owner is not self:
+            raise ValueError("mọi part trong lô phải thuộc cùng một TransferTemp và ReceiveDir")
+        if not part._fast_small or part.mode is not ResumeMode.NORMAL:
+            raise ValueError("finalize_small_batch chỉ áp dụng cho tệp fast_small ở chế độ NORMAL")
+        if part._closed or part._finalized or part._fd is None:
+            raise ValueError("part đã đóng hoặc đã finalize")
+        if mtime_ms is not None and (type(mtime_ms) is not int or mtime_ms < 0):
+            raise ValueError("mtime_ms phải là None hoặc số nguyên ≥ 0")
+        if not isinstance(name, str):
+            raise TypeError("name phải là chuỗi")
+        if part.file_index != expected_idx:
+            raise ValueError("các tệp trong lô phải có file_index liên tiếp từ verified")
+        if os.fstat(part._fd).st_size != part.size:
+            raise StorageError(f"{part._label()}: .part không đúng kích thước, không đổi tên")
+        expected_idx += 1
+
+    # Bước 1: đặt mtime (POSIX) và `fsync` song song các `.part` chưa bền, rồi đóng toàn bộ fd.
+    if sys.platform != "win32":
+        for part, _name, mtime_ms, _rel_path in items:
+            if mtime_ms is not None and part._fd is not None:
+                _set_mtime(part._fd, mtime_ms, part)
+    to_sync: list[tuple[PartFile, int]] = []
+    for part, _name, _mtime_ms, _rel_path in items:
+        fd = part._fd
+        assert fd is not None
+        already_synced = part._synced_end == part.size and not part._sync_failed
+        if not already_synced:
+            to_sync.append((part, fd))
+    try:
+        if len(to_sync) >= 2 and _HASH_POOL_WORKERS > 1:
+            pool = _get_hash_pool()
+            futs: list[tuple[PartFile, Future[None]]] = [
+                (part, pool.submit(_storage._full_fsync, fd)) for part, fd in to_sync
+            ]
+            first_err: BaseException | None = None
+            for part, fut in futs:
+                try:
+                    fut.result()
+                    part._synced_end = part.size
+                except BaseException as exc:
+                    part._sync_failed = True
+                    if first_err is None:
+                        first_err = exc
+            if first_err is not None:
+                raise first_err
+        else:
+            for part, fd in to_sync:
+                try:
+                    _storage._full_fsync(fd)
+                    part._synced_end = part.size
+                except OSError:
+                    part._sync_failed = True
+                    raise
+    finally:
+        for part, _name, _mtime_ms, _rel_path in items:
+            part._close_fd()
+
+    if sys.platform == "win32":
+        for part, _name, mtime_ms, _rel_path in items:
+            if not self._part_unchanged(part):
+                raise StorageError(f"{part._label()}: .part đã bị thay, không đổi tên")
+            if mtime_ms is not None:
+                _set_mtime(part._path, mtime_ms, part)
+
+    # Bước 2: đổi tên không ghi đè cho cả lô (chỉ tệp cuối dùng WRITE_THROUGH trên Windows).
+    paths: list[Path] = []
+    last_pos = len(items) - 1
+    for i, (part, name, _mtime_ms, rel_path) in enumerate(items):
+        prefix = ""
+        target_name = name
+        sub_dir: Path | None = None
+        if rel_path:
+            clean_rel = sanitize_rel_path(rel_path)
+            if "/" in clean_rel:
+                dir_part, base = clean_rel.rsplit("/", 1)
+                sub_dir = self._root / dir_part
+                sub_dir.mkdir(parents=True, exist_ok=True)
+                prefix = dir_part + "/"
+                target_name = base
+            else:
+                target_name = clean_rel
+        taken = temp._taken_cache.get(prefix)
+        if taken is None:
+            entries = os.listdir(sub_dir) if sub_dir is not None else self._list_root()
+            taken = {dedupe_key(entry) for entry in entries}
+            temp._taken_cache[prefix] = taken
+        candidate = self._place(
+            part,
+            target_name,
+            taken,
+            prefix=prefix,
+            write_through=(i == last_pos),
+            sync_dir=False,
+        )
+        taken.add(dedupe_key(candidate.rsplit("/", 1)[-1]))
+        path = self._root / candidate
+        _storage._after_replace(path)
+        paths.append(path)
+
+    # Bước 3: 1 lần đồng bộ thư mục (POSIX) + 1 lần ghi bền trạng thái `verified` cho cả lô.
+    # Với lượt lớn (> 64 tệp), dùng `verified.log` 4 byte giữa các mốc checkpoint 64 tệp để tránh
+    # viết lại toàn bộ `transfer.json` O(N²) sau mỗi lô 16 tệp.
+    self._sync_root()
+    last_part = items[-1][0]
+    old = temp._record
+    verified = last_part.file_index + 1
+    total = len(old.offer.files)
+    done = verified == total
+    new = TransferRecord(
+        receiver=old.receiver,
+        sender=old.sender,
+        offer=old.offer,
+        verified=verified,
+        done_at=_storage._utc_now() if done else None,
+    )
+    batch_checkpoint = VERIFIED_CHECKPOINT_INTERVAL * 4
+    use_append_log = not done and total > batch_checkpoint and (verified % batch_checkpoint) != 0
+    if use_append_log:
+        temp._check_dir()
+        if temp._verified_fd is None:
+            temp._verified_fd = temp._ref().open(
+                VERIFIED_LOG_NAME, _VERIFIED_LOG_FLAGS, mode=_STATE_FILE_MODE
+            )
+        _write_all(temp._verified_fd, struct.pack(">I", verified))
+        _storage._full_fsync(temp._verified_fd)
+        temp._record = new
+    else:
+        temp._record_identity = _write_atomic_in(temp, TRANSFER_RECORD_NAME, [encode_transfer_record(new)])
+        temp._record = new
+        if temp._verified_fd is not None:
+            temp._close_verified_log()
+            with contextlib.suppress(OSError):
+                temp._ref().unlink(VERIFIED_LOG_NAME)
+    _storage._after_record(paths[-1])
+    for part, _name, _mtime_ms, _rel_path in items:
+        self._drop_state(part)
+    return paths
+
+
 def _flush_part(self: ReceiveDir, part: PartFile, fd: int, mtime_ms: int | None) -> None:
     """F1: đặt `mtime`, `fsync` rồi đóng `.part` (Windows: đặt `mtime` sau khi đóng và kiểm lại).
 
@@ -226,7 +394,16 @@ def _list_root(self: ReceiveDir) -> list[str]:
         os.close(fd)
 
 
-def _place(self: ReceiveDir, part: PartFile, name: str, taken: set[str], *, prefix: str = "") -> str:
+def _place(
+    self: ReceiveDir,
+    part: PartFile,
+    name: str,
+    taken: set[str],
+    *,
+    prefix: str = "",
+    write_through: bool = True,
+    sync_dir: bool = True,
+) -> str:
     """Bước 1–5: chọn tên, `TARGET`, giữ chỗ, kiểm lại, `RESERVED`, đổi tên. Trả tên cuối."""
     import teleport.app.storage as _storage
 
@@ -290,7 +467,7 @@ def _place(self: ReceiveDir, part: PartFile, name: str, taken: set[str], *, pref
             fallback = True
             n = 0
             continue
-        if self._reserve_and_replace(part, candidate, fd):
+        if self._reserve_and_replace(part, candidate, fd, write_through=write_through, sync_dir=sync_dir):
             return candidate
         taken.add(key)  # F7: file giữ chỗ đã khác đi → để nguyên, chọn tên mới
         n += 1
@@ -318,7 +495,15 @@ def _candidate(self: ReceiveDir, name: str, n: int, *, prefix: str = "", fallbac
     raise PathTooLongError("đường dẫn thư mục nhận quá dài: không còn chỗ cho tên file")
 
 
-def _reserve_and_replace(self: ReceiveDir, part: PartFile, candidate: str, fd: int) -> bool:
+def _reserve_and_replace(
+    self: ReceiveDir,
+    part: PartFile,
+    candidate: str,
+    fd: int,
+    *,
+    write_through: bool = True,
+    sync_dir: bool = True,
+) -> bool:
     """Bước 3–5 với file giữ chỗ vừa tạo (`fd`). False: file giữ chỗ đã khác đi, chọn tên mới.
 
     Lỗi khi chưa đổi tên xong → xóa file giữ chỗ nếu nó vẫn là của mình (sau khi đã quên
@@ -339,7 +524,8 @@ def _reserve_and_replace(self: ReceiveDir, part: PartFile, candidate: str, fd: i
                 os.fsync(fd)  # FlushFileBuffers trên handle của chính file giữ chỗ (khi có .state)
         finally:
             os.close(fd)
-        self._sync_root()  # bước 3 (POSIX)
+        if sync_dir:
+            self._sync_root()  # bước 3 (POSIX)
         _storage._after_reserve(target)
         if not self._reserve_intact(candidate, identity):  # F7
             return False
@@ -355,7 +541,7 @@ def _reserve_and_replace(self: ReceiveDir, part: PartFile, candidate: str, fd: i
             return False
         if not self._part_unchanged(part):  # F7b
             raise StorageError(f"{part._label()}: .part đã bị thay, không đổi tên")
-        self._replace(part, candidate)  # bước 5
+        self._replace(part, candidate, write_through=write_through)  # bước 5
         renamed = True
         part._finalized = True
         return True
@@ -480,14 +666,14 @@ def _part_unchanged(self: ReceiveDir, part: PartFile) -> bool:
     )
 
 
-def _replace(self: ReceiveDir, part: PartFile, candidate: str) -> None:
+def _replace(self: ReceiveDir, part: PartFile, candidate: str, *, write_through: bool = True) -> None:
     """Bước 5: đổi tên `.part` đè lên file giữ chỗ; `PermissionError` → thử lại."""
     import teleport.app.storage as _storage
 
     if sys.platform == "win32":
         src = str(part._path)
         dst = os.path.join(self._root_str, candidate)
-        flags = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+        flags = MOVEFILE_REPLACE_EXISTING | (MOVEFILE_WRITE_THROUGH if write_through else 0)
         _retry_on_permission(lambda: _storage._move_file_ex(src, dst, flags))
         return
     temp_fd = part._temp._fd_or_raise()

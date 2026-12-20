@@ -35,14 +35,17 @@ from teleport.core.messages import (
 # Đọc lúc dùng để test chỉnh được bằng monkeypatch. Thời gian tính bằng giây.
 SYNC_EVERY = 24  # protocol §4.3: `fsync` `.part` mỗi 24 khối (và khi đủ file)
 DELTA_MIN_FILE_SIZE = BLOCK_SIZE + 1  # file ≤ 1 MiB (1 khối) bỏ qua dò delta để tránh tốn RTT Wi-Fi
-PIPE_MAX_FILES = 8  # stream-v1: số file mở song song tối đa trong cửa sổ pipeline
-PIPE_MAX_BYTES = 2 * 1024 * 1024  # stream-v1: trần byte mở song song trong pipeline (tập trung file nhỏ)
+PIPE_MAX_FILES = 16  # stream-v1: số file mở song song tối đa trong cửa sổ pipeline
+SMALL_FINALIZE_BATCH = 16  # số tệp nhỏ `fast_small` tối đa gộp chung 1 rào cản fsync + checkpoint
+PIPE_MAX_BYTES = (
+    24 * 1024 * 1024
+)  # stream-v1: trần tổng kích thước file mở song song trong pipeline (ảnh/tệp vừa; không phải RAM)
 MULTI_STREAM_MIN_BYTES = 16 * 1024 * 1024  # multi-stream-v1: ngưỡng kích hoạt ≥ 2 luồng TCP
 MULTI_STREAM_LARGE_BYTES = 64 * 1024 * 1024  # multi-stream-v1: ngưỡng kích hoạt 3 luồng TCP
 DEFAULT_LARGE_STREAMS = 3  # multi-stream-v1: số luồng mặc định cho file ≥ 64 MiB (an toàn AdmissionGate)
-MAX_REORDER_WINDOW = 8  # multi-stream-v1: trần lệch khối tối đa trong bộ đệm sắp thứ tự
-TOTAL_INFLIGHT_BLOCKS = 16  # trần chung (reorder + hàng ghi + băm) giữ RAM < 50 MB (mvp N3)
-STREAM_OPEN_STAGGER = 0.35  # giây rải khi mở luồng TCP phụ để không chạm PRIORITY_BURST_PER_IP
+MAX_REORDER_WINDOW = 16  # multi-stream-v1: trần lệch khối tối đa trong bộ đệm sắp thứ tự
+TOTAL_INFLIGHT_BLOCKS = 24  # trần chung (reorder + hàng ghi + băm) giữ RAM < 50 MB (mvp N3)
+STREAM_OPEN_STAGGER = 0.05  # giây rải khi mở luồng TCP phụ (an toàn với PRIORITY_BURST_PER_IP = 4)
 STREAM_STALL_TIMEOUT = 8.0  # giây phát hiện lỗ hổng treo trong multi-stream để xin Resume bù
 MAX_BAD_BLOCKS = 3  # protocol §4.2: lần khối sai liên tiếp thứ 4 → hủy
 MAX_VERIFY_FAILURES = 3  # protocol §4.4 bước 5: lần đọc lại / Merkle sai thứ 4 → hủy

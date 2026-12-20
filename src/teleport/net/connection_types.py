@@ -8,12 +8,12 @@ import math
 import socket
 import ssl
 import sys
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TypeVar
+from typing import TypeVar, overload
 
-from teleport.core.blocks import BlockHeader, StreamBlockHeader, SwarmBlockHeader
+from teleport.core.blocks import MAX_FILE_SIZE, BlockHeader, StreamBlockHeader, SwarmBlockHeader
 from teleport.core.framing import MAX_PAIRING_MESSAGE_SIZE
 from teleport.core.messages import ConnectionKind, Hello
 from teleport.trust.identity import PeerCert
@@ -28,15 +28,50 @@ BeforeChunk = Callable[[int], Awaitable[None]]
 OnBytes = Callable[[int], None]
 
 DATA_READER_LIMIT = 512 * 1024
-LISTENER_READER_LIMIT = 256 * 1024
+LISTENER_READER_LIMIT = 512 * 1024
 DATA_WRITE_HIGH = 1024 * 1024
 DATA_WRITE_LOW = 256 * 1024
+
+
+class ValidatedFileSizes(Sequence[int]):
+    """Danh sách kích thước file đã kiểm sẵn một lần để tránh kiểm lại O(N) ở từng khối dữ liệu."""
+
+    __slots__ = ("_sizes",)
+
+    def __init__(self, file_sizes: Sequence[int]) -> None:
+        if isinstance(file_sizes, (str, bytes, bytearray)) or not isinstance(file_sizes, Sequence):
+            raise ValueError("file_sizes phải là danh sách kích thước file")
+        sizes = tuple(file_sizes)
+        if not sizes:
+            raise ValueError("file_sizes không được rỗng")
+        for s in sizes:
+            if type(s) is not int or not 0 <= s <= MAX_FILE_SIZE:
+                raise ValueError(f"size phải là số nguyên 0…{MAX_FILE_SIZE}")
+        self._sizes = sizes
+
+    @property
+    def sizes(self) -> tuple[int, ...]:
+        return self._sizes
+
+    @overload
+    def __getitem__(self, index: int) -> int: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> Sequence[int]: ...
+
+    def __getitem__(self, index: int | slice) -> int | Sequence[int]:
+        return self._sizes[index]
+
+    def __len__(self) -> int:
+        return len(self._sizes)
+
 
 _TCP_KEEPALIVE_IDLE_S = 10
 _TCP_KEEPALIVE_INTVL_S = 3
 _TCP_KEEPALIVE_CNT = 3
 
 _DISCARD_HOOK = "_teleport_discard_after_close_notify"  # đánh dấu trên SSLProtocol: đã cài móc
+_ORIG_STREAM_WRITER_DRAIN = asyncio.StreamWriter.drain
 _H = TypeVar("_H", BlockHeader, SwarmBlockHeader, StreamBlockHeader)
 
 
@@ -209,6 +244,21 @@ async def _drain(writer: asyncio.StreamWriter) -> None:
     """`drain()` tối đa `DRAIN_TIMEOUT`: máy kia không bao giờ đọc thì bên gửi không treo mãi."""
     import teleport.net.connection as _conn
 
+    if asyncio.StreamWriter.drain is _ORIG_STREAM_WRITER_DRAIN and "drain" not in getattr(
+        writer, "__dict__", ()
+    ):
+        transport = getattr(writer, "transport", None)
+        proto = getattr(writer, "_protocol", None)
+        if (
+            transport is not None
+            and proto is not None
+            and not transport.is_closing()
+            and not getattr(proto, "_paused", True)
+            and transport.get_write_buffer_size() <= DATA_WRITE_LOW
+        ):
+            reader = getattr(proto, "_stream_reader", None)
+            if reader is None or reader.exception() is None:
+                return
     async with asyncio.timeout(_conn.DRAIN_TIMEOUT):
         await writer.drain()
 

@@ -237,6 +237,7 @@ class DeltaIndexStore(
         basisLocation: String,
         session: StagingFileSession,
         matched: List<Int>,
+        flushAfter: Boolean = true,
     ): Int {
         if (matched.isEmpty()) {
             return 0
@@ -252,7 +253,9 @@ class DeltaIndexStore(
                     }
                 }
             }
-            session.flushPendingSync()
+            if (flushAfter) {
+                session.flushPendingSync()
+            }
         }
         return copied
     }

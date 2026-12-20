@@ -91,6 +91,7 @@ class DiskJob[T]:
         self._start_mono = 0.0  # time.monotonic() lúc thread bắt đầu việc
         self._started_event = asyncio.Event()  # loop: thread đã bắt đầu, hoặc việc bị bỏ
         self._settled_event = asyncio.Event()  # loop: thread đã xong, hoặc việc bị bỏ
+        self._need_started_notify = False  # chỉ đánh thức loop lúc bắt đầu khi có bên đang chờ `result()`
         self._ok = False
         self._value: Any = None  # kết quả, hoặc ngoại lệ khi `_ok` False
 
@@ -127,7 +128,14 @@ class DiskJob[T]:
         đang chờ không hủy việc. `timeout` sai → TypeError / ValueError.
         """
         limit = _check_timeout(timeout)
-        await self._started_event.wait()
+        if not self._started_event.is_set():
+            with self._executor._lock:
+                if self._state is _State.QUEUED:
+                    self._need_started_notify = True
+                else:
+                    self._started_event.set()
+            if not self._started_event.is_set():
+                await self._started_event.wait()
         if not self._settled_event.is_set() and limit is not None:
             remaining = limit - (time.monotonic() - self._start_mono)
             try:
@@ -183,7 +191,9 @@ class DiskJob[T]:
             self._state = _State.RUNNING
             executor._queued.discard(self)
             executor._busy += 1
-        _post(self._loop, self._on_started)
+            notify_started = self._need_started_notify
+        if notify_started:
+            _post(self._loop, self._on_started)
         fn, args = self._fn, self._args
         self._fn, self._args = None, ()
         assert fn is not None

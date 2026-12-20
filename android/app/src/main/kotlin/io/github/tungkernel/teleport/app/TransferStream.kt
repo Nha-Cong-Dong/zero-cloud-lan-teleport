@@ -14,6 +14,7 @@ import io.github.tungkernel.teleport.net.TeleportConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,6 +23,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -33,11 +35,13 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 internal const val ANDROID_MULTI_STREAM_MIN_BYTES: Long = 16L * 1024L * 1024L
-internal const val ANDROID_MAX_DATA_STREAMS: Int = 2
-internal const val ANDROID_REORDER_WINDOW: Int = 8
-internal const val ANDROID_STREAM_STAGGER_MS: Long = 350L
-private const val STREAM_READY_QUEUE_CAPACITY: Int = 4
-private const val STREAM_WRITE_QUEUE_CAPACITY: Int = 8
+internal const val ANDROID_MULTI_STREAM_LARGE_BYTES: Long = 64L * 1024L * 1024L
+internal const val ANDROID_MAX_DATA_STREAMS: Int = 3
+internal const val ANDROID_REORDER_WINDOW: Int = 12
+internal const val ANDROID_STREAM_STAGGER_MS: Long = 60L
+private const val STREAM_READY_QUEUE_CAPACITY: Int = 6
+private const val STREAM_WRITE_QUEUE_CAPACITY: Int = 10
+private const val SEND_READAHEAD_DEPTH: Int = 2
 private const val STREAM_STALL_DROP_MS: Long = 1_500L
 private const val STREAM_STALL_HOLE_MS: Long = 8_000L
 private const val STREAM_WATCHDOG_TICK_MS: Long = 500L
@@ -65,7 +69,12 @@ internal fun peerSupportsMultiStream(
 internal fun chooseAndroidStreamCount(
     remainingBytes: Long,
     multiEnabled: Boolean,
-): Int = if (multiEnabled && remainingBytes >= ANDROID_MULTI_STREAM_MIN_BYTES) ANDROID_MAX_DATA_STREAMS else 1
+): Int =
+    when {
+        !multiEnabled || remainingBytes < ANDROID_MULTI_STREAM_MIN_BYTES -> 1
+        remainingBytes >= ANDROID_MULTI_STREAM_LARGE_BYTES -> ANDROID_MAX_DATA_STREAMS
+        else -> 2
+    }
 
 internal suspend fun openStreamDataWithFallback(
     config: TransferEngineConfig,
@@ -464,16 +473,25 @@ internal class AndroidStreamSendSession(
         val digests = transfer.sentBlockDigests.getOrPut(fileIndex) { arrayOfNulls(fileState.blockCount) }
         return try {
             coroutineScope {
-                var nextRead: Deferred<Pair<ByteArray, ByteArray>>? =
-                    if (missing.isNotEmpty()) launchBlockRead(src, missing[0]) else null
+                val ahead = ArrayDeque<Pair<Int, Deferred<Pair<ByteArray, ByteArray>>>>(SEND_READAHEAD_DEPTH)
+                var nextPos = 0
+                while (ahead.size < SEND_READAHEAD_DEPTH && nextPos < missing.size) {
+                    val idx = missing[nextPos]
+                    ahead.addLast(idx to launchBlockRead(src, idx))
+                    nextPos += 1
+                }
                 try {
-                    for (pos in missing.indices) {
+                    while (ahead.isNotEmpty()) {
                         if (closed.get()) {
                             return@coroutineScope false
                         }
-                        val idx = missing[pos]
-                        val (payload, digest) = nextRead!!.await()
-                        nextRead = if (pos + 1 < missing.size) launchBlockRead(src, missing[pos + 1]) else null
+                        val (idx, deferred) = ahead.removeFirst()
+                        val (payload, digest) = deferred.await()
+                        while (ahead.size < SEND_READAHEAD_DEPTH && nextPos < missing.size && !closed.get()) {
+                            val nxtIdx = missing[nextPos]
+                            ahead.addLast(nxtIdx to launchBlockRead(src, nxtIdx))
+                            nextPos += 1
+                        }
                         if (idx in digests.indices) {
                             digests[idx] = digest
                         }
@@ -483,7 +501,9 @@ internal class AndroidStreamSendSession(
                     }
                     true
                 } finally {
-                    nextRead?.cancel()
+                    while (ahead.isNotEmpty()) {
+                        ahead.removeFirst().second.cancel()
+                    }
                 }
             }
         } catch (e: CancellationException) {
@@ -501,7 +521,7 @@ internal class AndroidStreamSendSession(
         src: SendFileSource,
         blockIdx: Int,
     ): Deferred<Pair<ByteArray, ByteArray>> =
-        async {
+        async(start = CoroutineStart.UNDISPATCHED) {
             val payload =
                 try {
                     config.diskExecutor.submit { src.readBlock(blockIdx, Blocks.BLOCK_SIZE) }
@@ -683,6 +703,7 @@ internal class AndroidStreamRecvSession(
     private val missingSet = HashSet<Int>()
     private val reorderBuf = HashMap<Int, Pair<ByteArray, ByteArray>>()
     private val reorderCount = AtomicInteger(0)
+    private val unreadHint = AtomicInteger(0)
     private val reorderWake = Channel<Unit>(Channel.CONFLATED)
 
     private val writeQueue = Channel<StreamWriteBlock>(STREAM_WRITE_QUEUE_CAPACITY)
@@ -715,6 +736,7 @@ internal class AndroidStreamRecvSession(
             reorderCount.set(0)
             missing.addAll(missingBlocks)
             missingSet.addAll(missingBlocks)
+            unreadHint.set(missingBlocks.size)
         }
         reorderWake.trySend(Unit)
         targetStreams = maxOf(targetStreams, streams.coerceIn(1, ANDROID_MAX_DATA_STREAMS))
@@ -834,10 +856,9 @@ internal class AndroidStreamRecvSession(
         conn: TeleportConnection,
         done: CompletableDeferred<Unit>,
     ) {
-        val md = MessageDigest.getInstance("SHA-256")
         var hitBad = false
         try {
-            hitBad = readStreamLoop(conn, md)
+            hitBad = readStreamLoop(conn)
         } catch (_: ConnectionLostError) {
             // Đứt luồng: kiểm phục hồi bên dưới.
         } catch (_: CancellationException) {
@@ -854,38 +875,123 @@ internal class AndroidStreamRecvSession(
         finalizeRecvWorkerExit(hitBad)
     }
 
-    private suspend fun readStreamLoop(
-        conn: TeleportConnection,
-        md: MessageDigest,
-    ): Boolean {
-        while (!closed.get() && !conn.isClosed) {
-            val frame = conn.readStreamBlock() ?: return false
-            if (!processOneStreamFrame(frame.first, frame.second, md)) {
-                return true
+    private suspend fun readStreamLoop(conn: TeleportConnection): Boolean =
+        coroutineScope {
+            val state = RecvLoopState()
+            try {
+                var decision = LoopDecision.CONTINUE
+                while (decision == LoopDecision.CONTINUE && !closed.get() && !conn.isClosed) {
+                    decision = stepPipelinedRead(conn, state)
+                }
+                decision == LoopDecision.BAD_BLOCK
+            } finally {
+                state.readDef?.cancel()
+                state.pending?.valid?.cancel()
             }
         }
-        return false
+
+    private suspend fun CoroutineScope.stepPipelinedRead(
+        conn: TeleportConnection,
+        state: RecvLoopState,
+    ): LoopDecision {
+        val curPending = state.pending
+        if (curPending == null) {
+            val nextDef = state.readDef ?: async(Dispatchers.IO) { conn.readStreamBlock() }
+            state.readDef = null
+            val frame = nextDef.await() ?: return LoopDecision.EOF
+            state.pending = prepareHashedFrame(frame.first, frame.second)
+            return LoopDecision.CONTINUE
+        }
+        if (state.readDef == null && unreadHint.get() > 0) {
+            state.readDef = async(Dispatchers.IO) { conn.readStreamBlock() }
+        }
+        val curRead = state.readDef
+        if (curRead == null) {
+            state.pending = null
+            return if (finishHashedFrame(curPending)) LoopDecision.CONTINUE else LoopDecision.BAD_BLOCK
+        }
+        return handleReadOrHashStep(curPending, curRead, state)
     }
 
-    private suspend fun processOneStreamFrame(
+    private suspend fun CoroutineScope.handleReadOrHashStep(
+        curPending: PendingRecvFrame,
+        curRead: Deferred<Pair<StreamBlockHeader, ByteArray>?>,
+        state: RecvLoopState,
+    ): LoopDecision =
+        when (val step = awaitReadOrHash(curPending, curRead)) {
+            is RecvStep.Hashed -> {
+                state.pending = null
+                if (deliverCheckedFrame(curPending, step.valid)) LoopDecision.CONTINUE else LoopDecision.BAD_BLOCK
+            }
+            is RecvStep.Read -> {
+                state.readDef = null
+                state.pending = null
+                if (!finishHashedFrame(curPending)) {
+                    LoopDecision.BAD_BLOCK
+                } else {
+                    val nextFrame = step.frame
+                    if (nextFrame == null) {
+                        LoopDecision.EOF
+                    } else {
+                        state.pending = prepareHashedFrame(nextFrame.first, nextFrame.second)
+                        LoopDecision.CONTINUE
+                    }
+                }
+            }
+        }
+
+    private suspend fun awaitReadOrHash(
+        pending: PendingRecvFrame,
+        readDef: Deferred<Pair<StreamBlockHeader, ByteArray>?>,
+    ): RecvStep =
+        select {
+            pending.valid.onAwait { ok -> RecvStep.Hashed(ok) }
+            readDef.onAwait { frame -> RecvStep.Read(frame) }
+        }
+
+    private suspend fun CoroutineScope.prepareHashedFrame(
         hdr: StreamBlockHeader,
         payload: ByteArray,
-        md: MessageDigest,
-    ): Boolean {
+    ): PendingRecvFrame {
+        unreadHint.decrementAndGet()
         val fIdx = hdr.fileIndex.toInt()
         val bIdx = hdr.index.toInt()
-        val staging = waitForActiveStaging(fIdx) ?: return true
-        val expectedLen =
-            if (bIdx in 0 until staging.blockCount) Blocks.blockLength(staging.fileSize, bIdx) else -1
-        val valid =
-            hdr.length == expectedLen &&
-                withContext(Dispatchers.Default) {
-                    md.digest(payload).contentEquals(hdr.sha256)
+        val staging = waitForActiveStaging(fIdx)
+        val validDef =
+            if (staging == null) {
+                CompletableDeferred(true)
+            } else {
+                val expectedLen =
+                    if (bIdx in 0 until staging.blockCount) Blocks.blockLength(staging.fileSize, bIdx) else -1
+                if (hdr.length != expectedLen) {
+                    CompletableDeferred(false)
+                } else {
+                    async(Dispatchers.Default) {
+                        MessageDigest.getInstance("SHA-256").digest(payload).contentEquals(hdr.sha256)
+                    }
                 }
+            }
+        return PendingRecvFrame(hdr, payload, staging, validDef)
+    }
+
+    private suspend fun finishHashedFrame(pending: PendingRecvFrame): Boolean =
+        deliverCheckedFrame(pending, pending.valid.await())
+
+    private suspend fun deliverCheckedFrame(
+        pending: PendingRecvFrame,
+        valid: Boolean,
+    ): Boolean {
+        val staging = pending.staging ?: return true
         if (!valid) {
             return false
         }
-        deliverOrderedBlock(fIdx, bIdx, payload, hdr.sha256, staging)
+        deliverOrderedBlock(
+            pending.hdr.fileIndex.toInt(),
+            pending.hdr.index.toInt(),
+            pending.payload,
+            pending.hdr.sha256,
+            staging,
+        )
         return true
     }
 
@@ -1047,6 +1153,30 @@ internal class AndroidStreamRecvSession(
     private enum class OfferOutcome {
         DONE,
         WAIT_ROOM,
+    }
+
+    private class PendingRecvFrame(
+        val hdr: StreamBlockHeader,
+        val payload: ByteArray,
+        val staging: StagingFileSession?,
+        val valid: Deferred<Boolean>,
+    )
+
+    private enum class LoopDecision {
+        CONTINUE,
+        EOF,
+        BAD_BLOCK,
+    }
+
+    private class RecvLoopState(
+        var pending: PendingRecvFrame? = null,
+        var readDef: Deferred<Pair<StreamBlockHeader, ByteArray>?>? = null,
+    )
+
+    private sealed interface RecvStep {
+        class Hashed(val valid: Boolean) : RecvStep
+
+        class Read(val frame: Pair<StreamBlockHeader, ByteArray>?) : RecvStep
     }
 }
 

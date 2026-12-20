@@ -472,6 +472,7 @@ def storage_failed(
     now: float,
     *,
     detail: FailureDetail | None = None,
+    file_index: int | None = None,
 ) -> list[TransferAction]:
     """Thao tác đĩa `op` của lượt nhận bị lỗi: dừng lượt (`cancel{error}`).
 
@@ -499,7 +500,8 @@ def storage_failed(
     t = found[1]
     if op is DiskOp.CREATE_TEMP:
         t.owns_temp = False  # không tạo được thì không phải của lượt này: không xóa
-    self._fail(t, CancelReason.ERROR, detail, now, file_index=t.file_index)
+    failed_index = t.file_index if file_index is None else file_index
+    self._fail(t, CancelReason.ERROR, detail, now, file_index=failed_index)
     return self._finish()
 
 

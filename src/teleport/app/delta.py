@@ -6,18 +6,22 @@ event loop. Tuân thủ mvp N9: không ghi tên file hay nội dung file vào lo
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
+import queue
 import stat
 import sys
 import threading
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Mapping, Sequence
+from concurrent.futures import Future
 from pathlib import Path
 
 from teleport.app import sources
 from teleport.app.sources import SourceChanged, _open_regular, _read_block_digest
 from teleport.app.storage import PartFile, RereadStopped
+from teleport.app.storage_fs import _HASH_PARALLEL_MIN_BLOCKS, _HASH_POOL_WORKERS, _get_hash_pool
 from teleport.atomic import write_atomic
 from teleport.core.blocks import BLOCK_SIZE, block_length
 from teleport.core.delta import (
@@ -187,19 +191,71 @@ def check_source_blocks(
     *,
     expected_mtime: int | None = None,
 ) -> list[tuple[int, bytes]]:
-    """Đọc các khối được yêu cầu từ file nguồn bên gửi và trả những khối có SHA-256 khớp."""
+    """Đọc các khối được yêu cầu từ file nguồn bên gửi và trả những khối có SHA-256 khớp.
+
+    Lô ≥ 16 khối tận dụng đọc đĩa tuần tự + băm SHA-256 đa nhân trên `_get_hash_pool()`.
+    """
     with _open_regular(source_path) as file:
         st = os.fstat(file.fileno())
         if not stat.S_ISREG(st.st_mode) or st.st_size != expected_size:
             raise SourceChanged("file nguồn đã đổi kích thước hoặc không còn là file thường")
         if expected_mtime is not None and mtime_ms(st.st_mtime_ns) != expected_mtime:
             raise SourceChanged("file nguồn đã đổi thời điểm sửa")
-        matched: list[tuple[int, bytes]] = []
-        for idx, expected_hex in hashes:
-            _, digest = _read_block_digest(file, expected_size, idx)
-            if digest.hex() == expected_hex:
-                matched.append((idx, digest))
-        return matched
+        if len(hashes) < _HASH_PARALLEL_MIN_BLOCKS or _HASH_POOL_WORKERS <= 1:
+            matched: list[tuple[int, bytes]] = []
+            for idx, expected_hex in hashes:
+                _, digest = _read_block_digest(file, expected_size, idx)
+                if digest.hex() == expected_hex:
+                    matched.append((idx, digest))
+            return matched
+
+        pool = _get_hash_pool()
+        free_bufs: queue.SimpleQueue[bytearray] = queue.SimpleQueue()
+        for _ in range(_HASH_POOL_WORKERS):
+            free_bufs.put(bytearray(BLOCK_SIZE))
+        in_flight: deque[tuple[int, str, Future[bytes]]] = deque()
+        matched_out: list[tuple[int, bytes]] = []
+
+        def _hash_and_release(buf: bytearray, length: int) -> bytes:
+            try:
+                return hashlib.sha256(memoryview(buf)[:length]).digest()
+            finally:
+                free_bufs.put(buf)
+
+        try:
+            for idx, expected_hex in hashes:
+                while in_flight and in_flight[0][2].done():
+                    d_idx, d_hex, d_fut = in_flight.popleft()
+                    dig = d_fut.result()
+                    if dig.hex() == d_hex:
+                        matched_out.append((d_idx, dig))
+                length = block_length(expected_size, idx)
+                buf = free_bufs.get()
+                file.seek(idx * BLOCK_SIZE)
+                got = 0
+                with memoryview(buf) as view:
+                    while got < length:
+                        n = file.readinto(view[got:length])
+                        if not n:
+                            break
+                        got += n
+                if got < length:
+                    free_bufs.put(buf)
+                    raise SourceChanged("file nguồn ngắn hơn manifest")
+                in_flight.append((idx, expected_hex, pool.submit(_hash_and_release, buf, length)))
+            while in_flight:
+                d_idx, d_hex, d_fut = in_flight.popleft()
+                dig = d_fut.result()
+                if dig.hex() == d_hex:
+                    matched_out.append((d_idx, dig))
+            return matched_out
+        finally:
+            for _, _, fut in in_flight:
+                fut.cancel()
+            for _, _, fut in in_flight:
+                if not fut.cancelled():
+                    with contextlib.suppress(BaseException):
+                        fut.result()
 
 
 def _open_basis_fd(basis_path: Path) -> int:
@@ -249,19 +305,52 @@ def hash_basis_blocks(
     fd = _open_basis_fd(basis_path)
     try:
         basis_size = os.fstat(fd).st_size
-        result: list[tuple[int, str]] = []
-        for idx in indices:
-            if stop.is_set():
-                return []
-            blen = block_length(offer_size, idx)
-            offset = idx * BLOCK_SIZE
-            if offset + blen > basis_size:
-                continue
-            data = _read_exact_at(fd, offset, blen)
-            if len(data) != blen:
-                continue
-            result.append((idx, hashlib.sha256(data).hexdigest()))
-        return result
+        if len(indices) < _HASH_PARALLEL_MIN_BLOCKS or _HASH_POOL_WORKERS <= 1:
+            result: list[tuple[int, str]] = []
+            for idx in indices:
+                if stop.is_set():
+                    return []
+                blen = block_length(offer_size, idx)
+                offset = idx * BLOCK_SIZE
+                if offset + blen > basis_size:
+                    continue
+                data = _read_exact_at(fd, offset, blen)
+                if len(data) != blen:
+                    continue
+                result.append((idx, hashlib.sha256(data).hexdigest()))
+            return result
+
+        pool = _get_hash_pool()
+        in_flight: deque[tuple[int, Future[str]]] = deque()
+        out: list[tuple[int, str]] = []
+        try:
+            for idx in indices:
+                if stop.is_set():
+                    return []
+                while len(in_flight) >= _HASH_POOL_WORKERS or (in_flight and in_flight[0][1].done()):
+                    d_idx, d_fut = in_flight.popleft()
+                    out.append((d_idx, d_fut.result()))
+                blen = block_length(offer_size, idx)
+                offset = idx * BLOCK_SIZE
+                if offset + blen > basis_size:
+                    continue
+                data = _read_exact_at(fd, offset, blen)
+                if len(data) != blen:
+                    continue
+                in_flight.append((idx, pool.submit(lambda b: hashlib.sha256(b).hexdigest(), data)))
+            while in_flight:
+                if stop.is_set():
+                    return []
+                d_idx, d_fut = in_flight.popleft()
+                out.append((d_idx, d_fut.result()))
+            return out
+        finally:
+            for _, fut in in_flight:
+                fut.cancel()
+            for _, fut in in_flight:
+                if not fut.cancelled():
+                    with contextlib.suppress(BaseException):
+                        fut.result()
     finally:
         os.close(fd)
 
@@ -273,7 +362,7 @@ def seed_part_from_basis(
     matched_hex: Mapping[int, str],
     stop: threading.Event,
 ) -> tuple[list[tuple[int, bytes]], int]:
-    """Chép tuần tự các khối khớp từ `basis_path` vào `.part` (điền 0 cho khe hở) và `MARK` bền.
+    """Chép các khối khớp từ `basis_path` vào `.part` (ưu tiên sparse bỏ qua zero-fill khe hở) và `MARK` bền.
 
     Trả về `(committed, part_blocks)` trong đó `committed` chỉ gồm các khối thực sự khớp hash
     đã được ghi `MARK`, còn `part_blocks` là số khối đã mở rộng trong `.part` (`highest + 1`).
@@ -292,17 +381,37 @@ def seed_part_from_basis(
             return ([], 0)
         highest = max(valid_matched)
         committed: list[tuple[int, bytes]] = []
+        # Nếu hệ file hỗ trợ sparse (NTFS/ext4/APFS), ghi thẳng các khối khớp bỏ qua zero-fill khe hở.
+        sparse_ok = part.try_enable_sparse()
+        if sparse_ok:
+            for idx in sorted(valid_matched):
+                if stop.is_set():
+                    raise RereadStopped("hủy chuẩn bị delta")
+                blen = block_length(offer_size, idx)
+                expected_hex = valid_matched[idx]
+                data = _read_exact_at(fd, idx * BLOCK_SIZE, blen)
+                if len(data) == blen:
+                    digest = hashlib.sha256(data).digest()
+                    if digest.hex() == expected_hex:
+                        part.write_at(idx, data, allow_gap=True)
+                        committed.append((idx, digest))
+            if not committed:
+                return ([], 0)
+            part_blocks = max(idx for idx, _ in committed) + 1
+            part.commit(committed)
+            return (committed, part_blocks)
+
         zero_block = b"\x00" * BLOCK_SIZE
         for idx in range(highest + 1):
             if stop.is_set():
                 raise RereadStopped("hủy chuẩn bị delta")
             blen = block_length(offer_size, idx)
-            expected_hex = valid_matched.get(idx)
-            if expected_hex is not None:
+            want_hex = valid_matched.get(idx)
+            if want_hex is not None:
                 data = _read_exact_at(fd, idx * BLOCK_SIZE, blen)
                 if len(data) == blen:
                     digest = hashlib.sha256(data).digest()
-                    if digest.hex() == expected_hex:
+                    if digest.hex() == want_hex:
                         part.write_at(idx, data)
                         committed.append((idx, digest))
                         continue

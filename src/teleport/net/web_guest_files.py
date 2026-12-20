@@ -17,7 +17,7 @@ import time
 import urllib.parse
 import zlib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from teleport.core.filenames import sanitize_filename, sanitize_rel_path
 from teleport.net.web_guest_assets import WEB_GUEST_HTML
@@ -39,6 +39,14 @@ from teleport.net.web_guest_types import (
     _dos_timestamp,
 )
 from teleport.net.web_hub_assets import WEB_HUB_CSS, WEB_HUB_JS
+
+
+def _open_read_binary(path: Path) -> BinaryIO:
+    return path.open("rb")
+
+
+def _open_write_binary(path: Path) -> BinaryIO:
+    return path.open("wb")
 
 
 def _read_at_offset(fh: Any, offset: int, length: int) -> bytes:
@@ -493,9 +501,13 @@ async def _serve_file_download(
     writer.write("\r\n".join(resp_headers).encode("latin1"))
     await writer.drain()
 
-    # Đọc qua cache khối 256 KiB dùng chung (<= 8 MiB) ngoài event loop và đẩy trọn đoạn ra socket
+    # Đọc qua cache khối 256 KiB dùng chung (<= 8 MiB) ngoài event loop, kèm đọc trước 1 khối
+    # song song với `writer.drain()` để giữ đầy đường ống TCP trên LAN tốc độ cao.
     path_key = str(path)
     fh: Any = None
+    ahead_idx: int | None = None
+    ahead_key: tuple[str, int, int, int] | None = None
+    ahead_task: asyncio.Task[bytes] | None = None
     try:
         pos = start
         while pos <= end and not self._closed:
@@ -503,11 +515,23 @@ async def _serve_file_download(
             cache_key = (path_key, st.st_mtime_ns, st.st_size, chunk_idx)
             blk = self._chunk_cache.get(cache_key)
             if blk is None:
-                if fh is None:
-                    fh = await asyncio.to_thread(open, path, "rb")
-                c_start = chunk_idx * _HOST_CACHE_CHUNK
-                c_len = min(_HOST_CACHE_CHUNK, max(0, st.st_size - c_start))
-                blk = await asyncio.to_thread(_read_at_offset, fh, c_start, c_len)
+                if ahead_task is not None and ahead_idx == chunk_idx:
+                    blk = await ahead_task
+                    ahead_task = None
+                    ahead_idx = None
+                    ahead_key = None
+                else:
+                    if ahead_task is not None:
+                        with contextlib.suppress(Exception):
+                            await ahead_task
+                        ahead_task = None
+                        ahead_idx = None
+                        ahead_key = None
+                    if fh is None:
+                        fh = await asyncio.to_thread(_open_read_binary, path)
+                    c_start = chunk_idx * _HOST_CACHE_CHUNK
+                    c_len = min(_HOST_CACHE_CHUNK, max(0, st.st_size - c_start))
+                    blk = await asyncio.to_thread(_read_at_offset, fh, c_start, c_len)
                 if not blk:
                     break
                 self._chunk_cache.put(cache_key, blk)
@@ -515,13 +539,38 @@ async def _serve_file_download(
             take = min(len(blk) - offset, end - pos + 1)
             if take <= 0:
                 break
-            writer.write(blk[offset : offset + take])
+            next_pos = pos + take
+            # Đẩy đọc trước khối kế tiếp song song với pha đẩy mạng của khối hiện tại.
+            if next_pos <= end and ahead_task is None and not self._closed:
+                nxt_idx = next_pos // _HOST_CACHE_CHUNK
+                if nxt_idx != chunk_idx:
+                    nxt_key = (path_key, st.st_mtime_ns, st.st_size, nxt_idx)
+                    if self._chunk_cache.get(nxt_key) is None:
+                        if fh is None:
+                            fh = await asyncio.to_thread(_open_read_binary, path)
+                        n_start = nxt_idx * _HOST_CACHE_CHUNK
+                        n_len = min(_HOST_CACHE_CHUNK, max(0, st.st_size - n_start))
+                        if n_len > 0:
+                            ahead_idx = nxt_idx
+                            ahead_key = nxt_key
+                            ahead_task = asyncio.create_task(
+                                asyncio.to_thread(_read_at_offset, fh, n_start, n_len)
+                            )
+            payload: bytes | memoryview = (
+                blk if (offset == 0 and take == len(blk)) else memoryview(blk)[offset : offset + take]
+            )
+            writer.write(payload)
             await writer.drain()
             self._last_activity = time.monotonic()
-            pos += take
+            pos = next_pos
         if pos <= end:
             self._keep_alive_writers.discard(writer)
     finally:
+        if ahead_task is not None:
+            with contextlib.suppress(BaseException):
+                prefetched = await ahead_task
+                if prefetched and ahead_key is not None:
+                    self._chunk_cache.put(ahead_key, prefetched)
         if fh is not None:
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(fh.close)
@@ -582,23 +631,34 @@ async def _serve_zip_stream(
             + name_bytes
         )
         writer.write(local_hdr)
-        await writer.drain()
         offset += len(local_hdr)
 
         crc = 0
         file_size = 0
-        fh_zip = await asyncio.to_thread(open, file_path, "rb")
+        fh_zip = await asyncio.to_thread(_open_read_binary, file_path)
+        next_read_task: asyncio.Task[bytes] | None = None
         try:
-            while not self._closed and file_size < expected_size:
-                to_read = min(CHUNK_SIZE, expected_size - file_size)
-                chunk, crc = await asyncio.to_thread(_read_zip_chunk, fh_zip, to_read, crc)
+            if not self._closed and expected_size > 0:
+                first_read = min(CHUNK_SIZE, expected_size)
+                next_read_task = asyncio.create_task(asyncio.to_thread(fh_zip.read, first_read))
+            while not self._closed and next_read_task is not None:
+                chunk = await next_read_task
+                next_read_task = None
                 if not chunk:
                     break
                 file_size += len(chunk)
                 offset += len(chunk)
+                crc = zlib.crc32(chunk, crc)
+                if not self._closed and file_size < expected_size:
+                    to_read = min(CHUNK_SIZE, expected_size - file_size)
+                    next_read_task = asyncio.create_task(asyncio.to_thread(fh_zip.read, to_read))
                 writer.write(chunk)
-                await writer.drain()
+                if writer.transport.get_write_buffer_size() >= CHUNK_SIZE:
+                    await writer.drain()
         finally:
+            if next_read_task is not None:
+                with contextlib.suppress(BaseException):
+                    await next_read_task
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(fh_zip.close)
                 self._last_activity = time.monotonic()
@@ -606,7 +666,8 @@ async def _serve_zip_stream(
         crc &= _ZIP_MAX_UINT32
         data_desc = struct.pack("<4sIII", b"PK\x07\x08", crc, file_size, file_size)
         writer.write(data_desc)
-        await writer.drain()
+        if writer.transport.get_write_buffer_size() >= CHUNK_SIZE:
+            await writer.drain()
         offset += len(data_desc)
 
         cd_record = (
@@ -956,7 +1017,7 @@ async def _handle_post(
     received = 0
 
     try:
-        fh_up = await asyncio.to_thread(open, temp_path, "wb")
+        fh_up = await asyncio.to_thread(_open_write_binary, temp_path)
         write_task: asyncio.Task[None] | None = None
         last_prog_t = time.monotonic()
         last_prog_bytes = 0
@@ -964,20 +1025,30 @@ async def _handle_post(
             remaining = content_length if content_length > 0 else float("inf")
             if content_length <= 0:
                 self._keep_alive_writers.discard(writer)
+            pending_chunks: list[bytes] = []
+            pending_len = 0
             while remaining > 0:
-                read_size = min(CHUNK_SIZE, int(remaining)) if remaining != float("inf") else CHUNK_SIZE
+                want = CHUNK_SIZE - pending_len
+                read_size = min(want, int(remaining)) if remaining != float("inf") else want
                 chunk = await reader.read(read_size)
-                if write_task is not None:
-                    await write_task
-                    write_task = None
                 if not chunk:
                     break
-                write_task = asyncio.create_task(asyncio.to_thread(_write_and_hash, fh_up, chunk, hasher))
+                pending_chunks.append(chunk)
+                pending_len += len(chunk)
                 received += len(chunk)
                 now_t = time.monotonic()
                 self._last_activity = now_t
                 if remaining != float("inf"):
                     remaining -= len(chunk)
+
+                if pending_len >= CHUNK_SIZE or remaining == 0:
+                    batch = pending_chunks[0] if len(pending_chunks) == 1 else b"".join(pending_chunks)
+                    pending_chunks.clear()
+                    pending_len = 0
+                    if write_task is not None:
+                        await write_task
+                        write_task = None
+                    write_task = asyncio.create_task(asyncio.to_thread(_write_and_hash, fh_up, batch, hasher))
 
                 if (
                     self.on_upload_progress
@@ -992,6 +1063,13 @@ async def _handle_post(
                     last_prog_bytes = received
                     with contextlib.suppress(Exception):
                         self.on_upload_progress(display_name, received, content_length)
+            if pending_chunks:
+                batch = pending_chunks[0] if len(pending_chunks) == 1 else b"".join(pending_chunks)
+                pending_chunks.clear()
+                if write_task is not None:
+                    await write_task
+                    write_task = None
+                write_task = asyncio.create_task(asyncio.to_thread(_write_and_hash, fh_up, batch, hasher))
             if write_task is not None:
                 await write_task
                 write_task = None
