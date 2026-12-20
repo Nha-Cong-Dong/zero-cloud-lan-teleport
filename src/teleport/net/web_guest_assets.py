@@ -85,6 +85,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 .btn-danger:hover{background:var(--danger);color:var(--danger-bg);}
 .badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:10px;font-size:0.76rem;font-weight:600;}
 .badge-scope{background:var(--accent-subtle);color:var(--accent-text);border:1px solid var(--border);}
+.awake-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:0.74rem;font-weight:600;background:var(--accent-subtle);color:var(--accent-text);border:1px solid var(--border);white-space:nowrap;}
+.awake-dot{width:7px;height:7px;border-radius:50%;background:var(--accent-strong);box-shadow:0 0 0 2px var(--accent-subtle);}
 .file-details{display:flex;flex-direction:column;gap:3px;overflow:hidden;flex:1;min-width:0;}
 .file-name{font-weight:600;font-size:0.92rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .file-meta{font-size:0.8rem;color:var(--muted);}
@@ -126,10 +128,13 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 </div>
 </div>
 <div class="hdr-actions">
+<span class="awake-pill hidden" id="awakePill"><span class="awake-dot"></span><span id="awakePillLabel"></span></span>
 <button type="button" class="hdr-icon-btn hidden" id="hdrUnpairBtn" onclick="window.ZclHub&&window.ZclHub.requestUnpair()"></button>
 <div class="hdr-menu-wrap" id="hdrMenuWrap">
 <button type="button" class="hdr-icon-btn hdr-more-btn" id="hdrMoreBtn" onclick="toggleHdrMenu(event)" aria-label="Tùy chọn">__ICO_MORE__</button>
 <div class="hdr-menu-items" id="hdrMenuItems">
+<button type="button" class="hdr-icon-btn" id="keepAwakeBtn" onclick="toggleKeepAwake()" aria-label="Giữ sáng màn hình"></button>
+<button type="button" class="hdr-icon-btn" id="bgModeBtn" onclick="toggleBgMode()" aria-label="Chạy nền"></button>
 <button type="button" class="hdr-icon-btn" id="themeBtn" onclick="toggleTheme()" aria-label="Giao diện"></button>
 <button type="button" class="hdr-icon-btn" id="soundBtn" onclick="toggleSound()" aria-label="Âm thanh"></button>
 <button type="button" class="hdr-text-btn" id="langBtn" onclick="toggleLang()">EN</button>
@@ -165,12 +170,20 @@ let connLost = false;
 let peerDeviceName = '';
 let soundEnabled = true;
 try { soundEnabled = localStorage.getItem('zcl_sound') !== '0'; } catch (_) {}
+let keepAwakeEnabled = true;
+try { keepAwakeEnabled = localStorage.getItem('zcl_keep_awake') !== '0'; } catch (_) {}
+let bgModeEnabled = true;
+try { bgModeEnabled = localStorage.getItem('zcl_bg_mode') !== '0'; } catch (_) {}
+let resumableThreshold = 8 * 1024 * 1024;
+let resumableChunkSize = 4 * 1024 * 1024;
 let themeOverride = '';
 try { themeOverride = localStorage.getItem('zcl_theme') || ''; } catch (_) {}
 if (themeOverride === 'light' || themeOverride === 'dark') {
   document.documentElement.dataset.theme = themeOverride;
 }
 let audioCtx = null;
+let activeEventSource = null;
+let lastSseActivityAt = Date.now();
 
 function isDarkNow() {
   const th = document.documentElement.dataset.theme;
@@ -311,6 +324,17 @@ const I18N = {
     winDrop: 'Thả file hoặc thư mục để gửi ngay',
     folderTag: 'Thư mục',
     uploading: 'Đang gửi {percent}% ({speed})',
+    uploadingEta: 'Đang gửi {percent}% ({speed} · còn {eta})',
+    paused: 'Đã tạm dừng ({percent}%)',
+    pauseBtn: 'Tạm dừng',
+    resumeBtn: 'Tiếp tục',
+    reconnecting: 'Đang nối lại...',
+    keepAwakeOn: 'Giữ sáng khi tải: Bật',
+    keepAwakeOff: 'Giữ sáng khi tải: Tắt',
+    keepAwakeActive: 'Đang giữ sáng',
+    bgModeOn: 'Hỗ trợ chạy nền: Bật',
+    bgModeOff: 'Hỗ trợ chạy nền: Tắt',
+    leaveWarn: 'Đang có tệp truyền dở. Đóng trang lúc này sẽ dừng việc gửi.',
     waitingApproval: 'Đang chờ máy kia chấp nhận...',
     completed: 'Đã gửi',
     canceled: 'Đã hủy',
@@ -336,6 +360,17 @@ const I18N = {
     winDrop: 'Drop files or folders to send now',
     folderTag: 'Folder',
     uploading: 'Sending {percent}% ({speed})',
+    uploadingEta: 'Sending {percent}% ({speed} · {eta} left)',
+    paused: 'Paused ({percent}%)',
+    pauseBtn: 'Pause',
+    resumeBtn: 'Resume',
+    reconnecting: 'Reconnecting...',
+    keepAwakeOn: 'Keep screen awake: On',
+    keepAwakeOff: 'Keep screen awake: Off',
+    keepAwakeActive: 'Screen awake',
+    bgModeOn: 'Background keep-alive: On',
+    bgModeOff: 'Background keep-alive: Off',
+    leaveWarn: 'Files are still transferring. Closing now will interrupt them.',
     waitingApproval: 'Waiting for host to accept...',
     completed: 'Sent',
     canceled: 'Canceled',
@@ -378,9 +413,16 @@ function updateTexts() {
   updateScopeBadge();
   refreshUploadTexts();
   updateSoundBtn();
+  if (window.ZclHub && window.ZclHub.updateBgButtons) window.ZclHub.updateBgButtons();
   updateThemeBtn();
+  syncDocTitleAndMedia();
   hubNotify();
 }
+
+function toggleKeepAwake() { if (window.ZclHub && window.ZclHub.toggleKeepAwake) window.ZclHub.toggleKeepAwake(); closeHdrMenu(); }
+function toggleBgMode() { if (window.ZclHub && window.ZclHub.toggleBgMode) window.ZclHub.toggleBgMode(); closeHdrMenu(); }
+function syncKeepAwake() { if (window.ZclHub && window.ZclHub.syncKeepAwake) window.ZclHub.syncKeepAwake(); }
+function primeKeepAwake() { if (window.ZclHub && window.ZclHub.primeKeepAwake) window.ZclHub.primeKeepAwake(); }
 
 function syncFilesAndUnread(files) {
   const incoming = files || [];
@@ -483,6 +525,8 @@ async function fetchInfo() {
     const data = await resp.json();
     if (data.device_name) peerDeviceName = data.device_name;
     if (typeof data.auto_accept === 'boolean') hostAutoAccept = data.auto_accept;
+    if (typeof data.resumable_threshold === 'number' && data.resumable_threshold > 0) resumableThreshold = data.resumable_threshold;
+    if (typeof data.resumable_chunk_size === 'number' && data.resumable_chunk_size > 0) resumableChunkSize = data.resumable_chunk_size;
     applyHostAppearance(data.theme, data.accent);
     applyScope(data.scope, data.one_shot);
     syncFilesAndUnread(data.files || []);
@@ -534,19 +578,116 @@ async function sendTextValue(val) {
   }
 }
 
-const UPLOAD_CONCURRENCY = 4, MEM_LIM = 32 * 1024 * 1024, MEM_BATCH = 64 * 1024 * 1024;
+const UPLOAD_CONCURRENCY = 4, MEM_LIM = 4 * 1024 * 1024, MEM_BATCH = 8 * 1024 * 1024;
 const uploadQueue = [];
 let uploadSeq = 0, batchSeq = 0, activeUploads = 0;
+let _progRaf = 0, _lastProgFlush = 0;
+
+function formatEta(sec) {
+  if (!isFinite(sec) || sec <= 0) return '';
+  const s = Math.ceil(sec);
+  if (s < 60) return s + 's';
+  const m = Math.floor(s / 60), rs = s % 60;
+  if (m < 60) return m + 'm ' + (rs < 10 ? '0' : '') + rs + 's';
+  const h = Math.floor(m / 60), rm = m % 60;
+  return h + 'h ' + rm + 'm';
+}
+
+function hasActiveTransfers() {
+  const hostBusy = uploadQueue.some((e) => e.status === 'queued' || e.status === 'uploading' || e.status === 'waiting_approval');
+  const relayBusy = !!(window.ZclHub && window.ZclHub.getActiveRelayCount && window.ZclHub.getActiveRelayCount() > 0);
+  return hostBusy || relayBusy;
+}
+
+function getTransferSummary() {
+  let activeCount = 0, pausedCount = 0, doneCount = 0, errCount = 0;
+  let totalBytes = 0, loadedBytes = 0, speedBps = 0;
+  for (const e of uploadQueue) {
+    if (e.status === 'canceled') continue;
+    if (e.status === 'queued' || e.status === 'uploading' || e.status === 'waiting_approval') {
+      activeCount++;
+      totalBytes += e.total || 0;
+      loadedBytes += Math.min(e.total || 0, e.loaded || 0);
+      if (e.status === 'uploading' && e._emaBps > 0) speedBps += e._emaBps;
+    } else if (e.status === 'paused') {
+      pausedCount++;
+      totalBytes += e.total || 0;
+      loadedBytes += Math.min(e.total || 0, e.loaded || 0);
+    } else if (e.status === 'done') {
+      doneCount++;
+    } else if (e.status === 'error') {
+      errCount++;
+    }
+  }
+  const pct = totalBytes > 0 ? Math.min(100, Math.round((loadedBytes / totalBytes) * 100)) : 0;
+  const remainBytes = Math.max(0, totalBytes - loadedBytes);
+  const etaSec = speedBps > 1024 ? (remainBytes / speedBps) : 0;
+  return {
+    activeCount,
+    pausedCount,
+    doneCount,
+    errCount,
+    totalBytes,
+    loadedBytes,
+    pct,
+    speedBps,
+    speedText: speedBps > 0 ? (formatBytes(speedBps) + '/s') : '',
+    etaText: formatEta(etaSec),
+    keepAwakeActive: !!(window.ZclHub && window.ZclHub.isKeepAwakeActive && window.ZclHub.isKeepAwakeActive()),
+  };
+}
+
+function syncDocTitleAndMedia() {
+  const base = currentLang === 'vi' ? 'ZCL Teleport - Chuyển file nội bộ' : 'ZCL Teleport - Local File Transfer';
+  const sum = getTransferSummary();
+  if (sum.activeCount > 0) {
+    document.title = sum.pct + '% · ' + (currentLang === 'vi' ? 'Đang gửi' : 'Sending') + ' · ZCL Teleport';
+  } else if (document.hidden && hostUnread > 0) {
+    document.title = '(' + hostUnread + ') ' + base;
+  } else {
+    document.title = base;
+  }
+  if (window.ZclHub && window.ZclHub.updateMediaSession) window.ZclHub.updateMediaSession();
+}
+
+function scheduleProgressNotify() {
+  const now = Date.now();
+  if (_progRaf) return;
+  const delay = Math.max(0, 120 - (now - _lastProgFlush));
+  const flush = () => {
+    _progRaf = 0;
+    _lastProgFlush = Date.now();
+    syncDocTitleAndMedia();
+    if (window.ZclHub && window.ZclHub.onUploadProgressTick) window.ZclHub.onUploadProgressTick();
+    else hubNotify();
+  };
+  if (delay === 0) _progRaf = requestAnimationFrame(flush);
+  else _progRaf = setTimeout(() => { _progRaf = requestAnimationFrame(flush); }, delay);
+}
+
+function updateEntrySpeed(entry, loaded) {
+  const now = Date.now();
+  entry.loaded = Math.min(entry.total || loaded, loaded);
+  if (!entry._lastSpdT) {
+    entry._lastSpdT = now;
+    entry._lastSpdBytes = entry.loaded;
+    return;
+  }
+  const dt = (now - entry._lastSpdT) / 1000;
+  if (dt >= 0.25) {
+    const inst = Math.max(0, (entry.loaded - entry._lastSpdBytes) / dt);
+    entry._emaBps = entry._emaBps > 0 ? (entry._emaBps * 0.75 + inst * 0.25) : inst;
+    entry._lastSpdT = now;
+    entry._lastSpdBytes = entry.loaded;
+    entry.speed = entry._emaBps > 0 ? (formatBytes(entry._emaBps) + '/s') : '';
+    const rem = Math.max(0, (entry.total || 0) - entry.loaded);
+    entry.eta = entry._emaBps > 1024 ? formatEta(rem / entry._emaBps) : '';
+  }
+}
 
 async function readEntryBlob(entry) {
   if (entry._blob) return entry._blob;
-  const f = entry.file;
-  if (!f || typeof f.arrayBuffer !== 'function' || (f.size || 0) > MEM_LIM) return f;
-  try {
-    const blob = new Blob([await f.arrayBuffer()], { type: f.type || 'application/octet-stream' });
-    entry._blob = blob; entry.total = blob.size;
-    return blob;
-  } catch (_) { return f; }
+  return entry.file;
 }
 
 function buildEntryMeta(entry) {
@@ -554,8 +695,15 @@ function buildEntryMeta(entry) {
   const sz = formatBytes(entry.total);
   if (entry.status === 'queued') return sz + ' · ' + t.waiting;
   if (entry.status === 'waiting_approval') return sz + ' · ' + t.waitingApproval;
+  if (entry.status === 'paused') {
+    const pct = entry.total > 0 ? Math.min(100, Math.round((entry.loaded / entry.total) * 100)) : 0;
+    return sz + ' · ' + t.paused.replace('{percent}', String(pct));
+  }
   if (entry.status === 'uploading') {
     const pct = entry.total > 0 ? Math.min(100, Math.round((entry.loaded / entry.total) * 100)) : 0;
+    if (entry.eta) {
+      return sz + ' · ' + t.uploadingEta.replace('{percent}', String(pct)).replace('{speed}', entry.speed || '...').replace('{eta}', entry.eta);
+    }
     return sz + ' · ' + t.uploading.replace('{percent}', String(pct)).replace('{speed}', entry.speed || '...');
   }
   if (entry.status === 'done') return sz;
@@ -565,17 +713,27 @@ function buildEntryMeta(entry) {
 
 function createUploadEntry(file, batchId) {
   const relPath = file._relPath || file.webkitRelativePath || '';
+  const sz = file.size || 0;
   const entry = {
     uid: ++uploadSeq, batchId: batchId || '', file, relPath, status: 'queued',
-    loaded: 0, total: file.size || 0, speed: '', metaText: '', xhr: null,
+    loaded: 0, total: sz, speed: '', eta: '', metaText: '', xhr: null,
     lastErr: '', _blob: null, _blobPromise: null, _autoRetried: false,
+    _emaBps: 0, _lastSpdT: 0, _lastSpdBytes: 0,
+    resumable: sz > resumableThreshold,
+    uploadId: '', offset: 0, chunkSize: resumableChunkSize,
   };
   entry.metaText = buildEntryMeta(entry);
   return entry;
 }
 
-function updateEntryState(entry) {
+function updateEntryState(entry, progressOnly) {
   entry.metaText = buildEntryMeta(entry);
+  if (progressOnly) {
+    scheduleProgressNotify();
+    return;
+  }
+  syncKeepAwake();
+  syncDocTitleAndMedia();
   hubNotify();
 }
 
@@ -583,22 +741,84 @@ function refreshUploadTexts() {
   uploadQueue.forEach((e) => { e.metaText = buildEntryMeta(e); });
 }
 
+function cancelRemoteUpload(uploadId) {
+  if (!uploadId) return;
+  fetch('/api/upload/cancel?id=' + enc(uploadId) + '&token=' + enc(token), { method: 'POST' }).catch(() => {});
+}
+
+function pauseUploadEntry(entry) {
+  if (!entry) return;
+  if (entry.status === 'uploading' || entry.status === 'queued') {
+    entry.status = 'paused';
+    entry._emaBps = 0; entry._lastSpdT = 0; entry.speed = ''; entry.eta = '';
+    if (entry.xhr) {
+      try { entry.xhr.abort(); } catch (_) {}
+      entry.xhr = null;
+    }
+    updateEntryState(entry, false);
+  }
+}
+
+function resumeUploadEntry(entry) {
+  if (!entry) return;
+  if (entry.status === 'paused' || entry.status === 'error') {
+    entry._autoRetried = false;
+    entry.status = 'queued';
+    entry.lastErr = '';
+    entry._emaBps = 0; entry._lastSpdT = 0;
+    if (!entry.resumable) entry.loaded = 0;
+    updateEntryState(entry, false);
+    primeKeepAwake();
+    processUploadQueue();
+  }
+}
+
 function cancelUploadEntry(entry) {
+  if (!entry) return;
+  const oldId = entry.uploadId;
+  entry.uploadId = '';
   if (entry.status === 'uploading' || entry.status === 'waiting_approval') {
     entry.status = 'canceled';
-    if (entry.xhr) entry.xhr.abort();
-    else updateEntryState(entry);
-  } else if (entry.status === 'queued') {
+    if (entry.xhr) {
+      try { entry.xhr.abort(); } catch (_) {}
+      entry.xhr = null;
+    }
+    if (oldId) cancelRemoteUpload(oldId);
+    updateEntryState(entry, false);
+  } else if (entry.status === 'queued' || entry.status === 'paused') {
     entry.status = 'canceled';
-    updateEntryState(entry);
+    if (oldId) cancelRemoteUpload(oldId);
+    updateEntryState(entry, false);
   }
 }
 
 function retryUploadEntry(entry) {
   entry._autoRetried = false;
-  entry.status = 'queued'; entry.loaded = 0; entry.speed = ''; entry.lastErr = '';
-  updateEntryState(entry);
+  entry.status = 'queued';
+  if (!entry.resumable || !entry.uploadId) {
+    entry.loaded = 0;
+    entry.offset = 0;
+  }
+  entry.speed = ''; entry.eta = ''; entry.lastErr = '';
+  entry._emaBps = 0; entry._lastSpdT = 0;
+  updateEntryState(entry, false);
+  primeKeepAwake();
   processUploadQueue();
+}
+
+function pauseAllUploads() {
+  uploadQueue.forEach((e) => { if (e.status === 'uploading' || e.status === 'queued') pauseUploadEntry(e); });
+}
+function resumeAllUploads() {
+  uploadQueue.forEach((e) => { if (e.status === 'paused') resumeUploadEntry(e); });
+}
+function cancelAllUploads() {
+  uploadQueue.forEach((e) => {
+    if (e.status === 'queued' || e.status === 'uploading' || e.status === 'waiting_approval' || e.status === 'paused') cancelUploadEntry(e);
+  });
+}
+function retryAllFailedUploads() {
+  uploadQueue.forEach((e) => { if (e.status === 'error' || e.status === 'canceled') retryUploadEntry(e); });
 }
 
 function onHostFilesPicked(files) {
@@ -615,14 +835,11 @@ function handleFilesSelected(files) {
   const list = Array.from(files || []);
   if (list.length === 0 || sessionExpired || currentScope === 'send_only') return;
   const batchId = list.length >= 2 ? ('b-' + (++batchSeq)) : '';
-  let bufferedBytes = uploadQueue.reduce((sum, e) => sum + (e._blob ? e._blob.size : 0), 0);
   for (let i = 0; i < list.length; i++) {
-    const entry = createUploadEntry(list[i], batchId), sz = list[i].size || 0;
-    if (sz <= MEM_LIM && bufferedBytes + sz <= MEM_BATCH) {
-      bufferedBytes += sz; entry._blobPromise = readEntryBlob(entry);
-    }
+    const entry = createUploadEntry(list[i], batchId);
     uploadQueue.push(entry);
   }
+  primeKeepAwake();
   hubNotify();
   processUploadQueue();
 }
@@ -752,49 +969,68 @@ function parseServerError(xhr) {
   return I18N[currentLang].netErr;
 }
 
+function notifyTransferDone() {
+  if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    new Notification('ZCL Teleport', {
+      body: currentLang === 'vi' ? 'Đã gửi xong toàn bộ tệp.' : 'All file transfers completed.',
+      icon: '/icon-192.png',
+    });
+  } catch (_) {}
+}
+
 async function uploadFile(entry) {
-  if (entry.status === 'canceled') return;
+  if (entry.status === 'canceled' || entry.status === 'paused') return;
+  syncKeepAwake();
+  if (entry.resumable && window.ZclHub && window.ZclHub.uploadFileResumable) {
+    return window.ZclHub.uploadFileResumable(entry);
+  }
   entry.status = hostAutoAccept ? 'uploading' : 'waiting_approval';
-  updateEntryState(entry);
+  updateEntryState(entry, false);
   const payload = await (entry._blobPromise || readEntryBlob(entry));
-  if (entry.status === 'canceled') return;
+  if (entry.status === 'canceled' || entry.status === 'paused') return;
   return new Promise((resolve) => {
     const sendAttempt = () => {
-      if (entry.status === 'canceled') { resolve(); return; }
-      const file = entry.file, relPath = entry.relPath, xhr = new XMLHttpRequest(), startTime = Date.now();
+      if (entry.status === 'canceled' || entry.status === 'paused') { resolve(); return; }
+      const file = entry.file, relPath = entry.relPath, xhr = new XMLHttpRequest();
       entry.xhr = xhr;
       xhr.upload.onprogress = function(e) {
         if (e.lengthComputable && (entry.status === 'uploading' || entry.status === 'waiting_approval')) {
-          entry.loaded = e.loaded;
-          const elapsedSec = (Date.now() - startTime) / 1000;
-          entry.speed = elapsedSec > 0 ? formatBytes(e.loaded / elapsedSec) + '/s' : '';
+          updateEntrySpeed(entry, e.loaded);
           if (hostAutoAccept || e.loaded < e.total) {
             entry.status = hostAutoAccept ? 'uploading' : 'waiting_approval';
           }
-          updateEntryState(entry);
+          updateEntryState(entry, true);
         }
       };
       xhr.onload = function() {
         entry.xhr = null;
         if (xhr.status >= 200 && xhr.status < 300) {
-          entry.loaded = entry.total; entry.status = 'done';
+          entry.loaded = entry.total; entry.status = 'done'; entry.eta = '';
           entry._blob = null; entry._blobPromise = null;
-          if (!uploadQueue.some((e) => e.status === 'queued' || e.status === 'uploading' || e.status === 'waiting_approval')) playSfx('done');
+          if (!uploadQueue.some((e) => e.status === 'queued' || e.status === 'uploading' || e.status === 'waiting_approval')) {
+            playSfx('done');
+            notifyTransferDone();
+          }
         } else {
           if (xhr.status === 410) markExpired('one_shot');
           entry.status = 'error'; entry.lastErr = parseServerError(xhr); playSfx('err');
         }
-        updateEntryState(entry); resolve();
+        updateEntryState(entry, false); resolve();
       };
       xhr.onerror = function() {
         entry.xhr = null;
-        if (entry.status !== 'canceled' && !entry._autoRetried) {
+        if (entry.status !== 'canceled' && entry.status !== 'paused' && !entry._autoRetried) {
           entry._autoRetried = true; entry.loaded = 0; setTimeout(sendAttempt, 350); return;
         }
-        if (entry.status !== 'canceled') { entry.status = 'error'; entry.lastErr = I18N[currentLang].netErr; playSfx('err'); }
-        updateEntryState(entry); resolve();
+        if (entry.status !== 'canceled' && entry.status !== 'paused') { entry.status = 'error'; entry.lastErr = I18N[currentLang].netErr; playSfx('err'); }
+        updateEntryState(entry, false); resolve();
       };
-      xhr.onabort = function() { entry.xhr = null; entry.status = 'canceled'; updateEntryState(entry); resolve(); };
+      xhr.onabort = function() {
+        entry.xhr = null;
+        if (entry.status !== 'paused') entry.status = 'canceled';
+        updateEntryState(entry, false); resolve();
+      };
       let targetUrl = '/api/upload?name=' + enc(file.name) + '&token=' + enc(token);
       if (relPath && relPath.includes('/')) targetUrl += '&rel_path=' + enc(relPath);
       xhr.open('POST', targetUrl, true);
@@ -805,16 +1041,34 @@ async function uploadFile(entry) {
   });
 }
 
+function reconnectEvents() {
+  if (sessionExpired) return;
+  if (activeEventSource) {
+    try { activeEventSource.close(); } catch (_) {}
+    activeEventSource = null;
+  }
+  connectEvents();
+  fetchInfo();
+}
+
 function connectEvents() {
   if (!window.EventSource) return;
+  if (activeEventSource) {
+    try { activeEventSource.close(); } catch (_) {}
+  }
   const es = new EventSource('/api/events?token=' + enc(token));
+  activeEventSource = es;
+  lastSseActivityAt = Date.now();
   es.onopen = () => {
+    lastSseActivityAt = Date.now();
     if (connLost && !sessionExpired) { connLost = false; hubNotify(); fetchInfo(); }
   };
   es.onerror = () => {
     if (!sessionExpired && !connLost) { connLost = true; hubNotify(); }
   };
+  const touchSse = () => { lastSseActivityAt = Date.now(); };
   const onInit = (ev) => {
+    touchSse();
     try {
       const payload = JSON.parse(ev.data);
       connLost = false;
@@ -826,41 +1080,94 @@ function connectEvents() {
     } catch (_) {}
   };
   es.addEventListener('init', (ev) => { onInit(ev); try { if (window.ZclHub) window.ZclHub.onEvent('init', JSON.parse(ev.data)); } catch (_) {} });
-  es.addEventListener('files_updated', (ev) => { try { const p = JSON.parse(ev.data); if (p.files) syncFilesAndUnread(p.files); } catch (_) {} });
-  es.addEventListener('text_message', (ev) => { try { const p = JSON.parse(ev.data); if (p.item && !lastTexts.some((x) => x.id === p.item.id)) syncTextsAndUnread([...lastTexts, p.item]); } catch (_) {} });
-  es.addEventListener('appearance', (ev) => { try { const p = JSON.parse(ev.data); applyHostAppearance(p.theme, p.accent); } catch (_) {} });
-  es.addEventListener('auto_accept', (ev) => { try { const p = JSON.parse(ev.data); if (typeof p.auto_accept === 'boolean') hostAutoAccept = p.auto_accept; } catch (_) {} });
+  es.addEventListener('files_updated', (ev) => { touchSse(); try { const p = JSON.parse(ev.data); if (p.files) syncFilesAndUnread(p.files); } catch (_) {} });
+  es.addEventListener('text_message', (ev) => { touchSse(); try { const p = JSON.parse(ev.data); if (p.item && !lastTexts.some((x) => x.id === p.item.id)) syncTextsAndUnread([...lastTexts, p.item]); } catch (_) {} });
+  es.addEventListener('appearance', (ev) => { touchSse(); try { const p = JSON.parse(ev.data); applyHostAppearance(p.theme, p.accent); } catch (_) {} });
+  es.addEventListener('auto_accept', (ev) => { touchSse(); try { const p = JSON.parse(ev.data); if (typeof p.auto_accept === 'boolean') hostAutoAccept = p.auto_accept; } catch (_) {} });
   es.addEventListener('session_expired', (ev) => {
+    touchSse();
     let reason = 'one_shot';
     try { const p = JSON.parse(ev.data); if (p && p.reason) reason = p.reason; } catch (_) {}
     markExpired(reason);
+    if (window.ZclHub && window.ZclHub.releaseKeepAwake) window.ZclHub.releaseKeepAwake();
     try { es.close(); } catch (_) {}
   });
   ['peers','pair_request','pair_updated','pair_cancelled','pair_expired','peer_text','relay_offer','relay_ready','relay_done','relay_error','relay_group_progress','relay_reoffer_request','session_warning','session_extended'].forEach((t) => {
-    es.addEventListener(t, (ev) => { try { if (window.ZclHub) window.ZclHub.onEvent(t, JSON.parse(ev.data)); } catch (_) {} });
+    es.addEventListener(t, (ev) => { touchSse(); try { if (window.ZclHub) window.ZclHub.onEvent(t, JSON.parse(ev.data)); } catch (_) {} });
   });
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    if (!sessionExpired && (!activeEventSource || activeEventSource.readyState === 2 || (Date.now() - lastSseActivityAt) > 35000)) {
+      reconnectEvents();
+    }
+    syncKeepAwake();
+    uploadQueue.forEach((e) => {
+      if (e.status === 'error' && e.resumable && e.uploadId) resumeUploadEntry(e);
+    });
+    syncDocTitleAndMedia();
+  } else {
+    syncDocTitleAndMedia();
+  }
+});
+
+window.addEventListener('online', () => {
+  if (!sessionExpired) reconnectEvents();
+  uploadQueue.forEach((e) => {
+    if (e.status === 'error' && e.resumable && e.uploadId) resumeUploadEntry(e);
+  });
+});
+
+window.addEventListener('beforeunload', (e) => {
+  if (hasActiveTransfers()) {
+    e.preventDefault();
+    e.returnValue = I18N[currentLang].leaveWarn;
+    return I18N[currentLang].leaveWarn;
+  }
+});
+
+window.addEventListener('pagehide', () => { if (window.ZclHub && window.ZclHub.releaseKeepAwake) window.ZclHub.releaseKeepAwake(); });
 
 window.ZclGuest = {
   getToken: () => token,
   getLang: () => currentLang,
   formatBytes,
+  formatEta,
   appendLinkSafeText,
   playSfx,
   openLightbox,
   openFilePicker: () => { const p = $('filePicker'); if (p) p.click(); },
   openFolderPicker: () => { const p = $('folderPicker'); if (p) p.click(); },
   openCameraPicker: () => { const p = $('cameraInput'); if (p) p.click(); },
-  clearHostUnread: () => { hostUnread = 0; },
+  clearHostUnread: () => { hostUnread = 0; syncDocTitleAndMedia(); },
   getHostState: () => ({
     files: lastFiles, texts: lastTexts, uploads: uploadQueue, scope: currentScope,
     oneShot: currentOneShot, autoAccept: hostAutoAccept, expired: sessionExpired,
     expiredReason, connLost, hostUnread,
+    deviceName: peerDeviceName, resumableChunkSize, lastSseActivityAt,
   }),
+  hasActiveTransfers,
+  getTransferSummary,
+  processUploadQueue,
+  updateEntrySpeed,
+  updateEntryState,
+  parseServerError,
+  markExpired,
+  notifyTransferDone,
+  syncDocTitleAndMedia,
   sendHostText: sendTextValue,
   uploadFiles: handleFilesSelected,
+  pauseUpload: pauseUploadEntry,
+  resumeUpload: resumeUploadEntry,
   cancelUpload: cancelUploadEntry,
   retryUpload: retryUploadEntry,
+  pauseAllUploads,
+  resumeAllUploads,
+  cancelAllUploads,
+  retryAllFailedUploads,
+  reconnectEvents,
+  syncKeepAwake,
   pasteFilename,
   i18n: () => I18N[currentLang],
 };

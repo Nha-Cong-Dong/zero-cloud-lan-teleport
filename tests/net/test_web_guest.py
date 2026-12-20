@@ -1197,3 +1197,226 @@ async def test_web_guest_manager_update_display_ip_without_restart(temp_dirs: tu
         assert isinstance(mgr.available_interfaces(), tuple)
     finally:
         await mgr.stop_session()
+
+
+@pytest.mark.asyncio
+async def test_web_guest_resumable_upload_flow_and_offset_recovery(temp_dirs: tuple[Path, Path]) -> None:
+    """Upload phân mảnh nối tiếp: init -> chunk -> status -> 409 lệch offset -> finish khớp SHA-256."""
+    import hashlib as _hashlib
+
+    upload_dir, _ = temp_dirs
+    completed: list[tuple[str, int, Path]] = []
+    server = WebGuestHttpServer(
+        token="res_tok",
+        upload_dir=upload_dir,
+        on_upload_complete=lambda name, sz, p: completed.append((name, sz, p)),
+    )
+    port = await server.start(host="127.0.0.1", port=0)
+    payload = b"ABCD1234" * 1024 + b"TAIL!"
+    part1, part2, part3 = payload[:3000], payload[3000:6500], payload[6500:]
+    peer_hdr = {"Cookie": "teleport_peer=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+    try:
+        async with SimpleHttpClient(base_url=f"http://127.0.0.1:{port}") as client:
+            init_r = await client.post(
+                "/api/upload/init?token=res_tok",
+                content=json.dumps(
+                    {"name": "video.mp4", "rel_path": "clips/video.mp4", "size": len(payload)}
+                ).encode(),
+                headers={"Content-Type": "application/json", **peer_hdr},
+            )
+            assert init_r.status_code == 200
+            init_d = init_r.json()
+            assert init_d["ok"] is True
+            uid = init_d["upload_id"]
+            assert init_d["offset"] == 0
+
+            # Gửi mảnh 1
+            c1 = await client.post(
+                f"/api/upload/chunk?id={uid}&offset=0&token=res_tok",
+                content=part1,
+                headers={"Content-Type": "application/octet-stream", **peer_hdr},
+            )
+            assert c1.status_code == 200
+            assert c1.json()["offset"] == len(part1)
+
+            # Kiểm tra status sau khi giả lập quay lại tab
+            st = await client.get(f"/api/upload/status?id={uid}&token=res_tok", headers=peer_hdr)
+            assert st.status_code == 200
+            assert st.json()["offset"] == len(part1)
+
+            # Gửi sai offset -> 409 trả đúng offset trên server
+            bad = await client.post(
+                f"/api/upload/chunk?id={uid}&offset=0&token=res_tok",
+                content=part1,
+                headers={"Content-Type": "application/octet-stream", **peer_hdr},
+            )
+            assert bad.status_code == 409
+            assert bad.json()["offset"] == len(part1)
+
+            # Gửi tiếp mảnh 2 và 3
+            c2 = await client.post(
+                f"/api/upload/chunk?id={uid}&offset={len(part1)}&token=res_tok",
+                content=part2,
+                headers={"Content-Type": "application/octet-stream", **peer_hdr},
+            )
+            assert c2.status_code == 200
+            assert c2.json()["offset"] == len(part1) + len(part2)
+
+            c3 = await client.post(
+                f"/api/upload/chunk?id={uid}&offset={len(part1) + len(part2)}&token=res_tok",
+                content=part3,
+                headers={"Content-Type": "application/octet-stream", **peer_hdr},
+            )
+            assert c3.status_code == 200
+            assert c3.json()["offset"] == len(payload)
+
+            # Chốt tệp
+            fin = await client.post(f"/api/upload/finish?id={uid}&token=res_tok", headers=peer_hdr)
+            assert fin.status_code == 200
+            fin_d = fin.json()
+            assert fin_d["ok"] is True
+            assert fin_d["sha256"] == _hashlib.sha256(payload).hexdigest()
+
+            saved = upload_dir / "clips" / "video.mp4"
+            assert saved.read_bytes() == payload
+            assert len(completed) == 1
+            assert not list(saved.parent.glob(".part_*"))
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_web_guest_resumable_upload_security_and_cancel(temp_dirs: tuple[Path, Path]) -> None:
+    """Cô lập peer_id cho upload phân mảnh, chặn send_only và xóa .part khi hủy."""
+    upload_dir, _ = temp_dirs
+    server = WebGuestHttpServer(token="sec_tok", upload_dir=upload_dir)
+    port = await server.start(host="127.0.0.1", port=0)
+    owner_hdr = {"Cookie": "teleport_peer=11111111111111111111111111111111"}
+    other_hdr = {"Cookie": "teleport_peer=22222222222222222222222222222222"}
+    try:
+        async with SimpleHttpClient(base_url=f"http://127.0.0.1:{port}") as client:
+            init_r = await client.post(
+                "/api/upload/init?token=sec_tok",
+                content=json.dumps({"name": "secret.bin", "size": 100}).encode(),
+                headers={"Content-Type": "application/json", **owner_hdr},
+            )
+            assert init_r.status_code == 200
+            uid = init_r.json()["upload_id"]
+            assert list(upload_dir.glob(".part_*"))
+
+            # Peer khác bị chặn 403 trên mọi endpoint
+            assert (
+                await client.get(f"/api/upload/status?id={uid}&token=sec_tok", headers=other_hdr)
+            ).status_code == 403
+            assert (
+                await client.post(
+                    f"/api/upload/chunk?id={uid}&offset=0&token=sec_tok",
+                    content=b"1234",
+                    headers={"Content-Type": "application/octet-stream", **other_hdr},
+                )
+            ).status_code == 403
+            assert (
+                await client.post(f"/api/upload/finish?id={uid}&token=sec_tok", headers=other_hdr)
+            ).status_code == 403
+            assert (
+                await client.post(f"/api/upload/cancel?id={uid}&token=sec_tok", headers=other_hdr)
+            ).status_code == 403
+
+            # Chủ phiên hủy -> xóa ngay .part và status trả 404
+            can = await client.post(f"/api/upload/cancel?id={uid}&token=sec_tok", headers=owner_hdr)
+            assert can.status_code == 200
+            assert not list(upload_dir.glob(".part_*"))
+            assert (
+                await client.get(f"/api/upload/status?id={uid}&token=sec_tok", headers=owner_hdr)
+            ).status_code == 404
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_web_guest_etag_304_if_range_and_selective_zip(temp_dirs: tuple[Path, Path]) -> None:
+    """Kiểm tra ETag/304 cho static assets, If-Range cho download resume và tải ZIP chọn lọc theo ?ids=."""
+    import io as _io
+    import zipfile as _zipfile
+
+    upload_dir, share_dir = temp_dirs
+    f1 = share_dir / "alpha.txt"
+    f2 = share_dir / "beta.txt"
+    f1.write_bytes(b"0123456789ABCDEF")
+    f2.write_bytes(b"BETA_CONTENT")
+
+    server = WebGuestHttpServer(token="perf_tok", upload_dir=upload_dir)
+    id1 = server.add_shared_file(f1)
+    server.add_shared_file(f2)
+    port = await server.start(host="127.0.0.1", port=0)
+    try:
+        async with SimpleHttpClient(base_url=f"http://127.0.0.1:{port}") as client:
+            # 1. ETag / 304 cho /hub.js và /logo.svg
+            r_js = await client.get("/hub.js?token=perf_tok")
+            assert r_js.status_code == 200
+            etag_js = {k.lower(): v for k, v in r_js.headers.items()}.get("etag", "")
+            assert etag_js
+            r_js_304 = await client.get("/hub.js?token=perf_tok", headers={"If-None-Match": etag_js})
+            assert r_js_304.status_code == 304
+            assert r_js_304.content == b""
+
+            r_logo = await client.get("/logo.svg")
+            etag_logo = {k.lower(): v for k, v in r_logo.headers.items()}.get("etag", "")
+            assert etag_logo
+            assert (await client.get("/logo.svg", headers={"If-None-Match": etag_logo})).status_code == 304
+
+            # 2. Download ETag + If-Range
+            r_dl = await client.get(f"/api/download/{id1}?token=perf_tok")
+            assert r_dl.status_code == 200
+            etag_dl = {k.lower(): v for k, v in r_dl.headers.items()}.get("etag", "")
+            assert etag_dl
+            r_part = await client.get(
+                f"/api/download/{id1}?token=perf_tok",
+                headers={"Range": "bytes=4-9", "If-Range": etag_dl},
+            )
+            assert r_part.status_code == 206
+            assert r_part.content == b"456789"
+            r_stale = await client.get(
+                f"/api/download/{id1}?token=perf_tok",
+                headers={"Range": "bytes=4-9", "If-Range": '"stale-etag"'},
+            )
+            assert r_stale.status_code == 200
+            assert r_stale.content == b"0123456789ABCDEF"
+
+            # 3. Selective ZIP ?ids=
+            r_zip = await client.get(f"/api/download-zip?ids={id1}&token=perf_tok")
+            assert r_zip.status_code == 200
+            with _zipfile.ZipFile(_io.BytesIO(r_zip.content), "r") as zf:
+                assert zf.namelist() == ["alpha.txt"]
+                assert zf.read("alpha.txt") == b"0123456789ABCDEF"
+    finally:
+        await server.stop()
+
+
+def test_web_guest_assets_have_keep_awake_and_background_hooks() -> None:
+    """Đảm bảo HTML/JS đóng gói đầy đủ cơ chế giữ sáng màn hình, chạy nền, upload nối tiếp và UX mới."""
+    from teleport.net.web_guest_assets import WEB_GUEST_HTML
+    from teleport.net.web_hub_assets import WEB_HUB_JS
+
+    combined = WEB_GUEST_HTML + "\n" + WEB_HUB_JS
+    for needle in (
+        "KeepAwake",
+        "navigator.wakeLock",
+        "captureStream",
+        "mediaSession",
+        "visibilitychange",
+        "beforeunload",
+        "/api/upload/init",
+        "/api/upload/chunk",
+        "/api/upload/status",
+        "/api/upload/finish",
+        "keepAwakeBtn",
+        "bgModeBtn",
+        "hubGlobalTransferBar",
+        "hubFileFilter",
+        "/api/download-zip?ids=",
+        "onUploadProgressTick",
+        "getActiveRelayCount",
+        "reconnectEvents",
+    ):
+        assert needle in combined, f"Thiếu {needle} trong tài nguyên Web Guest"

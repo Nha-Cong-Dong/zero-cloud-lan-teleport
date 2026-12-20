@@ -28,13 +28,19 @@ from teleport.net.web_guest_types import (
     CHUNK_SIZE,
     KEEP_ALIVE_MAX_REQUESTS,
     KEEP_ALIVE_TIMEOUT,
+    MAX_RESUMABLE_CHUNK_BYTES,
+    MAX_RESUMABLE_UPLOADS,
     MAX_TEXT_BYTES,
+    RESUMABLE_CHUNK_SIZE,
+    RESUMABLE_UPLOAD_THRESHOLD,
     TEXT_RATE_LIMIT_MAX,
     TEXT_RATE_LIMIT_WINDOW,
     UPLOAD_APPROVAL_TIMEOUT,
     UPLOAD_PROGRESS_MIN_BYTES,
     UPLOAD_PROGRESS_MIN_INTERVAL,
+    WEB_WRITE_HIGH,
     GuestScope,
+    ResumableUploadSession,
     _collect_zip_files,
     _dos_timestamp,
 )
@@ -47,6 +53,16 @@ def _open_read_binary(path: Path) -> BinaryIO:
 
 def _open_write_binary(path: Path) -> BinaryIO:
     return path.open("wb")
+
+
+def _open_append_binary(path: Path) -> BinaryIO:
+    return path.open("ab")
+
+
+def _create_empty_file(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb"):
+        pass
 
 
 def _read_at_offset(fh: Any, offset: int, length: int) -> bytes:
@@ -165,6 +181,23 @@ async def _send_static_asset(
     headers: dict[str, str],
     writer: asyncio.StreamWriter,
 ) -> None:
+    etag = self._etag_cache.get(key)
+    if etag is None:
+        etag = f'"{hashlib.sha256(raw_bytes).hexdigest()[:16]}"'
+        self._etag_cache[key] = etag
+    if headers.get("if-none-match", "").strip() == etag:
+        await self._send_response(
+            writer,
+            304,
+            content_type,
+            b"",
+            extra_headers={
+                "Cache-Control": "private, max-age=300",
+                "ETag": etag,
+                "Vary": "Accept-Encoding",
+            },
+        )
+        return
     accept_enc = headers.get("accept-encoding", "").lower()
     if "gzip" in accept_enc:
         gz = self._gzip_cache.get(key)
@@ -179,6 +212,7 @@ async def _send_static_asset(
             extra_headers={
                 "Cache-Control": "private, max-age=300",
                 "Content-Encoding": "gzip",
+                "ETag": etag,
                 "Vary": "Accept-Encoding",
             },
         )
@@ -188,7 +222,11 @@ async def _send_static_asset(
         200,
         content_type,
         raw_bytes,
-        extra_headers={"Cache-Control": "private, max-age=300", "Vary": "Accept-Encoding"},
+        extra_headers={
+            "Cache-Control": "private, max-age=300",
+            "ETag": etag,
+            "Vary": "Accept-Encoding",
+        },
     )
 
 
@@ -251,6 +289,8 @@ async def _handle_get(
             "peer_id": peer_id,
             "peer_name": peer.name,
             "peers": self._hub.list_peers_for(peer_id),
+            "resumable_threshold": RESUMABLE_UPLOAD_THRESHOLD,
+            "resumable_chunk_size": RESUMABLE_CHUNK_SIZE,
         }
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         await self._send_response(writer, 200, "application/json; charset=utf-8", body)
@@ -284,15 +324,23 @@ async def _handle_get(
         body = json.dumps({"texts": self._get_texts_for(cookie_pid)}, ensure_ascii=False).encode("utf-8")
         await self._send_response(writer, 200, "application/json; charset=utf-8", body)
 
+    elif path == "/api/upload/status":
+        await self._handle_resumable_status(peer_id, query, headers, writer)
+
     elif path == "/api/download-zip":
         if self.scope is GuestScope.RECEIVE_ONLY:
             await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
             return
         cookie_pid = self._cookie_peer_id(headers)
+        raw_ids = query.get("ids", [""])[0].strip()
+        wanted_ids: set[str] | None = None
+        if raw_ids:
+            wanted_ids = {part.strip() for part in raw_ids.split(",") if part.strip()}
         items = [
             (name, p, fid in self._shared_dirs)
             for fid, (name, p, _) in self.shared_files.items()
             if self._shared_targets.get(fid) in (None, cookie_pid)
+            and (wanted_ids is None or fid in wanted_ids)
         ]
         if not items:
             await self._send_response(writer, 404, "text/plain", b"No Files Shared\n")
@@ -456,12 +504,15 @@ async def _serve_file_download(
     """Phục vụ tải tệp xuống kèm hỗ trợ HTTP Range ngắt quãng (đọc đĩa ngoài event loop)."""
     st = await asyncio.to_thread(os.stat, path)
     size = st.st_size
+    etag = f'"{st.st_mtime_ns:x}-{size:x}"'
     range_header = headers.get("range", "")
+    if_range = headers.get("if-range", "").strip()
     start = 0
     end = size - 1
 
     is_range = False
-    if range_header.startswith("bytes="):
+    allow_range = not if_range or if_range == etag
+    if allow_range and range_header.startswith("bytes="):
         try:
             parts = range_header[6:].split("-", 1)
             if parts[0].strip():
@@ -485,6 +536,7 @@ async def _serve_file_download(
         f"Content-Type: {mime_type}",
         f"Content-Length: {content_length}",
         f"Content-Disposition: {cd_val}",
+        f"ETag: {etag}",
         "Accept-Ranges: bytes",
     ]
     if inline:
@@ -508,6 +560,7 @@ async def _serve_file_download(
     ahead_idx: int | None = None
     ahead_key: tuple[str, int, int, int] | None = None
     ahead_task: asyncio.Task[bytes] | None = None
+    self._active_transfers += 1
     try:
         pos = start
         while pos <= end and not self._closed:
@@ -560,12 +613,16 @@ async def _serve_file_download(
                 blk if (offset == 0 and take == len(blk)) else memoryview(blk)[offset : offset + take]
             )
             writer.write(payload)
-            await writer.drain()
+            if writer.transport.get_write_buffer_size() >= WEB_WRITE_HIGH:
+                await writer.drain()
             self._last_activity = time.monotonic()
             pos = next_pos
+        if not self._closed and not writer.is_closing():
+            await writer.drain()
         if pos <= end:
             self._keep_alive_writers.discard(writer)
     finally:
+        self._active_transfers = max(0, self._active_transfers - 1)
         if ahead_task is not None:
             with contextlib.suppress(BaseException):
                 prefetched = await ahead_task
@@ -636,26 +693,33 @@ async def _serve_zip_stream(
         crc = 0
         file_size = 0
         fh_zip = await asyncio.to_thread(_open_read_binary, file_path)
-        next_read_task: asyncio.Task[bytes] | None = None
+        next_read_task: asyncio.Task[tuple[bytes, int]] | None = None
+        self._active_transfers += 1
         try:
             if not self._closed and expected_size > 0:
                 first_read = min(CHUNK_SIZE, expected_size)
-                next_read_task = asyncio.create_task(asyncio.to_thread(fh_zip.read, first_read))
+                next_read_task = asyncio.create_task(
+                    asyncio.to_thread(_read_zip_chunk, fh_zip, first_read, 0)
+                )
             while not self._closed and next_read_task is not None:
-                chunk = await next_read_task
+                chunk, chunk_crc = await next_read_task
                 next_read_task = None
                 if not chunk:
                     break
                 file_size += len(chunk)
                 offset += len(chunk)
-                crc = zlib.crc32(chunk, crc)
+                crc = chunk_crc
                 if not self._closed and file_size < expected_size:
                     to_read = min(CHUNK_SIZE, expected_size - file_size)
-                    next_read_task = asyncio.create_task(asyncio.to_thread(fh_zip.read, to_read))
+                    next_read_task = asyncio.create_task(
+                        asyncio.to_thread(_read_zip_chunk, fh_zip, to_read, crc)
+                    )
                 writer.write(chunk)
-                if writer.transport.get_write_buffer_size() >= CHUNK_SIZE:
+                self._last_activity = time.monotonic()
+                if writer.transport.get_write_buffer_size() >= WEB_WRITE_HIGH:
                     await writer.drain()
         finally:
+            self._active_transfers = max(0, self._active_transfers - 1)
             if next_read_task is not None:
                 with contextlib.suppress(BaseException):
                     await next_read_task
@@ -868,12 +932,35 @@ async def _handle_post(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
-    if path in ("/api/upload", "/api/text") and self.scope is GuestScope.SEND_ONLY:
+    if (
+        path
+        in (
+            "/api/upload",
+            "/api/upload/init",
+            "/api/upload/chunk",
+            "/api/upload/finish",
+            "/api/upload/cancel",
+            "/api/text",
+        )
+        and self.scope is GuestScope.SEND_ONLY
+    ):
         await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
         return
     if path == "/api/session/extend":
         payload = self.extend_session(600.0)
         await self._send_json(writer, 200, payload)
+        return
+    if path == "/api/upload/init":
+        await self._handle_resumable_init(client_ip, peer_id, headers, reader, writer)
+        return
+    if path == "/api/upload/chunk":
+        await self._handle_resumable_chunk(client_ip, peer_id, query, headers, reader, writer)
+        return
+    if path == "/api/upload/finish":
+        await self._handle_resumable_finish(client_ip, peer_id, query, headers, reader, writer)
+        return
+    if path == "/api/upload/cancel":
+        await self._handle_resumable_cancel(peer_id, query, headers, reader, writer)
         return
     if path == "/api/text":
         await self._handle_post_text(client_ip, peer_id, headers, reader, writer)
@@ -1016,6 +1103,7 @@ async def _handle_post(
     hasher = hashlib.sha256()
     received = 0
 
+    self._active_transfers += 1
     try:
         fh_up = await asyncio.to_thread(_open_write_binary, temp_path)
         write_task: asyncio.Task[None] | None = None
@@ -1150,6 +1238,477 @@ async def _handle_post(
             "application/json; charset=utf-8",
             json.dumps({"ok": False, "error": str(e)}).encode("utf-8"),
         )
+    finally:
+        self._active_transfers = max(0, self._active_transfers - 1)
+
+
+async def _handle_delete(
+    self: WebGuestHttpServer,
+    peer_id: str,
+    path: str,
+    headers: dict[str, str],
+    writer: asyncio.StreamWriter,
+) -> None:
+    if path.startswith("/api/upload/"):
+        upload_id = path[len("/api/upload/") :].strip("/")
+        if not upload_id:
+            await self._send_json(writer, 400, {"ok": False, "error": "Thiếu upload_id"})
+            return
+        cookie_pid = self._cookie_peer_id(headers) or peer_id
+        sess = self._resumable_uploads.get(upload_id)
+        if sess is None:
+            await self._send_json(writer, 404, {"ok": False, "error": "Không tìm thấy phiên tải lên"})
+            return
+        if sess.peer_id != cookie_pid:
+            await self._send_json(writer, 403, {"ok": False, "error": "Không có quyền hủy phiên này"})
+            return
+        async with sess.lock:
+            self._resumable_uploads.pop(upload_id, None)
+            with contextlib.suppress(OSError):
+                if sess.temp_path.exists():
+                    sess.temp_path.unlink()
+        if self.on_peer_upload_aborted:
+            with contextlib.suppress(Exception):
+                self.on_peer_upload_aborted(cookie_pid, sess.display_name, "cancelled")
+        await self._send_json(writer, 200, {"ok": True, "upload_id": upload_id})
+        return
+    await self._send_response(writer, 404, "text/plain", b"Not Found\n")
+
+
+async def _handle_resumable_init(
+    self: WebGuestHttpServer,
+    client_ip: str,
+    peer_id: str,
+    headers: dict[str, str],
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    """Khởi tạo phiên tải lên phân mảnh có thể nối tiếp (chunked resumable upload)."""
+    self._cleanup_resumable_uploads(expired_only=True)
+    if len(self._resumable_uploads) >= MAX_RESUMABLE_UPLOADS:
+        await self._send_json(
+            writer,
+            429,
+            {"ok": False, "error": "Quá nhiều lượt tải lên đang mở đồng thời"},
+        )
+        return
+
+    body_data = await self._read_json_body(headers, reader, writer)
+    if body_data is None:
+        return
+
+    raw_filename = str(body_data.get("name") or "").strip()
+    if not raw_filename:
+        raw_filename = f"guest_upload_{int(time.time())}.bin"
+    raw_rel_path = str(body_data.get("rel_path") or "").strip()
+    try:
+        total_size = int(body_data.get("size", -1))
+    except (TypeError, ValueError):
+        total_size = -1
+    if total_size < 0:
+        await self._send_json(writer, 400, {"ok": False, "error": "Kích thước tệp không hợp lệ"})
+        return
+
+    cookie_pid = self._cookie_peer_id(headers) or peer_id
+    target_dir = self.upload_dir_for(cookie_pid)
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    if total_size > 0:
+        try:
+            free_bytes = shutil.disk_usage(target_dir).free
+        except OSError:
+            free_bytes = total_size
+        if free_bytes < total_size:
+            await self._send_json(writer, 507, {"ok": False, "error": "Không đủ chỗ trống trên ổ đĩa"})
+            return
+
+    try:
+        display_name, final_path = self._resolve_upload_target(
+            raw_filename, raw_rel_path, base_dir=target_dir
+        )
+    except ValueError as e:
+        await self._send_json(writer, 400, {"ok": False, "error": str(e)})
+        return
+
+    if not self.auto_accept:
+        peer_obj = self._hub.get_peer(cookie_pid)
+        peer_name = peer_obj.name if peer_obj is not None else client_ip
+        if self.on_upload_request is None:
+            await self._send_json(
+                writer,
+                403,
+                {"ok": False, "error": "Người nhận đã tắt tự động nhận file"},
+            )
+            return
+
+        req_id = secrets.token_hex(8)
+        fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        self._pending_uploads[req_id] = fut
+        try:
+            self.on_upload_request(req_id, cookie_pid, peer_name, display_name, total_size)
+        except Exception as e:
+            log.error("Lỗi callback yêu cầu nhận tệp: %s", e)
+
+        try:
+            accepted = await asyncio.wait_for(fut, timeout=UPLOAD_APPROVAL_TIMEOUT)
+        except TimeoutError:
+            await self._send_json(writer, 408, {"ok": False, "error": "Quá thời gian chờ xác nhận"})
+            return
+        finally:
+            self._pending_uploads.pop(req_id, None)
+
+        if not accepted:
+            await self._send_json(writer, 403, {"ok": False, "error": "Người nhận đã từ chối file"})
+            return
+
+    upload_id = secrets.token_hex(12)
+    part_suffix = f"{int(time.time() * 1000)}_{secrets.token_hex(4)}"
+    temp_path = final_path.parent / f".part_{final_path.name}_{part_suffix}"
+    await asyncio.to_thread(_create_empty_file, temp_path)
+
+    now = time.monotonic()
+    self._resumable_uploads[upload_id] = ResumableUploadSession(
+        upload_id=upload_id,
+        peer_id=cookie_pid,
+        client_ip=client_ip,
+        display_name=display_name,
+        final_path=final_path,
+        temp_path=temp_path,
+        total_size=total_size,
+        hasher=hashlib.sha256(),
+        created_at=now,
+        updated_at=now,
+        last_prog_t=now,
+    )
+
+    if self.on_upload_start:
+        with contextlib.suppress(Exception):
+            self.on_upload_start(display_name, total_size)
+
+    await self._send_json(
+        writer,
+        200,
+        {
+            "ok": True,
+            "upload_id": upload_id,
+            "offset": 0,
+            "chunk_size": RESUMABLE_CHUNK_SIZE,
+            "total_size": total_size,
+        },
+    )
+
+
+async def _handle_resumable_status(
+    self: WebGuestHttpServer,
+    peer_id: str,
+    query: dict[str, list[str]],
+    headers: dict[str, str],
+    writer: asyncio.StreamWriter,
+) -> None:
+    """Trả offset hiện tại đã lưu an toàn trên đĩa cho phiên upload phân mảnh."""
+    upload_id = query.get("id", [""])[0].strip()
+    if not upload_id:
+        await self._send_json(writer, 400, {"ok": False, "error": "Thiếu upload_id"})
+        return
+    cookie_pid = self._cookie_peer_id(headers) or peer_id
+    sess = self._resumable_uploads.get(upload_id)
+    if sess is None:
+        await self._send_json(
+            writer, 404, {"ok": False, "error": "Phiên tải lên không tồn tại hoặc đã hết hạn"}
+        )
+        return
+    if sess.peer_id != cookie_pid:
+        await self._send_json(writer, 403, {"ok": False, "error": "Không có quyền truy cập phiên này"})
+        return
+    sess.updated_at = time.monotonic()
+    await self._send_json(
+        writer,
+        200,
+        {
+            "ok": True,
+            "upload_id": upload_id,
+            "offset": sess.received_bytes,
+            "total_size": sess.total_size,
+        },
+    )
+
+
+async def _handle_resumable_chunk(
+    self: WebGuestHttpServer,
+    client_ip: str,
+    peer_id: str,
+    query: dict[str, list[str]],
+    headers: dict[str, str],
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    """Nhận một mảnh dữ liệu nhị phân nối tiếp vào tệp tạm `.part` của phiên upload."""
+    upload_id = query.get("id", [""])[0].strip() or headers.get("x-upload-id", "").strip()
+    raw_offset = query.get("offset", [""])[0].strip() or headers.get("x-upload-offset", "").strip()
+    try:
+        offset = int(raw_offset)
+        content_length = int(headers.get("content-length", "-1"))
+    except ValueError:
+        await self._send_json(
+            writer, 400, {"ok": False, "error": "Tham số offset hoặc Content-Length không hợp lệ"}
+        )
+        return
+
+    if not upload_id or offset < 0 or content_length < 0 or content_length > MAX_RESUMABLE_CHUNK_BYTES:
+        await self._send_json(writer, 400, {"ok": False, "error": "Yêu cầu mảnh dữ liệu không hợp lệ"})
+        return
+
+    cookie_pid = self._cookie_peer_id(headers) or peer_id
+    sess = self._resumable_uploads.get(upload_id)
+    if sess is None:
+        await self._send_json(
+            writer, 404, {"ok": False, "error": "Phiên tải lên không tồn tại hoặc đã hết hạn"}
+        )
+        return
+    if sess.peer_id != cookie_pid:
+        await self._send_json(writer, 403, {"ok": False, "error": "Không có quyền ghi vào phiên này"})
+        return
+
+    self._active_transfers += 1
+    try:
+        async with sess.lock:
+            if upload_id not in self._resumable_uploads:
+                await self._send_json(writer, 404, {"ok": False, "error": "Phiên tải lên đã bị hủy"})
+                return
+            if offset != sess.received_bytes:
+                self._keep_alive_writers.discard(writer)
+                await self._send_json(
+                    writer,
+                    409,
+                    {
+                        "ok": False,
+                        "error": "Lệch vị trí ghi, cần đồng bộ lại offset",
+                        "offset": sess.received_bytes,
+                    },
+                )
+                return
+            if sess.received_bytes + content_length > sess.total_size:
+                self._keep_alive_writers.discard(writer)
+                await self._send_json(
+                    writer,
+                    400,
+                    {"ok": False, "error": "Mảnh dữ liệu vượt quá kích thước tệp đã khai báo"},
+                )
+                return
+
+            fh_up = await asyncio.to_thread(_open_append_binary, sess.temp_path)
+            write_task: asyncio.Task[None] | None = None
+            chunk_received = 0
+            try:
+                remaining = content_length
+                pending_chunks: list[bytes] = []
+                pending_len = 0
+                while remaining > 0:
+                    want = CHUNK_SIZE - pending_len
+                    read_size = min(want, remaining)
+                    piece = await reader.read(read_size)
+                    if not piece:
+                        break
+                    pending_chunks.append(piece)
+                    pending_len += len(piece)
+                    chunk_received += len(piece)
+                    remaining -= len(piece)
+                    now_t = time.monotonic()
+                    self._last_activity = now_t
+                    sess.updated_at = now_t
+                    if pending_len >= CHUNK_SIZE or remaining == 0:
+                        batch = pending_chunks[0] if len(pending_chunks) == 1 else b"".join(pending_chunks)
+                        pending_chunks.clear()
+                        pending_len = 0
+                        if write_task is not None:
+                            await write_task
+                            write_task = None
+                        write_task = asyncio.create_task(
+                            asyncio.to_thread(_write_and_hash, fh_up, batch, sess.hasher)
+                        )
+                if pending_chunks:
+                    batch = pending_chunks[0] if len(pending_chunks) == 1 else b"".join(pending_chunks)
+                    pending_chunks.clear()
+                    if write_task is not None:
+                        await write_task
+                        write_task = None
+                    write_task = asyncio.create_task(
+                        asyncio.to_thread(_write_and_hash, fh_up, batch, sess.hasher)
+                    )
+                if write_task is not None:
+                    await write_task
+                    write_task = None
+            finally:
+                if write_task is not None:
+                    with contextlib.suppress(Exception):
+                        await write_task
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(fh_up.close)
+
+            sess.received_bytes += chunk_received
+            now_t = time.monotonic()
+            sess.updated_at = now_t
+            self._last_activity = now_t
+
+            if chunk_received < content_length:
+                self._keep_alive_writers.discard(writer)
+                await self._send_json(
+                    writer,
+                    400,
+                    {
+                        "ok": False,
+                        "error": "Mảnh dữ liệu bị ngắt giữa chừng",
+                        "offset": sess.received_bytes,
+                    },
+                )
+                return
+
+            if (
+                self.on_upload_progress
+                and sess.total_size > 0
+                and (
+                    sess.received_bytes >= sess.total_size
+                    or (now_t - sess.last_prog_t) >= UPLOAD_PROGRESS_MIN_INTERVAL
+                    or (sess.received_bytes - sess.last_prog_bytes) >= UPLOAD_PROGRESS_MIN_BYTES
+                )
+            ):
+                sess.last_prog_t = now_t
+                sess.last_prog_bytes = sess.received_bytes
+                with contextlib.suppress(Exception):
+                    self.on_upload_progress(sess.display_name, sess.received_bytes, sess.total_size)
+
+            await self._send_json(
+                writer,
+                200,
+                {"ok": True, "upload_id": upload_id, "offset": sess.received_bytes},
+            )
+    finally:
+        self._active_transfers = max(0, self._active_transfers - 1)
+
+
+async def _handle_resumable_finish(
+    self: WebGuestHttpServer,
+    client_ip: str,
+    peer_id: str,
+    query: dict[str, list[str]],
+    headers: dict[str, str],
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    """Chốt phiên upload phân mảnh, đổi tên tệp tạm thành tệp đích và phát callback hoàn tất."""
+    upload_id = query.get("id", [""])[0].strip()
+    if not upload_id:
+        body_data = await self._read_json_body(headers, reader, writer)
+        if body_data is None:
+            return
+        upload_id = str(body_data.get("upload_id") or "").strip()
+    elif int(headers.get("content-length", "0") or "0") > 0:
+        with contextlib.suppress(Exception):
+            await reader.readexactly(min(4096, int(headers.get("content-length", "0") or "0")))
+
+    if not upload_id:
+        await self._send_json(writer, 400, {"ok": False, "error": "Thiếu upload_id"})
+        return
+
+    cookie_pid = self._cookie_peer_id(headers) or peer_id
+    sess = self._resumable_uploads.get(upload_id)
+    if sess is None:
+        await self._send_json(writer, 404, {"ok": False, "error": "Phiên tải lên không tồn tại"})
+        return
+    if sess.peer_id != cookie_pid:
+        await self._send_json(writer, 403, {"ok": False, "error": "Không có quyền chốt phiên này"})
+        return
+
+    async with sess.lock:
+        if sess.received_bytes != sess.total_size:
+            await self._send_json(
+                writer,
+                409,
+                {
+                    "ok": False,
+                    "error": "Tệp chưa nhận đủ dữ liệu",
+                    "offset": sess.received_bytes,
+                    "total_size": sess.total_size,
+                },
+            )
+            return
+
+        final_path = self._resolve_unique_path(sess.final_path)
+        sess.temp_path.replace(final_path)
+        self._resumable_uploads.pop(upload_id, None)
+        digest = sess.hasher.hexdigest()
+
+    log.info(
+        "Nhận thành công tệp phân mảnh %s (%d bytes, sha256=%s)",
+        sess.display_name,
+        sess.received_bytes,
+        digest,
+    )
+
+    if self.on_upload_complete:
+        with contextlib.suppress(Exception):
+            self.on_upload_complete(sess.display_name, sess.received_bytes, final_path)
+    if self.on_peer_upload_complete:
+        peer_obj = self._hub.get_peer(cookie_pid)
+        peer_name = peer_obj.name if peer_obj is not None else client_ip
+        with contextlib.suppress(Exception):
+            self.on_peer_upload_complete(
+                cookie_pid, peer_name, sess.display_name, sess.received_bytes, final_path
+            )
+
+    await self._send_json(
+        writer,
+        200,
+        {
+            "ok": True,
+            "filename": final_path.name,
+            "rel_path": sess.display_name,
+            "size": sess.received_bytes,
+            "sha256": digest,
+        },
+    )
+    self._consume_one_shot()
+
+
+async def _handle_resumable_cancel(
+    self: WebGuestHttpServer,
+    peer_id: str,
+    query: dict[str, list[str]],
+    headers: dict[str, str],
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    """Hủy chủ động phiên upload phân mảnh qua POST và xóa tệp tạm `.part`."""
+    upload_id = query.get("id", [""])[0].strip()
+    if not upload_id:
+        body_data = await self._read_json_body(headers, reader, writer)
+        if body_data is None:
+            return
+        upload_id = str(body_data.get("upload_id") or "").strip()
+    elif int(headers.get("content-length", "0") or "0") > 0:
+        with contextlib.suppress(Exception):
+            await reader.readexactly(min(4096, int(headers.get("content-length", "0") or "0")))
+
+    if not upload_id:
+        await self._send_json(writer, 400, {"ok": False, "error": "Thiếu upload_id"})
+        return
+    cookie_pid = self._cookie_peer_id(headers) or peer_id
+    sess = self._resumable_uploads.get(upload_id)
+    if sess is None:
+        await self._send_json(writer, 404, {"ok": False, "error": "Phiên tải lên không tồn tại"})
+        return
+    if sess.peer_id != cookie_pid:
+        await self._send_json(writer, 403, {"ok": False, "error": "Không có quyền hủy phiên này"})
+        return
+    async with sess.lock:
+        self._resumable_uploads.pop(upload_id, None)
+        with contextlib.suppress(OSError):
+            if sess.temp_path.exists():
+                sess.temp_path.unlink()
+    if self.on_peer_upload_aborted:
+        with contextlib.suppress(Exception):
+            self.on_peer_upload_aborted(cookie_pid, sess.display_name, "cancelled")
+    await self._send_json(writer, 200, {"ok": True, "upload_id": upload_id})
 
 
 def _resolve_unique_path(self: WebGuestHttpServer, target: Path) -> Path:

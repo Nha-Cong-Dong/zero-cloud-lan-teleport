@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import os
 from collections import OrderedDict
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 from teleport.core.filenames import sanitize_filename, sanitize_rel_path
 from teleport.net.web_design_tokens import WEB_THEME_CSS
@@ -22,6 +25,11 @@ KEEP_ALIVE_TIMEOUT = 15.0
 KEEP_ALIVE_MAX_REQUESTS = 100
 UPLOAD_PROGRESS_MIN_INTERVAL = 0.2  # 200 ms tối thiểu giữa hai callback tiến độ upload
 UPLOAD_PROGRESS_MIN_BYTES = 1024 * 1024  # hoặc tối đa mỗi 1 MiB
+RESUMABLE_UPLOAD_THRESHOLD = 8 * 1024 * 1024  # 8 MiB: ngưỡng kích hoạt upload phân mảnh nối tiếp
+RESUMABLE_CHUNK_SIZE = 4 * 1024 * 1024  # 4 MiB mỗi mảnh
+MAX_RESUMABLE_CHUNK_BYTES = 16 * 1024 * 1024  # trần an toàn cho mỗi yêu cầu chunk
+RESUMABLE_SESSION_TTL = 1800.0  # 30 phút giữ tệp tạm chờ nối tiếp
+MAX_RESUMABLE_UPLOADS = 32  # tối đa 32 phiên upload dở đồng thời trên toàn máy chủ
 MAX_FAILED_AUTH_ATTEMPTS = 5
 AUTH_LOCKOUT_SECONDS = 300.0
 _MAX_TRACKED_AUTH_IPS = 1024
@@ -54,6 +62,26 @@ class GuestScope(StrEnum):
     BOTH = "both"
     RECEIVE_ONLY = "receive_only"
     SEND_ONLY = "send_only"
+
+
+@dataclass
+class ResumableUploadSession:
+    """Trạng thái một phiên tải lên phân mảnh có thể nối tiếp sau đứt kết nối / chạy nền."""
+
+    upload_id: str
+    peer_id: str
+    client_ip: str
+    display_name: str
+    final_path: Path
+    temp_path: Path
+    total_size: int
+    hasher: Any
+    created_at: float
+    updated_at: float
+    received_bytes: int = 0
+    last_prog_t: float = 0.0
+    last_prog_bytes: int = 0
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 class _HostChunkCache:

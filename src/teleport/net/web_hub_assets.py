@@ -759,6 +759,12 @@ header .brand h1{font-size:1.06rem;font-weight:700;letter-spacing:-0.015em;displ
 .hub-gal-nav.next{right:8px;}
 .hub-gal-bar{width:100%;max-width:720px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:10px;font-size:0.9rem;}
 .hub-gal-cap{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}
+.hub-global-xfer{display:flex;flex-direction:column;gap:6px;padding:8px 14px;background:var(--raised);border-bottom:1px solid var(--border);font-size:0.84rem;}
+.hub-global-xfer-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.hub-global-xfer-meta{color:var(--text);font-weight:600;min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.hub-filter-input{flex:1;min-width:120px;max-width:220px;background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:var(--radius-control);padding:4px 9px;font-size:0.82rem;}
+.hub-file-chk{width:16px;height:16px;accent-color:var(--accent-strong);cursor:pointer;flex-shrink:0;}
+.hub-dl-tag{display:inline-flex;align-items:center;padding:1px 6px;border-radius:8px;font-size:0.72rem;font-weight:600;background:var(--accent-subtle);color:var(--accent-text);margin-left:6px;}
 """
 
 WEB_HUB_JS = r"""(function(){
@@ -798,6 +804,16 @@ WEB_HUB_JS = r"""(function(){
       readyDl: 'Sẵn sàng tải về',
       dlBtn: 'Tải về',
       dlAll: 'Tải tất cả (.zip)',
+      dlSelectedZip: 'Tải {n} mục (.zip)',
+      filterPh: 'Lọc tệp...',
+      downloadedTag: 'Đã tải',
+      reconnectBtn: 'Thử nối lại ngay',
+      pauseBtn: 'Tạm dừng',
+      resumeBtn: 'Tiếp tục',
+      pauseAll: 'Tạm dừng tất cả',
+      resumeAll: 'Tiếp tục tất cả',
+      globalSending: 'Đang gửi {n} tệp · {pct}%',
+      globalPaused: 'Đã tạm dừng {n} tệp · {pct}%',
       sharedCount: '{n} file đang chia sẻ',
       sending: 'Đang gửi {p}%',
       sendingBatch: 'Đang gửi {done}/{total} file · {pct}%',
@@ -875,6 +891,16 @@ WEB_HUB_JS = r"""(function(){
       readyDl: 'Ready to download',
       dlBtn: 'Download',
       dlAll: 'Download All (.zip)',
+      dlSelectedZip: 'Download {n} (.zip)',
+      filterPh: 'Filter files...',
+      downloadedTag: 'Downloaded',
+      reconnectBtn: 'Reconnect now',
+      pauseBtn: 'Pause',
+      resumeBtn: 'Resume',
+      pauseAll: 'Pause all',
+      resumeAll: 'Resume all',
+      globalSending: 'Sending {n} files · {pct}%',
+      globalPaused: 'Paused {n} files · {pct}%',
       sharedCount: '{n} shared files',
       sending: 'Sending {p}%',
       sendingBatch: 'Sending {done}/{total} files · {pct}%',
@@ -979,7 +1005,23 @@ WEB_HUB_JS = r"""(function(){
     expiresAt: null,
     sessionWarnSec: 0,
     _sessionTick: null,
+    downloadedIds: (() => { try { return JSON.parse(sessionStorage.getItem('zcl_dl_ids') || '{}') || {}; } catch (_) { return {}; } })(),
+    selectedFileIds: {},
+    fileFilter: '',
   };
+
+  function markFileDownloaded(fid){
+    if (!fid) return;
+    st.downloadedIds[fid] = 1;
+    try { sessionStorage.setItem('zcl_dl_ids', JSON.stringify(st.downloadedIds)); } catch (_) {}
+    st._hostFeedSig = '';
+    const g = window.ZclGuest;
+    if (g && g.getHostState && st.selected === 'host') renderHostFeed(g.getHostState());
+  }
+
+  function getActiveRelayCount(){
+    return Object.values(st.relays).filter((r) => r && (r.status === 'uploading' || (r.mode === 'stream' && r.status === 'waiting'))).length;
+  }
 
   function _feedStorageKey(){ return 'zcl_hub_feeds_' + (tok() || 'default'); }
   function saveFeedsToSession(){
@@ -1138,40 +1180,60 @@ WEB_HUB_JS = r"""(function(){
         name: x.name,
         mime: x.mime || '',
       }));
-      files.forEach((f) => {
-        const row = document.createElement('div');
-        row.className = 'hub-tree-row';
-        const meta = document.createElement('div');
-        meta.className = 'hub-tree-meta';
-        const nm = document.createElement('div');
-        nm.className = 'hub-tree-name';
-        nm.title = f.rel_path;
-        nm.innerText = f.rel_path;
-        const sub = document.createElement('div');
-        sub.className = 'hub-tree-sub';
-        sub.innerText = fmtB(f.size || 0);
-        meta.append(nm, sub);
-        const acts = document.createElement('div');
-        acts.className = 'file-actions';
-        const dlUrl = '/api/download/' + encodeURIComponent(fileId) + '?token=' + encodeURIComponent(tok()) + '&subpath=' + encodeURIComponent(f.rel_path);
-        if (f.is_image || f.is_media) {
-          const pv = document.createElement('button');
-          pv.type = 'button';
-          pv.className = 'btn-mini';
-          pv.innerText = t.previewBtn;
-          const gIdx = gallery.findIndex((g) => g.dlUrl === dlUrl);
-          pv.onclick = () => openGalleryLightbox(gallery, gIdx >= 0 ? gIdx : 0);
-          acts.appendChild(pv);
-        }
-        const dl = document.createElement('a');
-        dl.className = 'btn-action';
-        dl.href = dlUrl;
-        dl.setAttribute('download', f.name);
-        dl.innerText = t.dlBtn;
-        acts.appendChild(dl);
-        row.append(meta, acts);
-        body.appendChild(row);
-      });
+      const listHost = document.createElement('div');
+      listHost.style.display = 'flex';
+      listHost.style.flexDirection = 'column';
+      listHost.style.gap = '8px';
+      const renderTreeRows = (q) => {
+        listHost.innerHTML = '';
+        const needle = (q || '').trim().toLowerCase();
+        const shown = needle ? files.filter((x) => (x.rel_path || '').toLowerCase().includes(needle)) : files;
+        shown.forEach((f) => {
+          const row = document.createElement('div');
+          row.className = 'hub-tree-row';
+          const meta = document.createElement('div');
+          meta.className = 'hub-tree-meta';
+          const nm = document.createElement('div');
+          nm.className = 'hub-tree-name';
+          nm.title = f.rel_path;
+          nm.innerText = f.rel_path;
+          const sub = document.createElement('div');
+          sub.className = 'hub-tree-sub';
+          sub.innerText = fmtB(f.size || 0);
+          meta.append(nm, sub);
+          const acts = document.createElement('div');
+          acts.className = 'file-actions';
+          const dlUrl = '/api/download/' + encodeURIComponent(fileId) + '?token=' + encodeURIComponent(tok()) + '&subpath=' + encodeURIComponent(f.rel_path);
+          if (f.is_image || f.is_media) {
+            const pv = document.createElement('button');
+            pv.type = 'button';
+            pv.className = 'btn-mini';
+            pv.innerText = t.previewBtn;
+            const gIdx = gallery.findIndex((g) => g.dlUrl === dlUrl);
+            pv.onclick = () => openGalleryLightbox(gallery, gIdx >= 0 ? gIdx : 0);
+            acts.appendChild(pv);
+          }
+          const dl = document.createElement('a');
+          dl.className = 'btn-action';
+          dl.href = dlUrl;
+          dl.setAttribute('download', f.name);
+          dl.innerText = t.dlBtn;
+          acts.appendChild(dl);
+          row.append(meta, acts);
+          listHost.appendChild(row);
+        });
+      };
+      if (files.length >= 8) {
+        const inp = document.createElement('input');
+        inp.type = 'search';
+        inp.className = 'hub-filter-input';
+        inp.style.maxWidth = 'none';
+        inp.placeholder = t.filterPh;
+        inp.oninput = () => renderTreeRows(inp.value);
+        body.appendChild(inp);
+      }
+      body.appendChild(listHost);
+      renderTreeRows('');
     } catch (_) {
       body.innerText = t.err;
     }
@@ -1957,12 +2019,91 @@ WEB_HUB_JS = r"""(function(){
     const bar = row.querySelector('[data-role="bar"]');
     if (meta) meta.innerText = u.metaText || '';
     if (barWrap && bar) {
-      const showBar = u.status === 'uploading' || u.status === 'queued' || u.status === 'waiting_approval';
+      const showBar = u.status === 'uploading' || u.status === 'queued' || u.status === 'waiting_approval' || u.status === 'paused';
       barWrap.classList.toggle('hidden', !showBar);
       bar.style.width = (u.status === 'waiting_approval' ? 35 : pct) + '%';
-      bar.style.background = u.status === 'waiting_approval' ? 'var(--warning)' : 'var(--accent-strong)';
+      bar.style.background = (u.status === 'waiting_approval' || u.status === 'paused') ? 'var(--warning)' : 'var(--accent-strong)';
     }
     row.classList.toggle('error', u.status === 'error');
+  }
+
+  function syncGlobalTransferBar(){
+    const bar = document.getElementById('hubGlobalTransferBar');
+    const g = window.ZclGuest;
+    if (!bar || !g || !g.getTransferSummary) return;
+    const sum = g.getTransferSummary();
+    const show = sum.activeCount > 0 || sum.pausedCount > 0;
+    bar.classList.toggle('hidden', !show);
+    if (!show) return;
+    const t = tr();
+    const meta = document.getElementById('hubGlobalXferMeta');
+    const fill = document.getElementById('hubGlobalXferFill');
+    const acts = document.getElementById('hubGlobalXferActs');
+    if (meta) {
+      const parts = [];
+      if (sum.activeCount > 0) parts.push(t.globalSending.replace('{n}', String(sum.activeCount)).replace('{pct}', String(sum.pct)));
+      else parts.push(t.globalPaused.replace('{n}', String(sum.pausedCount)).replace('{pct}', String(sum.pct)));
+      parts.push(fmtB(sum.loadedBytes) + ' / ' + fmtB(sum.totalBytes));
+      if (sum.speedText) parts.push(sum.speedText);
+      if (sum.etaText) parts.push(sum.etaText);
+      meta.innerText = parts.join(' · ');
+    }
+    if (fill) {
+      fill.style.width = sum.pct + '%';
+      fill.style.background = sum.activeCount > 0 ? 'var(--accent-strong)' : 'var(--warning)';
+    }
+    if (acts) {
+      const sig = (sum.activeCount > 0 ? '1' : '0') + ':' + (sum.pausedCount > 0 ? '1' : '0') + ':' + (sum.errCount > 0 ? '1' : '0') + ':' + ((g.getLang && g.getLang()) || 'vi');
+      if (acts.dataset.sig !== sig) {
+        acts.dataset.sig = sig;
+        acts.innerHTML = '';
+        if (sum.activeCount > 0) {
+          const pb = document.createElement('button');
+          pb.type = 'button'; pb.className = 'btn-mini'; pb.innerText = t.pauseAll;
+          pb.onclick = () => g.pauseAllUploads && g.pauseAllUploads();
+          acts.appendChild(pb);
+        }
+        if (sum.pausedCount > 0) {
+          const rb = document.createElement('button');
+          rb.type = 'button'; rb.className = 'btn-action'; rb.innerText = t.resumeAll;
+          rb.onclick = () => g.resumeAllUploads && g.resumeAllUploads();
+          acts.appendChild(rb);
+        }
+        const cb = document.createElement('button');
+        cb.type = 'button'; cb.className = 'btn-mini btn-danger'; cb.innerText = t.cancelAll;
+        cb.onclick = () => g.cancelAllUploads && g.cancelAllUploads();
+        acts.appendChild(cb);
+      }
+    }
+  }
+
+  function onUploadProgressTick(){
+    if (st.selected !== 'host') return;
+    const g = window.ZclGuest;
+    const feed = document.getElementById('hubHostFeed');
+    if (!g || !g.getHostState || !feed) return;
+    const hs = g.getHostState();
+    const uploads = hs.uploads || [];
+    const t = tr();
+    const batchGroups = {};
+    uploads.forEach((u) => {
+      if (u.batchId) {
+        if (!batchGroups[u.batchId]) batchGroups[u.batchId] = [];
+        batchGroups[u.batchId].push(u);
+      }
+    });
+    uploads.forEach((u) => {
+      if (u.batchId && batchGroups[u.batchId] && batchGroups[u.batchId].length >= 3) return;
+      const row = feed.querySelector('[data-upload-uid="' + u.uid + '"]');
+      if (row) syncHostUploadRow(row, u);
+    });
+    Object.keys(batchGroups).forEach((bid) => {
+      const items = batchGroups[bid];
+      if (items.length < 3) return;
+      const bRow = feed.querySelector('[data-upload-batch="' + bid + '"]');
+      if (bRow) syncHostUploadBatchRow(bRow, items, t);
+    });
+    syncGlobalTransferBar();
   }
 
   function getUploadThumbUrl(u){
@@ -2019,7 +2160,12 @@ WEB_HUB_JS = r"""(function(){
 
     const zipBar = document.getElementById('hubHostZipBar');
     const zipBtn = document.getElementById('hubHostZipBtn');
+    const zipSelBtn = document.getElementById('hubHostZipSelBtn');
     const zipCnt = document.getElementById('hubHostZipCnt');
+    const filterInp = document.getElementById('hubFileFilter');
+    const validFileIds = new Set(files.map((f) => f.id));
+    Object.keys(st.selectedFileIds).forEach((fid) => { if (!validFileIds.has(fid)) delete st.selectedFileIds[fid]; });
+    const pickedIds = Object.keys(st.selectedFileIds).filter((fid) => st.selectedFileIds[fid]);
     if (zipBar && zipBtn && zipCnt) {
       if (files.length >= 2) {
         zipBar.classList.remove('hidden');
@@ -2027,10 +2173,24 @@ WEB_HUB_JS = r"""(function(){
         zipBtn.href = '/api/download-zip?token=' + encodeURIComponent(tok());
         zipBtn.setAttribute('download', 'teleport-files.zip');
         zipBtn.innerText = t.dlAll;
+        if (zipSelBtn) {
+          if (pickedIds.length > 0) {
+            zipSelBtn.classList.remove('hidden');
+            zipSelBtn.href = '/api/download-zip?ids=' + encodeURIComponent(pickedIds.join(',')) + '&token=' + encodeURIComponent(tok());
+            zipSelBtn.setAttribute('download', 'teleport-selected.zip');
+            zipSelBtn.innerText = t.dlSelectedZip.replace('{n}', String(pickedIds.length));
+          } else {
+            zipSelBtn.classList.add('hidden');
+          }
+        }
+        if (filterInp) filterInp.placeholder = t.filterPh;
       } else {
         zipBar.classList.add('hidden');
+        st.fileFilter = '';
       }
     }
+
+    syncGlobalTransferBar();
 
     const expBar = document.getElementById('hubHostBanner');
     if (expBar) {
@@ -2039,7 +2199,15 @@ WEB_HUB_JS = r"""(function(){
         expBar.innerText = hs.expiredReason === 'closed' ? (gt.expiredClosed || '') : (gt.expiredOneShot || '');
       } else if (hs.connLost) {
         expBar.className = 'hub-host-bar warn';
-        expBar.innerText = gt.connLost || '';
+        expBar.innerHTML = '';
+        const msg = document.createElement('span');
+        msg.innerText = gt.connLost || '';
+        const recBtn = document.createElement('button');
+        recBtn.type = 'button';
+        recBtn.className = 'btn-mini';
+        recBtn.innerText = t.reconnectBtn;
+        recBtn.onclick = () => g.reconnectEvents && g.reconnectEvents();
+        expBar.append(msg, recBtn);
       } else {
         expBar.className = 'hub-host-bar hidden';
       }
@@ -2055,11 +2223,14 @@ WEB_HUB_JS = r"""(function(){
 
     const lng = (g.getLang && g.getLang()) || 'vi';
     const expSig = Object.keys(st.expandedBatches).filter((k) => st.expandedBatches[k]).sort().join(',');
+    const selSig = pickedIds.sort().join(',');
     const sig = [
       lng,
       hs.expired ? '1' : '0',
       hs.connLost ? '1' : '0',
-      files.map((f) => f.id).join(','),
+      st.fileFilter || '',
+      selSig,
+      files.map((f) => f.id + (st.downloadedIds[f.id] ? 'd' : '')).join(','),
       texts.map((m) => m.id).join(','),
       uploads.map((u) => u.uid + ':' + u.status).join(','),
       expSig
@@ -2079,9 +2250,11 @@ WEB_HUB_JS = r"""(function(){
       });
       return;
     }
+    const wasNearBottom = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) < 120 || !st._lastHostCountKey;
+    const prevTop = feed.scrollTop;
     st._hostFeedSig = sig;
     const countKey = files.length + ':' + texts.length + ':' + uploads.length;
-    const shouldScroll = st._lastHostCountKey !== countKey;
+    const shouldScroll = st._lastHostCountKey !== countKey && wasNearBottom;
     st._lastHostCountKey = countKey;
     feed.innerHTML = '';
 
@@ -2116,7 +2289,11 @@ WEB_HUB_JS = r"""(function(){
       return st._hostOrder[key];
     }
     const timeline = [];
-    files.forEach((f) => timeline.push({ kind: 'file', item: f, seq: hostOrderOf('f:' + f.id) }));
+    const filterQ = (st.fileFilter || '').trim().toLowerCase();
+    files.forEach((f) => {
+      if (filterQ && !(f.name || '').toLowerCase().includes(filterQ)) return;
+      timeline.push({ kind: 'file', item: f, seq: hostOrderOf('f:' + f.id) });
+    });
     texts.forEach((m) => timeline.push({ kind: 'text', item: m, seq: hostOrderOf('t:' + m.id) }));
     const seenBatches = {};
     uploads.forEach((u) => {
@@ -2155,12 +2332,32 @@ WEB_HUB_JS = r"""(function(){
       const act = document.createElement('div');
       act.className = 'file-actions';
       if (u.status === 'queued' || u.status === 'uploading' || u.status === 'waiting_approval') {
+        if (u.status === 'uploading' || u.status === 'queued') {
+          const pb = document.createElement('button');
+          pb.type = 'button';
+          pb.className = 'btn-mini';
+          pb.innerText = t.pauseBtn;
+          pb.onclick = () => g.pauseUpload && g.pauseUpload(u);
+          act.appendChild(pb);
+        }
         const cb = document.createElement('button');
         cb.type = 'button';
         cb.className = 'btn-mini btn-danger';
         cb.innerText = t.cancel;
         cb.onclick = () => g.cancelUpload && g.cancelUpload(u);
         act.appendChild(cb);
+      } else if (u.status === 'paused') {
+        const rb = document.createElement('button');
+        rb.type = 'button';
+        rb.className = 'btn-action';
+        rb.innerText = t.resumeBtn;
+        rb.onclick = () => g.resumeUpload && g.resumeUpload(u);
+        const cb = document.createElement('button');
+        cb.type = 'button';
+        cb.className = 'btn-mini btn-danger';
+        cb.innerText = t.cancel;
+        cb.onclick = () => g.cancelUpload && g.cancelUpload(u);
+        act.append(rb, cb);
       } else if (u.status === 'canceled' || u.status === 'error') {
         const rb = document.createElement('button');
         rb.type = 'button';
@@ -2197,6 +2394,18 @@ WEB_HUB_JS = r"""(function(){
         const f = entry.item;
         const row = document.createElement('div');
         row.className = 'hub-bubble-file theirs';
+        if (files.length >= 2) {
+          const chk = document.createElement('input');
+          chk.type = 'checkbox';
+          chk.className = 'hub-file-chk';
+          chk.checked = !!st.selectedFileIds[f.id];
+          chk.onchange = () => {
+            if (chk.checked) st.selectedFileIds[f.id] = true;
+            else delete st.selectedFileIds[f.id];
+            renderHostFeed(hs);
+          };
+          row.appendChild(chk);
+        }
         const inlineUrl = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()) + '&inline=1';
         if (f.is_image && !f.is_dir) {
           const thumb = document.createElement('img');
@@ -2223,6 +2432,12 @@ WEB_HUB_JS = r"""(function(){
         const meta = document.createElement('div');
         meta.className = 'file-meta';
         meta.innerText = f.is_dir ? ((gt.folderTag || 'Folder') + ' · ' + fmtB(f.size)) : fmtB(f.size);
+        if (st.downloadedIds[f.id]) {
+          const tag = document.createElement('span');
+          tag.className = 'hub-dl-tag';
+          tag.innerText = t.downloadedTag;
+          meta.appendChild(tag);
+        }
         det.append(fn, meta);
         const act = document.createElement('div');
         act.className = 'file-actions';
@@ -2246,6 +2461,7 @@ WEB_HUB_JS = r"""(function(){
         dl.href = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok());
         dl.setAttribute('download', f.is_dir ? (f.name + '.zip') : f.name);
         dl.innerText = f.is_dir ? (t.dlBtn + ' (.zip)') : t.dlBtn;
+        dl.onclick = () => markFileDownloaded(f.id);
         act.appendChild(dl);
         row.append(det, act);
         feed.appendChild(row);
@@ -2401,12 +2617,32 @@ WEB_HUB_JS = r"""(function(){
         const act = document.createElement('div');
         act.className = 'file-actions';
         if (u.status === 'queued' || u.status === 'uploading' || u.status === 'waiting_approval') {
+          if (u.status === 'uploading' || u.status === 'queued') {
+            const pb = document.createElement('button');
+            pb.type = 'button';
+            pb.className = 'btn-mini';
+            pb.innerText = t.pauseBtn;
+            pb.onclick = () => g.pauseUpload && g.pauseUpload(u);
+            act.appendChild(pb);
+          }
           const cb = document.createElement('button');
           cb.type = 'button';
           cb.className = 'btn-mini btn-danger';
           cb.innerText = t.cancel;
           cb.onclick = () => g.cancelUpload && g.cancelUpload(u);
           act.appendChild(cb);
+        } else if (u.status === 'paused') {
+          const rb = document.createElement('button');
+          rb.type = 'button';
+          rb.className = 'btn-action';
+          rb.innerText = t.resumeBtn;
+          rb.onclick = () => g.resumeUpload && g.resumeUpload(u);
+          const cb = document.createElement('button');
+          cb.type = 'button';
+          cb.className = 'btn-mini btn-danger';
+          cb.innerText = t.cancel;
+          cb.onclick = () => g.cancelUpload && g.cancelUpload(u);
+          act.append(rb, cb);
         } else if (u.status === 'canceled' || u.status === 'error') {
           const rb = document.createElement('button');
           rb.type = 'button';
@@ -2421,6 +2657,7 @@ WEB_HUB_JS = r"""(function(){
       }
     });
     if (shouldScroll) feed.scrollTop = feed.scrollHeight;
+    else feed.scrollTop = prevTop;
   }
 
   function syncMobileViewport(){
@@ -2505,15 +2742,52 @@ WEB_HUB_JS = r"""(function(){
       exp.className = 'hub-host-bar hidden';
       sec.appendChild(exp);
 
+      const gx = document.createElement('div');
+      gx.id = 'hubGlobalTransferBar';
+      gx.className = 'hub-global-xfer hidden';
+      const gxRow = document.createElement('div');
+      gxRow.className = 'hub-global-xfer-row';
+      const gxMeta = document.createElement('span');
+      gxMeta.id = 'hubGlobalXferMeta';
+      gxMeta.className = 'hub-global-xfer-meta';
+      const gxActs = document.createElement('div');
+      gxActs.id = 'hubGlobalXferActs';
+      gxActs.className = 'file-actions';
+      gxRow.append(gxMeta, gxActs);
+      const gxPbg = document.createElement('div');
+      gxPbg.className = 'progress-bar-bg';
+      const gxFill = document.createElement('div');
+      gxFill.id = 'hubGlobalXferFill';
+      gxFill.className = 'progress-bar-fill';
+      gxPbg.appendChild(gxFill);
+      gx.append(gxRow, gxPbg);
+      sec.appendChild(gx);
+
       const zipBar = document.createElement('div');
       zipBar.id = 'hubHostZipBar';
       zipBar.className = 'hub-host-bar hidden';
       const zipCnt = document.createElement('span');
       zipCnt.id = 'hubHostZipCnt';
+      const filterInp = document.createElement('input');
+      filterInp.id = 'hubFileFilter';
+      filterInp.type = 'search';
+      filterInp.className = 'hub-filter-input';
+      filterInp.placeholder = t.filterPh;
+      filterInp.value = st.fileFilter || '';
+      filterInp.oninput = () => {
+        st.fileFilter = filterInp.value;
+        if (g && g.getHostState) renderHostFeed(g.getHostState());
+      };
+      const zipActs = document.createElement('div');
+      zipActs.className = 'file-actions';
+      const zipSelBtn = document.createElement('a');
+      zipSelBtn.id = 'hubHostZipSelBtn';
+      zipSelBtn.className = 'btn-action hidden';
       const zipBtn = document.createElement('a');
       zipBtn.id = 'hubHostZipBtn';
       zipBtn.className = 'btn-mini';
-      zipBar.append(zipCnt, zipBtn);
+      zipActs.append(zipSelBtn, zipBtn);
+      zipBar.append(zipCnt, filterInp, zipActs);
       sec.appendChild(zipBar);
 
       const feed = document.createElement('div');
@@ -2829,6 +3103,7 @@ WEB_HUB_JS = r"""(function(){
     r.status = 'uploading';
     r.pct = 0;
     updateRelayInDom(relayId);
+    if (window.ZclGuest && window.ZclGuest.syncKeepAwake) window.ZclGuest.syncKeepAwake();
     const payload = await (r._blobPromise || materializeRelayBlob(r));
     if (r.status === 'canceled' || r.status === 'error') return;
     let retried = false;
@@ -2854,6 +3129,7 @@ WEB_HUB_JS = r"""(function(){
           sfx('err');
         }
         updateRelayInDom(relayId);
+        if (window.ZclGuest && window.ZclGuest.syncKeepAwake) window.ZclGuest.syncKeepAwake();
       };
       xhr.onerror = () => {
         if (r.status !== 'canceled' && !retried && r.mode !== 'stream') {
@@ -2864,6 +3140,7 @@ WEB_HUB_JS = r"""(function(){
         }
         if (r.status !== 'error') { r.status = 'error'; sfx('err'); }
         updateRelayInDom(relayId);
+        if (window.ZclGuest && window.ZclGuest.syncKeepAwake) window.ZclGuest.syncKeepAwake();
       };
       xhr.open('POST', '/api/relay/upload/' + encodeURIComponent(relayId) + '?token=' + encodeURIComponent(tok()), true);
       xhr.setRequestHeader('Content-Type', 'application/octet-stream');
@@ -3141,7 +3418,7 @@ WEB_HUB_JS = r"""(function(){
       }
     } else if (type === 'relay_done') {
       const r = st.relays[p.relay_id];
-      if (r) { r.status = 'done'; r.pct = 100; sfx('done'); updateRelayInDom(p.relay_id); }
+      if (r) { r.status = 'done'; r.pct = 100; sfx('done'); updateRelayInDom(p.relay_id); if (window.ZclGuest && window.ZclGuest.syncKeepAwake) window.ZclGuest.syncKeepAwake(); }
     } else if (type === 'relay_error') {
       const r = st.relays[p.relay_id];
       if (r) {
@@ -3150,6 +3427,7 @@ WEB_HUB_JS = r"""(function(){
         r.reason = p.error_code === 'slow_connection' ? tr().slowConnErr : (p.reason || '');
         sfx('err');
         updateRelayInDom(p.relay_id);
+        if (window.ZclGuest && window.ZclGuest.syncKeepAwake) window.ZclGuest.syncKeepAwake();
       }
     }
   }
@@ -3161,6 +3439,7 @@ WEB_HUB_JS = r"""(function(){
   }
 
   window.addEventListener('pagehide', () => {
+    KeepAwake.release();
     Object.values(st.thumbUrls).forEach((url) => { try { URL.revokeObjectURL(url); } catch (_) {} });
     st.thumbUrls = {};
     Object.values(st.stagedFiles).forEach((list) => {
@@ -3169,10 +3448,352 @@ WEB_HUB_JS = r"""(function(){
     st.stagedFiles = {};
   });
 
+  /* --- Giữ sáng màn hình đa tầng (Wake Lock API + Canvas Video cho HTTP LAN) & Chạy nền --- */
+  let keepAwakeEnabled = true;
+  try { keepAwakeEnabled = localStorage.getItem('zcl_keep_awake') !== '0'; } catch (_) {}
+  let bgModeEnabled = true;
+  try { bgModeEnabled = localStorage.getItem('zcl_bg_mode') !== '0'; } catch (_) {}
+
+  const KeepAwake = (() => {
+    let wakeLock = null, videoEl = null, videoStream = null, canvasTimer = null;
+    let audioEl = null, audioUrl = '', active = false, bgAudioActive = false, bgWorker = null;
+
+    function hasActive() {
+      const g = window.ZclGuest;
+      return !!(g && g.hasActiveTransfers && g.hasActiveTransfers());
+    }
+    function makeSilentWavUrl() {
+      if (audioUrl) return audioUrl;
+      const sr = 8000, n = 8000, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+      const ws = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+      ws(0, 'RIFF'); v.setUint32(4, 36 + n, true); ws(8, 'WAVE');
+      ws(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+      v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr, true);
+      v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+      ws(36, 'data'); v.setUint32(40, n, true);
+      new Uint8Array(buf, 44).fill(128);
+      audioUrl = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+      return audioUrl;
+    }
+    function startVideoFallback() {
+      if (videoEl && !videoEl.paused) return true;
+      try {
+        const c = document.createElement('canvas'); c.width = 16; c.height = 16;
+        const ctx = c.getContext('2d');
+        if (!ctx || typeof c.captureStream !== 'function') return false;
+        let tick = 0;
+        const draw = () => { ctx.fillStyle = (tick++ % 2 === 0) ? '#000000' : '#010101'; ctx.fillRect(0, 0, 16, 16); };
+        draw();
+        videoStream = c.captureStream(1);
+        videoEl = document.createElement('video');
+        videoEl.muted = true; videoEl.playsInline = true; videoEl.loop = true;
+        videoEl.setAttribute('playsinline', ''); videoEl.setAttribute('muted', '');
+        videoEl.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0.001;pointer-events:none;bottom:0;right:0;z-index:-1;';
+        videoEl.srcObject = videoStream;
+        document.body.appendChild(videoEl);
+        canvasTimer = setInterval(draw, 1000);
+        const p = videoEl.play(); if (p && p.catch) p.catch(() => {});
+        return true;
+      } catch (_) { return false; }
+    }
+    function stopVideoFallback() {
+      if (canvasTimer) { clearInterval(canvasTimer); canvasTimer = null; }
+      if (videoEl) { try { videoEl.pause(); videoEl.srcObject = null; videoEl.remove(); } catch (_) {} videoEl = null; }
+      if (videoStream) { try { videoStream.getTracks().forEach((tr) => tr.stop()); } catch (_) {} videoStream = null; }
+    }
+    function startBgAudio() {
+      if (!bgModeEnabled || bgAudioActive) return;
+      try {
+        if (!audioEl) {
+          audioEl = document.createElement('audio');
+          audioEl.loop = true; audioEl.volume = 0.001;
+          audioEl.setAttribute('playsinline', ''); audioEl.src = makeSilentWavUrl();
+        }
+        const p = audioEl.play();
+        if (p && p.then) p.then(() => { bgAudioActive = true; updateMediaSession(); }).catch(() => {});
+        else { bgAudioActive = true; updateMediaSession(); }
+      } catch (_) {}
+    }
+    function stopBgAudio() {
+      bgAudioActive = false;
+      if (audioEl) { try { audioEl.pause(); } catch (_) {} }
+      if ('mediaSession' in navigator) { try { navigator.mediaSession.playbackState = 'none'; } catch (_) {} }
+    }
+    function ensureWorker() {
+      if (bgWorker || typeof Worker === 'undefined') return;
+      try {
+        const code = 'let t=setInterval(()=>postMessage("tick"),1000);onmessage=(e)=>{if(e.data==="stop"){clearInterval(t);close();}};';
+        const u = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+        bgWorker = new Worker(u); URL.revokeObjectURL(u);
+        bgWorker.onmessage = () => {
+          const g = window.ZclGuest;
+          if (!g) return;
+          if (hasActive()) {
+            if (g.processUploadQueue) g.processUploadQueue();
+            if (document.hidden && g.syncDocTitleAndMedia) g.syncDocTitleAndMedia();
+          }
+          const hs = g.getHostState ? g.getHostState() : null;
+          if (hs && !hs.expired && hs.lastSseActivityAt && (Date.now() - hs.lastSseActivityAt) > 45000) {
+            if (g.reconnectEvents) g.reconnectEvents();
+          }
+        };
+      } catch (_) {}
+    }
+    function stopWorker() {
+      if (!bgWorker) return;
+      try { bgWorker.postMessage('stop'); bgWorker.terminate(); } catch (_) {}
+      bgWorker = null;
+    }
+    function renderPill() {
+      const pill = document.getElementById('awakePill');
+      const lbl = document.getElementById('awakePillLabel');
+      const g = window.ZclGuest;
+      const gt = (g && g.i18n) ? g.i18n() : {};
+      if (!pill) return;
+      if (lbl) lbl.innerText = gt.keepAwakeActive || 'Awake';
+      pill.classList.toggle('hidden', !active);
+    }
+    async function acquire() {
+      if (!keepAwakeEnabled && !bgModeEnabled) { release(); return; }
+      if (bgModeEnabled) { ensureWorker(); startBgAudio(); }
+      if (!keepAwakeEnabled) { active = false; renderPill(); return; }
+      let locked = false;
+      if (navigator.wakeLock && typeof navigator.wakeLock.request === 'function') {
+        try {
+          if (!wakeLock || wakeLock.released) {
+            wakeLock = await navigator.wakeLock.request('screen');
+            wakeLock.addEventListener('release', () => {
+              if (active && keepAwakeEnabled && hasActive() && document.visibilityState === 'visible') acquire();
+            });
+          }
+          locked = true;
+        } catch (_) { locked = false; }
+      }
+      if (!locked) locked = startVideoFallback();
+      active = !!locked;
+      renderPill();
+    }
+    function release() {
+      active = false;
+      if (wakeLock) { const wl = wakeLock; wakeLock = null; try { wl.release().catch(() => {}); } catch (_) {} }
+      stopVideoFallback(); stopBgAudio(); stopWorker(); renderPill();
+    }
+    function updateMediaSession() {
+      if (!('mediaSession' in navigator) || !bgAudioActive) return;
+      const g = window.ZclGuest;
+      if (!g || !g.getTransferSummary) return;
+      try {
+        const s = g.getTransferSummary();
+        const lng = (g.getLang && g.getLang()) || 'vi';
+        const hs = g.getHostState ? g.getHostState() : {};
+        const title = s.activeCount > 0
+          ? (lng === 'vi'
+            ? ('Đang truyền ' + s.activeCount + ' tệp · ' + s.pct + '%' + (s.speedText ? (' · ' + s.speedText) : ''))
+            : ('Transferring ' + s.activeCount + ' files · ' + s.pct + '%' + (s.speedText ? (' · ' + s.speedText) : '')))
+          : 'ZCL Teleport';
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title,
+          artist: hs.deviceName || st.hostName || 'ZCL Teleport',
+          album: 'LAN Transfer',
+          artwork: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
+        });
+        navigator.mediaSession.playbackState = s.activeCount > 0 ? 'playing' : 'paused';
+      } catch (_) {}
+    }
+    return {
+      sync: () => { if (hasActive()) acquire(); else release(); },
+      primeFromGesture: () => { if ((keepAwakeEnabled || bgModeEnabled) && hasActive()) acquire(); },
+      updateMediaSession,
+      isActive: () => active,
+      renderPill,
+      release,
+    };
+  })();
+
+  function updateBgButtons() {
+    const g = window.ZclGuest;
+    const gt = (g && g.i18n) ? g.i18n() : {};
+    const kb = document.getElementById('keepAwakeBtn');
+    if (kb) {
+      const lbl = keepAwakeEnabled ? (gt.keepAwakeOn || 'Keep awake: On') : (gt.keepAwakeOff || 'Keep awake: Off');
+      kb.title = lbl; kb.setAttribute('aria-label', lbl); kb.style.opacity = keepAwakeEnabled ? '1' : '0.55';
+      kb.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path></svg><span class="hdr-menu-label">' + lbl + '</span>';
+    }
+    const bb = document.getElementById('bgModeBtn');
+    if (bb) {
+      const lbl = bgModeEnabled ? (gt.bgModeOn || 'Background: On') : (gt.bgModeOff || 'Background: Off');
+      bb.title = lbl; bb.setAttribute('aria-label', lbl); bb.style.opacity = bgModeEnabled ? '1' : '0.55';
+      bb.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9"></path><polyline points="12 7 12 12 15 14"></polyline><path d="M17 3h4v4"></path></svg><span class="hdr-menu-label">' + lbl + '</span>';
+    }
+    KeepAwake.renderPill();
+  }
+
+  function sendXhrChunk(entry, url, blob, baseOffset) {
+    const g = window.ZclGuest;
+    return new Promise((resolve) => {
+      if (entry.status === 'canceled' || entry.status === 'paused') { resolve({ aborted: true }); return; }
+      const xhr = new XMLHttpRequest();
+      entry.xhr = xhr;
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && entry.status === 'uploading') {
+          g.updateEntrySpeed(entry, baseOffset + e.loaded);
+          g.updateEntryState(entry, true);
+        }
+      };
+      xhr.onload = () => {
+        entry.xhr = null;
+        let data = null;
+        try { data = JSON.parse(xhr.responseText || ''); } catch (_) {}
+        resolve({ status: xhr.status, data, xhr });
+      };
+      xhr.onerror = () => { entry.xhr = null; resolve({ networkError: true }); };
+      xhr.onabort = () => { entry.xhr = null; resolve({ aborted: true }); };
+      xhr.open('POST', url, true);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.send(blob);
+    });
+  }
+
+  async function uploadFileResumable(entry) {
+    const g = window.ZclGuest;
+    const gt = g.i18n();
+    const hs = g.getHostState();
+    const file = entry.file;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    if (!entry.uploadId) {
+      entry.status = hs.autoAccept ? 'uploading' : 'waiting_approval';
+      g.updateEntryState(entry, false);
+      try {
+        const resp = await fetch('/api/upload/init?token=' + encodeURIComponent(tok()), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: file.name,
+            rel_path: (entry.relPath && entry.relPath.includes('/')) ? entry.relPath : '',
+            size: entry.total,
+          }),
+        });
+        if (entry.status === 'canceled' || entry.status === 'paused') return;
+        const data = await resp.json().catch(() => null);
+        if (!resp.ok || !data || !data.ok) {
+          if (resp.status === 410) g.markExpired('one_shot');
+          entry.status = 'error';
+          entry.lastErr = (data && data.error) || gt.netErr;
+          sfx('err');
+          g.updateEntryState(entry, false);
+          return;
+        }
+        entry.uploadId = data.upload_id;
+        entry.offset = Number(data.offset || 0);
+        entry.chunkSize = Number(data.chunk_size || hs.resumableChunkSize || (4 * 1024 * 1024));
+        entry.loaded = entry.offset;
+        entry.status = 'uploading';
+        g.updateEntryState(entry, false);
+      } catch (_) {
+        if (entry.status === 'canceled' || entry.status === 'paused') return;
+        entry.status = 'error'; entry.lastErr = gt.netErr; sfx('err');
+        g.updateEntryState(entry, false);
+        return;
+      }
+    } else {
+      entry.status = 'uploading';
+      g.updateEntryState(entry, false);
+      try {
+        const sr = await fetch('/api/upload/status?id=' + encodeURIComponent(entry.uploadId) + '&token=' + encodeURIComponent(tok()));
+        if (sr.ok) {
+          const sd = await sr.json();
+          if (sd && sd.ok) { entry.offset = Number(sd.offset || 0); entry.loaded = entry.offset; }
+        } else if (sr.status === 404) {
+          entry.uploadId = ''; entry.offset = 0; entry.loaded = 0;
+          return uploadFileResumable(entry);
+        }
+      } catch (_) {}
+    }
+
+    let netRetries = 0;
+    while (entry.offset < entry.total) {
+      if (entry.status === 'canceled' || entry.status === 'paused') return;
+      const end = Math.min(entry.total, entry.offset + entry.chunkSize);
+      const url = '/api/upload/chunk?id=' + encodeURIComponent(entry.uploadId) + '&offset=' + entry.offset + '&token=' + encodeURIComponent(tok());
+      const res = await sendXhrChunk(entry, url, file.slice(entry.offset, end), entry.offset);
+      if (entry.status === 'canceled' || entry.status === 'paused' || res.aborted) return;
+
+      if (res.networkError || (res.status && res.status >= 500)) {
+        netRetries++;
+        if (netRetries <= 5) {
+          await sleep(Math.min(4000, 450 * Math.pow(2, netRetries - 1)));
+          if (entry.status === 'canceled' || entry.status === 'paused') return;
+          try {
+            const sr = await fetch('/api/upload/status?id=' + encodeURIComponent(entry.uploadId) + '&token=' + encodeURIComponent(tok()));
+            if (sr.ok) {
+              const sd = await sr.json();
+              if (sd && sd.ok) { entry.offset = Number(sd.offset || 0); entry.loaded = entry.offset; }
+            }
+          } catch (_) {}
+          continue;
+        }
+        entry.status = 'error'; entry.lastErr = gt.netErr; sfx('err');
+        g.updateEntryState(entry, false);
+        return;
+      }
+      if (res.status === 409 && res.data && typeof res.data.offset === 'number') {
+        entry.offset = res.data.offset; entry.loaded = entry.offset;
+        continue;
+      }
+      if (res.status >= 200 && res.status < 300 && res.data && res.data.ok) {
+        netRetries = 0;
+        entry.offset = Number(res.data.offset);
+        g.updateEntrySpeed(entry, entry.offset);
+        g.updateEntryState(entry, true);
+        continue;
+      }
+      if (res.status === 410) g.markExpired('one_shot');
+      entry.status = 'error';
+      entry.lastErr = (res.data && res.data.error) || g.parseServerError(res.xhr || { status: res.status || 0, responseText: '' });
+      sfx('err');
+      g.updateEntryState(entry, false);
+      return;
+    }
+
+    try {
+      const fin = await fetch('/api/upload/finish?id=' + encodeURIComponent(entry.uploadId) + '&token=' + encodeURIComponent(tok()), { method: 'POST' });
+      const fd = await fin.json().catch(() => null);
+      if (fin.ok && fd && fd.ok) {
+        entry.loaded = entry.total; entry.status = 'done'; entry.uploadId = ''; entry.eta = '';
+        if (!g.hasActiveTransfers()) { sfx('done'); g.notifyTransferDone(); }
+      } else {
+        if (fin.status === 410) g.markExpired('one_shot');
+        entry.status = 'error'; entry.lastErr = (fd && fd.error) || gt.netErr; sfx('err');
+      }
+    } catch (_) {
+      entry.status = 'error'; entry.lastErr = gt.netErr; sfx('err');
+    }
+    g.updateEntryState(entry, false);
+  }
+
   window.ZclHub = {
     isPeerSelected: () => st.selected !== 'host',
     canSendFiles,
     fileIcon,
+    getActiveRelayCount,
+    onUploadProgressTick,
+    uploadFileResumable,
+    syncKeepAwake: () => KeepAwake.sync(),
+    primeKeepAwake: () => KeepAwake.primeFromGesture(),
+    releaseKeepAwake: () => KeepAwake.release(),
+    isKeepAwakeActive: () => KeepAwake.isActive(),
+    updateMediaSession: () => KeepAwake.updateMediaSession(),
+    updateBgButtons,
+    toggleKeepAwake: () => {
+      keepAwakeEnabled = !keepAwakeEnabled;
+      try { localStorage.setItem('zcl_keep_awake', keepAwakeEnabled ? '1' : '0'); } catch (_) {}
+      updateBgButtons(); KeepAwake.sync();
+    },
+    toggleBgMode: () => {
+      bgModeEnabled = !bgModeEnabled;
+      try { localStorage.setItem('zcl_bg_mode', bgModeEnabled ? '1' : '0'); } catch (_) {}
+      updateBgButtons(); KeepAwake.sync();
+    },
     toggleDrawer,
     closeDrawer,
     sendFiles,
@@ -3193,8 +3814,9 @@ WEB_HUB_JS = r"""(function(){
       renderUnpairConfirmBar(peer, tr());
     },
     unpairSelected: () => { if (st.selected !== 'host') apiPost('/api/peers/unpair', { target_id: st.selected }); },
-    onLangChange: () => { syncDocTitle(); syncHeader(); renderSidebar(true); if (st.selected === 'host') renderHostSection(true); else renderPeerSection(true); }
+    onLangChange: () => { syncDocTitle(); updateBgButtons(); syncHeader(); renderSidebar(true); if (st.selected === 'host') renderHostSection(true); else renderPeerSection(true); }
   };
+  updateBgButtons();
   syncDocTitle();
   selectTarget(st.selected || 'host');
   if (window._zclLastInfo) initFromInfo(window._zclLastInfo);
