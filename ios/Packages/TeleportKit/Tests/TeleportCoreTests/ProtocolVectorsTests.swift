@@ -34,10 +34,21 @@ final class ProtocolVectorsTests: XCTestCase {
             let name = try XCTUnwrap(item["name"] as? String)
             let wireHex = try XCTUnwrap(item["wire_hex"] as? String)
             let wire = try XCTUnwrap(TeleportCrypto.hexDecode(wireHex))
-            let len = try Framing.decodeHeader(Data(wire.prefix(4)))
-            XCTAssertEqual(len, wire.count - 4, "Header length mismatch for \(name)")
-            let decoded = try Framing.decodeBody(Data(wire.dropFirst(4)))
-            XCTAssertNotNil(decoded, "Decode failed for \(name)")
+            let expectedCount = (item["objs"] as? [[String: Any]])?.count ?? 1
+            var offset = wire.startIndex
+            var decodedCount = 0
+            while offset < wire.endIndex {
+                let headerEnd = offset + Framing.headerSize
+                XCTAssertLessThanOrEqual(headerEnd, wire.endIndex, "Truncated header for \(name)")
+                let len = try Framing.decodeHeader(Data(wire[offset..<headerEnd]))
+                let bodyEnd = headerEnd + len
+                XCTAssertLessThanOrEqual(bodyEnd, wire.endIndex, "Truncated body for \(name)")
+                let decoded = try Framing.decodeBody(Data(wire[headerEnd..<bodyEnd]))
+                XCTAssertNotNil(decoded, "Decode failed for \(name)")
+                offset = bodyEnd
+                decodedCount += 1
+            }
+            XCTAssertEqual(decodedCount, expectedCount, "Frame count mismatch for \(name)")
         }
 
         let invalidHeaders = try XCTUnwrap(root["invalid_headers"] as? [[String: Any]])
