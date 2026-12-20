@@ -388,7 +388,7 @@
     sceneEl.classList.toggle("is-done", phase.done);
     sceneEl.classList.toggle("is-paused", motionPaused);
     typeText(demoStatus, phase.status, {
-      speed: 16,
+      speed: 26,
       keepCaret: true,
       instant: motionPaused
     });
@@ -418,7 +418,7 @@
     demoTimer = setInterval(function () {
       currentPhase = (currentPhase + 1) % 4;
       renderDemo();
-    }, 2800);
+    }, 3800);
   }
 
   phaseBtns.forEach(function (btn, idx) {
@@ -461,9 +461,9 @@
     var item = SCREENS[key][currentLang];
     var barText = META[currentLang].barLabel + " · " + tabButtons[currentScreenIdx].textContent;
     typeText(screenBarLabel, barText, {
-      speed: 17,
+      speed: 26,
       instant: !animate,
-      lingering: 900
+      lingering: 1100
     });
 
     if (animate && !reduceMotion) {
@@ -596,9 +596,9 @@
     prepareKineticText();
     if (eyebrowTextEl) {
       typeText(eyebrowTextEl, eyebrowTextEl.textContent, {
-        speed: 20,
-        delay: 140,
-        lingering: 1100
+        speed: 32,
+        delay: 260,
+        lingering: 1400
       });
     }
     var m = META[currentLang];
@@ -746,7 +746,7 @@
       var decimals = parseInt(el.dataset.decimals || "0", 10);
       var suffix = el.dataset.suffix || "";
       var startVal = parseFloat(el.dataset.start || "0");
-      var duration = 850;
+      var duration = 1250;
       var t0 = performance.now();
 
       function tick(now) {
@@ -885,7 +885,7 @@
     var inView = true;
     var rafId = null;
     var bootStart = performance.now();
-    var boostDuration = 2600;
+    var boostDuration = 4200;
 
     function buildNodes() {
       var count = width < 700 ? 14 : 24;
@@ -922,11 +922,11 @@
       var boost = (!isStatic && !reduceMotion && elapsed < boostDuration)
         ? Math.pow(1 - elapsed / boostDuration, 2)
         : 0;
-      var speedMul = 1 + boost * 3.6;
+      var speedMul = 1 + boost * 2.0;
 
-      /* Opening 1.6s canvas sonar shockwave radiating from Hero cockpit */
-      if (!isStatic && !reduceMotion && elapsed < 1650) {
-        var sp = elapsed / 1650;
+      /* Opening canvas sonar shockwave radiating from Hero cockpit */
+      if (!isStatic && !reduceMotion && elapsed < 2800) {
+        var sp = elapsed / 2800;
         var easedSp = 1 - Math.pow(1 - sp, 3);
         var cx = width > 980 ? width * 0.72 : width * 0.5;
         var cy = width > 980 ? height * 0.5 : height * 0.68;
@@ -975,7 +975,7 @@
             var maxPulses = boost > 0.1 ? 18 : 7;
             var spawnChance = boost > 0.1 ? 0.025 : 0.0025;
             if (!isStatic && !motionPaused && pulses.length < maxPulses && Math.random() < spawnChance) {
-              pulses.push({ a: a, b: b, t: 0, speed: (0.012 + Math.random() * 0.01) * (1 + boost * 1.8) });
+              pulses.push({ a: a, b: b, t: 0, speed: (0.008 + Math.random() * 0.007) * (1 + boost * 1.2) });
             }
           }
         }
@@ -1062,11 +1062,11 @@
 
     /* Assign stagger delays to children inside [data-reveal-stagger] groups */
     document.querySelectorAll("[data-reveal-stagger]").forEach(function (group) {
-      var step = parseInt(group.getAttribute("data-reveal-stagger") || "65", 10);
+      var step = parseInt(group.getAttribute("data-reveal-stagger") || "95", 10);
       var children = group.querySelectorAll(":scope > [data-reveal]");
       children.forEach(function (child, idx) {
         if (!child.hasAttribute("data-reveal-delay")) {
-          child.style.setProperty("--reveal-delay", Math.min(idx * step, 420) + "ms");
+          child.style.setProperty("--reveal-delay", Math.min(idx * step, 620) + "ms");
         }
       });
     });
@@ -1137,8 +1137,8 @@
     /* Brief 0 -> 94 MB/s speed surge while the cockpit boots */
     if (demoSpeed) {
       var targetSpeed = 94;
-      var t0 = performance.now() + 340;
-      var dur = 980;
+      var t0 = performance.now() + 560;
+      var dur = 1650;
       function tickSpeed(now) {
         if (currentPhase !== 0 || motionPaused) return;
         if (now < t0) {
@@ -1156,10 +1156,10 @@
 
     setTimeout(function () {
       sceneEl.classList.remove("is-igniting");
-    }, 2400);
+    }, 3800);
 
     setTimeout(function () {
       if (!motionPaused) startDemoTimer();
-    }, 1200);
+    }, 2400);
   })();
 })();
