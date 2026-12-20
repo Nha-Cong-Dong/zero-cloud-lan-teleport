@@ -268,7 +268,13 @@ def _unreachable_seen(name: str) -> str:
 _HOTSPOT_HINT = (
     "Hãy thử dùng điểm phát Wi-Fi từ điện thoại, và kiểm tra tường lửa trên máy kia đã cho phép Teleport."
 )
-_OS_LABELS = {"windows": "Windows", "macos": "macOS", "linux": "Linux", "android": "Android"}
+_OS_LABELS = {
+    "windows": "Windows",
+    "macos": "macOS",
+    "linux": "Linux",
+    "android": "Android",
+    "ios": "iOS",
+}
 
 
 def _os_label(os_name: str | None) -> str:

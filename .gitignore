@@ -59,3 +59,16 @@ android/local.properties
 android/.cxx/
 *.jks
 *.keystore
+
+# iOS (Xcode / SwiftPM)
+ios/.build/
+ios/.swiftpm/
+ios/build/
+ios/DerivedData/
+ios/ZCLTeleport.xcodeproj/
+ios/Packages/TeleportKit/.build/
+ios/Packages/TeleportKit/.swiftpm/
+*.ipa
+*.xcarchive
+*.p12
+*.mobileprovision

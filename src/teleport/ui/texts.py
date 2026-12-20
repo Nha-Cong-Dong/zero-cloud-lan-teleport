@@ -310,6 +310,7 @@ _OS_LABELS = {
     "macos": "macOS",
     "linux": "Linux",
     "android": "Android",
+    "ios": "iOS",
 }  # tên riêng: không dịch
 
 

@@ -826,7 +826,7 @@ class ConversationDelegate(QStyledItemDelegate):
     @staticmethod
     def _avatar_kind_for(index: _Index) -> AvatarKind:
         view = index.data(DEVICE_ROLE)
-        if isinstance(view, DeviceView) and (view.os or "").lower() == "android":
+        if isinstance(view, DeviceView) and (view.os or "").lower() in ("android", "ios"):
             return AvatarKind.PHONE
         return AvatarKind.DESKTOP
 

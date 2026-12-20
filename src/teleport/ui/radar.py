@@ -88,7 +88,7 @@ def connect_failed_text(view: DeviceView, result: ConnectResult) -> str:
             "Radar", "{name} đang dùng phiên bản Teleport khác. Hãy cập nhật cả hai máy lên cùng phiên bản."
         )
     else:  # UNREACHABLE
-        if view.os == "android":
+        if view.os in ("android", "ios"):
             template = t(
                 "Radar",
                 "Thấy {name} nhưng không kết nối được. Ứng dụng trên điện thoại có thể đang bị tạm dừng "
