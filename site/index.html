@@ -14,9 +14,62 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:locale:alternate" content="vi_VN">
 <link rel="stylesheet" href="assets/styles.css">
+<script>(function(){try{if(!window.matchMedia||!window.matchMedia("(prefers-reduced-motion: reduce)").matches){document.documentElement.classList.add("intro-active");}}catch(e){}})();</script>
 </head>
 <body>
 <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<div class="intro-scene" id="introScene" role="presentation" aria-hidden="true">
+  <div class="intro-grid" aria-hidden="true"></div>
+  <div class="intro-aura" aria-hidden="true"></div>
+  <div class="intro-radar" aria-hidden="true">
+    <span class="intro-ring r1"></span>
+    <span class="intro-ring r2"></span>
+    <span class="intro-ring r3"></span>
+  </div>
+  <div class="intro-stage">
+    <div class="intro-link" aria-hidden="true">
+      <div class="intro-node intro-node-left">
+        <span class="intro-node-core"></span>
+        <span class="intro-node-tag">LAN · TX</span>
+      </div>
+      <div class="intro-rail intro-rail-left">
+        <span class="intro-beam"></span>
+        <span class="intro-packet p1"></span>
+        <span class="intro-packet p2"></span>
+      </div>
+      <div class="intro-core">
+        <svg class="intro-orbit" viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="intro-orbit-track" cx="60" cy="60" r="54"/>
+          <circle class="intro-orbit-arc" cx="60" cy="60" r="54"/>
+        </svg>
+        <div class="intro-emblem">
+          <img src="assets/logo.svg" alt="" width="56" height="56">
+        </div>
+      </div>
+      <div class="intro-rail intro-rail-right">
+        <span class="intro-beam"></span>
+        <span class="intro-packet p1"></span>
+        <span class="intro-packet p2"></span>
+      </div>
+      <div class="intro-node intro-node-right">
+        <span class="intro-node-core"></span>
+        <span class="intro-node-tag">LAN · RX</span>
+      </div>
+    </div>
+    <div class="intro-brand">
+      <span class="intro-wordmark">ZCL <em>Teleport</em></span>
+    </div>
+    <div class="intro-status">
+      <span class="intro-dot" aria-hidden="true"></span>
+      <span class="intro-status-text" id="introStatusText" data-i18n="introS1">Discovering LAN peer…</span>
+    </div>
+    <div class="intro-progress" aria-hidden="true">
+      <span class="intro-progress-fill" id="introProgressFill"></span>
+    </div>
+  </div>
+  <div class="intro-curtain-line" aria-hidden="true"></div>
+</div>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/></symbol>

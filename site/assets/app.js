@@ -87,6 +87,7 @@
 
   var VI = {
     skip: "Bỏ qua tới nội dung",
+    introS1: "Đang tìm thiết bị trong LAN…",
     navLabel: "Mục chính",
     mobileNavLabel: "Trình đơn di động",
     navScreens: "Giao diện",
@@ -262,6 +263,19 @@
       fileMeta: "18,0 GB · gửi tới PC-Nha",
       copied: "Đã sao chép: "
     }
+  };
+
+  var INTRO_STEPS = {
+    en: [
+      "Discovering LAN peer…",
+      "TLS 1.3 mutual link · Direct LAN",
+      "Ready · Zero Cloud"
+    ],
+    vi: [
+      "Đang tìm thiết bị trong LAN…",
+      "Kết nối TLS 1.3 trực tiếp · Nội bộ",
+      "Sẵn sàng · Không qua cloud"
+    ]
   };
 
   var reduceMotion = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -594,7 +608,7 @@
       }
     });
     prepareKineticText();
-    if (eyebrowTextEl) {
+    if (eyebrowTextEl && !document.documentElement.classList.contains("intro-active")) {
       typeText(eyebrowTextEl, eyebrowTextEl.textContent, {
         speed: 32,
         delay: 260,
@@ -869,6 +883,7 @@
   });
 
   /* ===================== Hero Canvas 2D LAN Mesh ===================== */
+  var resetHeroCanvasBoot = null;
   (function initHeroCanvas() {
     var canvas = document.getElementById("heroCanvas");
     var heroEl = document.getElementById("top");
@@ -886,6 +901,9 @@
     var rafId = null;
     var bootStart = performance.now();
     var boostDuration = 4200;
+    resetHeroCanvasBoot = function () {
+      bootStart = performance.now();
+    };
 
     function buildNodes() {
       var count = width < 700 ? 14 : 24;
@@ -1127,7 +1145,15 @@
   updateScroll();
 
   /* ===================== 3-Second Opening Telemetry Ignition ===================== */
-  (function runOpeningIgnition() {
+  function runOpeningIgnition(fromIntro) {
+    if (resetHeroCanvasBoot) resetHeroCanvasBoot();
+    if (fromIntro && eyebrowTextEl && !reduceMotion) {
+      typeText(eyebrowTextEl, eyebrowTextEl.textContent, {
+        speed: 32,
+        delay: 260,
+        lingering: 1400
+      });
+    }
     if (reduceMotion || !sceneEl) {
       if (!reduceMotion) startDemoTimer();
       return;
@@ -1161,5 +1187,50 @@
     setTimeout(function () {
       if (!motionPaused) startDemoTimer();
     }, 2400);
+  }
+
+  /* ===================== Opening Intro Scene ===================== */
+  (function initIntroScene() {
+    var root = document.documentElement;
+    var introEl = document.getElementById("introScene");
+    var statusEl = document.getElementById("introStatusText");
+    if (!introEl || reduceMotion || !root.classList.contains("intro-active")) {
+      root.classList.remove("intro-active", "intro-leaving");
+      if (introEl) introEl.hidden = true;
+      runOpeningIgnition(false);
+      return;
+    }
+
+    var steps = INTRO_STEPS[currentLang] || INTRO_STEPS.en;
+    var timers = [];
+    var finished = false;
+
+    function setStep(idx) {
+      if (!statusEl || !steps[idx]) return;
+      statusEl.classList.add("is-swapping");
+      timers.push(setTimeout(function () {
+        statusEl.textContent = steps[idx];
+        statusEl.classList.remove("is-swapping");
+      }, 170));
+    }
+
+    if (statusEl) statusEl.textContent = steps[0];
+    timers.push(setTimeout(function () { setStep(1); }, 920));
+    timers.push(setTimeout(function () { setStep(2); }, 1820));
+
+    function finishIntro() {
+      if (finished) return;
+      finished = true;
+      for (var i = 0; i < timers.length; i++) clearTimeout(timers[i]);
+      root.classList.remove("intro-active");
+      root.classList.add("intro-leaving");
+      runOpeningIgnition(true);
+      setTimeout(function () {
+        root.classList.remove("intro-leaving");
+        introEl.hidden = true;
+      }, 760);
+    }
+
+    timers.push(setTimeout(finishIntro, 2550));
   })();
 })();
