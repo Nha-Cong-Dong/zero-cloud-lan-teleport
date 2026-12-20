@@ -27,12 +27,12 @@ public enum NodeEvent: Sendable {
 public actor TeleportNode {
     public static let appVersion = "1.0.0"
 
-    public let identity: DeviceIdentity
-    public let trustStore: TrustStore
-    public let settingsStore: SettingsStore
-    public let chatHistory: ChatHistoryStore
-    public let disk: DiskActor
-    public let pairing: PairingService
+    public nonisolated let identity: DeviceIdentity
+    public nonisolated let trustStore: TrustStore
+    public nonisolated let settingsStore: SettingsStore
+    public nonisolated let chatHistory: ChatHistoryStore
+    public nonisolated let disk: DiskActor
+    public nonisolated let pairing: PairingService
 
     private let identityStore: IdentityStore
     private var listener: TeleportListener?
