@@ -121,14 +121,23 @@ def _enqueue_write(self: TransferManager, a: WriteBlock) -> None:
 
 
 def _insert_priority_op(lane: _DiskLane, action: SyncPart | Reread | Finalize) -> None:
-    """Chèn thao tác hoàn tất file trước (`SyncPart`/`Reread`/`Finalize`) lên trước lệnh của file sau."""
+    """Chèn `SyncPart`/`Reread`/`Finalize` ngay sau lệnh cuối cùng của file `<= target`.
+
+    Không bao giờ vượt lên trước bất kỳ thao tác nào của chính file `target` hay file nhỏ hơn
+    (kể cả khi `OpenPart` của file lớn hơn đã nằm xen giữa), đồng thời vẫn chạy trước các thao
+    tác ghi của các file sau đang xếp ở cuối hàng.
+    """
     target = action.file_index
-    for idx, (existing, _) in enumerate(lane.ops):
-        ex_index = getattr(existing, "file_index", None)
-        if ex_index is not None and ex_index > target:
-            lane.ops.insert(idx, (action, None))
-            return
-    lane.ops.append((action, None))
+    insert_at = 0
+    for idx in range(len(lane.ops) - 1, -1, -1):
+        ex_index = getattr(lane.ops[idx][0], "file_index", None)
+        if ex_index is None or ex_index <= target:
+            insert_at = idx + 1
+            break
+    if insert_at >= len(lane.ops):
+        lane.ops.append((action, None))
+    else:
+        lane.ops.insert(insert_at, (action, None))
 
 
 def _enqueue_disk(
