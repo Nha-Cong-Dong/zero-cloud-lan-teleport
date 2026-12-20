@@ -79,6 +79,12 @@ from teleport.net.web_guest_types import (
     MAX_FAILED_AUTH_ATTEMPTS as MAX_FAILED_AUTH_ATTEMPTS,
 )
 from teleport.net.web_guest_types import (
+    MAX_RESUMABLE_CHUNK_BYTES as MAX_RESUMABLE_CHUNK_BYTES,
+)
+from teleport.net.web_guest_types import (
+    MAX_RESUMABLE_UPLOADS as MAX_RESUMABLE_UPLOADS,
+)
+from teleport.net.web_guest_types import (
     MAX_TEXT_BYTES as MAX_TEXT_BYTES,
 )
 from teleport.net.web_guest_types import (
@@ -86,6 +92,15 @@ from teleport.net.web_guest_types import (
 )
 from teleport.net.web_guest_types import (
     ONE_SHOT_STOP_DELAY as ONE_SHOT_STOP_DELAY,
+)
+from teleport.net.web_guest_types import (
+    RESUMABLE_CHUNK_SIZE as RESUMABLE_CHUNK_SIZE,
+)
+from teleport.net.web_guest_types import (
+    RESUMABLE_SESSION_TTL as RESUMABLE_SESSION_TTL,
+)
+from teleport.net.web_guest_types import (
+    RESUMABLE_UPLOAD_THRESHOLD as RESUMABLE_UPLOAD_THRESHOLD,
 )
 from teleport.net.web_guest_types import (
     TEXT_RATE_LIMIT_MAX as TEXT_RATE_LIMIT_MAX,
@@ -107,6 +122,9 @@ from teleport.net.web_guest_types import (
 )
 from teleport.net.web_guest_types import (
     GuestScope as GuestScope,
+)
+from teleport.net.web_guest_types import (
+    ResumableUploadSession as ResumableUploadSession,
 )
 from teleport.net.web_guest_types import (
     _collect_zip_files as _collect_zip_files,
@@ -201,6 +219,9 @@ class WebGuestHttpServer:
         self._last_activity = time.monotonic()
         self._warning_sent = False
         self._gzip_cache: dict[str, bytes] = {}
+        self._etag_cache: dict[str, str] = {}
+        self._resumable_uploads: dict[str, ResumableUploadSession] = {}
+        self._active_transfers: int = 0
         self._watchdog_task: asyncio.Task[None] | None = None
         self._one_shot_task: asyncio.Task[None] | None = None
         self._active_connections: set[asyncio.StreamWriter] = set()
@@ -570,6 +591,7 @@ class WebGuestHttpServer:
         self._active_connections.clear()
         self._sse_writers.clear()
         self._chunk_cache.clear()
+        self._cleanup_resumable_uploads(expired_only=False)
         self._hub.cleanup_all()
         self._notify_clients_changed()
 
@@ -578,6 +600,24 @@ class WebGuestHttpServer:
                 await asyncio.wait_for(self._server.wait_closed(), timeout=1.0)
         log.info("Đã tắt máy chủ Web khách")
 
+    def _cleanup_resumable_uploads(self, *, expired_only: bool = True) -> None:
+        """Xóa các phiên upload phân mảnh đã hết hạn (hoặc toàn bộ khi đóng server)."""
+        if not self._resumable_uploads:
+            return
+        now = time.monotonic()
+        for uid in list(self._resumable_uploads.keys()):
+            sess = self._resumable_uploads.get(uid)
+            if sess is None:
+                continue
+            if expired_only and (now - sess.updated_at) < RESUMABLE_SESSION_TTL:
+                continue
+            if sess.lock.locked():
+                continue
+            self._resumable_uploads.pop(uid, None)
+            with contextlib.suppress(OSError):
+                if sess.temp_path.exists():
+                    sess.temp_path.unlink()
+
     async def _watchdog_loop(self) -> None:
         """Bộ đếm thời gian tự động hủy phiên sau thời hạn không hoạt động."""
         while not self._closed:
@@ -585,7 +625,12 @@ class WebGuestHttpServer:
             if self.inactivity_timeout > 0:
                 step = min(5.0, max(0.05, self.inactivity_timeout / 2.0))
             await asyncio.sleep(step)
+            self._cleanup_resumable_uploads(expired_only=True)
             if self.inactivity_timeout <= 0:
+                continue
+            if self._active_transfers > 0:
+                self._last_activity = time.monotonic()
+                self._warning_sent = False
                 continue
             idle = time.monotonic() - self._last_activity
             remaining = self.inactivity_timeout - idle
@@ -751,11 +796,23 @@ class WebGuestHttpServer:
                                     "/hub.js",
                                     "/api/info",
                                     "/api/texts",
+                                    "/api/upload/status",
                                 )
                                 or path.startswith(("/api/download/", "/api/shared/"))
                             )
                         )
-                        or (method == "POST" and path == "/api/upload" and "content-length" in headers)
+                        or (
+                            method == "POST"
+                            and path
+                            in (
+                                "/api/upload",
+                                "/api/upload/init",
+                                "/api/upload/chunk",
+                                "/api/upload/finish",
+                                "/api/upload/cancel",
+                            )
+                            and "content-length" in headers
+                        )
                     )
                 )
                 if allow_keep_alive:
@@ -764,25 +821,51 @@ class WebGuestHttpServer:
                 # Tài nguyên tĩnh công khai (logo, manifest, biểu tượng PWA & font tiêu đề)
                 if method == "GET" and path in _PUBLIC_STATIC:
                     mime, payload_bytes = _PUBLIC_STATIC[path]
-                    await self._send_response(
-                        writer,
-                        200,
-                        mime,
-                        payload_bytes,
-                        extra_headers={"Cache-Control": "public, max-age=3600"},
-                    )
+                    etag = self._etag_cache.get(path)
+                    if etag is None:
+                        etag = f'"{hashlib.sha256(payload_bytes).hexdigest()[:16]}"'
+                        self._etag_cache[path] = etag
+                    if headers.get("if-none-match", "").strip() == etag:
+                        await self._send_response(
+                            writer,
+                            304,
+                            mime,
+                            b"",
+                            extra_headers={"Cache-Control": "public, max-age=3600", "ETag": etag},
+                        )
+                    else:
+                        await self._send_response(
+                            writer,
+                            200,
+                            mime,
+                            payload_bytes,
+                            extra_headers={"Cache-Control": "public, max-age=3600", "ETag": etag},
+                        )
                     if writer not in self._keep_alive_writers:
                         break
                     continue
                 if method == "GET" and path == "/bricolage.ttf":
                     if self._font_bytes:
-                        await self._send_response(
-                            writer,
-                            200,
-                            "font/ttf",
-                            self._font_bytes,
-                            extra_headers={"Cache-Control": "public, max-age=86400"},
-                        )
+                        etag = self._etag_cache.get("/bricolage.ttf")
+                        if etag is None:
+                            etag = f'"{hashlib.sha256(self._font_bytes).hexdigest()[:16]}"'
+                            self._etag_cache["/bricolage.ttf"] = etag
+                        if headers.get("if-none-match", "").strip() == etag:
+                            await self._send_response(
+                                writer,
+                                304,
+                                "font/ttf",
+                                b"",
+                                extra_headers={"Cache-Control": "public, max-age=86400", "ETag": etag},
+                            )
+                        else:
+                            await self._send_response(
+                                writer,
+                                200,
+                                "font/ttf",
+                                self._font_bytes,
+                                extra_headers={"Cache-Control": "public, max-age=86400", "ETag": etag},
+                            )
                     else:
                         await self._send_response(writer, 404, "text/plain", b"Not Found\n")
                     if writer not in self._keep_alive_writers:
@@ -874,13 +957,15 @@ class WebGuestHttpServer:
                     await self._handle_get(client_ip, peer_id, path, query, headers, reader, writer)
                 elif method == "POST":
                     await self._handle_post(client_ip, peer_id, path, query, headers, reader, writer)
+                elif method == "DELETE":
+                    await self._handle_delete(peer_id, path, headers, writer)
                 elif method == "OPTIONS":
                     await self._send_response(
                         writer,
                         200,
                         "text/plain",
                         b"",
-                        extra_headers={"Allow": "GET, POST, OPTIONS"},
+                        extra_headers={"Allow": "GET, POST, DELETE, OPTIONS"},
                     )
                 else:
                     await self._send_response(writer, 405, "text/plain", b"Method Not Allowed\n")
@@ -922,6 +1007,12 @@ class WebGuestHttpServer:
     _check_text_rate = _files._check_text_rate
     _handle_post_text = _files._handle_post_text
     _handle_post = _files._handle_post
+    _handle_delete = _files._handle_delete
+    _handle_resumable_init = _files._handle_resumable_init
+    _handle_resumable_status = _files._handle_resumable_status
+    _handle_resumable_chunk = _files._handle_resumable_chunk
+    _handle_resumable_finish = _files._handle_resumable_finish
+    _handle_resumable_cancel = _files._handle_resumable_cancel
     _resolve_unique_path = _files._resolve_unique_path
 
     _handle_hub_post = _hub._handle_hub_post

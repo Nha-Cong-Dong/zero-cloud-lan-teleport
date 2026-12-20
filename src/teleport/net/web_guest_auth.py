@@ -330,6 +330,7 @@ async def _send_response(
     reasons = {
         200: "OK",
         206: "Partial Content",
+        304: "Not Modified",
         400: "Bad Request",
         403: "Forbidden",
         404: "Not Found",
@@ -346,12 +347,13 @@ async def _send_response(
     reason = reasons.get(status_code, "Unknown")
     lines = [
         f"HTTP/1.1 {status_code} {reason}",
-        f"Content-Type: {content_type}",
-        f"Content-Length: {len(body)}",
     ]
+    if status_code != 304:
+        lines.append(f"Content-Type: {content_type}")
+        lines.append(f"Content-Length: {len(body)}")
     has_conn = bool(extra_headers and any(k.lower() == "connection" for k in extra_headers))
     if not has_conn:
-        if 200 <= status_code < 300 and writer in self._keep_alive_writers:
+        if (200 <= status_code < 300 or status_code == 304) and writer in self._keep_alive_writers:
             lines.append("Connection: keep-alive")
             lines.append(f"Keep-Alive: timeout={int(KEEP_ALIVE_TIMEOUT)}, max={KEEP_ALIVE_MAX_REQUESTS}")
         else:
