@@ -848,6 +848,19 @@
     }
   });
 
+  /* Clear sticky text selection when clicking non-selectable areas */
+  var SELECTABLE_SELECTOR = 'code, pre, kbd, .faq-body, .note, input, textarea, [contenteditable="true"]';
+  document.addEventListener("pointerdown", function (e) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    var sel = window.getSelection && window.getSelection();
+    if (!sel || sel.isCollapsed) return;
+    var target = e.target && e.target.nodeType === 1 ? e.target : (e.target && e.target.parentElement);
+    var inSelectable = target && target.closest(SELECTABLE_SELECTOR) && !target.closest(".delta-viz");
+    if (!inSelectable) {
+      sel.removeAllRanges();
+    }
+  });
+
   /* ===================== Smooth FAQ Accordion ===================== */
   document.querySelectorAll(".faq details").forEach(function (det) {
     var summary = det.querySelector("summary");
