@@ -1,0 +1,99 @@
+name: iOS CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - "tests/vectors/protocol_v1/**"
+      - ".github/workflows/ios-ci.yml"
+  pull_request:
+    paths:
+      - "ios/**"
+      - "tests/vectors/protocol_v1/**"
+      - ".github/workflows/ios-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ios-test-and-ipa:
+    name: SwiftPM Tests & Unsigned IPA Build
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & Swift version
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Set up Python for interop tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install desktop package for interop tests
+        run: python3 -m pip install -e .
+
+      - name: Run TeleportKit unit & protocol vector tests
+        env:
+          TELEPORT_PYTHON_EXE: python3
+        run: |
+          swift test --package-path ios/Packages/TeleportKit
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate --spec project.yml
+
+      - name: Build unsigned iOS app (iphoneos Release)
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project ZCLTeleport.xcodeproj \
+            -scheme ZCLTeleport \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package unsigned IPA & SHA256SUMS
+        run: |
+          VERSION=$(grep -E 'MARKETING_VERSION:' ios/project.yml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          APP_PATH="ios/DerivedData/Build/Products/Release-iphoneos/ZCLTeleport.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "::error::Không tìm thấy $APP_PATH"
+            exit 1
+          fi
+          rm -rf dist-ios
+          mkdir -p dist-ios/Payload
+          cp -R "$APP_PATH" dist-ios/Payload/ZCLTeleport.app
+          (
+            cd dist-ios
+            zip -r -9 "zcl-teleport-ios-${VERSION}-unsigned.ipa" Payload
+            rm -rf Payload
+            shasum -a 256 *.ipa > SHA256SUMS.txt
+          )
+          ls -lh dist-ios
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zcl-teleport-ios-unsigned-ipa
+          path: dist-ios/*
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,161 @@
+# Phát hành ZCL Teleport iOS (unsigned .ipa) khi đẩy tag ios-v* (tách hoàn toàn khỏi release.yml của Desktop).
+name: iOS Release
+
+on:
+  push:
+    tags: ["ios-v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Chạy khô (chỉ kiểm thử, build unsigned IPA và tải artifact, không tạo Release)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-ios-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-build:
+    name: Kiểm thử & Đóng gói Unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      publish: ${{ steps.meta.outputs.publish }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Python for interop tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install desktop package
+        run: python3 -m pip install -e .
+
+      - name: Đọc phiên bản và kiểm tra tag
+        id: meta
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          VERSION=$(grep -E 'MARKETING_VERSION:' ios/project.yml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -z "$VERSION" ]; then
+            echo "::error::Không đọc được MARKETING_VERSION từ ios/project.yml"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=ios-v$VERSION" >> "$GITHUB_OUTPUT"
+          if echo "$VERSION" | grep -qE '[-](alpha|beta|rc)'; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$EVENT" = "push" ] || [ "$DRY_RUN" = "false" ]; then
+            if [ "$REF_TYPE" != "tag" ]; then
+              echo "::error::Chỉ phát hành chính thức từ tag ios-v*"
+              exit 1
+            fi
+            if [ "$REF_NAME" != "ios-v$VERSION" ]; then
+              echo "::error::Tag $REF_NAME không khớp với MARKETING_VERSION ($VERSION)"
+              exit 1
+            fi
+            git fetch --no-tags origin main
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::Tag $REF_NAME không nằm trên main"
+              exit 1
+            fi
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run TeleportKit tests
+        env:
+          TELEPORT_PYTHON_EXE: python3
+        run: swift test --package-path ios/Packages/TeleportKit
+
+      - name: Install XcodeGen & generate project
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate --spec project.yml
+
+      - name: Build unsigned Release app
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project ZCLTeleport.xcodeproj \
+            -scheme ZCLTeleport \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package unsigned IPA & SHA256SUMS.txt
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          APP_PATH="ios/DerivedData/Build/Products/Release-iphoneos/ZCLTeleport.app"
+          mkdir -p dist-ios/Payload
+          cp -R "$APP_PATH" dist-ios/Payload/ZCLTeleport.app
+          (
+            cd dist-ios
+            zip -r -9 "zcl-teleport-ios-${VERSION}-unsigned.ipa" Payload
+            rm -rf Payload
+            shasum -a 256 *.ipa > SHA256SUMS.txt
+          )
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zcl-teleport-ios-release
+          path: dist-ios/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Xuất bản GitHub Release iOS
+    needs: verify-and-build
+    if: needs.verify-and-build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: zcl-teleport-ios-release
+          path: dist-ios
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify-and-build.outputs.tag }}
+          VERSION: ${{ needs.verify-and-build.outputs.version }}
+          PRERELEASE: ${{ needs.verify-and-build.outputs.prerelease }}
+        run: |
+          EXTRA_ARGS=""
+          if [ "$PRERELEASE" = "true" ]; then
+            EXTRA_ARGS="--prerelease"
+          fi
+          gh release create "$TAG" dist-ios/*.ipa dist-ios/SHA256SUMS.txt \
+            --title "ZCL Teleport iOS v$VERSION (Unsigned IPA)" \
+            --notes "Bản phát hành ZCL Teleport cho iOS (unsigned .ipa) cài qua AltStore, SideStore, Sideloadly hoặc TrollStore. Kiểm tra toàn vẹn tệp bằng SHA256SUMS.txt." \
+            $EXTRA_ARGS

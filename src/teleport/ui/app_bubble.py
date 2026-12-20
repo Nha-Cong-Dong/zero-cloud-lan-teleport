@@ -74,7 +74,7 @@ def _sync_floating_bubble_device(self: GuiApp, *_args: object) -> None:
     presence = Presence.ONLINE if (view.online or view.connected) else Presence.OFFLINE
     nick = self.window.conversations.model.nickname(view.device_id)
     label = nick if nick else texts.peer_label(view.name, view.device_id)
-    kind = AvatarKind.PHONE if (view.os or "").lower() == "android" else AvatarKind.DESKTOP
+    kind = AvatarKind.PHONE if (view.os or "").lower() in ("android", "ios") else AvatarKind.DESKTOP
     self.floating_bubble.set_device(
         view.device_id,
         label,

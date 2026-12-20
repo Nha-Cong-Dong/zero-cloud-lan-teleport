@@ -276,7 +276,9 @@ class ChatHeader(QWidget):
         self.name_label.setText(name)
         self.status_label.setText(status)
         self.status_label.setVisible(bool(status))
-        self.avatar.set_kind(AvatarKind.PHONE if (os_name or "").lower() == "android" else AvatarKind.DESKTOP)
+        self.avatar.set_kind(
+            AvatarKind.PHONE if (os_name or "").lower() in ("android", "ios") else AvatarKind.DESKTOP
+        )
         self.avatar.set_presence(presence, animate=same)
         self.setAccessibleName(f"{name}. {status}" if status else name)
 
