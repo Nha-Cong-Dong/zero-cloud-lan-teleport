@@ -120,6 +120,17 @@ def _enqueue_write(self: TransferManager, a: WriteBlock) -> None:
     lane.wake.set()
 
 
+def _insert_priority_op(lane: _DiskLane, action: SyncPart | Reread | Finalize) -> None:
+    """Chèn thao tác hoàn tất file trước (`SyncPart`/`Reread`/`Finalize`) lên trước lệnh của file sau."""
+    target = action.file_index
+    for idx, (existing, _) in enumerate(lane.ops):
+        ex_index = getattr(existing, "file_index", None)
+        if ex_index is not None and ex_index > target:
+            lane.ops.insert(idx, (action, None))
+            return
+    lane.ops.append((action, None))
+
+
 def _enqueue_disk(
     self: TransferManager, action: OpenPart | PrepareDelta | SyncPart | ClearBlocks | Reread | Finalize
 ) -> None:
@@ -128,7 +139,10 @@ def _enqueue_disk(
         return
     if isinstance(action, PrepareDelta):
         lane.delta_pending_files.add(action.file_index)
-    lane.ops.append((action, None))
+    if isinstance(action, SyncPart | Reread | Finalize):
+        _insert_priority_op(lane, action)
+    else:
+        lane.ops.append((action, None))
     lane.wake.set()
 
 
@@ -215,7 +229,12 @@ def _close_lane(self: TransferManager, lane: _DiskLane, *, abandon: bool = False
 
 
 def _fail_lane(
-    self: TransferManager, lane: _DiskLane, op: DiskOp, detail: FailureDetail | None = None
+    self: TransferManager,
+    lane: _DiskLane,
+    op: DiskOp,
+    detail: FailureDetail | None = None,
+    *,
+    file_index: int | None = None,
 ) -> None:
     """Thao tác lỗi: bỏ các thao tác còn lại của lượt (trừ dọn), báo `storage_failed`."""
     lane.failed = True
@@ -223,7 +242,14 @@ def _fail_lane(
     self._cancel_delta_waiters(lane)
     self._notify_lane(lane)
     if not lane.closing:
-        self._call(self._engine.storage_failed, lane.device_id, lane.transfer_id, op, detail=detail)
+        self._call(
+            self._engine.storage_failed,
+            lane.device_id,
+            lane.transfer_id,
+            op,
+            detail=detail,
+            file_index=file_index,
+        )
 
 
 async def _run_lane(self: TransferManager, lane: _DiskLane) -> None:
@@ -519,7 +545,7 @@ async def _lane_op(
         else:
             label = _error_label(e)
             log.warning("%s của lượt %s, file %s lỗi: %s", op.value, transfer_id[:8], index, label)
-        self._fail_lane(lane, op)
+        self._fail_lane(lane, op, file_index=index)
 
 
 def _take_small_finalize_batch(lane: _DiskLane, first: Finalize) -> list[Finalize]:
@@ -655,7 +681,8 @@ async def _lane_finalize_batch(self: TransferManager, lane: _DiskLane, actions: 
         if lane.closing:
             return
         log.warning("finalize lô của lượt %s bị bỏ khi đóng", transfer_id[:8])
-        self._fail_lane(lane, DiskOp.FINALIZE)
+        first_idx = actions[0].file_index if actions else None
+        self._fail_lane(lane, DiskOp.FINALIZE, file_index=first_idx)
     except Exception as e:
         first_idx = actions[0].file_index if actions else None
         if isinstance(e, ValueError | TypeError):
@@ -667,7 +694,7 @@ async def _lane_finalize_batch(self: TransferManager, lane: _DiskLane, actions: 
                 first_idx,
                 _error_label(e),
             )
-        self._fail_lane(lane, DiskOp.FINALIZE)
+        self._fail_lane(lane, DiskOp.FINALIZE, file_index=first_idx)
 
 
 def _part(lane: _DiskLane, file_index: int) -> PartFile:
