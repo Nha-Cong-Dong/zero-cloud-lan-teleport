@@ -380,7 +380,7 @@ header.top.scrolled {
 .hero {
   position: relative;
   padding: 76px 0 72px;
-  overflow: hidden;
+  overflow: clip;
 }
 .hero-canvas {
   position: absolute; inset: 0;
@@ -409,6 +409,7 @@ header.top.scrolled {
   display: grid; grid-template-columns: 1.04fr .96fr;
   gap: 50px; align-items: center;
 }
+.hero .wrap > * { min-width: 0; }
 @media (max-width: 980px) {
   .hero { padding: 48px 0 52px; }
   .hero .wrap { grid-template-columns: 1fr; gap: 36px; }
@@ -675,8 +676,8 @@ h1.is-split em .w-in {
   background: color-mix(in srgb, var(--bg-2) 92%, var(--surface));
   border: 1px solid var(--line);
   border-radius: 24px; padding: 24px;
-  overflow: hidden; box-shadow: var(--shadow);
-  transition: border-color var(--dur-mid) ease, box-shadow var(--dur-mid) ease;
+  overflow: clip; box-shadow: var(--shadow);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 .scene::before {
   content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 0;
@@ -782,7 +783,7 @@ h1.is-split em .w-in {
   width: 82px; height: 54px; border: 2px solid var(--text); border-radius: 9px;
   margin: 0 auto 4px; display: grid; place-items: center;
   background: color-mix(in srgb, var(--surface) 85%, transparent);
-  transition: border-color var(--dur-mid) ease, box-shadow var(--dur-mid) ease, transform var(--dur-mid) var(--ease-out);
+  transition: border-color 120ms ease, box-shadow 120ms ease, transform var(--dur-mid) var(--ease-out);
 }
 .dev .screen span {
   width: 20px; height: 20px; border-radius: 6px; background: var(--pink);
@@ -919,11 +920,11 @@ h1.is-split em .w-in {
 .sparkline path.spark-line {
   fill: none; stroke: var(--mint); stroke-width: 2;
   stroke-linecap: round; stroke-linejoin: round;
-  transition: stroke var(--dur-mid) ease;
+  transition: stroke 120ms ease;
 }
 .sparkline path.spark-area {
   fill: color-mix(in srgb, var(--mint) 18%, transparent);
-  transition: fill var(--dur-mid) ease;
+  transition: fill 120ms ease;
 }
 .scene.is-warn .sparkline path.spark-line { stroke: var(--pink); }
 .scene.is-warn .sparkline path.spark-area { fill: color-mix(in srgb, var(--pink) 16%, transparent); }

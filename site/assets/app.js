@@ -225,7 +225,9 @@
     backTop: "Về đầu trang"
   };
 
-  var EN = {};
+  var EN = {
+    demoPlay: "Resume"
+  };
   var i18nNodes = document.querySelectorAll("[data-i18n],[data-i18n-html],[data-i18n-attr]");
   i18nNodes.forEach(function (el) {
     if (el.dataset.i18n) EN[el.dataset.i18n] = el.textContent;
@@ -725,6 +727,11 @@
   if (backTopBtn) {
     backTopBtn.addEventListener("click", function () {
       window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+      if (window.location.hash && window.history && typeof window.history.replaceState === "function") {
+        try {
+          window.history.replaceState(null, "", window.location.pathname + window.location.search);
+        } catch (e) {}
+      }
     });
   }
 
