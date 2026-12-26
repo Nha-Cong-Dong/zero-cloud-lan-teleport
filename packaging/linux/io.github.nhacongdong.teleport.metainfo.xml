@@ -29,6 +29,11 @@
   </provides>
 
   <releases>
+    <release version="1.14.1" date="2026-12-26">
+      <description>
+        <p>Nâng độ tương phản toàn diện cho chế độ tối than ấm và màu nhấn Than chì (nền thẻ, viền, nút bấm, chữ phụ), tinh chỉnh công tắc bật/tắt sắc nét hơn, sửa tương phản nút Tạm dừng/Hủy trên bong bóng gửi nền kem và cập nhật bộ ảnh giao diện mới.</p>
+      </description>
+    </release>
     <release version="1.14.0" date="2026-12-26">
       <description>
         <p>Làm mới giao diện với tông tối than ấm (Than chì mặc định), lưới ảnh chia sẻ 4 cột theo tháng, ghép đôi QR trực tiếp, xóa từng tin nhắn đồng bộ đa nền tảng, chọn nhận một phần, nén zstd-v1, đồng bộ thư mục 1-1, tối ưu hiệu năng truyền đợt 2 và vá lỗi tạm dừng sớm cùng hiển thị 12 bộ màu.</p>

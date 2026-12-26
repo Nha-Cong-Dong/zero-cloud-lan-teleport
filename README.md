@@ -24,7 +24,7 @@
 > **About:** ZCL Teleport moves very large files and shared clipboard content between computers on the same local network. Data goes straight from one machine to the other, encrypted, without passing through any outside server and without collecting any user information. If the connection drops halfway, the app picks up where it stopped as soon as the link is back.
 
 > [!NOTE]
-> **Desktop `v1.14.0` and Android `v2.4.0` (`android-v2.4.0`) are ready** with signed/checksummed packages for Windows, macOS, Linux and Android. See what changed in [CHANGELOG.md](docs/community/CHANGELOG.md). Roadmap and progress: [ke_hoach.md](docs/product/ke_hoach.md) and [ke_hoach_android.md](docs/product/ke_hoach_android.md). Measured speeds: [benchmark.md](docs/technical/benchmark.md). Most internal project documents are written in Vietnamese.
+> **Desktop `v1.14.1` and Android `v2.4.1` (`android-v2.4.1`) are ready** with signed/checksummed packages for Windows, macOS, Linux and Android. See what changed in [CHANGELOG.md](docs/community/CHANGELOG.md). Roadmap and progress: [ke_hoach.md](docs/product/ke_hoach.md) and [ke_hoach_android.md](docs/product/ke_hoach_android.md). Measured speeds: [benchmark.md](docs/technical/benchmark.md). Most internal project documents are written in Vietnamese.
 
 ---
 

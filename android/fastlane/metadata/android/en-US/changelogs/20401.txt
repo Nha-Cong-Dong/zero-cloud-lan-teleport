@@ -1,0 +1,3 @@
+ZCL Teleport Android 2.4.1:
+- Higher-contrast warm charcoal dark theme across cards, borders, secondary labels, and Graphite accent controls.
+- Crisper dark-mode toggle switches with bright ivory active tracks and clear dark/light thumb contrast.

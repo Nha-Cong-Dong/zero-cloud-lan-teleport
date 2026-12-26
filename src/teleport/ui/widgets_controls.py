@@ -42,7 +42,7 @@ TOGGLE_TRACK = QSize(44, 24)  # px, rãnh của công tắc
 _TOGGLE_KNOB_MARGIN = 3  # px, từ mép rãnh tới núm
 _TOGGLE_TEXT_GAP = 10  # px, từ rãnh tới chữ “Bật”/“Tắt”
 _TOGGLE_RING = 2  # px, vòng tiêu điểm (ngoài rãnh, trong vùng của widget)
-_TOGGLE_DISABLED_OPACITY = 0.5
+_TOGGLE_DISABLED_OPACITY = 0.55
 # (token, token nền) phải ≥ 3:1 (WCAG 1.4.11) ở cả hai chế độ.
 TOGGLE_CONTRAST_PAIRS = (("border_strong", "surface"), ("accent_strong", "surface"))
 _PLAIN_KEYS = (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier)
@@ -160,24 +160,27 @@ class ToggleSwitch(QAbstractButton):
             if not self.isEnabled():
                 painter.setOpacity(_TOGGLE_DISABLED_OPACITY)
             k = self._knob
+            off_track = t.track if dark else t.surface_raised
             if k >= 1.0:
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(t.accent_strong)
                 painter.drawRoundedRect(track, radius, radius)
             elif k <= 0.0:
-                painter.setPen(QPen(t.border_strong, 1))
-                painter.setBrush(t.surface_raised)
-                painter.drawRoundedRect(track.adjusted(0.5, 0.5, -0.5, -0.5), radius - 0.5, radius - 0.5)
+                painter.setPen(QPen(t.border_strong, 1.25))
+                painter.setBrush(off_track)
+                painter.drawRoundedRect(track.adjusted(0.6, 0.6, -0.6, -0.6), radius - 0.6, radius - 0.6)
             else:  # đang trượt: nền chuyển dần, viền mờ dần
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(theme.blend(t.surface_raised, t.accent_strong, k))
+                painter.setBrush(theme.blend(off_track, t.accent_strong, k))
                 painter.drawRoundedRect(track, radius, radius)
                 edge = QColor(t.border_strong)
                 edge.setAlphaF(edge.alphaF() * (1.0 - k))
-                painter.setPen(QPen(edge, 1))
+                painter.setPen(QPen(edge, 1.25))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRoundedRect(track.adjusted(0.5, 0.5, -0.5, -0.5), radius - 0.5, radius - 0.5)
-            knob_color = theme.blend(t.text_muted, t.surface_raised, k)
+                painter.drawRoundedRect(track.adjusted(0.6, 0.6, -0.6, -0.6), radius - 0.6, radius - 0.6)
+            knob_off = t.text if dark else t.text_muted
+            knob_on = t.surface if dark else t.surface_raised
+            knob_color = theme.blend(knob_off, knob_on, k)
             d = track.height() - 2 * _TOGGLE_KNOB_MARGIN
             left = track.left() + _TOGGLE_KNOB_MARGIN
             x = left + (track.right() - _TOGGLE_KNOB_MARGIN - d - left) * k

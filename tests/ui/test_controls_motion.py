@@ -384,7 +384,8 @@ def test_toggle_pixels_on_accent_strong_off_surface_raised(qtbot, qapp, ui_theme
     _finish()
     off = sw.grab().toImage()
     got = _px(off, right_cap, cy)
-    assert _close(got, tok.surface_raised), ("tắt: rãnh", got.name(), tok.surface_raised.name())
+    want_off_track = tok.track if dark else tok.surface_raised
+    assert _close(got, want_off_track), ("tắt: rãnh", got.name(), want_off_track.name())
 
     sw.setChecked(True)
     _finish()
@@ -392,7 +393,8 @@ def test_toggle_pixels_on_accent_strong_off_surface_raised(qtbot, qapp, ui_theme
     got = _px(on, left_cap, cy)
     assert _close(got, tok.accent_strong), ("bật: rãnh", got.name(), tok.accent_strong.name())
     knob = _px(on, right_cap, cy)
-    assert _close(knob, tok.surface_raised), ("bật: núm", knob.name(), tok.surface_raised.name())
+    want_on_knob = tok.surface if dark else tok.surface_raised
+    assert _close(knob, want_on_knob), ("bật: núm", knob.name(), want_on_knob.name())
 
 
 # =================================================================================================

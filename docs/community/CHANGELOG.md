@@ -5,6 +5,19 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [android-v2.4.1] - 2026-12-26
+
+### Changed
+- **Nâng độ tương phản nền tối & công tắc gạt (`TeleportTokens.kt`, `Surfaces.kt`):** đồng bộ bảng màu tối than ấm tương phản cao từ bản máy tính (`surface_raised` `#2A2820`, `border` `#4D4A3D`, `border_strong` `#A8A294`, `text` `#F8F6F0`, `text_muted` `#D4CFC3`, `graphite` `accent_strong` `#ECE7DA`), và tinh chỉnh màu núm/rãnh `LabeledSwitch` sáng rõ hơn khi bật/tắt trên nền tối.
+
+## [1.14.1] - 2026-12-26
+
+### Changed
+- **Nâng độ tương phản chế độ tối than ấm & nút gạt (`ui/theme.py`, `ui/widgets_controls.py`, `net/web_design_tokens.py`, `docs/assets/`, `site/assets/screens/`):** tăng độ nổi thẻ, viền, nút bấm, chữ phụ và màu nhấn Than chì (`accent_strong` `#ECE7DA`, `text` `#F8F6F0`, `text_muted` `#D4CFC3`, `border` `#4D4A3D`) trên cả Máy tính, Web và Android; nâng tương phản `ToggleSwitch` bật/tắt sắc nét hơn (rãnh sáng `#ECE7DA` kèm núm than `#1B1A14` khi bật, rãnh `#3F3D32` kèm núm sáng khi tắt) và làm mới trọn bộ 8 ảnh giao diện tiếng Việt/tiếng Anh.
+
+### Fixed
+- **Vá tương phản nút Tạm dừng/Hủy trên bong bóng đang gửi nền kem (`ui/chat_bubbles_base.py`):** đặt màu icon tối `t.surface` cho `pause_button` và `cancel_button` khi hiển thị trên bong bóng gửi nền kem sáng ở chế độ tối.
+
 ## [android-v2.4.0] - 2026-12-26
 
 ### Added
