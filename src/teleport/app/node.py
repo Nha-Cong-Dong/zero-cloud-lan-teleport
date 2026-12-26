@@ -286,6 +286,7 @@ from teleport.app.transfers import TransferManager, TransferUpdate
 from teleport.app.watch import WatchPortalEvent, WatchPortalService
 from teleport.app.web_guest import GuestSessionInfo, WebGuestManager
 from teleport.core.chat_history import ChatDirection, ChatMessageEntry
+from teleport.core.compression import ZSTD_AVAILABLE
 from teleport.core.discovery import PROBE_INTERVAL as PROBE_INTERVAL
 from teleport.core.discovery import RESOLVE_TIMEOUT as RESOLVE_TIMEOUT
 from teleport.core.discovery import DeviceAdded as DeviceAdded
@@ -311,8 +312,10 @@ from teleport.core.links import is_saveable as is_saveable
 from teleport.core.messages import (
     CAP_MULTI_STREAM_V1,
     CAP_PAUSE_V1,
+    CAP_SELECTIVE_V1,
     CAP_STREAM_V1,
     CAP_SWARM_V1,
+    CAP_ZSTD_V1,
     PROTOCOL_VERSION,
     Hello,
     validate_device_id,
@@ -623,11 +626,12 @@ class Node:
                 # Lần chạy đầu: lưu tên người dùng chọn trước khi quảng bá nó.
                 self._save_settings(dataclasses.replace(self._settings, name=self._name_arg))
             name = self._name_arg or self._settings.name or default_device_name(identity)
-            caps = (
-                (CAP_SWARM_V1, CAP_PAUSE_V1, CAP_STREAM_V1, CAP_MULTI_STREAM_V1)
+            base_caps = (
+                (CAP_SWARM_V1, CAP_PAUSE_V1, CAP_STREAM_V1, CAP_MULTI_STREAM_V1, CAP_SELECTIVE_V1)
                 if self._swarm_enabled
-                else (CAP_PAUSE_V1, CAP_STREAM_V1, CAP_MULTI_STREAM_V1)
+                else (CAP_PAUSE_V1, CAP_STREAM_V1, CAP_MULTI_STREAM_V1, CAP_SELECTIVE_V1)
             )
+            caps = (*base_caps, CAP_ZSTD_V1) if ZSTD_AVAILABLE else base_caps
             hello = Hello(
                 PROTOCOL_VERSION,
                 identity.device_id,

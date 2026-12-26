@@ -166,11 +166,13 @@ class WebHubState:
         ram_buffer_ttl: float | None = None,
         max_concurrent_streams: int | None = None,
         max_peers: int = MAX_PEERS,
+        isolate_peers: bool = False,
     ) -> None:
         self._threshold_override = small_file_threshold
         self._ram_cap_override = ram_buffer_cap
         self._ram_ttl_override = ram_buffer_ttl
         self._max_peers = max(2, max_peers)
+        self._isolate_peers = bool(isolate_peers)
         self._stream_limit = (
             max_concurrent_streams if max_concurrent_streams is not None else MAX_CONCURRENT_STREAMS
         )
@@ -296,6 +298,8 @@ class WebHubState:
 
     def list_peers_for(self, viewer_id: str) -> list[dict[str, Any]]:
         """Trả danh sách các máy khách trình duyệt khác đang trực tuyến đối với `viewer_id`."""
+        if self._isolate_peers:
+            return []
         peers = [p for p in self._peers.values() if p.peer_id != viewer_id and p.is_online]
         peers.sort(key=lambda p: (p.connected_at, p.name.lower()))
 
@@ -350,6 +354,8 @@ class WebHubState:
 
     def broadcast_peers(self, *, exclude_writer: asyncio.StreamWriter | None = None) -> None:
         """Gửi danh sách thiết bị cập nhật (đã cá nhân hóa trạng thái ghép đôi) cho từng máy."""
+        if self._isolate_peers:
+            return
         for pid, peer in list(self._peers.items()):
             if not peer.writers:
                 continue

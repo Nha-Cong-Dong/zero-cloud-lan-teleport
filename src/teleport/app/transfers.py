@@ -963,7 +963,13 @@ class TransferManager:
         self._drain_deferred()
         return keys
 
-    def decide(self, key: TransferKey, accept: bool) -> None:
+    def decide(
+        self,
+        key: TransferKey,
+        accept: bool,
+        *,
+        file_indices: Sequence[int] | None = None,
+    ) -> None:
         """Trả lời `OfferReceived`. Sai kiểu → TypeError; lượt không biết hay sai pha → bỏ qua."""
         if not isinstance(key, TransferKey):
             raise TypeError("key phải là TransferKey")
@@ -971,7 +977,16 @@ class TransferManager:
             raise TypeError("accept phải là bool")
         if self._closing or key.direction is not Direction.RECEIVE or self._engine.info(key) is None:
             return
-        self._call(self._engine.decide, key.device_id, key.transfer_id, accept)
+        if file_indices is not None:
+            self._call(
+                self._engine.decide,
+                key.device_id,
+                key.transfer_id,
+                accept,
+                file_indices=tuple(file_indices),
+            )
+        else:
+            self._call(self._engine.decide, key.device_id, key.transfer_id, accept)
 
     def cancel(self, key: TransferKey) -> None:
         """Hủy lượt `key` (ở trạng thái nào cũng được). Sai kiểu → TypeError; không biết → bỏ qua."""

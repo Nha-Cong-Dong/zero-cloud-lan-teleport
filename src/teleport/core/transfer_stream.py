@@ -107,16 +107,17 @@ def _all_pipe_batches_empty(t: _Recv) -> bool:
 
 
 def stream_init_recv(engine: TransferEngine, peer: _Peer, t: _Recv, now: float) -> None:
-    """Bắt đầu lượt nhận ở chế độ `stream-v1`: mở file 0 trước `temp_created`."""
+    """Bắt đầu lượt nhận ở chế độ `stream-v1`: mở file đầu tiên được chọn trước `temp_created`."""
     t.stream_mode = True
     t.stream_seq = 0
     t.stream_retry_msg = None
     t.pipe.clear()
     t.early_roots.clear()
-    t.pipe_next = 0
-    t.next_finalize = 0
-    t.file_index = 0
-    _open_pipe_file(engine, peer, t, 0, now, send_resume=False)
+    first_idx = t.first_selected_index()
+    t.pipe_next = first_idx
+    t.next_finalize = first_idx
+    t.file_index = first_idx
+    _open_pipe_file(engine, peer, t, first_idx, now, send_resume=False)
 
 
 def stream_adopt_restored_recv(engine: TransferEngine, peer: _Peer, t: _Recv, now: float) -> None:
@@ -233,6 +234,9 @@ def stream_fill_pipeline(engine: TransferEngine, peer: _Peer, t: _Recv, now: flo
     total_files = len(t.offer.files)
     active_bytes = sum(pf.size for pf in t.pipe.values())
     while t.pipe_next < total_files and len(t.pipe) < PIPE_MAX_FILES:
+        if not t.is_selected(t.pipe_next):
+            t.pipe_next += 1
+            continue
         entry = t.offer.files[t.pipe_next]
         if t.pipe and active_bytes + entry.size > PIPE_MAX_BYTES:
             break
@@ -550,11 +554,10 @@ def stream_try_finalize(engine: TransferEngine, peer: _Peer, t: _Recv, *, flush:
         )
         return
 
-    # Đếm chuỗi tệp nhỏ liền kề đã `reread_ok` từ `t.next_finalize` trở đi.
+    # Đếm chuỗi tệp nhỏ liền kề (trong danh sách được chọn) đã `reread_ok` từ `t.next_finalize` trở đi.
     ready: list[_PipeFile] = []
-    idx = t.next_finalize
-    limit = t.next_finalize + SMALL_FINALIZE_BATCH
-    while idx < limit:
+    idx: int | None = t.next_finalize
+    while idx is not None and len(ready) < SMALL_FINALIZE_BATCH:
         pf = t.pipe.get(idx)
         if pf is None:
             break
@@ -563,7 +566,7 @@ def stream_try_finalize(engine: TransferEngine, peer: _Peer, t: _Recv, *, flush:
             break
         if pf.reread_ok:
             ready.append(pf)
-            idx += 1
+            idx = t.next_selected_index(idx)
             continue
         # Tệp nhỏ liền sau chưa `reread_ok`: chỉ đợi gom đủ lô nếu peer thực sự đã đẩy dữ liệu cho nó.
         if (
@@ -604,13 +607,16 @@ def stream_finalized(
         engine._send(peer, Verified(tid, file_index))
     engine._report(FileVerified(t.key, file_index, name))
     t.verified_bytes += pf.size
-    t.next_finalize += 1
-    t.file_index = t.next_finalize
+    next_fin = t.next_selected_index(file_index)
     n_total = len(t.offer.files)
-    if t.next_finalize < n_total:
+    if next_fin is not None:
+        t.next_finalize = next_fin
+        t.file_index = next_fin
         stream_try_finalize(engine, peer, t)
         stream_fill_pipeline(engine, peer, t, now)
         return
+    t.next_finalize = n_total
+    t.file_index = n_total
     t.have_count = t.have_bytes = 0
     engine._end(t, Outcome.DONE)
     engine._remember(

@@ -29,7 +29,8 @@ from teleport.app.transfers_types import (
     _sha256,
 )
 from teleport.core.blocks import BLOCK_SIZE, BlockError, StreamBlockHeader
-from teleport.core.messages import DataStreamOpen
+from teleport.core.compression import ZSTD_AVAILABLE, AdaptiveCompressor
+from teleport.core.messages import CAP_ZSTD_V1, DataStreamOpen
 from teleport.core.transfer import (
     MAX_REORDER_WINDOW,
     STREAM_OPEN_STAGGER,
@@ -94,6 +95,7 @@ class _StreamSendSession:
     reader_task: asyncio.Task[None] | None = None
     worker_tasks: dict[int, asyncio.Task[None]] = field(default_factory=dict)
     opener_tasks: set[asyncio.Task[None]] = field(default_factory=set)
+    compressor: AdaptiveCompressor | None = None
 
 
 @dataclass(slots=True, eq=False)
@@ -125,7 +127,12 @@ def _get_or_create_send_session(
     pair = (device_id, transfer_id)
     session = self._stream_sends.get(pair)
     if session is None or session.closed:
-        session = _StreamSendSession(device_id=device_id, transfer_id=transfer_id)
+        compressor: AdaptiveCompressor | None = None
+        if ZSTD_AVAILABLE and CAP_ZSTD_V1 in self._peer_caps.get(device_id, ()):
+            files = self._sources.get(pair)
+            if files:
+                compressor = AdaptiveCompressor([(s.entry.name, s.entry.size) for s in files])
+        session = _StreamSendSession(device_id=device_id, transfer_id=transfer_id, compressor=compressor)
         self._stream_sends[pair] = session
     return session
 
@@ -721,10 +728,35 @@ async def _send_stream_worker(
                 continue
             current_item = item
             file_index, idx, payload, digest = item
+            wire_payload: bytes | bytearray = payload
+            is_compressed = False
+            if session.compressor is not None:
+                comp = await asyncio.to_thread(session.compressor.try_compress, file_index, payload)
+                if comp is not None:
+                    wire_payload = comp
+                    is_compressed = True
             if self._bucket is None:
-                await conn.write_stream_block(file_index, idx, digest, payload, on_bytes=on_bytes)
+                await conn.write_stream_block(
+                    file_index,
+                    idx,
+                    digest,
+                    wire_payload,
+                    compressed=is_compressed,
+                    on_bytes=None if is_compressed else on_bytes,
+                )
+                if is_compressed:
+                    on_bytes(len(payload))
             else:
-                await conn.write_stream_block(file_index, idx, digest, payload, before_chunk=before_chunk)
+                await conn.write_stream_block(
+                    file_index,
+                    idx,
+                    digest,
+                    wire_payload,
+                    compressed=is_compressed,
+                    before_chunk=before_chunk,
+                )
+                if is_compressed and len(payload) > len(wire_payload):
+                    on_bytes(len(payload) - len(wire_payload))
             current_item = None
             active = session.inflight.get(file_index)
             if active is not None:

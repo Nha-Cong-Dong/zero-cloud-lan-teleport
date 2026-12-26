@@ -19,6 +19,7 @@ BLOCK_SIZE = 1 << 20  # 1 MiB, cũng là `block_size` duy nhất hợp lệ tron
 BLOCK_TYPE = 0x02
 SWARM_BLOCK_TYPE = 0x03
 STREAM_BLOCK_TYPE = 0x04
+STREAM_ZSTD_BLOCK_TYPE = 0x05
 # Không đặt tên `HEADER` để khỏi nhầm với `teleport.core.framing.HEADER` (khung message).
 BLOCK_HEADER = struct.Struct("!BII32s")  # 41 byte
 # Khung khối chuyền tay (45 byte): thêm `file_index` (uint32) để dùng chung 1 kết nối dữ liệu
@@ -167,15 +168,23 @@ def check_swarm_block(header: SwarmBlockHeader, file_sizes: Sequence[int]) -> No
 
 @dataclass(frozen=True, slots=True)
 class StreamBlockHeader:
-    """Header 45 byte của một khung khối trên kết nối dữ liệu bền vững `DataStreamOpen` (`0x04`)."""
+    """Header 45 byte của một khung khối trên kết nối dữ liệu bền vững `DataStreamOpen` (`0x04`/`0x05`)."""
 
     file_index: int
     index: int
     length: int
     sha256: bytes
+    compressed: bool = False
 
 
-def pack_stream_header(file_index: int, index: int, length: int, sha256: bytes) -> bytes:
+def pack_stream_header(
+    file_index: int,
+    index: int,
+    length: int,
+    sha256: bytes,
+    *,
+    compressed: bool = False,
+) -> bytes:
     """Mã hóa header 45 byte của khung khối luồng bền vững `(file_index, index)`."""
     if type(file_index) is not int or not 0 <= file_index <= 0xFFFFFFFF:
         raise ValueError("file_index phải là số nguyên 0…2³² − 1")
@@ -185,7 +194,8 @@ def pack_stream_header(file_index: int, index: int, length: int, sha256: bytes) 
         raise ValueError(f"length phải là số nguyên 1…{BLOCK_SIZE}")
     if not isinstance(sha256, bytes) or len(sha256) != DIGEST_SIZE:
         raise ValueError(f"sha256 phải là đúng {DIGEST_SIZE} byte")
-    return STREAM_BLOCK_HEADER.pack(STREAM_BLOCK_TYPE, file_index, index, length, sha256)
+    block_type = STREAM_ZSTD_BLOCK_TYPE if compressed else STREAM_BLOCK_TYPE
+    return STREAM_BLOCK_HEADER.pack(block_type, file_index, index, length, sha256)
 
 
 def parse_stream_header(data: bytes | bytearray | memoryview) -> StreamBlockHeader:
@@ -193,11 +203,17 @@ def parse_stream_header(data: bytes | bytearray | memoryview) -> StreamBlockHead
     if len(data) != STREAM_BLOCK_HEADER.size:
         raise BlockError(f"header khối luồng phải dài đúng {STREAM_BLOCK_HEADER.size} byte")
     block_type, file_index, index, length, sha256 = STREAM_BLOCK_HEADER.unpack(data)
-    if block_type != STREAM_BLOCK_TYPE:
+    if block_type == STREAM_BLOCK_TYPE:
+        compressed = False
+    elif block_type == STREAM_ZSTD_BLOCK_TYPE:
+        compressed = True
+    else:
         raise BlockError(f"type khối luồng lạ: 0x{block_type:02x}")
     if not 1 <= length <= BLOCK_SIZE:
         raise BlockError(f"length phải là 1…{BLOCK_SIZE}")
-    return StreamBlockHeader(file_index=file_index, index=index, length=length, sha256=sha256)
+    return StreamBlockHeader(
+        file_index=file_index, index=index, length=length, sha256=sha256, compressed=compressed
+    )
 
 
 def check_stream_block(header: StreamBlockHeader, file_sizes: Sequence[int]) -> None:
@@ -209,5 +225,10 @@ def check_stream_block(header: StreamBlockHeader, file_sizes: Sequence[int]) -> 
     if not 0 <= header.index < count:
         raise BlockError(f"block_index {header.index} ngoài phạm vi 0…{count - 1}")
     expected = block_length(size, header.index)
-    if header.length != expected:
+    if header.compressed:
+        if not 1 <= header.length < expected:
+            raise BlockError(
+                f"khối nén {header.index} phải ngắn hơn {expected} byte, header ghi {header.length}"
+            )
+    elif header.length != expected:
         raise BlockError(f"khối {header.index} phải dài {expected} byte, header ghi {header.length}")

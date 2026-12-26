@@ -62,6 +62,7 @@ class GuestScope(StrEnum):
     BOTH = "both"
     RECEIVE_ONLY = "receive_only"
     SEND_ONLY = "send_only"
+    DROP_ONLY = "drop_only"
 
 
 @dataclass

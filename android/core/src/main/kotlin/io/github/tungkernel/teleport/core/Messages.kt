@@ -294,11 +294,29 @@ data class Offer(
     }
 }
 
-data class Accept(val transferId: String) : WireMessage {
+data class Accept(
+    val transferId: String,
+    val fileIndices: List<Int>? = null,
+) : WireMessage {
     override val type: String = TYPE
 
     init {
         MessageRules.validateTransferId(transferId)
+        if (fileIndices != null) {
+            if (fileIndices.isEmpty()) {
+                throw MessageError("file_indices không được rỗng")
+            }
+            if (fileIndices.size > MessageRules.MAX_OFFER_FILES) {
+                throw MessageError("file_indices vượt quá ${MessageRules.MAX_OFFER_FILES} phần tử")
+            }
+            var prev = -1
+            for (idx in fileIndices) {
+                if (idx < 0 || idx >= MessageRules.MAX_OFFER_FILES || idx <= prev) {
+                    throw MessageError("file_indices phải tăng nghiêm ngặt và hợp lệ")
+                }
+                prev = idx
+            }
+        }
     }
 
     companion object {
@@ -946,7 +964,24 @@ object Messages {
             },
             Offer.TYPE to ::parseOffer,
             Accept.TYPE to { obj ->
-                Accept(reqString(obj, "transfer_id", Accept.TYPE))
+                val indicesEl = MessageRules.optionalField(obj, "file_indices", Accept.TYPE)
+                val fileIndices =
+                    if (indicesEl == null) {
+                        null
+                    } else {
+                        val arr =
+                            indicesEl as? JsonArray
+                                ?: throw MessageError("file_indices phải là mảng số nguyên")
+                        arr.map { el ->
+                            MessageRules.requireIntInRange(
+                                el,
+                                "file_indices",
+                                0L,
+                                (MessageRules.MAX_OFFER_FILES - 1).toLong(),
+                            ).toInt()
+                        }
+                    }
+                Accept(reqString(obj, "transfer_id", Accept.TYPE), fileIndices)
             },
             Reject.TYPE to ::parseReject,
             Resume.TYPE to { obj ->
@@ -1311,7 +1346,12 @@ private fun JsonObjectBuilder.appendDataOrDeltaFields(msg: WireMessage) {
 private fun JsonObjectBuilder.appendTransferFields(msg: WireMessage) {
     when (msg) {
         is Offer -> appendOffer(msg)
-        is Accept -> put("transfer_id", msg.transferId)
+        is Accept -> {
+            put("transfer_id", msg.transferId)
+            msg.fileIndices?.let { indices ->
+                put("file_indices", JsonArray(indices.map { JsonPrimitive(it) }))
+            }
+        }
         is Reject -> appendReject(msg)
         is Resume -> appendResume(msg)
         is Complete -> {

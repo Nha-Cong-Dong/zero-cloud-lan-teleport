@@ -53,6 +53,7 @@ from teleport.core.blocks import (
     BlockHeader,
     StreamBlockHeader,
     SwarmBlockHeader,
+    block_length,
     check_block,
     check_stream_block,
     check_swarm_block,
@@ -63,6 +64,7 @@ from teleport.core.blocks import (
     parse_stream_header,
     parse_swarm_header,
 )
+from teleport.core.compression import decompress_block
 from teleport.core.framing import (
     HEADER,
     FramingError,
@@ -609,17 +611,18 @@ class Connection:
         sha256: bytes,
         payload: bytes | bytearray | memoryview,
         *,
+        compressed: bool = False,
         before_chunk: BeforeChunk | None = None,
         on_bytes: OnBytes | None = None,
     ) -> None:
-        """Ghi một khung khối trên luồng bền vững `DataStreamOpen` (`0x04`)."""
+        """Ghi một khung khối trên luồng bền vững `DataStreamOpen` (`0x04` hoặc `0x05` zstd)."""
         self._require_data("write_stream_block")
         _check_before_chunk(before_chunk)
         _check_on_bytes(on_bytes)
         view = _byte_view(payload, "payload")
         immutable = payload if type(payload) is bytes else None
         try:
-            header = pack_stream_header(file_index, index, view.nbytes, sha256)
+            header = pack_stream_header(file_index, index, view.nbytes, sha256, compressed=compressed)
             if self._closed:
                 raise ConnectionLostError("kết nối đã đóng")
             await self._write_frame(header, view, before_chunk, on_bytes, immutable_src=immutable)
@@ -872,7 +875,20 @@ class Connection:
             check_stream_block(header, sizes)
             return header, header.length
 
-        return await self._read_checked_block(STREAM_BLOCK_HEADER.size, _parse_and_check, idle_timeout)
+        res = await self._read_checked_block(STREAM_BLOCK_HEADER.size, _parse_and_check, idle_timeout)
+        if res is None:
+            return None
+        header, payload = res
+        if header.compressed:
+            expected_len = block_length(sizes[header.file_index], header.index)
+            try:
+                plain = await asyncio.to_thread(decompress_block, payload, expected_len)
+            except BlockError:
+                log.debug("%r: giải nén khối zstd sai, cắt", self)
+                self._abort()
+                raise
+            return header, bytearray(plain)
+        return header, payload
 
     async def _read_checked_block(
         self,

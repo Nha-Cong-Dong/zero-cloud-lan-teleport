@@ -350,6 +350,12 @@ def _on_accept(self: TransferEngine, peer: _Peer, msg: Accept) -> None:
     t = peer.transfers.get((Direction.SEND, msg.transfer_id))
     if isinstance(t, _Send):
         t.accepted = True
+        if msg.file_indices is not None:
+            n = len(t.offer.files)
+            valid = tuple(i for i in msg.file_indices if 0 <= i < n)
+            if len(valid) == len(msg.file_indices) and len(valid) < n:
+                t.selected_indices = frozenset(valid)
+                t.total_size = sum(t.offer.files[i].size for i in valid)
 
 
 def _on_reject(self: TransferEngine, peer: _Peer, msg: Reject) -> None:
@@ -377,11 +383,25 @@ def _on_verified(self: TransferEngine, peer: _Peer, msg: Verified, now: float) -
     if index >= n:
         self._fail(t, CancelReason.ERROR, FailureDetail.PROTOCOL, now, file_index=None)
         return
+    if t.selected_indices is not None and index not in t.selected_indices:
+        self._fail(t, CancelReason.ERROR, FailureDetail.PROTOCOL, now, file_index=index)
+        return
     if t.verified[index]:
         return
     state = t.states.get(index)
     if state is None or state.root is None:
         self._fail(t, CancelReason.ERROR, FailureDetail.PROTOCOL, now, file_index=index)
+        return
+    if t.selected_indices is not None:
+        last_selected = max(t.selected_indices)
+        if index == last_selected:
+            for j in sorted(t.selected_indices):
+                if not t.verified[j]:
+                    self._mark_verified(t, j)
+        else:
+            self._mark_verified(t, index)
+        if t.verified_count == len(t.selected_indices):
+            self._end(t, Outcome.DONE)
         return
     if index == n - 1:
         # `verified` của file cuối kéo theo mọi file trước: bên nhận đổi tên theo thứ tự.

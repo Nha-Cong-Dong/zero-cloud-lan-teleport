@@ -28,6 +28,7 @@ import urllib.parse
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from teleport.core.filenames import sanitize_filename
 from teleport.net import web_guest_auth as _auth
 from teleport.net import web_guest_files as _files
 from teleport.net import web_guest_hub as _hub
@@ -228,7 +229,7 @@ class WebGuestHttpServer:
         self._sse_writers: set[asyncio.StreamWriter] = set()
         self._keep_alive_writers: set[asyncio.StreamWriter] = set()
         self._last_notified_clients: int = 0
-        self._hub = WebHubState()
+        self._hub = WebHubState(isolate_peers=(self.scope is GuestScope.DROP_ONLY))
         self._chunk_cache = _HostChunkCache()
         self._pending_uploads: dict[str, asyncio.Future[bool]] = {}
         self._peer_upload_dirs: dict[str, Path] = {}
@@ -247,6 +248,15 @@ class WebGuestHttpServer:
         """Trả thư mục nhận áp dụng cho `peer_id` (mặc định là `self.upload_dir`)."""
         if peer_id and peer_id in self._peer_upload_dirs:
             return self._peer_upload_dirs[peer_id]
+        if self.scope is GuestScope.DROP_ONLY:
+            peer = self._hub.get_peer(peer_id) if peer_id else None
+            raw_name = peer.name if peer is not None and peer.name.strip() else "Khách"
+            safe_sub = sanitize_filename(raw_name).strip(". ") or "Khach"
+            base = self.upload_dir.resolve()
+            candidate = (base / safe_sub).resolve()
+            if candidate.is_relative_to(base):
+                candidate.mkdir(parents=True, exist_ok=True)
+                return candidate
         return self.upload_dir
 
     def remaining_seconds(self) -> float | None:
@@ -454,7 +464,7 @@ class WebGuestHttpServer:
             self._notify_files_updated(target)
 
     def _get_files_meta(self, peer_id: str | None = None) -> list[dict[str, Any]]:
-        if self.scope is GuestScope.RECEIVE_ONLY:
+        if self.scope in (GuestScope.RECEIVE_ONLY, GuestScope.DROP_ONLY):
             return []
         return [
             {

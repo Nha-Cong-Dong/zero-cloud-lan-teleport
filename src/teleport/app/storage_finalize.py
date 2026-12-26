@@ -79,6 +79,7 @@ def finalize(
     mtime_ms: int | None = None,
     rel_path: str = "",
     is_dir: bool = False,
+    allow_skip: bool = False,
 ) -> Path:
     """Đổi `.part` đã kiểm xong sang tên thật trong thư mục nhận; trả đường dẫn file cuối.
 
@@ -118,7 +119,10 @@ def finalize(
         raise ValueError("mtime_ms phải là None hoặc số nguyên ≥ 0")
     if not isinstance(name, str):
         raise TypeError("name phải là chuỗi")
-    if part._temp._record.verified != part.file_index:
+    if allow_skip:
+        if part._temp._record.verified > part.file_index:
+            raise ValueError("transfer.json đã ghi qua file này rồi")
+    elif part._temp._record.verified != part.file_index:
         raise ValueError("transfer.json chưa ghi đủ các file trước file này")
     if is_dir:
         clean_rel = sanitize_rel_path(rel_path) if rel_path else fit_filename(name)

@@ -40,6 +40,8 @@ CAP_SWARM_V1 = "swarm-v1"
 CAP_PAUSE_V1 = "pause-v1"
 CAP_STREAM_V1 = "stream-v1"
 CAP_MULTI_STREAM_V1 = "multi-stream-v1"
+CAP_SELECTIVE_V1 = "selective-v1"
+CAP_ZSTD_V1 = "zstd-v1"
 MAX_DATA_STREAMS = 4
 MAX_CAPABILITIES = 16
 MAX_CAPABILITY_LEN = 32
@@ -648,14 +650,32 @@ class Offer:
 
 @dataclass(frozen=True, slots=True)
 class Accept:
-    """Bên nhận nhận **tất cả** file trong `offer`; ngay sau đó gửi `resume` cho file đầu."""
+    """Bên nhận nhận toàn bộ file trong `offer` (hoặc tập con `file_indices` nếu hỗ trợ `selective-v1`)."""
 
     TYPE: ClassVar[str] = "accept"
 
     transfer_id: str
+    file_indices: tuple[int, ...] | None = None
 
     def __post_init__(self) -> None:
         _validate_transfer_id(self.transfer_id)
+        if self.file_indices is not None:
+            if not isinstance(self.file_indices, list | tuple):
+                raise MessageError("file_indices phải là mảng số nguyên")
+            if not self.file_indices:
+                raise MessageError("file_indices không được rỗng")
+            if len(self.file_indices) > MAX_OFFER_FILES:
+                raise MessageError(f"file_indices vượt quá {MAX_OFFER_FILES} phần tử")
+            cleaned: list[int] = []
+            prev = -1
+            for item in self.file_indices:
+                if type(item) is not int or item < 0 or item >= MAX_OFFER_FILES:
+                    raise MessageError("phần tử file_indices phải là số nguyên không âm hợp lệ")
+                if item <= prev:
+                    raise MessageError("file_indices phải tăng nghiêm ngặt và không trùng")
+                cleaned.append(item)
+                prev = item
+            object.__setattr__(self, "file_indices", tuple(cleaned))
 
 
 @dataclass(frozen=True, slots=True)

@@ -64,6 +64,7 @@ class GuestSessionInfo:
     one_shot: bool = False
     short_url: str = ""
     pin: str = ""
+    receive_dir: Path | None = None
 
 
 class WebGuestManager:
@@ -205,6 +206,7 @@ class WebGuestManager:
             one_shot=one_shot,
             short_url=short_url,
             pin=pin,
+            receive_dir=self.receive_dir,
         )
 
         log.info("Khởi tạo thành công phiên khách: %s", url)
@@ -288,6 +290,7 @@ class WebGuestManager:
             one_shot=cur.one_shot,
             short_url=short_url,
             pin=cur.pin,
+            receive_dir=cur.receive_dir,
         )
         return self._session_info
 

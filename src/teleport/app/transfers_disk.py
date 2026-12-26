@@ -453,6 +453,7 @@ async def _lane_op(
                 mtime_ms=action.mtime,
                 rel_path=rel_path,
                 is_dir=action.is_dir,
+                allow_skip=True,
             )
             # Còn xếp hàng ở executor (thread chưa nhận) thì `SuspendTemp` còn bỏ được (`_close_lane`).
             lane.finalize_job = submit(finalize)

@@ -346,6 +346,7 @@ const I18N = {
     connLost: 'Mất kết nối tới máy chia sẻ. Đang thử nối lại...',
     scopeReceiveOnly: 'Chỉ gửi lên',
     scopeSendOnly: 'Chỉ tải về',
+    scopeDropOnly: 'Phòng thu tệp',
     oneShotBadge: 'Chỉ dùng 1 lượt',
     expiredOneShot: 'Phiên chỉ dùng 1 lượt đã hoàn tất và đóng.',
     expiredClosed: 'Máy chia sẻ đã dừng phiên này.',
@@ -382,6 +383,7 @@ const I18N = {
     connLost: 'Connection to host lost. Reconnecting...',
     scopeReceiveOnly: 'Upload only',
     scopeSendOnly: 'Download only',
+    scopeDropOnly: 'Drop-only room',
     oneShotBadge: 'One-time session',
     expiredOneShot: 'This one-time session has finished and closed.',
     expiredClosed: 'The host has ended this session.',
@@ -474,6 +476,7 @@ function updateScopeBadge() {
   const labels = [];
   if (currentScope === 'receive_only') labels.push(t.scopeReceiveOnly);
   else if (currentScope === 'send_only') labels.push(t.scopeSendOnly);
+  else if (currentScope === 'drop_only') labels.push(t.scopeDropOnly);
   if (currentOneShot) labels.push(t.oneShotBadge);
   if (labels.length > 0) {
     badge.innerText = labels.join(' · ');
