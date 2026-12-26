@@ -219,6 +219,8 @@ class OfferPanel(QWidget):
             return
         self._answered = True
         bubble = self.parentWidget()
+        while bubble is not None and not isinstance(bubble, _Bubble):
+            bubble = bubble.parentWidget()
         if bubble is not None:
             bubble.setFocus(Qt.FocusReason.OtherFocusReason)  # nút sắp tắt rồi bị gỡ
         self.accept_button.setEnabled(False)
