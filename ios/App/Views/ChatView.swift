@@ -13,9 +13,11 @@ struct ChatView: View {
 
     @State private var draftText = ""
     @State private var showFileImporter = false
+    @State private var showFolderImporter = false
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var showUnpairConfirm = false
 
+    private var copy: AppCopy { vm.copy }
     private var palette: TeleportPalette {
         TeleportPalette.forScheme(colorScheme, accent: vm.settings.accent)
     }
@@ -59,8 +61,8 @@ struct ChatView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Text(isOnline ? "Trạng thái: Trực tuyến" : "Trạng thái: Ngoại tuyến")
-                    Button("Hủy ghép đôi", role: .destructive) {
+                    Text(copy.statusPrefix(isOnline))
+                    Button(copy.unpair, role: .destructive) {
                         showUnpairConfirm = true
                     }
                 } label: {
@@ -72,6 +74,15 @@ struct ChatView: View {
             isPresented: $showFileImporter,
             allowedContentTypes: [.item],
             allowsMultipleSelection: true
+        ) { result in
+            if case let .success(urls) = result, !urls.isEmpty {
+                vm.sendFiles(urls, to: device.deviceId)
+            }
+        }
+        .fileImporter(
+            isPresented: $showFolderImporter,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
         ) { result in
             if case let .success(urls) = result, !urls.isEmpty {
                 vm.sendFiles(urls, to: device.deviceId)
@@ -96,15 +107,15 @@ struct ChatView: View {
             }
         }
         .confirmationDialog(
-            "Hủy ghép đôi với \(device.name)?",
+            copy.unpairConfirmTitle(device.name),
             isPresented: $showUnpairConfirm,
             titleVisibility: .visible
         ) {
-            Button("Hủy ghép đôi", role: .destructive) {
+            Button(copy.unpair, role: .destructive) {
                 vm.unpair(deviceId: device.deviceId)
                 dismiss()
             }
-            Button("Đóng", role: .cancel) {}
+            Button(copy.close, role: .cancel) {}
         }
     }
 
@@ -114,10 +125,15 @@ struct ChatView: View {
                 Button {
                     showFileImporter = true
                 } label: {
-                    Label("Chọn tệp từ Tệp (Files)", systemImage: "folder")
+                    Label(copy.chooseFiles, systemImage: "doc")
+                }
+                Button {
+                    showFolderImporter = true
+                } label: {
+                    Label(copy.chooseFolder, systemImage: "folder")
                 }
                 PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 20, matching: .any(of: [.images, .videos])) {
-                    Label("Chọn ảnh hoặc video", systemImage: "photo.on.rectangle")
+                    Label(copy.choosePhotosVideos, systemImage: "photo.on.rectangle")
                 }
             } label: {
                 Image(systemName: "plus.circle")
@@ -125,7 +141,7 @@ struct ChatView: View {
                     .foregroundStyle(palette.accent)
             }
 
-            TextField("Nhập tin nhắn...", text: $draftText, axis: .vertical)
+            TextField(copy.messagePlaceholder, text: $draftText, axis: .vertical)
                 .lineLimit(1...4)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -185,7 +201,7 @@ struct ChatView: View {
             HStack(spacing: 8) {
                 Image(systemName: "doc")
                     .foregroundStyle(fg)
-                Text(item.fileNames.count == 1 ? (item.fileNames.first ?? "Tệp") : "\(item.fileNames.count) tệp")
+                Text(copy.fileCountLabel(item.fileNames.count, singleName: item.fileNames.first))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(fg)
                     .lineLimit(1)
@@ -197,40 +213,53 @@ struct ChatView: View {
             if item.status == .transferring {
                 ProgressView(value: progress)
                     .tint(item.isOutgoing ? .white : palette.accent)
-                if item.speedBytesPerSec > 0 {
-                    Text(ByteFormatter.speed(item.speedBytesPerSec))
+                HStack(spacing: 10) {
+                    if item.speedBytesPerSec > 0 {
+                        Text(ByteFormatter.speed(item.speedBytesPerSec))
+                            .font(.caption2)
+                            .foregroundStyle(sub)
+                    }
+                    Spacer()
+                    if let tid = item.transferId {
+                        Button(copy.pause) {
+                            vm.pauseTransfer(tid, deviceId: device.deviceId)
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(fg)
+                    }
+                }
+            } else if item.status == .paused, let tid = item.transferId {
+                ProgressView(value: progress)
+                    .tint(sub)
+                HStack(spacing: 10) {
+                    Text(copy.transferStatusLabel(.paused))
                         .font(.caption2)
                         .foregroundStyle(sub)
+                    Spacer()
+                    Button(copy.resume) {
+                        vm.resumeTransfer(tid, deviceId: device.deviceId)
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(fg)
                 }
             } else if item.status == .pendingOffer, !item.isOutgoing, let tid = item.transferId {
                 HStack(spacing: 8) {
-                    Button("Nhận") {
+                    Button(copy.accept) {
                         vm.respondOffer(transferId: tid, accept: true)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    Button("Từ chối") {
+                    Button(copy.reject) {
                         vm.respondOffer(transferId: tid, accept: false)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
             } else if let status = item.status {
-                Text(statusLabel(status))
+                Text(copy.transferStatusLabel(status))
                     .font(.caption2)
                     .foregroundStyle(sub)
             }
-        }
-    }
-
-    private func statusLabel(_ status: TransferStatus) -> String {
-        switch status {
-        case .pendingOffer: return "Đang chờ xác nhận"
-        case .transferring: return "Đang truyền"
-        case .completed: return "Đã lưu vào Tệp > ZCL Teleport"
-        case .rejected: return "Đã từ chối"
-        case .cancelled: return "Đã hủy"
-        case .failed: return "Truyền không thành công"
         }
     }
 }

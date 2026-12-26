@@ -10,6 +10,7 @@ struct PairingSheet: View {
 
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
+    private var copy: AppCopy { vm.copy }
     private var palette: TeleportPalette {
         TeleportPalette.forScheme(colorScheme, accent: vm.settings.accent)
     }
@@ -20,11 +21,11 @@ struct PairingSheet: View {
                 .font(.system(size: 36, weight: .regular))
                 .foregroundStyle(palette.accent)
 
-            Text("Xác nhận ghép đôi")
+            Text(copy.confirmPairingTitle)
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(palette.textPrimary)
 
-            Text("Kiểm tra mã 6 chữ số bên dưới có khớp hoàn toàn với màn hình của \(prompt.peerName) (\(ByteFormatter.osLabel(prompt.peerOS))) hay không.")
+            Text(copy.confirmPairingBody(name: prompt.peerName, osLabel: ByteFormatter.osLabel(prompt.peerOS)))
                 .font(.subheadline)
                 .foregroundStyle(palette.textSecondary)
                 .multilineTextAlignment(.center)
@@ -37,18 +38,18 @@ struct PairingSheet: View {
                 .padding(.horizontal, 28)
                 .background(palette.bgElevated, in: RoundedRectangle(cornerRadius: 16))
 
-            Text("Pin ngắn: \(prompt.peerShortPin) · Còn \(remainingSeconds) giây")
+            Text(copy.shortPinCountdown(pin: prompt.peerShortPin, seconds: remainingSeconds))
                 .font(.caption)
                 .foregroundStyle(palette.textMuted)
 
             HStack(spacing: 12) {
-                Button("Từ chối", role: .cancel) {
+                Button(copy.reject, role: .cancel) {
                     vm.respondPairing(accepted: false)
                 }
                 .buttonStyle(.bordered)
                 .frame(maxWidth: .infinity)
 
-                Button("Khớp mã, tin cậy") {
+                Button(copy.confirmTrustButton) {
                     vm.respondPairing(accepted: true)
                 }
                 .buttonStyle(.borderedProminent)

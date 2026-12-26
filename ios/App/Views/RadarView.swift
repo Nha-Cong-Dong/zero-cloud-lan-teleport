@@ -8,8 +8,10 @@ struct RadarView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showManualIP = false
+    @State private var showQrScanner = false
     @State private var manualEndpoint = ""
 
+    private var copy: AppCopy { vm.copy }
     private var palette: TeleportPalette {
         TeleportPalette.forScheme(colorScheme, accent: vm.settings.accent)
     }
@@ -25,7 +27,7 @@ struct RadarView: View {
                 VStack(spacing: 20) {
                     radarRings
 
-                    Toggle("Cho phép máy khác ghép đôi tới máy này", isOn: Binding(
+                    Toggle(copy.allowIncomingPairing, isOn: Binding(
                         get: { vm.waitingForPairing },
                         set: { vm.toggleWaitingForPairing($0) }
                     ))
@@ -34,12 +36,12 @@ struct RadarView: View {
                     .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border, lineWidth: 1))
 
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Thiết bị trong mạng nội bộ")
+                        Text(copy.devicesOnLanSection)
                             .font(.headline)
                             .foregroundStyle(palette.textPrimary)
 
                         if unpairedDiscovered.isEmpty {
-                            Text("Đang quét qua Bonjour (_teleport._tcp)... Nếu không thấy máy kia, hãy dùng nút Kết nối bằng IP ở góc trên.")
+                            Text(copy.scanningBonjourHint)
                                 .font(.caption)
                                 .foregroundStyle(palette.textSecondary)
                                 .padding(14)
@@ -62,7 +64,7 @@ struct RadarView: View {
                                             .foregroundStyle(palette.textSecondary)
                                     }
                                     Spacer()
-                                    Button("Ghép đôi") {
+                                    Button(copy.pair) {
                                         if let ip = rec.addresses.first {
                                             vm.pairWith(host: ip, port: rec.port)
                                         }
@@ -80,13 +82,18 @@ struct RadarView: View {
                 .padding(16)
             }
             .background(palette.bgCanvas.ignoresSafeArea())
-            .navigationTitle("Tìm máy mới")
+            .navigationTitle(copy.findNewDevices)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Đóng") { dismiss() }
+                    Button(copy.close) { dismiss() }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showQrScanner = true
+                    } label: {
+                        Image(systemName: "qrcode.viewfinder")
+                    }
                     Button {
                         showManualIP = true
                     } label: {
@@ -94,15 +101,21 @@ struct RadarView: View {
                     }
                 }
             }
-            .alert("Kết nối bằng IP", isPresented: $showManualIP) {
-                TextField("192.168.1.10 hoặc 192.168.1.10:47474", text: $manualEndpoint)
+            .sheet(isPresented: $showQrScanner) {
+                QrScannerView { host, port in
+                    vm.pairWith(host: host, port: port)
+                }
+                .environmentObject(vm)
+            }
+            .alert(copy.connectByIpTitle, isPresented: $showManualIP) {
+                TextField(copy.connectByIpPlaceholder, text: $manualEndpoint)
                     .keyboardType(.numbersAndPunctuation)
-                Button("Hủy", role: .cancel) {}
-                Button("Ghép đôi") {
+                Button(copy.cancel, role: .cancel) {}
+                Button(copy.pair) {
                     connectManualEndpoint()
                 }
             } message: {
-                Text("Nhập địa chỉ IPv4 (và cổng nếu khác 47474) của máy cần ghép đôi.")
+                Text(copy.connectByIpMessage)
             }
         }
         .tint(palette.accent)

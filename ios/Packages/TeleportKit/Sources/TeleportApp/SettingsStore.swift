@@ -8,11 +8,25 @@ public enum AppThemeMode: String, Codable, CaseIterable, Sendable {
 
 public enum AppAccent: String, Codable, CaseIterable, Sendable {
     case mint
-    case sky
-    case indigo
-    case amber
+    case ocean
+    case violet
     case rose
-    case slate
+    case amber
+    case graphite
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self))?.lowercased() ?? "mint"
+        switch raw {
+        case "mint": self = .mint
+        case "ocean", "sky": self = .ocean
+        case "violet", "indigo": self = .violet
+        case "rose": self = .rose
+        case "amber": self = .amber
+        case "graphite", "slate": self = .graphite
+        default: self = .mint
+        }
+    }
 }
 
 public enum AppLanguage: String, Codable, CaseIterable, Sendable {

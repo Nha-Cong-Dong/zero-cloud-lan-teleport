@@ -6,6 +6,11 @@ public enum MessageError: Error, Equatable, Sendable {
     case invalidField(String)
 }
 
+public enum TeleportCapabilities {
+    public static let streamV1 = "stream-v1"
+    public static let pauseV1 = "pause-v1"
+}
+
 public enum ConnectionKind: String, Equatable, Sendable {
     case pairing = "pair_request"
     case control = "control_open"
@@ -32,7 +37,7 @@ public enum TeleportMessage: Equatable, Sendable {
     case hello(protocolVersion: Int, deviceId: String, name: String, appVersion: String, os: String, capabilities: [String])
     case controlOpen
     case dataOpen(transferId: String, fileIndex: Int, role: String)
-    case dataStreamOpen(transferId: String, streamIndex: Int)
+    case dataStreamOpen(transferId: String, streamId: Int, seq: Int)
     case pairRequest(deviceId: String, name: String, certPem: String)
     case pairCommit(commitment: String)
     case pairNonce(nonceB64: String, proofB64: String)
@@ -46,6 +51,7 @@ public enum TeleportMessage: Equatable, Sendable {
     case resume(transferId: String, fileIndex: Int, seq: Int, bitfieldB64: String)
     case cancel(transferId: String, reason: String)
     case complete(transferId: String, fileIndex: Int, merkleRoot: String)
+    case verified(transferId: String, fileIndex: Int)
     case transferPause(transferId: String)
     case transferResume(transferId: String)
     case ping(seq: Int)
@@ -70,6 +76,7 @@ public enum TeleportMessage: Equatable, Sendable {
         case .resume: return "resume"
         case .cancel: return "cancel"
         case .complete: return "complete"
+        case .verified: return "verified"
         case .transferPause: return "transfer_pause"
         case .transferResume: return "transfer_resume"
         case .ping: return "ping"
@@ -96,8 +103,8 @@ public enum TeleportMessage: Equatable, Sendable {
             return ["type": "control_open"]
         case let .dataOpen(transferId, fileIndex, role):
             return ["type": "data_open", "transfer_id": transferId, "file_index": fileIndex, "role": role]
-        case let .dataStreamOpen(transferId, streamIndex):
-            return ["type": "data_stream_open", "transfer_id": transferId, "stream_index": streamIndex]
+        case let .dataStreamOpen(transferId, streamId, seq):
+            return ["type": "data_stream_open", "transfer_id": transferId, "stream_id": streamId, "seq": seq]
         case let .pairRequest(deviceId, name, certPem):
             return ["type": "pair_request", "device_id": deviceId, "name": name, "cert_pem": certPem]
         case let .pairCommit(commitment):
@@ -143,6 +150,12 @@ public enum TeleportMessage: Equatable, Sendable {
                 "transfer_id": transferId,
                 "file_index": fileIndex,
                 "merkle_root": merkleRoot,
+            ]
+        case let .verified(transferId, fileIndex):
+            return [
+                "type": "verified",
+                "transfer_id": transferId,
+                "file_index": fileIndex,
             ]
         case let .transferPause(transferId):
             return ["type": "transfer_pause", "transfer_id": transferId]
@@ -191,9 +204,12 @@ public enum TeleportMessage: Equatable, Sendable {
             )
 
         case "data_stream_open":
+            let streamId = (try? strictInt(dict, "stream_id")) ?? (try strictInt(dict, "stream_index"))
+            let seq = (try? strictInt(dict, "seq")) ?? 0
             return .dataStreamOpen(
                 transferId: try strictString(dict, "transfer_id"),
-                streamIndex: try strictInt(dict, "stream_index")
+                streamId: streamId,
+                seq: seq
             )
 
         case "pair_request":
@@ -300,6 +316,12 @@ public enum TeleportMessage: Equatable, Sendable {
                 transferId: try strictString(dict, "transfer_id"),
                 fileIndex: try strictInt(dict, "file_index"),
                 merkleRoot: root
+            )
+
+        case "verified":
+            return .verified(
+                transferId: try strictString(dict, "transfer_id"),
+                fileIndex: try strictInt(dict, "file_index")
             )
 
         case "transfer_pause":
