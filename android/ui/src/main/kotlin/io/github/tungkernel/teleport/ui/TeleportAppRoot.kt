@@ -53,6 +53,7 @@ import io.github.tungkernel.teleport.ui.screens.OnboardingScreen
 import io.github.tungkernel.teleport.ui.screens.QrScanPayload
 import io.github.tungkernel.teleport.ui.screens.QrScanScreen
 import io.github.tungkernel.teleport.ui.screens.SettingsScreen
+import io.github.tungkernel.teleport.ui.screens.WebGuestSheet
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
 import io.github.tungkernel.teleport.ui.theme.TeleportTheme
@@ -483,6 +484,8 @@ private fun HomePane(
     val localEndpoints by host.localEndpointsFlow.collectAsState()
     val pendingShare by host.pendingShare.collectAsState()
     val selectedPeerId by host.selectedPeerId.collectAsState()
+    val webGuestSession by host.webGuestSession.collectAsState()
+    var showWebGuest by rememberSaveable { mutableStateOf(false) }
     HomeScreen(
         peers = peers,
         osById = osById,
@@ -513,7 +516,18 @@ private fun HomePane(
         onPairNew = { onPush(Page.DISCOVER) },
         onOpenSettings = { onPush(Page.SETTINGS) },
         onCopiedAddress = { addr -> host.showNotice(String.format(Locale.US, copy.copiedAddressTemplate, addr)) },
+        onOpenWebGuest = { showWebGuest = true },
     )
+    if (showWebGuest) {
+        WebGuestSheet(
+            session = webGuestSession,
+            language = settings.language,
+            onStart = { host.startWebGuest() },
+            onStop = { host.stopWebGuest() },
+            onCopiedUrl = { url -> host.showNotice(String.format(Locale.US, copy.copiedAddressTemplate, url)) },
+            onDismiss = { showWebGuest = false },
+        )
+    }
 }
 
 @Composable

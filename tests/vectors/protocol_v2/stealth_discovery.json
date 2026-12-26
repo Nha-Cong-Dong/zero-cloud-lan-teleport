@@ -1,0 +1,38 @@
+{
+  "protocol": 2,
+  "epoch_seconds": 300,
+  "fp_a": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+  "fp_b": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+  "fp_c": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+  "pair_key_ab_hex": "bdef97534001ffa8851344153d5d9dac14f6ece48089f3711434e03707ebb9c7",
+  "cases": [
+    {
+      "name": "a_to_b_epoch_100",
+      "sender_fp": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "receiver_fp": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "epoch": 100,
+      "token_hex": "c9e40efd55d8f53f6ddc6d6b86dab56e"
+    },
+    {
+      "name": "a_to_b_epoch_101",
+      "sender_fp": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "receiver_fp": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "epoch": 101,
+      "token_hex": "b20731a0061872f3313ef7d25cfbfee0"
+    },
+    {
+      "name": "b_to_a_epoch_100",
+      "sender_fp": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "receiver_fp": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "epoch": 100,
+      "token_hex": "10f159ed9cd922fefcf88a746140e4c6"
+    },
+    {
+      "name": "c_to_a_epoch_5000000",
+      "sender_fp": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "receiver_fp": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "epoch": 5000000,
+      "token_hex": "23f5d7ba48f5636cd74eabe70f5c388b"
+    }
+  ]
+}
