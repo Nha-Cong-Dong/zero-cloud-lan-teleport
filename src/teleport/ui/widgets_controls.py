@@ -660,11 +660,13 @@ class ChatInputEdit(QPlainTextEdit):
         if self.verticalScrollBarPolicy() != policy:
             self.setVerticalScrollBarPolicy(policy)
         line_h = max(16, self.fontMetrics().lineSpacing())
-        frame = self.frameWidth() * 2
         doc_margin = math.ceil(self.document().documentMargin() * 2)
         cm = self.contentsMargins()
-        pad = doc_margin + max(frame, cm.top() + cm.bottom()) + 4
-        single_h = max(32, line_h + pad)
+        v_frame = cm.top() + cm.bottom()
+        if v_frame <= 0:
+            v_frame = self.frameWidth() * 2
+        pad = doc_margin + v_frame + 2
+        single_h = max(34, line_h + pad)
         target_h = single_h + (clamped - 1) * line_h
         if target_h != self._last_height:
             self._last_height = target_h

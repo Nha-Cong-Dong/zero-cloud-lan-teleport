@@ -780,6 +780,7 @@ class MainWindow(QMainWindow):
         self.machine_card.pause_toggled.connect(self.machine_pause_toggled)
         self.machine_card.hidden_toggled.connect(self.machine_hidden_toggled)
         self.machine_card.open_folder_requested.connect(self._on_open_machine_receive_dir)
+        self.machine_card.transfer_device_clicked.connect(self.open_conversation)
         self.name_label = self.machine_card.name_label
         self.address_label = self.machine_card.address_label
         self.copy_button = self.machine_card.copy_button

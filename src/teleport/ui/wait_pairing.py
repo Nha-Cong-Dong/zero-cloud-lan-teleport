@@ -83,7 +83,18 @@ from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QAccessible, QAccessibleEvent, QGuiApplication, QHideEvent, QIcon, QShowEvent
+from PySide6.QtGui import (
+    QAccessible,
+    QAccessibleEvent,
+    QBrush,
+    QGuiApplication,
+    QHideEvent,
+    QIcon,
+    QImage,
+    QPainter,
+    QPixmap,
+    QShowEvent,
+)
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -98,6 +109,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from teleport.core.display import display_name
+from teleport.core.qr import encode_qr
 from teleport.net.connection import DEFAULT_PORT
 from teleport.ui import icons, texts, theme
 from teleport.ui.buttons import CopiedFeedback
@@ -185,6 +197,36 @@ def _plain_label(object_name: str, parent: QWidget, *, focusable: bool = True) -
     return label
 
 
+def _pairing_qr_pixmap(address: str, *, target_px: int = 160) -> QPixmap:
+    """Sinh QPixmap mã QR ghép đôi chuẩn `teleport://<address>` (nền trắng, mô-đun đen sắc nét)."""
+    payload = address if address.startswith("teleport://") else f"teleport://{address}"
+    matrix = encode_qr(payload)
+    size = len(matrix)
+    border = 3
+    total_modules = size + 2 * border
+    cell = max(3, target_px // max(1, total_modules))
+    full = total_modules * cell
+    tok = theme.tokens(dark=False)
+    img = QImage(full, full, QImage.Format.Format_RGB32)
+    img.fill(tok.surface_raised)
+    painter = QPainter(img)
+    try:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(tok.text))
+        for r, row in enumerate(matrix):
+            for c, on in enumerate(row):
+                if on:
+                    painter.drawRect((c + border) * cell, (r + border) * cell, cell, cell)
+    finally:
+        painter.end()
+    return QPixmap.fromImage(img).scaled(
+        target_px,
+        target_px,
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.FastTransformation,
+    )
+
+
 class WaitPairingPage(QWidget):
     """Trang “Chờ ghép đôi” (xem docstring module)."""
 
@@ -256,6 +298,24 @@ class WaitPairingPage(QWidget):
         grid.addLayout(self._address_box, 1, 1)
         grid.setColumnStretch(1, 1)
 
+        # Khối mã QR ghép đôi 1 chạm cho điện thoại Android/iOS quét trực tiếp.
+        self.qr_card = QFrame(content)
+        self.qr_card.setObjectName("waitPairingQrCard")
+        self.qr_card.setProperty(theme.SURFACE_PROPERTY, "raised")
+        qr_col = QVBoxLayout(self.qr_card)
+        qr_col.setContentsMargins(theme.SPACING[4], theme.SPACING[3], theme.SPACING[4], theme.SPACING[3])
+        qr_col.setSpacing(theme.SPACING[3])
+        self.qr_label = QLabel(self.qr_card)
+        self.qr_label.setObjectName("waitPairingQrLabel")
+        self.qr_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.qr_label.setFixedSize(164, 164)
+        self.qr_caption = _plain_label("waitPairingQrCaption", self.qr_card, focusable=False)
+        self.qr_caption.setProperty(theme.TONE_PROPERTY, "muted")
+        self.qr_caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        qr_col.addWidget(self.qr_label, 0, Qt.AlignmentFlag.AlignHCenter)
+        qr_col.addWidget(self.qr_caption)
+        self.qr_card.setVisible(False)
+
         self.hidden_label = _plain_label("waitPairingHidden", content)
         self.hidden_label.setVisible(False)
         self.close_button = QPushButton(content)
@@ -267,6 +327,7 @@ class WaitPairingPage(QWidget):
         column.setSpacing(theme.SPACING[3])
         column.addWidget(self.info_bar)
         column.addWidget(self.status_label)
+        column.addWidget(self.qr_card)
         column.addWidget(self.details)
         column.addWidget(self.hidden_label)
         buttons = QHBoxLayout()
@@ -280,8 +341,9 @@ class WaitPairingPage(QWidget):
         margin = theme.SPACING[3]
         body = QHBoxLayout(content)
         body.setContentsMargins(margin, theme.SPACING[3], margin, margin)
-        body.addWidget(holder, 1)
-        body.addStretch(0)
+        body.addStretch(1)
+        body.addWidget(holder, 1000)
+        body.addStretch(1)
         scroll.setWidget(content)
         viewport = scroll.viewport()
         if viewport is not None:
@@ -385,6 +447,9 @@ class WaitPairingPage(QWidget):
         self.close_button.setAccessibleDescription(
             t("WaitPairing", "Đóng màn này; máy đang ẩn thì thôi nhận yêu cầu ghép đôi.")
         )
+        self.qr_caption.setText(
+            t("WaitPairing", "Mở ZCL Teleport trên điện thoại và quét mã này để ghép đôi nhanh.")
+        )
         for label, button, feedback in zip(
             self.address_labels, self.copy_buttons, self.copy_feedbacks, strict=True
         ):
@@ -438,9 +503,24 @@ class WaitPairingPage(QWidget):
             self.copy_buttons.append(button)
             self.copy_feedbacks.append(feedback)
         self._align_copy_buttons()
+        self._update_qr()
         self._update_tab_order()
         if had_focus and self.copy_buttons:
             self.copy_buttons[0].setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _update_qr(self) -> None:
+        first = self._addresses[0] if self._addresses else None
+        if not first:
+            self.qr_card.setVisible(False)
+            self.qr_label.clear()
+            return
+        try:
+            pix = _pairing_qr_pixmap(first, target_px=160)
+        except Exception:
+            self.qr_card.setVisible(False)
+            return
+        self.qr_label.setPixmap(pix)
+        self.qr_card.setVisible(True)
 
     def _align_copy_buttons(self) -> None:
         """Các nút “Chép” thẳng một cột: nhãn địa chỉ rộng bằng nhãn dài nhất; mỗi nút cỡ không đổi giữa

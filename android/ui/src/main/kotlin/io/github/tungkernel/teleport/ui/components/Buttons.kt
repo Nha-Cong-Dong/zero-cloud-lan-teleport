@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
 
-private val ControlShape = RoundedCornerShape(TeleportDimens.RadiusControl)
+private val ControlShape = RoundedCornerShape(TeleportDimens.MobileRadiusPill)
 private val ButtonPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
 private val ButtonMinHeight = 44.dp
 private const val DISABLED_ALPHA = 0.5f

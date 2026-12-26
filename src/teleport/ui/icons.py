@@ -84,6 +84,7 @@ _SIZES_20 = (
     "color",
     "phone",
     "share_android",
+    "qr_code",
 )
 _SIZES_20_24 = ("desktop", "laptop", "cloud_off", "shield_checkmark", "arrow_sync")
 

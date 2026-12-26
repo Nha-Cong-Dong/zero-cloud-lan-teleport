@@ -70,6 +70,7 @@ from PySide6.QtCore import (
     QObject,
     QPersistentModelIndex,
     QRect,
+    QRectF,
     QSize,
     Qt,
     QTimer,
@@ -96,7 +97,15 @@ from PySide6.QtWidgets import (
 from teleport.ui import motion, send, texts, theme
 from teleport.ui.conversations import ConversationModel, is_online
 from teleport.ui.main_window import MainWindow
-from teleport.ui.widgets import InfoBar, InfoLevel, safe_tooltip
+from teleport.ui.widgets import (
+    AvatarKind,
+    InfoBar,
+    InfoLevel,
+    Presence,
+    avatar_kind_for_os,
+    paint_avatar,
+    safe_tooltip,
+)
 
 SEND_ARM_MS = 500  # ms hộp phải active trước khi nút Gửi bật
 FILES_MAX_ROWS = 6  # danh sách file cao tối đa từng này hàng, quá thì cuộn
@@ -127,6 +136,10 @@ _ENTER_KEYS = frozenset({Qt.Key.Key_Return, Qt.Key.Key_Enter})
 _SECONDARY_ROLE = Qt.ItemDataRole.UserRole + 1  # dòng phụ của hàng (str)
 _DEVICE_ID_ROLE = Qt.ItemDataRole.UserRole + 2  # device_id của hàng máy (str)
 _ELIDE_ROLE = Qt.ItemDataRole.UserRole + 3  # Qt.TextElideMode của dòng phụ
+_AVATAR_KIND_ROLE = Qt.ItemDataRole.UserRole + 4  # AvatarKind cho hàng máy
+_PRESENCE_ROLE = Qt.ItemDataRole.UserRole + 5  # Presence cho hàng máy
+_AVATAR_SIZE = 32  # px, đường kính avatar trong danh sách máy
+_AVATAR_GAP = 10  # px, khoảng cách từ avatar tới chữ
 _PAD = 8  # px, lề trong của một hàng
 _LINE_GAP = 2  # px giữa hai dòng của một hàng
 _Index = QModelIndex | QPersistentModelIndex
@@ -221,8 +234,12 @@ class _TwoLineDelegate(QStyledItemDelegate):
 
     def sizeHint(self, option: QStyleOptionViewItem, index: _Index) -> QSize:
         primary, secondary = self._fonts(option)
-        height = QFontMetrics(primary).height() + QFontMetrics(secondary).height() + _LINE_GAP + 2 * _PAD
-        return QSize(_PAD * 2 + 120, height)
+        p_h = QFontMetrics(primary).lineSpacing() + 2
+        s_h = QFontMetrics(secondary).lineSpacing() + 1
+        text_h = p_h + s_h + _LINE_GAP
+        has_avatar = index.data(_AVATAR_KIND_ROLE) is not None
+        body_h = max(text_h, _AVATAR_SIZE) if has_avatar else text_h
+        return QSize(_PAD * 2 + 160, body_h + 2 * _PAD)
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: _Index) -> None:
         opt = QStyleOptionViewItem(option)
@@ -234,6 +251,8 @@ class _TwoLineDelegate(QStyledItemDelegate):
         secondary_text = secondary_text if isinstance(secondary_text, str) else ""
         elide = index.data(_ELIDE_ROLE)
         elide_mode = elide if isinstance(elide, Qt.TextElideMode) else Qt.TextElideMode.ElideRight
+        avatar_kind = index.data(_AVATAR_KIND_ROLE)
+        presence = index.data(_PRESENCE_ROLE)
         focused = bool(opt.state & QStyle.StateFlag.State_HasFocus) and (widget is None or widget.hasFocus())
         opt.text = ""
         opt.state &= ~QStyle.StateFlag.State_HasFocus
@@ -245,14 +264,36 @@ class _TwoLineDelegate(QStyledItemDelegate):
         muted_color = main_color if selected else pal.color(QPalette.ColorRole.PlaceholderText)
         primary_font, secondary_font = self._fonts(opt)
         area = opt.rect.adjusted(_PAD, _PAD, -_PAD, -_PAD)
+        painter.save()
+        if isinstance(avatar_kind, str):
+            av_y = area.top() + max(0, (area.height() - _AVATAR_SIZE) // 2)
+            av_rect = QRect(area.left(), av_y, _AVATAR_SIZE, _AVATAR_SIZE)
+            pres = Presence(presence) if isinstance(presence, str) else Presence.OFFLINE
+            t = theme.tokens_for(widget) if widget is not None else theme.tokens(theme.is_dark_palette(pal))
+            ring = t.selected if selected else t.surface_raised
+            dpr = float(widget.devicePixelRatioF()) if widget is not None else 1.0
+            paint_avatar(
+                painter,
+                QRectF(av_rect),
+                kind=AvatarKind(avatar_kind),
+                presence=pres,
+                emphasis=False,
+                ring=ring,
+                tokens=t,
+                dpr=dpr,
+            )
+            area.setLeft(area.left() + _AVATAR_SIZE + _AVATAR_GAP)
         primary_metrics = QFontMetrics(primary_font)
         secondary_metrics = QFontMetrics(secondary_font)
-        top = QRect(area.left(), area.top(), area.width(), primary_metrics.height())
-        bottom = QRect(area.left(), top.bottom() + 1 + _LINE_GAP, area.width(), secondary_metrics.height())
-        painter.save()
+        p_h = primary_metrics.lineSpacing() + 2
+        s_h = secondary_metrics.lineSpacing() + 1
+        total_text_h = p_h + (s_h + _LINE_GAP if secondary_text else 0)
+        top_y = area.top() + max(0, (area.height() - total_text_h) // 2)
+        top = QRect(area.left(), top_y, area.width(), p_h)
+        bottom = QRect(area.left(), top.bottom() + 1 + _LINE_GAP, area.width(), s_h)
         painter.setFont(primary_font)
         painter.setPen(main_color)
-        flags = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        flags = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextSingleLine)
         painter.drawText(
             top, flags, primary_metrics.elidedText(primary_text, Qt.TextElideMode.ElideRight, top.width())
         )
@@ -334,7 +375,7 @@ class SendPickerDialog(QDialog):
         self._paths = tuple(Path(p) for p in paths)
         self._model = model
         self._multi = bool(multi)
-        self._rows: tuple[tuple[str, str, bool], ...] | None = None  # (device_id, tên, trực tuyến)
+        self._rows: tuple[tuple[str, str, bool, str | None], ...] | None = None  # (id, tên, online, os)
         self._empty: bool | None = None
         self._resolved = False  # đã gửi / đã đóng: không phát gì nữa
         self._arm_delay = max(0, int(_arm_ms))
@@ -435,7 +476,7 @@ class SendPickerDialog(QDialog):
         layout.addWidget(self.devices_view, 1)
         layout.addWidget(self.empty_label)
         layout.addLayout(empty_row)
-        layout.addSpacing(theme.SPACING[1])
+        layout.addSpacing(theme.SPACING[2])
         layout.addWidget(self.warning_label)
         layout.addWidget(self.notice)
         layout.addSpacing(theme.SPACING[1])
@@ -689,7 +730,12 @@ class SendPickerDialog(QDialog):
     def _sync_devices(self) -> None:
         """Dựng lại danh sách máy khi tập máy, tên hay trạng thái đổi; giữ các máy đang chọn nếu còn."""
         rows = tuple(
-            (view.device_id, texts.peer_label(view.name, view.device_id), is_online(view))
+            (
+                view.device_id,
+                texts.peer_label(view.name, view.device_id),
+                is_online(view),
+                view.os,
+            )
             for view in self._model.devices()
         )
         if rows != self._rows:
@@ -707,7 +753,7 @@ class SendPickerDialog(QDialog):
         self._apply_empty(not rows)
         self._refresh_send()
 
-    def _rebuild_devices(self, rows: tuple[tuple[str, str, bool], ...]) -> None:
+    def _rebuild_devices(self, rows: tuple[tuple[str, str, bool, str | None], ...]) -> None:
         view = self.devices_view
         selected = set(self.selected_devices())
         current_item = view.currentItem()
@@ -717,11 +763,13 @@ class SendPickerDialog(QDialog):
         selection.blockSignals(True)
         try:
             view.clear()
-            for device_id, name, online in rows:
+            for device_id, name, online, os_name in rows:
                 presence = texts.presence_online() if online else texts.presence_offline()
                 item = QListWidgetItem(name)
                 item.setData(_DEVICE_ID_ROLE, device_id)
                 item.setData(_SECONDARY_ROLE, presence)
+                item.setData(_AVATAR_KIND_ROLE, avatar_kind_for_os(os_name))
+                item.setData(_PRESENCE_ROLE, Presence.ONLINE if online else Presence.OFFLINE)
                 item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{name}. {presence}")
                 item.setData(Qt.ItemDataRole.ToolTipRole, safe_tooltip(f"{name}\n{presence}"))
                 view.addItem(item)

@@ -28,11 +28,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +79,7 @@ import io.github.tungkernel.teleport.ui.presenceLine
 import io.github.tungkernel.teleport.ui.sortPeersForHome
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
+import io.github.tungkernel.teleport.ui.theme.TeleportSheetShape
 import io.github.tungkernel.teleport.ui.transferStatusLabel
 import java.util.Locale
 
@@ -155,11 +156,10 @@ fun HomeScreen(
             onConnectPeer = onConnectPeer,
             onPairNew = onPairNew,
         )
-        HorizontalDivider(color = t.border)
         ThisDeviceCard(deviceName, stealth, activeTransfers, copy) { state.showThisDeviceSheet = true }
     }
     HomeScreenOverlays(
-        state, deviceName, localEndpoints, copy,
+        state, deviceName, localEndpoints, peers, transfers, copy,
         onCopiedAddress, onOpenSettings, onSelectPeer, onConnectPeer, onOpenPeerInfo, onUnpairPeer,
     )
 }
@@ -191,6 +191,8 @@ private fun HomeScreenOverlays(
     state: HomeScreenState,
     deviceName: String,
     localEndpoints: List<String>,
+    peers: List<PeerStatus>,
+    transfers: List<TransferSnapshot>,
     copy: UiCopy,
     onCopiedAddress: (String) -> Unit,
     onOpenSettings: () -> Unit,
@@ -200,15 +202,27 @@ private fun HomeScreenOverlays(
     onUnpairPeer: (PeerStatus) -> Unit,
 ) {
     if (state.showThisDeviceSheet) {
+        val activeQueue =
+            transfers.filter {
+                it.status == TransferStatus.TRANSFERRING ||
+                    it.status == TransferStatus.PAUSED ||
+                    it.status == TransferStatus.QUEUED
+            }
         ThisDeviceAddressSheet(
             deviceName = deviceName,
             localEndpoints = localEndpoints,
+            activeQueue = activeQueue,
+            peers = peers,
             copy = copy,
             onDismiss = { state.showThisDeviceSheet = false },
             onCopiedAddress = onCopiedAddress,
             onOpenSettings = {
                 state.showThisDeviceSheet = false
                 onOpenSettings()
+            },
+            onSelectPeer = { peer ->
+                state.showThisDeviceSheet = false
+                onSelectPeer(peer)
             },
         )
     }
@@ -253,7 +267,7 @@ private fun HomeFilterField(
     onQueryChange: (String) -> Unit,
 ) {
     val t = Teleport.tokens
-    val shape = RoundedCornerShape(TeleportDimens.RadiusControl)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusPill)
     Row(
         modifier =
             Modifier
@@ -312,7 +326,7 @@ private fun HomePeerList(
     LazyColumn(
         modifier = modifier,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (sortedPeers.isEmpty()) {
             item {
@@ -343,7 +357,29 @@ private fun HomePeerList(
                 onConnect = { onConnectPeer(peer) },
             )
         }
+        if (sortedPeers.size in 1..2 && !multiSelectMode) {
+            item(key = "home_quick_actions") {
+                HomeQuickActionsCard(
+                    copy = copy,
+                    onPairNew = onPairNew,
+                )
+            }
+        }
     }
+}
+
+@Composable
+private fun HomeQuickActionsCard(
+    copy: UiCopy,
+    onPairNew: () -> Unit,
+) {
+    Spacer(Modifier.height(12.dp))
+    SecondaryButton(
+        text = copy.pairNewDeviceLabel,
+        icon = R.drawable.ic_add,
+        onClick = onPairNew,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+    )
 }
 
 @Composable
@@ -452,7 +488,7 @@ private fun HomeHeader(
             modifier =
                 Modifier
                     .size(36.dp)
-                    .clip(RoundedCornerShape(TeleportDimens.RadiusCard))
+                    .clip(RoundedCornerShape(TeleportDimens.MobileRadiusThumb))
                     .background(LOGO_BACKGROUND),
             contentAlignment = Alignment.Center,
         ) {
@@ -546,15 +582,21 @@ private fun PeerRow(
 ) {
     val t = Teleport.tokens
     val meta = buildPeerRowMeta(peer, os, peerTransfers, latestMessage, unreadCount, language, copy)
+    val rowShape = RoundedCornerShape(TeleportDimens.MobileRadiusCard)
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(TeleportDimens.RadiusBlock))
-                .background(if (selected || multiSelected) t.selected else Color.Transparent)
+                .clip(rowShape)
+                .background(if (selected || multiSelected) t.selected else t.surfaceRaised)
+                .border(
+                    TeleportDimens.Hairline,
+                    if (selected || multiSelected) t.borderStrong else t.border,
+                    rowShape,
+                )
                 .combinedClickable(role = Role.Button, onClick = onOpen, onLongClick = onLongPress)
-                .heightIn(min = 70.dp)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .heightIn(min = 72.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (multiSelectMode) {
@@ -674,14 +716,18 @@ private fun ThisDeviceCard(
             stealth -> Triple(copy.statusHiddenLabel, Tone.WARNING, t.warning)
             else -> Triple(copy.statusReadyLabel, Tone.SUCCESS, t.success)
         }
+    val cardShape = RoundedCornerShape(TeleportDimens.MobileRadiusBlock)
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .background(t.sidebar)
-                .clickable(role = Role.Button, onClick = onClick)
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .clip(cardShape)
+                .background(t.surfaceRaised)
+                .border(TeleportDimens.Hairline, t.border, cardShape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         DeviceAvatar(os = "android", size = TeleportDimens.AvatarLarge, highlighted = true)
@@ -719,10 +765,48 @@ private fun ThisDeviceCard(
 private fun ThisDeviceAddressSheet(
     deviceName: String,
     localEndpoints: List<String>,
+    activeQueue: List<TransferSnapshot>,
+    peers: List<PeerStatus>,
     copy: UiCopy,
     onDismiss: () -> Unit,
     onCopiedAddress: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onSelectPeer: (PeerStatus) -> Unit,
+) {
+    val t = Teleport.tokens
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = TeleportSheetShape,
+        containerColor = t.surfaceRaised,
+        contentColor = t.text,
+    ) {
+        ThisDeviceAddressSheetBody(
+            deviceName = deviceName,
+            localEndpoints = localEndpoints,
+            activeQueue = activeQueue,
+            peers = peers,
+            copy = copy,
+            onDismiss = onDismiss,
+            onCopiedAddress = onCopiedAddress,
+            onOpenSettings = onOpenSettings,
+            onSelectPeer = onSelectPeer,
+        )
+    }
+}
+
+@Composable
+private fun ThisDeviceAddressSheetBody(
+    deviceName: String,
+    localEndpoints: List<String>,
+    activeQueue: List<TransferSnapshot>,
+    peers: List<PeerStatus>,
+    copy: UiCopy,
+    onDismiss: () -> Unit,
+    onCopiedAddress: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+    onSelectPeer: (PeerStatus) -> Unit,
 ) {
     val t = Teleport.tokens
     val clipboard = LocalClipboardManager.current
@@ -730,47 +814,81 @@ private fun ThisDeviceAddressSheet(
     val displayList = localEndpoints.map { it.removeSuffix(defaultPortSuffix) }
     val primary = displayList.firstOrNull()
     val primaryRawEndpoint = localEndpoints.firstOrNull()
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = t.surfaceRaised, contentColor = t.text) {
-        Column(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(text = deviceName, style = MaterialTheme.typography.titleMedium, color = t.text)
-            if (primaryRawEndpoint != null) {
-                PairingQrBox(
-                    endpoint = primaryRawEndpoint,
-                    contentDescription = copy.thisDeviceInfoTitle,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                )
-            }
-            ToneText(text = copy.localEndpointLabel, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall)
-            ThisDeviceAddressList(displayList, copy) { endpoint ->
-                clipboard.setText(AnnotatedString(endpoint))
-                onCopiedAddress(endpoint)
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (primary != null) {
-                    PrimaryButton(
-                        text = copy.copyAddressLabel,
-                        icon = R.drawable.ic_copy,
-                        onClick = {
-                            clipboard.setText(AnnotatedString(primary))
-                            onCopiedAddress(primary)
-                            onDismiss()
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                SecondaryButton(
-                    text = copy.settingsTitle,
-                    icon = R.drawable.ic_settings,
-                    onClick = onOpenSettings,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.height(12.dp))
+    val isEn = copy.settingsTitle == "Settings"
+    Column(
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(text = deviceName, style = MaterialTheme.typography.titleMedium, color = t.text)
+        if (activeQueue.isNotEmpty()) {
+            ActiveTransferQueueBox(
+                queue = activeQueue,
+                peers = peers,
+                isEn = isEn,
+                onSelectPeer = onSelectPeer,
+            )
         }
+        if (primaryRawEndpoint != null) {
+            PairingQrBox(
+                endpoint = primaryRawEndpoint,
+                contentDescription = copy.thisDeviceInfoTitle,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+            ToneText(
+                text =
+                    if (isEn) {
+                        "Scan this code on another device to connect and pair quickly."
+                    } else {
+                        "Quét mã này trên máy khác để kết nối và ghép đôi nhanh."
+                    },
+                tone = Tone.MUTED,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+        }
+        ToneText(text = copy.localEndpointLabel, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall)
+        ThisDeviceAddressList(displayList, copy) { endpoint ->
+            clipboard.setText(AnnotatedString(endpoint))
+            onCopiedAddress(endpoint)
+        }
+        ThisDeviceSheetFooter(
+            primary = primary,
+            copy = copy,
+            onCopyPrimary = {
+                if (primary != null) {
+                    clipboard.setText(AnnotatedString(primary))
+                    onCopiedAddress(primary)
+                    onDismiss()
+                }
+            },
+            onOpenSettings = onOpenSettings,
+        )
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun ThisDeviceSheetFooter(
+    primary: String?,
+    copy: UiCopy,
+    onCopyPrimary: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (primary != null) {
+            PrimaryButton(
+                text = copy.copyAddressLabel,
+                icon = R.drawable.ic_copy,
+                onClick = onCopyPrimary,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        SecondaryButton(
+            text = copy.settingsTitle,
+            icon = R.drawable.ic_settings,
+            onClick = onOpenSettings,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -805,6 +923,67 @@ private fun ThisDeviceAddressList(
                     icon = R.drawable.ic_copy,
                     contentDescription = copy.copyAddressLabel,
                     onClick = { onCopyEndpoint(endpoint) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveTransferQueueBox(
+    queue: List<TransferSnapshot>,
+    peers: List<PeerStatus>,
+    isEn: Boolean,
+    onSelectPeer: (PeerStatus) -> Unit,
+) {
+    val t = Teleport.tokens
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusInner)
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(t.surface)
+                .border(TeleportDimens.Hairline, t.border, shape)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        ToneText(
+            text = if (isEn) "Active transfers (${queue.size})" else "Đang truyền (${queue.size} lượt)",
+            tone = Tone.ACCENT,
+            style = MaterialTheme.typography.labelLarge,
+        )
+        for (item in queue.take(4)) {
+            val peer = peers.firstOrNull { it.deviceId == item.peerDeviceId }
+            val pct =
+                if (item.totalBytes > 0L) {
+                    ((item.completedBytes * 100L) / item.totalBytes).toInt().coerceIn(0, 100)
+                } else {
+                    0
+                }
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(TeleportDimens.MobileRadiusThumb))
+                        .clickable(enabled = peer != null, role = Role.Button) { peer?.let(onSelectPeer) }
+                        .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "${peer?.name ?: item.peerDeviceId.take(6)} · ${item.currentFileName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = t.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                ToneText(
+                    text = "$pct%",
+                    tone = Tone.MUTED,
+                    style = MaterialTheme.typography.labelSmall,
                 )
             }
         }

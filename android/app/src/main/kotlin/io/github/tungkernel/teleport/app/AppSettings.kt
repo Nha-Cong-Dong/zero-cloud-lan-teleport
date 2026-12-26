@@ -76,7 +76,7 @@ data class AppSettings(
         const val ACCENT_ROSE: String = "rose"
         const val ACCENT_AMBER: String = "amber"
         const val ACCENT_GRAPHITE: String = "graphite"
-        const val DEFAULT_ACCENT: String = ACCENT_MINT
+        const val DEFAULT_ACCENT: String = ACCENT_GRAPHITE
         const val LANG_SYSTEM: String = "system"
         const val LANG_VI: String = "vi"
         const val LANG_EN: String = "en"

@@ -79,6 +79,22 @@ internal class NodeHistoryManager(
         persistAsync()
     }
 
+    fun removeChatMessage(msgId: String): Boolean {
+        val removed =
+            synchronized(lock) {
+                val cur = _chatMessages.value
+                val next = cur.filterNot { it.msgId == msgId }
+                if (next.size == cur.size) {
+                    false
+                } else {
+                    _chatMessages.value = next
+                    true
+                }
+            }
+        if (removed) persistAsync()
+        return removed
+    }
+
     fun removeForPeer(peerDeviceId: String) {
         synchronized(lock) {
             _chatMessages.value = _chatMessages.value.filter { it.peerDeviceId != peerDeviceId }

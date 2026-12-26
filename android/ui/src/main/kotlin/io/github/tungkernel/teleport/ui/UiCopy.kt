@@ -38,6 +38,7 @@ class UiCopy internal constructor(
     val reconnectLabel: String = base.reconnectLabel
     val saveLabel: String = base.saveLabel
     val copyLabel: String = base.copyLabel
+    val deleteMessageLabel: String = base.deleteMessageLabel
     val copiedMessageNotice: String = base.copiedMessageNotice
     val shareLabel: String = base.shareLabel
     val switchOn: String = base.switchOn
@@ -318,6 +319,7 @@ internal data class UiCopyBase(
     val reconnectLabel: String,
     val saveLabel: String,
     val copyLabel: String,
+    val deleteMessageLabel: String,
     val copiedMessageNotice: String,
     val shareLabel: String,
     val switchOn: String,
@@ -604,6 +606,7 @@ private val VietnameseCopy =
                 reconnectLabel = "Kết nối lại",
                 saveLabel = "Lưu",
                 copyLabel = "Sao chép",
+                deleteMessageLabel = "Xóa tin nhắn",
                 copiedMessageNotice = "Đã sao chép.",
                 shareLabel = "Chia sẻ",
                 switchOn = "Bật",
@@ -916,6 +919,7 @@ private val EnglishCopy =
                 reconnectLabel = "Reconnect",
                 saveLabel = "Save",
                 copyLabel = "Copy",
+                deleteMessageLabel = "Delete message",
                 copiedMessageNotice = "Copied.",
                 shareLabel = "Share",
                 switchOn = "On",

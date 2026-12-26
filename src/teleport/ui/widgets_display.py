@@ -78,6 +78,7 @@ class IconButton(QToolButton):
             self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
             self.setFixedSize(ICON_BUTTON_SIZE, ICON_BUTTON_SIZE)
         self._show_text = show_text
+        self._icon_color: QColor | None = None
         self._levels = ButtonLevels(self)
         self.set_label(label)
         self._refresh_icon()
@@ -121,9 +122,16 @@ class IconButton(QToolButton):
             text = f"{text} ({self._shortcut.toString(QKeySequence.SequenceFormat.NativeText)})"
         self.setToolTip(safe_tooltip(text))
 
+    def set_icon_color(self, color: QColor | None) -> None:
+        """Ghi đè màu icon khi nút nằm trên bề mặt tương phản đảo (None = theo token mặc định)."""
+        if color != self._icon_color:
+            self._icon_color = color
+            self._refresh_icon()
+
     def _refresh_icon(self) -> None:
         t = theme.tokens_for(self)
-        self.setIcon(icons.icon(self._icon_name, _ICON_SIZE, t.text, t.text_muted))
+        fg = self._icon_color if self._icon_color is not None else t.text
+        self.setIcon(icons.icon(self._icon_name, _ICON_SIZE, fg, t.text_muted))
 
     def event(self, event: QEvent) -> bool:
         levels = self.__dict__.get("_levels")  # None khi đang dựng hay đang hủy
@@ -517,6 +525,16 @@ def _paint_avatar_fading(
         painter.restore()
 
 
+def avatar_kind_for_os(os_name: str | None) -> AvatarKind:
+    """Ánh xạ chuỗi hệ điều hành trên dây (`windows`/`macos`/`linux`/`android`/`ios`) sang `AvatarKind`."""
+    low = (os_name or "").strip().lower()
+    if low in ("android", "ios"):
+        return AvatarKind.PHONE
+    if low == "macos":
+        return AvatarKind.LAPTOP
+    return AvatarKind.DESKTOP
+
+
 class DeviceAvatar(QWidget):
     """Avatar tròn cỡ cố định; chỉ để trang trí trừ khi bên gọi đặt tên (`set_label`)."""
 
@@ -708,9 +726,16 @@ class ChatBubble(QFrame):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._body = QVBoxLayout(self)
+        self._side_widget: QWidget | None = None
+        self._outer = QHBoxLayout(self)
+        self._outer.setContentsMargins(0, 0, 0, 0)
+        self._outer.setSpacing(0)
+        self._card = QWidget(self)
+        self._card.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._body = QVBoxLayout(self._card)
         self._body.setContentsMargins(10, 8, 10, 8)
         self._body.setSpacing(6)
+        self._outer.addWidget(self._card, 1)
         self.retranslate()
 
     @property
@@ -726,8 +751,32 @@ class ChatBubble(QFrame):
         self.update()
 
     def body(self) -> QVBoxLayout:
-        """Layout nội dung của bong bóng (lề 12/8/12/8, giãn dòng 4)."""
+        """Layout nội dung của bong bóng (lề 10/8/10/8, giãn dòng 6)."""
         return self._body
+
+    def set_side_actions(self, widget: QWidget) -> None:
+        """Đặt khung nút thao tác tròn nổi bên cạnh thẻ bong bóng (vẫn là con của `self`)."""
+        self._side_widget = widget
+        widget.setParent(self)
+        self._outer.setSpacing(6)
+        if self._direction is Direction.OUT:
+            self._outer.insertWidget(0, widget, 0, Qt.AlignmentFlag.AlignVCenter)
+        else:
+            self._outer.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def side_actions_extra_width(self) -> int:
+        """Bề ngang phần nút nổi bên cạnh (0 nếu không có hay đang ẩn) để `BubbleRow` không bóp thẻ chính."""
+        if self._side_widget is None or self._side_widget.isHidden():
+            return 0
+        return self._side_widget.sizeHint().width() + self._outer.spacing()
+
+    def bubble_rect(self) -> QRectF:
+        """Vùng vẽ nền và viền bong bóng (chỉ ôm phần thẻ nội dung, không ôm cụm nút nổi bên cạnh)."""
+        if self._side_widget is not None and not self._side_widget.isHidden():
+            geo = self._card.geometry()
+            if geo.width() > 0 and geo.height() > 0:
+                return QRectF(geo)
+        return QRectF(self.rect())
 
     def set_summary(self, text: str) -> None:
         """Câu tóm tắt cho trình đọc màn hình (ví dụ “Đang gửi phim-4k.mkv, 62%”)."""
@@ -744,6 +793,13 @@ class ChatBubble(QFrame):
         else:
             self.setAccessibleDescription(QCoreApplication.translate("Widgets", "Nhận vào"))
 
+    def _bubble_fill(self, t: theme.Tokens) -> QColor:
+        if self._emphasis is BubbleEmphasis.DANGER:
+            return t.danger_bg
+        if self._direction is Direction.OUT:
+            return t.bubble_out
+        return t.bubble_in
+
     def paintEvent(self, event: QPaintEvent) -> None:
         t = theme.tokens_for(self)
         pen_color: QColor | None
@@ -756,12 +812,13 @@ class ChatBubble(QFrame):
         else:
             pen_color, width = None, 0
         inset = width / 2 if width else 0.5
-        path = bubble_path(QRectF(self.rect()).adjusted(inset, inset, -inset, -inset), self._direction)
+        base_rect = self.bubble_rect()
+        path = bubble_path(base_rect.adjusted(inset, inset, -inset, -inset), self._direction)
         tint, extra = self.motion_paint()
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.setBrush(t.bubble_out if self._direction is Direction.OUT else t.bubble_in)
+            painter.setBrush(self._bubble_fill(t))
             painter.setPen(QPen(pen_color, width) if pen_color is not None else Qt.PenStyle.NoPen)
             painter.drawPath(path)
             if tint is not None:  # phủ màu lên nền rồi vẽ lại viền cho viền giữ nguyên màu
@@ -771,7 +828,7 @@ class ChatBubble(QFrame):
             if extra > 0 and pen_color is not None and self._emphasis is not BubbleEmphasis.NONE:
                 # Phần dày thêm là vòng thứ hai thụt vào trong: nền và viền gốc không “thở”.
                 ring = width + extra / 2
-                inner = bubble_path(QRectF(self.rect()).adjusted(ring, ring, -ring, -ring), self._direction)
+                inner = bubble_path(base_rect.adjusted(ring, ring, -ring, -ring), self._direction)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.setPen(QPen(pen_color, extra))
                 painter.drawPath(inner)
@@ -818,7 +875,10 @@ class BubbleRow(QWidget):
         return self._bubble.heightForWidth(target_w)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
-        max_w = max(1, round(event.size().width() * BUBBLE_MAX_RATIO))
+        row_w = event.size().width()
+        card_cap = max(1, round(row_w * BUBBLE_MAX_RATIO))
+        extra = self._bubble.side_actions_extra_width()
+        max_w = min(row_w, card_cap + extra) if extra > 0 else card_cap
         if self._bubble.maximumWidth() != max_w:
             self._bubble.setMaximumWidth(max_w)
             self.updateGeometry()

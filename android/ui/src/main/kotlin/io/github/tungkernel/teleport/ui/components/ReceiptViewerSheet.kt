@@ -46,6 +46,7 @@ import io.github.tungkernel.teleport.ui.formatByteSize
 import io.github.tungkernel.teleport.ui.shortenMiddle
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
+import io.github.tungkernel.teleport.ui.theme.TeleportSheetShape
 import java.io.File
 
 /** Bottom Sheet duyệt danh sách biên lai ký số đã lưu và kiểm tra chữ ký biên lai từ file ngoài. */
@@ -70,6 +71,7 @@ fun ReceiptViewerSheet(
         }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        shape = TeleportSheetShape,
         containerColor = t.surfaceRaised,
         contentColor = t.text,
     ) {
@@ -123,7 +125,7 @@ private fun SavedReceiptRow(
 ) {
     val t = Teleport.tokens
     val payload = item.receipt.payload
-    val shape = RoundedCornerShape(TeleportDimens.RadiusCard)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusInner)
     Row(
         modifier =
             Modifier
@@ -175,13 +177,14 @@ private fun ReceiptVerificationDetailCard(
             result.trustedSigner == true -> copy.receiptVerifiedTrustedStatus
             else -> copy.receiptVerifiedUnknownStatus
         }
+    val detailShape = RoundedCornerShape(TeleportDimens.MobileRadiusInner)
     Column(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(TeleportDimens.RadiusCard))
+                .clip(detailShape)
                 .background(t.surface)
-                .border(TeleportDimens.Hairline, t.borderStrong, RoundedCornerShape(TeleportDimens.RadiusCard))
+                .border(TeleportDimens.Hairline, t.borderStrong, detailShape)
                 .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {

@@ -16,11 +16,24 @@ object TeleportDimens {
     val SpaceXxl = 32.dp
 
     // RADIUS_CONTROL, RADIUS_CARD, RADIUS_BLOCK, RADIUS_BUBBLE, RADIUS_BUBBLE_TAIL = 6, 8, 12, 14, 4
+    // Giữ nguyên 5 hằng số chuẩn máy tính để kiểm tra đối chiếu token (`test_android_design_parity.py`).
     val RadiusControl = 6.dp
     val RadiusCard = 8.dp
     val RadiusBlock = 12.dp
     val RadiusBubble = 14.dp
     val RadiusBubbleTail = 4.dp
+
+    // Bo góc mềm, hiện đại riêng cho giao diện cảm ứng di động.
+    val MobileRadiusThumb = 12.dp
+    val MobileRadiusControl = 14.dp
+    val MobileRadiusInner = 16.dp
+    val MobileRadiusCard = 20.dp
+    val MobileRadiusBubble = 20.dp
+    val MobileRadiusBubbleTail = 8.dp
+    val MobileRadiusBlock = 22.dp
+    val MobileRadiusDialog = 26.dp
+    val MobileRadiusSheet = 28.dp
+    val MobileRadiusPill = 999.dp
 
     // PRIMARY_BORDER_WIDTH = 2
     val PrimaryBorder = 2.dp

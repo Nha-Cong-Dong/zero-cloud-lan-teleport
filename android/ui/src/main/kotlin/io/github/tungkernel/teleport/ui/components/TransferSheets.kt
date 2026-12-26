@@ -91,6 +91,7 @@ import io.github.tungkernel.teleport.ui.presenceLine
 import io.github.tungkernel.teleport.ui.shortenMiddle
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
+import io.github.tungkernel.teleport.ui.theme.TeleportSheetShape
 
 /** Khung ảnh thu nhỏ gọn trong bong bóng truyền file; chạm để xem phóng to. */
 @Composable
@@ -100,12 +101,14 @@ fun InlineImageThumbnail(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var bitmap by remember(uriString) { mutableStateOf<ImageBitmap?>(null) }
+    var bitmap by remember(uriString) { mutableStateOf(ThumbnailCache.getCachedThumbnail(uriString)) }
     LaunchedEffect(uriString) {
-        bitmap = ThumbnailCache.loadThumbnail(context, uriString)
+        if (bitmap == null) {
+            bitmap = ThumbnailCache.loadThumbnail(context, uriString)
+        }
     }
     val img = bitmap ?: return
-    val shape = RoundedCornerShape(TeleportDimens.RadiusCard)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusInner)
     Image(
         bitmap = img,
         contentDescription = null,
@@ -170,6 +173,8 @@ private fun ImagePreviewPagerBody(
         isCurrentPageZoomed = false
     }
     val activeItem = items[pagerState.currentPage.coerceIn(0, items.lastIndex)]
+    var showInfoSheet by remember { mutableStateOf(false) }
+    var activeDimensions by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.94f))) {
         HorizontalPager(
             state = pagerState,
@@ -180,6 +185,11 @@ private fun ImagePreviewPagerBody(
             ZoomableGalleryPage(
                 item = items[page],
                 isCurrentPage = page == pagerState.currentPage,
+                onDimensionsLoaded = { dims ->
+                    if (page == pagerState.currentPage) {
+                        activeDimensions = dims
+                    }
+                },
                 onZoomChanged = { zoomed ->
                     if (page == pagerState.currentPage) {
                         isCurrentPageZoomed = zoomed
@@ -188,20 +198,54 @@ private fun ImagePreviewPagerBody(
             )
         }
         PreviewTopBar(
-            displayName = activeItem.displayName,
             positionLabel = if (items.size > 1) "${pagerState.currentPage + 1} / ${items.size}" else null,
             copy = copy,
             modifier = Modifier.align(Alignment.TopCenter),
             onDismiss = onDismiss,
+            onToggleInfo = { showInfoSheet = !showInfoSheet },
             onShare = { onShare(activeItem) },
             onOpenExternal = { onOpenExternal(activeItem) },
         )
-        if (items.size in 2..MAX_PAGER_DOTS) {
-            GalleryDotsIndicator(
-                total = items.size,
-                current = pagerState.currentPage,
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 18.dp),
+        ImagePreviewBottomChrome(
+            activeItem = activeItem,
+            dimensions = activeDimensions,
+            showInfo = showInfoSheet,
+            total = items.size,
+            current = pagerState.currentPage,
+            copy = copy,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            onDismissInfo = { showInfoSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun ImagePreviewBottomChrome(
+    activeItem: PreviewImageItem,
+    dimensions: Pair<Int, Int>?,
+    showInfo: Boolean,
+    total: Int,
+    current: Int,
+    copy: UiCopy,
+    modifier: Modifier = Modifier,
+    onDismissInfo: () -> Unit,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (showInfo) {
+            ImageInfoOverlayCard(
+                item = activeItem,
+                dimensions = dimensions,
+                copy = copy,
+                modifier = Modifier.padding(horizontal = 16.dp),
+                onDismiss = onDismissInfo,
             )
+        }
+        if (total in 2..MAX_PAGER_DOTS) {
+            GalleryDotsIndicator(total = total, current = current)
         }
     }
 }
@@ -210,12 +254,15 @@ private fun ImagePreviewPagerBody(
 private fun ZoomableGalleryPage(
     item: PreviewImageItem,
     isCurrentPage: Boolean,
+    onDimensionsLoaded: (Pair<Int, Int>?) -> Unit,
     onZoomChanged: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     var bitmap by remember(item.uriString) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(item.uriString) {
-        bitmap = ThumbnailCache.loadPreview(context, item.uriString)
+        val loaded = ThumbnailCache.loadPreview(context, item.uriString)
+        bitmap = loaded
+        onDimensionsLoaded(loaded?.let { it.width to it.height })
     }
     var scale by remember(item.uriString) { mutableFloatStateOf(1f) }
     var offset by remember(item.uriString) { mutableStateOf(Offset.Zero) }
@@ -320,11 +367,11 @@ private fun clampZoomOffset(
 
 @Composable
 private fun PreviewTopBar(
-    displayName: String,
     positionLabel: String?,
     copy: UiCopy,
     modifier: Modifier = Modifier,
     onDismiss: () -> Unit,
+    onToggleInfo: () -> Unit,
     onShare: () -> Unit,
     onOpenExternal: () -> Unit,
 ) {
@@ -332,7 +379,7 @@ private fun PreviewTopBar(
         modifier =
             modifier
                 .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.55f))
+                .background(Color.Black.copy(alpha = 0.50f))
                 .statusBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -344,23 +391,22 @@ private fun PreviewTopBar(
             onClick = onDismiss,
         )
         Spacer(Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = shortenMiddle(displayName, maxChars = 28),
-                style = MaterialTheme.typography.bodyLarge,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Box(modifier = Modifier.weight(1f)) {
             if (positionLabel != null) {
                 Text(
                     text = positionLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.72f),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White.copy(alpha = 0.90f),
                     maxLines = 1,
                 )
             }
         }
+        IconAction(
+            icon = R.drawable.ic_info,
+            contentDescription = copy.deviceInfoLabel,
+            tint = Color.White,
+            onClick = onToggleInfo,
+        )
         IconAction(
             icon = R.drawable.ic_share_android,
             contentDescription = copy.shareLabel,
@@ -373,6 +419,56 @@ private fun PreviewTopBar(
             tint = Color.White,
             onClick = onOpenExternal,
         )
+    }
+}
+
+@Composable
+private fun ImageInfoOverlayCard(
+    item: PreviewImageItem,
+    dimensions: Pair<Int, Int>?,
+    copy: UiCopy,
+    modifier: Modifier = Modifier,
+    onDismiss: () -> Unit,
+) {
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusCard)
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(Color.Black.copy(alpha = 0.82f))
+                .border(TeleportDimens.Hairline, Color.White.copy(alpha = 0.18f), shape)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = item.displayName,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            IconAction(
+                icon = R.drawable.ic_dismiss,
+                contentDescription = copy.closeLabel,
+                tint = Color.White.copy(alpha = 0.72f),
+                onClick = onDismiss,
+            )
+        }
+        dimensions?.let { (w, h) ->
+            Text(
+                text = "$w × $h px",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.72f),
+            )
+        }
     }
 }
 
@@ -420,6 +516,7 @@ fun TransferFilesSheet(
     val exportedByRel = remember(snapshot.exportedFiles) { snapshot.exportedFiles.associateBy { it.relPath } }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        shape = TeleportSheetShape,
         containerColor = t.surfaceRaised,
         contentColor = t.text,
     ) {
@@ -626,30 +723,17 @@ fun AttachPickerSheet(
 ) {
     val t = Teleport.tokens
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val options =
+    val gridOptions =
         listOf(
             AttachOptionSpec(null, CameraLineIcon, copy.attachCameraLabel, copy.attachCameraDesc, onTakePhoto),
             AttachOptionSpec(R.drawable.ic_image, null, copy.attachPhotosLabel, copy.attachPhotosDesc, onPickPhotos),
             AttachOptionSpec(R.drawable.ic_attach, null, copy.attachFilesLabel, copy.attachFilesDesc, onPickFiles),
             AttachOptionSpec(R.drawable.ic_folder, null, copy.attachFolderLabel, copy.attachFolderDesc, onPickFolder),
-            AttachOptionSpec(
-                R.drawable.ic_arrow_upload,
-                null,
-                copy.pushClipboardLabel,
-                copy.pushClipboardDesc,
-                onPushClipboard,
-            ),
-            AttachOptionSpec(
-                R.drawable.ic_clipboard_paste,
-                null,
-                copy.pasteClipboardLabel,
-                copy.pasteClipboardDesc,
-                onPasteClipboard,
-            ),
         )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = TeleportSheetShape,
         containerColor = t.surfaceRaised,
         contentColor = t.text,
     ) {
@@ -660,24 +744,113 @@ fun AttachPickerSheet(
                     .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(text = copy.attachLabel, style = MaterialTheme.typography.titleMedium, color = t.text)
-            Spacer(Modifier.height(6.dp))
-            for (opt in options) {
-                AttachOptionRow(
-                    icon = opt.icon,
-                    vectorIcon = opt.vectorIcon,
-                    title = opt.title,
-                    subtitle = opt.subtitle,
-                    onClick = {
-                        onDismiss()
-                        opt.action()
-                    },
+            AttachTileGrid(options = gridOptions, onDismiss = onDismiss)
+            HorizontalDivider(color = t.border)
+            AttachOptionRow(
+                icon = R.drawable.ic_clipboard_paste,
+                vectorIcon = null,
+                title = copy.pasteClipboardLabel,
+                subtitle = copy.pasteClipboardDesc,
+                onClick = {
+                    onDismiss()
+                    onPasteClipboard()
+                },
+            )
+            AttachOptionRow(
+                icon = R.drawable.ic_arrow_upload,
+                vectorIcon = null,
+                title = copy.pushClipboardLabel,
+                subtitle = copy.pushClipboardDesc,
+                onClick = {
+                    onDismiss()
+                    onPushClipboard()
+                },
+            )
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun AttachTileGrid(
+    options: List<AttachOptionSpec>,
+    onDismiss: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.chunked(2).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (opt in row) {
+                    AttachGridTile(
+                        opt = opt,
+                        onClick = {
+                            onDismiss()
+                            opt.action()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachGridTile(
+    opt: AttachOptionSpec,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val t = Teleport.tokens
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusInner)
+    Column(
+        modifier =
+            modifier
+                .clip(shape)
+                .background(t.surface)
+                .border(TeleportDimens.Hairline, t.border, shape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(TeleportDimens.MobileRadiusControl))
+                    .background(t.accentSubtle),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (opt.vectorIcon != null) {
+                Icon(
+                    imageVector = opt.vectorIcon,
+                    contentDescription = null,
+                    tint = t.accentText,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else if (opt.icon != null) {
+                Icon(
+                    painter = painterResource(opt.icon),
+                    contentDescription = null,
+                    tint = t.accentText,
+                    modifier = Modifier.size(20.dp),
                 )
             }
-            Spacer(Modifier.height(16.dp))
         }
+        Text(
+            text = opt.title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = t.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -690,7 +863,7 @@ private fun AttachOptionRow(
     onClick: () -> Unit,
 ) {
     val t = Teleport.tokens
-    val shape = RoundedCornerShape(TeleportDimens.RadiusCard)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusInner)
     Row(
         modifier =
             Modifier
@@ -704,7 +877,7 @@ private fun AttachOptionRow(
             modifier =
                 Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(TeleportDimens.RadiusCard))
+                    .clip(RoundedCornerShape(TeleportDimens.MobileRadiusControl))
                     .background(t.accentSubtle),
             contentAlignment = Alignment.Center,
         ) {
@@ -763,7 +936,7 @@ fun ConnectByIpDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            shape = RoundedCornerShape(TeleportDimens.RadiusBlock),
+            shape = RoundedCornerShape(TeleportDimens.MobileRadiusDialog),
             color = t.surfaceRaised,
             contentColor = t.text,
             modifier = Modifier.padding(16.dp).widthIn(max = 440.dp).fillMaxWidth(),
@@ -804,7 +977,7 @@ private fun IpAddressInputField(
     onSubmit: () -> Unit,
 ) {
     val t = Teleport.tokens
-    val shape = RoundedCornerShape(TeleportDimens.RadiusControl)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusControl)
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
@@ -847,6 +1020,7 @@ fun PeerQuickActionsSheet(
     val t = Teleport.tokens
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        shape = TeleportSheetShape,
         containerColor = t.surfaceRaised,
         contentColor = t.text,
     ) {

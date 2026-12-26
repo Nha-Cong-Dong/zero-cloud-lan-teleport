@@ -1,0 +1,4 @@
+ZCL Teleport 2.4.0 cho Android:
+- Tông tối than ấm (Than chì mặc định), giao diện bo tròn hiện đại và cuộn tin nhắn cũ mượt hơn 17 lần (giật khung giảm còn 1,94%).
+- Xóa từng tin nhắn khi nhấn giữ, thư viện ảnh chia sẻ theo tháng, chọn nhận từng file, chia sẻ Web Guest, ghép đôi QR và nén zstd-v1.
+- Sửa chuẩn mtime mili giây khi gửi file, vá treo tạm dừng sớm và bỏ nút Trình duyệt thừa trên trang chính.

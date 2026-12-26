@@ -149,3 +149,50 @@ def test_pause_non_running_receive_is_noop() -> None:
     assert receiver.pause_transfer(r_key, 2.0) == []
     with pytest.raises(TypeError):
         receiver.pause_transfer("bad", 2.0)  # type: ignore[arg-type]
+
+
+def test_early_sender_pause_before_receiver_running_does_not_deadlock_on_resume() -> None:
+    """Sender pauses while receiver is still in OFFER/WAITING -> TransferPause ignored on receiver,
+    initial Resume ignored on paused sender -> later TransferResume MUST resync receiver."""
+    sender = _make_engine(OWN)
+    receiver = _make_engine(PEER)
+    sender.control_up(PEER, 1, True, 1.0)
+    receiver.control_up(OWN, 1, False, 1.0)
+
+    files = (FileEntry("big.bin", 2 * 1024 * 1024, 1_700_000_000_000),)
+    s_actions = sender.send(PEER, TID_1, files, 2.0)
+    offer = next(a.message for a in s_actions if isinstance(a, SendMessage))
+
+    # Receiver receives offer (not yet RUNNING)
+    r_actions = receiver.message(OWN, 1, offer, 2.1)
+    check = next(a for a in r_actions if a.__class__.__name__ == "CheckSpace")
+
+    # Sender pauses early and sends TransferPause while receiver is not yet RUNNING
+    s_key = TransferKey(PEER, Direction.SEND, TID_1)
+    p_actions = sender.pause_transfer(s_key, 2.15, notify_peer=True)
+    pause_msg = next(a.message for a in p_actions if isinstance(a, SendMessage))
+    assert isinstance(pause_msg, TransferPause)
+    receiver.message(OWN, 1, pause_msg, 2.16)
+
+    # Receiver now accepts & enters RUNNING, emits initial Resume (which paused sender drops!)
+    receiver.space_checked(OWN, TID_1, 100 * 1024 * 1024, None, 2.2, check_id=check.check_id)
+    receiver.decide(OWN, TID_1, True, 2.25)
+    r_actions = receiver.temp_created(OWN, TID_1, 2.3)
+    res_msg = next(
+        a.message for a in r_actions if isinstance(a, SendMessage) and isinstance(a.message, Resume)
+    )
+    assert sender.message(PEER, 1, res_msg, 2.4) == []
+
+    # Sender resumes -> emits TransferResume -> receiver MUST emit a fresh Resume even though not paused!
+    res_actions = sender.resume_transfer(s_key, 3.0, notify_peer=True)
+    tr_msg = next(
+        a.message for a in res_actions if isinstance(a, SendMessage) and isinstance(a.message, TransferResume)
+    )
+    r_resync = receiver.message(OWN, 1, tr_msg, 3.1)
+    res_msg2 = next(
+        (a.message for a in r_resync if isinstance(a, SendMessage) and isinstance(a.message, Resume)),
+        None,
+    )
+    assert res_msg2 is not None
+    s_serve = sender.message(PEER, 1, res_msg2, 3.2)
+    assert any(isinstance(a, OpenData) for a in s_serve)

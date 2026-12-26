@@ -9,10 +9,12 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,7 +43,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -153,11 +154,13 @@ fun CompactImageThumb(
 ) {
     val context = LocalContext.current
     val t = Teleport.tokens
-    var bitmap by remember(uriString) { mutableStateOf<ImageBitmap?>(null) }
+    var bitmap by remember(uriString) { mutableStateOf(ThumbnailCache.getCachedThumbnail(uriString)) }
     LaunchedEffect(uriString) {
-        bitmap = ThumbnailCache.loadThumbnail(context, uriString)
+        if (bitmap == null) {
+            bitmap = ThumbnailCache.loadThumbnail(context, uriString)
+        }
     }
-    val shape = RoundedCornerShape(TeleportDimens.RadiusControl)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusThumb)
     Box(
         modifier =
             modifier
@@ -195,6 +198,116 @@ fun CompactImageThumb(
                     fontWeight = FontWeight.Bold,
                     color = t.surfaceRaised,
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Thẻ ảnh đơn tối giản cho luồng chat: chỉ hiện ảnh bo góc lớn sạch sẽ (ẩn tên file và giờ thường trực).
+ * Chạm để phóng to toàn màn hình; giữ lâu để xem mốc thời gian cụ thể.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun CleanPhotoBubble(
+    uriString: String,
+    timestampLabel: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val t = Teleport.tokens
+    var bitmap by remember(uriString) { mutableStateOf(ThumbnailCache.getCachedThumbnail(uriString)) }
+    var showTimestamp by remember(uriString) { mutableStateOf(false) }
+    LaunchedEffect(uriString) {
+        if (bitmap == null) {
+            bitmap = ThumbnailCache.loadThumbnail(context, uriString)
+        }
+    }
+    val shape = RoundedCornerShape(22.dp)
+    Box(
+        modifier =
+            modifier
+                .size(width = 244.dp, height = 204.dp)
+                .clip(shape)
+                .background(t.surfaceRaised)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = { showTimestamp = !showTimestamp },
+                ),
+        contentAlignment = Alignment.Center,
+    ) {
+        val img = bitmap
+        if (img != null) {
+            Image(
+                bitmap = img,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(
+                painter = painterResource(R.drawable.ic_image),
+                contentDescription = null,
+                tint = t.textMuted,
+                modifier = Modifier.size(28.dp),
+            )
+        }
+        if (showTimestamp && timestampLabel.isNotBlank()) {
+            Text(
+                text = timestampLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = androidx.compose.ui.graphics.Color.White,
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.62f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Lưới ảnh gọn 2×2 cho lượt gửi/nhận nhiều ảnh (tối đa 4 ô, ô cuối phủ `+N`).
+ * Với 2 ảnh hiển thị 2 ô lớn cạnh nhau; 3–4+ ảnh xếp lưới 2×2 rõ ràng thay cho dòng tên file dài.
+ */
+@Composable
+fun ImageMediaGrid(
+    uriStrings: List<String>,
+    totalPhotoCount: Int,
+    onClickIndex: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val visible = uriStrings.take(MAX_THUMB_STRIP)
+    val overflow = (totalPhotoCount.coerceAtLeast(uriStrings.size) - MAX_THUMB_STRIP).coerceAtLeast(0)
+    val tileSize = if (visible.size <= 2) 108.dp else 104.dp
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            visible.take(2).forEachIndexed { idx, uri ->
+                CompactImageThumb(
+                    uriString = uri,
+                    size = tileSize,
+                    onClick = { onClickIndex(idx) },
+                )
+            }
+        }
+        if (visible.size > 2) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                visible.drop(2).forEachIndexed { offset, uri ->
+                    val realIdx = offset + 2
+                    CompactImageThumb(
+                        uriString = uri,
+                        size = tileSize,
+                        extraCount = if (realIdx == MAX_THUMB_STRIP - 1) overflow else 0,
+                        onClick = { onClickIndex(realIdx) },
+                    )
+                }
             }
         }
     }
@@ -262,7 +375,7 @@ private fun StagedAddTile(
     onClick: () -> Unit,
 ) {
     val t = Teleport.tokens
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusControl)
     Box(
         modifier = Modifier.size(60.dp),
         contentAlignment = Alignment.BottomStart,
@@ -334,7 +447,7 @@ private fun StagedFileCard(
     modifier: Modifier = Modifier,
 ) {
     val t = Teleport.tokens
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusControl)
     val iconRes = if (item.isTree) R.drawable.ic_folder else fileKindFor(item.displayName, 1).icon
     Column(
         modifier =
@@ -363,6 +476,35 @@ private fun StagedFileCard(
     }
 }
 
+/** Nút thao tác hình tròn (`32.dp`) đặt gọn bên cạnh bong bóng, tránh chiếm khoảng trống bên trong. */
+@Composable
+fun BubbleIconAction(
+    icon: Int,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val t = Teleport.tokens
+    Box(
+        modifier =
+            modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(t.surfaceRaised)
+                .border(TeleportDimens.Hairline, t.border, CircleShape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            tint = t.textMuted,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
 /** Nút thao tác gọn trong bong bóng (đồng bộ kiểu nút nhỏ gọn với Desktop và Web). */
 @Composable
 fun BubbleActionChip(
@@ -372,7 +514,7 @@ fun BubbleActionChip(
     icon: Int? = null,
 ) {
     val t = Teleport.tokens
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusPill)
     Row(
         modifier =
             modifier

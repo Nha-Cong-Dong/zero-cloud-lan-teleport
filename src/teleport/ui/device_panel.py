@@ -8,6 +8,11 @@ hàng 3 nút tròn thao tác nhanh (Gửi file, Tìm kiếm, Cài đặt) và c�
 
 from __future__ import annotations
 
+import datetime
+import os
+from collections.abc import Sequence
+from pathlib import Path
+
 from PySide6.QtCore import QCoreApplication, QEvent, QRectF, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
@@ -19,11 +24,13 @@ from PySide6.QtGui import (
     QPainterPath,
     QPaintEvent,
     QPen,
+    QPixmap,
 )
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -32,9 +39,12 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 from teleport.ui import icons, motion, texts, theme
 from teleport.ui.buttons import ButtonLevels
+from teleport.ui.chat_bubbles_base import paint_cover_thumb
+from teleport.ui.thumbnails import ThumbnailLoader
 from teleport.ui.widgets import AvatarKind, DeviceAvatar, Presence, ToggleSwitch, safe_tooltip
 
 PANEL_WIDTH = 268
@@ -219,10 +229,10 @@ class _CircleAction(QWidget):
             align=Qt.AlignmentFlag.AlignCenter,
             wrap=True,
         )
-        self.label.setVisible(False)
+        self.label.setVisible(True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 0, 2, 0)
-        layout.setSpacing(0)
+        layout.setSpacing(4)
         layout.addWidget(self.button, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(self.label)
 
@@ -472,6 +482,56 @@ class _AccordionSection(QWidget):
         self.set_expanded(not self._expanded, animate=True)
 
 
+class _SharedPhotoTile(QAbstractButton):
+    """Ô ảnh thu nhỏ vuông bo góc (`48×48`) không hiện tên file cho thư viện ảnh đã chia sẻ."""
+
+    TILE_SIZE = 48
+
+    def __init__(self, path: Path, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("sharedPhotoTile")
+        self.path = path
+        self._pixmap: QPixmap | None = None
+        self._hovered = False
+        self.setFixedSize(self.TILE_SIZE, self.TILE_SIZE)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setAccessibleName(texts.file_label(path.name))
+
+    def set_pixmap(self, pixmap: QPixmap | None) -> None:
+        self._pixmap = pixmap if pixmap is not None and not pixmap.isNull() else None
+        self.update()
+
+    def sizeHint(self) -> QSize:
+        return QSize(self.TILE_SIZE, self.TILE_SIZE)
+
+    def enterEvent(self, event: object) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)  # type: ignore[arg-type]
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        t = theme.tokens_for(self)
+        painter = QPainter(self)
+        try:
+            rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            paint_cover_thumb(painter, rect, self._pixmap, t, radius=10.0, fallback_icon="image")
+            if self._hovered or theme.shows_focus_ring(self):
+                dark = theme.is_dark_palette(QApplication.palette())
+                pen_col = theme.focus_ring_color(dark) if theme.shows_focus_ring(self) else t.accent_strong
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(pen_col, 1.5))
+                painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 10.0, 10.0)
+        finally:
+            painter.end()
+
+
 class DeviceInfoPanel(QFrame):
     """Cột thông tin & thao tác nhanh bên phải luồng trò chuyện (không trùng lặp nút bên trái)."""
 
@@ -486,6 +546,9 @@ class DeviceInfoPanel(QFrame):
     floating_bubble_toggled = Signal(bool)
     device_receive_dir_requested = Signal()
     device_receive_dir_reset_requested = Signal()
+    shared_photo_clicked = Signal(Path)
+    shared_file_clicked = Signal(Path)
+    shared_link_clicked = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -496,6 +559,11 @@ class DeviceInfoPanel(QFrame):
         self._key: str | None = None
         self._os_name: str | None = None
         self._custom_receive_dir: str | None = None
+        self._shared_photos: list[tuple[Path, float]] = []
+        self._shared_files: list[tuple[str, Path | None]] = []
+        self._shared_links: list[str] = []
+        self._shared_tab = "photos"
+        self._thumbs: ThumbnailLoader | None = None
 
         self.scroll_area = QScrollArea(self)
         self.scroll_area.setObjectName("deviceInfoScroll")
@@ -623,6 +691,35 @@ class DeviceInfoPanel(QFrame):
         self.prefs_section.body_layout.addWidget(recv_dir_w)
         col.addWidget(self.prefs_section)
 
+        # ---- Nhóm 1b: Ảnh & file đã chia sẻ (thu gọn mặc định) ---------------------------------
+        self.media_section = _AccordionSection("devicePanelMedia", inner, expanded=False)
+        media_tabs_w = QWidget(self.media_section.body)
+        media_tabs = QHBoxLayout(media_tabs_w)
+        media_tabs.setContentsMargins(8, 2, 8, 4)
+        media_tabs.setSpacing(4)
+        self.media_photos_btn = QPushButton("", media_tabs_w)
+        self.media_files_btn = QPushButton("", media_tabs_w)
+        self.media_links_btn = QPushButton("", media_tabs_w)
+        for btn, tab_key in (
+            (self.media_photos_btn, "photos"),
+            (self.media_files_btn, "files"),
+            (self.media_links_btn, "links"),
+        ):
+            btn.setCheckable(True)
+            btn.setProperty("bubbleAction", "true")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _c=False, k=tab_key: self._select_shared_tab(k))
+            media_tabs.addWidget(btn, 1)
+        self.media_photos_btn.setChecked(True)
+        self.media_section.body_layout.addWidget(media_tabs_w)
+
+        self.media_list_host = QWidget(self.media_section.body)
+        self.media_list_layout = QVBoxLayout(self.media_list_host)
+        self.media_list_layout.setContentsMargins(8, 2, 8, 6)
+        self.media_list_layout.setSpacing(4)
+        self.media_section.body_layout.addWidget(self.media_list_host)
+        col.addWidget(self.media_section)
+
         # ---- Nhóm 2: Kết nối và bảo mật --------------------------------------------------------
         self.security_section = _AccordionSection("devicePanelSecurity", inner, expanded=True)
         self.meta_label = _plain_label(
@@ -724,18 +821,170 @@ class DeviceInfoPanel(QFrame):
             self.receive_dir_value_label.setToolTip("")
             self.receive_dir_reset_btn.setVisible(False)
 
+    def set_thumbnail_loader(self, loader: ThumbnailLoader | None) -> None:
+        """Gắn bộ nạp ảnh thu nhỏ nền dùng chung để hiển thị lưới ảnh gọn không hiện tên file."""
+        self._thumbs = loader
+        if self._shared_photos and self._shared_tab == "photos":
+            self._rebuild_shared_media()
+
+    def set_shared_items(
+        self,
+        *,
+        photos: Sequence[Path | tuple[Path, float]],
+        files: Sequence[tuple[str, Path | None]],
+        links: Sequence[str],
+    ) -> None:
+        """Cập nhật danh sách ảnh, file và liên kết đã chia sẻ trong cuộc trò chuyện hiện tại."""
+        normalized: list[tuple[Path, float]] = []
+        for item in photos:
+            if isinstance(item, tuple):
+                normalized.append((item[0], float(item[1])))
+            else:
+                normalized.append((item, 0.0))
+        self._shared_photos = normalized
+        self._shared_files = list(files)
+        self._shared_links = list(links)
+        self._rebuild_shared_media()
+
+    def _select_shared_tab(self, tab_key: str) -> None:
+        self._shared_tab = tab_key
+        for btn, key in (
+            (self.media_photos_btn, "photos"),
+            (self.media_files_btn, "files"),
+            (self.media_links_btn, "links"),
+        ):
+            btn.blockSignals(True)
+            btn.setChecked(key == tab_key)
+            btn.blockSignals(False)
+        self._rebuild_shared_media()
+
+    def _rebuild_shared_media(self) -> None:
+        t = QCoreApplication.translate
+        while self.media_list_layout.count():
+            item = self.media_list_layout.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+        if self._shared_tab == "photos":
+            if not self._shared_photos:
+                lbl = _plain_label(
+                    t("DevicePanel", "Chưa có ảnh nào."),
+                    self.media_list_host,
+                    tone="muted",
+                    style=theme.TextStyle.CAPTION,
+                )
+                self.media_list_layout.addWidget(lbl)
+            else:
+                self._populate_shared_photo_grid()
+        elif self._shared_tab == "files":
+            if not self._shared_files:
+                lbl = _plain_label(
+                    t("DevicePanel", "Chưa có file nào."),
+                    self.media_list_host,
+                    tone="muted",
+                    style=theme.TextStyle.CAPTION,
+                )
+                self.media_list_layout.addWidget(lbl)
+            else:
+                for name, path in self._shared_files[:12]:
+                    row = _PanelActionRow("document", "sharedFileRow", self.media_list_host)
+                    row.set_label(texts.file_label(name))
+                    row.setEnabled(path is not None)
+                    if path is not None:
+                        row.clicked.connect(lambda _c=False, fp=path: self.shared_file_clicked.emit(fp))
+                    self.media_list_layout.addWidget(row)
+        else:
+            if not self._shared_links:
+                lbl = _plain_label(
+                    t("DevicePanel", "Chưa có liên kết nào."),
+                    self.media_list_host,
+                    tone="muted",
+                    style=theme.TextStyle.CAPTION,
+                )
+                self.media_list_layout.addWidget(lbl)
+            else:
+                for url in self._shared_links[:12]:
+                    row = _PanelActionRow("globe", "sharedLinkRow", self.media_list_host)
+                    row.set_label(url)
+                    row.clicked.connect(lambda _c=False, u=url: self.shared_link_clicked.emit(u))
+                    self.media_list_layout.addWidget(row)
+
+    @staticmethod
+    def _shared_photo_month(path: Path, shared_at: float) -> tuple[int, int] | None:
+        """Nhóm ảnh theo tháng gửi/nhận hợp lệ; bỏ qua mốc 1970 do `mtime = 0` hoặc lệch đơn vị."""
+        min_valid_ts = 31_536_000.0  # 1971-01-01 UTC
+        if shared_at >= min_valid_ts:
+            try:
+                dt = datetime.datetime.fromtimestamp(shared_at)
+                return (dt.year, dt.month)
+            except (OSError, OverflowError, ValueError):
+                pass
+        try:
+            st = os.stat(path)
+            if st.st_mtime >= min_valid_ts:
+                dt = datetime.datetime.fromtimestamp(st.st_mtime)
+                return (dt.year, dt.month)
+        except (OSError, OverflowError, ValueError):
+            pass
+        return None
+
+    def _populate_shared_photo_grid(self) -> None:
+        """Hiển thị lưới ảnh thu nhỏ 4 cột gom theo tháng, không bày tên file dài."""
+        t = QCoreApplication.translate
+        groups: dict[tuple[int, int] | None, list[Path]] = {}
+        for p, shared_at in self._shared_photos[:24]:
+            key = self._shared_photo_month(p, shared_at)
+            groups.setdefault(key, []).append(p)
+
+        dpr = float(self.devicePixelRatioF() or 1.0)
+        for ym, paths in groups.items():
+            card = QFrame(self.media_list_host)
+            card.setObjectName("sharedPhotoMonthCard")
+            card.setProperty(theme.SURFACE_PROPERTY, "raised")
+            card_lay = QVBoxLayout(card)
+            card_lay.setContentsMargins(8, 8, 8, 8)
+            card_lay.setSpacing(6)
+            if ym is not None:
+                yr, mo = ym
+                heading = _plain_label(
+                    texts.fill(t("DevicePanel", "Tháng {month} năm {year}"), month=str(mo), year=str(yr)),
+                    card,
+                    style=theme.TextStyle.CAPTION,
+                )
+                heading.setFont(_demibold(heading.font()))
+                card_lay.addWidget(heading)
+            grid_w = QWidget(card)
+            grid = QGridLayout(grid_w)
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setSpacing(6)
+            for idx, p in enumerate(paths):
+                tile = _SharedPhotoTile(p, grid_w)
+                tile.clicked.connect(lambda _c=False, path=p: self.shared_photo_clicked.emit(path))
+                grid.addWidget(tile, idx // 4, idx % 4)
+                if self._thumbs is not None:
+
+                    def _on_ready(pix: QPixmap | None, btn: _SharedPhotoTile = tile) -> None:
+                        if isValid(btn):
+                            btn.set_pixmap(pix)
+
+                    self._thumbs.request(p, _on_ready, size=96, dpr=dpr)
+            card_lay.addWidget(grid_w, 0, Qt.AlignmentFlag.AlignLeft)
+            self.media_list_layout.addWidget(card)
+
     def _update_meta(self) -> None:
-        # Ẩn mã máy 8 ký tự kỹ thuật khỏi mặt tiền; chỉ giữ tên hệ điều hành dễ hiểu.
+        # Ẩn mã máy 8 ký tự kỹ thuật khỏi mặt tiền; chỉ hiện dòng OS phụ nếu dòng trạng thái chưa nêu OS.
         os_label = texts.os_label(self._os_name or "") or ""
         self.meta_label.setText(os_label)
         self.meta_label.setAccessibleName(os_label)
-        self.meta_label.setVisible(bool(os_label))
+        already_in_status = bool(os_label and os_label.casefold() in self.status_label.text().casefold())
+        self.meta_label.setVisible(bool(os_label) and not already_in_status)
 
     def retranslate(self) -> None:
         t = QCoreApplication.translate
         self.encrypted_pill.retranslate()
         self.quick_search_action.set_text(
-            t("DevicePanel", "Tìm kiếm"),
+            t("DevicePanel", "Tìm"),
             t("DevicePanel", "Tìm trong cuộc trò chuyện"),
         )
         self.quick_retry_action.set_text(
@@ -748,6 +997,11 @@ class DeviceInfoPanel(QFrame):
         )
 
         self.prefs_section.set_title(t("DevicePanel", "Tùy chỉnh cho máy này"))
+        self.media_section.set_title(t("DevicePanel", "Ảnh & file đã chia sẻ"))
+        self.media_photos_btn.setText(t("DevicePanel", "Ảnh"))
+        self.media_files_btn.setText(t("DevicePanel", "File"))
+        self.media_links_btn.setText(t("DevicePanel", "Liên kết"))
+        self._rebuild_shared_media()
         clip_text = t("DevicePanel", "Đồng bộ clipboard")
         self.clip_switch_label.setText(clip_text)
         self.clipboard_switch.setAccessibleName(clip_text)

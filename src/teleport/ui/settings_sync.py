@@ -142,6 +142,9 @@ def retranslate(self: SettingsPage) -> None:
             "Chỉ gửi phần dữ liệu thay đổi khi máy nhận đã có file tương tự.",
         ),
     )
+    self.adv_transfer_heading.setText(t("Settings", "TRUYỀN FILE & RIÊNG TƯ MẠNG"))
+    self.adv_automation_heading.setText(t("Settings", "TỰ ĐỘNG HÓA"))
+    self.adv_diag_heading.setText(t("Settings", "CHẨN ĐOÁN & ỨNG DỤNG"))
     self.delta_switch.setAccessibleName(t("Settings", "Truyền thông minh phần thay đổi (Delta)"))
     self.add_routing_button.setText(t("Settings", "Thêm quy tắc…"))
     self.add_routing_button.setAccessibleName(t("Settings", "Thêm quy tắc phân loại thư mục nhận"))

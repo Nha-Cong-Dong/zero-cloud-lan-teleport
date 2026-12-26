@@ -5,14 +5,36 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [android-v2.4.0] - 2026-12-26
+
+### Added
+- **Xóa từng tin nhắn & thư viện ảnh chia sẻ theo tháng (`NodeHistoryManager.kt`, `TeleportNode.kt`, `ChatScreen.kt`, `DeviceInfoScreen.kt`):** nhấn giữ tin nhắn để mở menu bo tròn (**Sao chép** / **Xóa tin nhắn**) đồng bộ bản máy tính; bổ sung mục **Ảnh & file đã chia sẻ** dạng lưới ảnh 4 cột gom theo tháng cùng danh sách file và liên kết.
+- **Chọn nhận từng tệp, Web Guest trên Android, ghép đôi mã QR & nén `zstd-v1` (`android/core/`, `android/app/`, `android/ui/`):** hỗ trợ chọn lọc tệp khi nhận lời mời nhiều tệp (`selective_receive`), chia sẻ Web Guest trực tiếp từ điện thoại, tạo/quét mã QR ghép đôi nhanh, đồng bộ thư mục 1-1 và nén thích ứng `zstd-v1` tương thích ngược `protocol = 1`.
+- **Tối ưu cuộn lịch sử mượt hơn 17 lần & bộ đệm ảnh đĩa bền (`ThumbnailCache.kt`, `ChatScreen.kt`, `android/ui/build.gradle.kts`):** thêm bộ đệm ảnh thu nhỏ trên RAM 32 MB (`RGB_565`) + chỉ mục đĩa nạp nền không chặn luồng chính, tiền xử lý hàng dòng thời gian (`TimelineDisplayRow`), tách overlay nút cuộn và bỏ mặt nạ stencil `.clip()` thừa trên bong bóng (giảm khung giật đo bằng `dumpsys gfxinfo` trên Redmi Note 13 từ `33,33%` xuống `1,94%`, `p99` từ `150 ms` xuống `25 ms`); thêm cấu hình build `profile` (R8 + ART profile) cho kiểm thử thực địa.
+
 ### Changed
-- **Nâng cấp hiệu năng truyền file đợt 2 trên Máy tính, Android và Web Guest (`core/`, `net/`, `app/`, `android/net/`, `android/app/`):**
-  - **Máy tính (`stream-v1`, đĩa, Smart Delta & Swarm):** mở rộng đường ống tệp cỡ vừa lên `16` tệp / `24 MiB` (`PIPE_MAX_FILES`, `PIPE_MAX_BYTES`), gộp tiêu đề khung khối với đoạn dữ liệu đầu và giảm gọi `drain()`/`idle.reschedule()` thừa ở tầng mạng, đọc 1 lượt cho tệp nhỏ `<= 1 MiB` và đọc trước 2 khối cho tệp lớn, băm đọc kiểm F7 (`Reread`) đa nhân với pool đệm tĩnh `<= 3 MiB`, bật ghi thưa (sparse NTFS/POSIX) cùng băm gốc song song cho Smart Delta, gom `fsync` & xác minh theo lô tối đa 16 tệp nhỏ (`finalize_small_batch`, đạt `101,7 tệp/s` trên NTFS thật) và gối đầu đọc mạng + băm SHA-256 cho `swarm-v1`.
-  - **Android (`TeleportConnection`, `TransferStream`, `TransferStorage`, `TransferManifest`, `FileStorage`, `TransferEngine`):** sửa lỗi chia gói 45 byte trên `BufferedOutputStream` (`SEND_CHUNK_FAST = 128 KiB`), dùng nhật ký `verified.log` + checkpoint manifest mỗi 16 tệp, sao chép qua nhân hệ điều hành `FileUtils.copy` trên API 29+, tái sử dụng bộ đệm đọc kiểm F7 (giảm mức tăng PSS giữa lượt `128 MiB` từ `+22,3 MB` xuống `+5,35 MiB`), gối đầu đọc/băm bằng `select`, bỏ `flushPendingSync` thừa trong Smart Delta (rút lượt `32 MiB` sửa `2 MiB` từ `3,12 s` xuống `1,96 s` trên Wi-Fi 2,4 GHz thật), mở tối đa 3 luồng TCP cho tệp `>= 64 MiB` và tiết chế cập nhật tiến độ giao diện 160 ms (leading + trailing).
-  - **Web Guest HTTP (`net/web_guest_files.py`):** bổ sung đọc trước 256 KiB khi tải tệp đơn hoặc nén ZIP luồng và gom đệm 256 KiB trước khi ghi/băm ở chiều tải lên.
+- **Tông tối than ấm & giao diện bo tròn hiện đại (`TeleportTokens.kt`, `TeleportDimens.kt`, `TeleportTheme.kt`, `HomeScreen.kt`, `ChatScreen.kt`, `ChatMediaComponents.kt`, `Surfaces.kt`, `Buttons.kt`):** đổi màu nhấn mặc định sang **Than chì** (`graphite`) với nền than ấm dịu mắt (`#1B1A14`), bong bóng gửi kem sáng tương phản cao (`#F2F0E8`), bo góc Material 3 (`20–28 dp` và nút viên thuốc `999 dp`), gộp gọn thẻ nhóm ảnh `2×2` và nút thao tác tròn nổi bên cạnh bong bóng, đồng thời bỏ nút **Trình duyệt** trùng lặp khỏi thẻ thao tác nhanh trên trang chính.
+- **Nâng cấp hiệu năng truyền file đợt 2 (`TeleportConnection`, `TransferStream`, `TransferStorage`, `TransferManifest`, `FileStorage`, `TransferEngine`):** sửa lỗi chia gói 45 byte trên `BufferedOutputStream` (`SEND_CHUNK_FAST = 128 KiB`), dùng nhật ký `verified.log` + checkpoint manifest mỗi 16 tệp, sao chép qua nhân hệ điều hành `FileUtils.copy` trên API 29+, tái sử dụng bộ đệm đọc kiểm F7, gối đầu đọc/băm bằng `select`, bỏ `flushPendingSync` thừa trong Smart Delta, mở tối đa 3 luồng TCP cho tệp `>= 64 MiB` và tiết chế cập nhật tiến độ giao diện 160 ms.
 
 ### Fixed
-- **Khắc phục treo 30 giây ở khối cuối trên `multi-stream-v1` (`app/transfers_stream.py`):** không trừ `active_reads` khỏi số khối chưa đọc còn lại trong `_remaining_unread_blocks()`, xóa lỗi kẹt chờ khối cuối khi nhiều luồng dữ liệu kết thúc lệch nhịp.
+- **Sửa chuẩn `mtime` mili giây trên Android & vá treo tạm dừng sớm (`FileStorage.kt`, `ShareIntentParser.kt`, `TransferProtocolHandlers.kt`):** gửi đúng `mtime` mili giây theo `protocol = 1` (kèm đọc `COLUMN_LAST_MODIFIED` và dự phòng giờ hệ thống khi Photo Picker không cung cấp), khắc phục hoàn toàn lỗi ảnh nhận sang máy tính bị ghi mốc năm `1970`; đồng bộ lại phía nhận khi nhận `TransferResume` lúc chưa vào trạng thái `PAUSED` để chống treo khi bên gửi tạm dừng sớm.
+
+## [1.14.0] - 2026-12-26
+
+### Added
+- **Làm mới giao diện trò chuyện tối giản & tông tối than ấm (`ui/theme.py`, `ui/chat_bubbles_*.py`, `ui/chat_chrome.py`, `ui/device_panel.py`, `ui/home.py`, `ui/wait_pairing.py`):**
+  - Chuyển màu nhấn mặc định sang **Than chì** (`graphite`) với bảng màu tối than ấm dịu mắt (`#1B1A14` / `#26251D` / `#2C2B23`) và bong bóng tin nhắn gửi màu kem sáng (`#F2F0E8`) đồng nhất trên Máy tính, Web và Android.
+  - Bổ sung lưới ảnh thu nhỏ `2×2` không hiện tên file dài trên bong bóng ảnh, nút thao tác tròn nổi cạnh bong bóng, mốc thời gian ẩn gọn khi di chuột, hộp **Thông số file** qua chuột phải, mục **Ảnh & file đã chia sẻ** 4 cột gom theo tháng trên `DeviceInfoPanel`, **Ghép đôi bằng mã QR** trực tiếp trên máy tính (`qr_code_20_regular.svg`), bảng thông tin nhanh **Máy này** (`ThisDevicePopover`) và hàng đợi truyền đa máy.
+  - Bổ sung xóa từng tin nhắn (`delete_chat_message`) với menu chuột phải bo tròn đồng bộ điện thoại.
+- **Chọn nhận một phần, phòng thu tệp, đồng bộ thư mục 1-1, nén `zstd-v1` & nền tảng `protocol = 2` (`core/`, `net/`, `app/`, `ui/`, `ios/`):** hỗ trợ chọn lọc tệp khi nhận lời mời nhiều tệp, nén thích ứng `zstd-v1` tương thích ngược `protocol = 1`, đồng bộ thư mục 1-1, khám phá ẩn danh và truyền tiếp nhiều chặng nền tảng `protocol = 2`, cùng bản iOS MVP (`v1.0.0` – `v1.1.0`) trong `ios/`.
+- **Hoàn thiện bản Web chạy nền & giữ sáng màn hình (`net/web_guest*.py`, `net/web_hub*.py`, `site/`):** hỗ trợ upload nối tiếp, giữ sáng màn hình khi đang truyền qua trình duyệt, đọc trước `256 KiB` khi tải đơn/nén ZIP và gom đệm `256 KiB` ở chiều tải lên, cùng nâng cấp trang giới thiệu tĩnh `site/`.
+
+### Changed
+- **Nâng cấp hiệu năng truyền file đợt 2 (`core/`, `net/`, `app/`):** mở rộng đường ống tệp cỡ vừa lên `16` tệp / `24 MiB` (`PIPE_MAX_FILES`, `PIPE_MAX_BYTES`), gộp tiêu đề khung khối với đoạn dữ liệu đầu và giảm gọi `drain()`/`idle.reschedule()` thừa ở tầng mạng, đọc 1 lượt cho tệp nhỏ `<= 1 MiB` và đọc trước 2 khối cho tệp lớn, băm đọc kiểm F7 (`Reread`) đa nhân với pool đệm tĩnh `<= 3 MiB`, bật ghi thưa (sparse NTFS/POSIX) cùng băm gốc song song cho Smart Delta, gom `fsync` & xác minh theo lô tối đa 16 tệp nhỏ (`finalize_small_batch`, đạt `101,7 tệp/s` trên NTFS thật) và gối đầu đọc mạng + băm SHA-256 cho `swarm-v1`.
+
+### Fixed
+- **Vá toàn diện giao diện 12 tông màu, chiều cao dòng chat & mốc năm `1970` (`ui/widgets_controls.py`, `ui/theme.py`, `ui/chat_bubbles_*.py`, `ui/device_panel.py`, `ui/chat_actions.py`):** hạ thấp chiều cao `ChatInputEdit` về `36 px` ngang bằng các nút bên cạnh; bỏ `setPalette()` ghi đè cứng gây kẹt chữ trắng trên nền sáng khi đổi chế độ màu và chuyển sang QSS `onLightOut` kèm màu liên kết `<a>` khớp từng bộ màu; ngăn `_IconLabel.refresh()` bật lại icon thừa trên ảnh đơn khi đổi theme; ẩn tiêu đề `"Tháng 1 năm 1970"` và ưu tiên nhóm lưới ảnh chia sẻ theo mốc gửi/nhận `bubble.at`.
+- **Vá treo tạm dừng sớm (`pause-v1`), treo khối cuối `multi-stream-v1` & `DiskTimeout` giả (`core/transfer.py`, `app/transfers_stream.py`, `app/chat_history.py`):** xử lý đồng bộ lại phía nhận khi nhận `TransferResume` lúc chưa vào trạng thái `PAUSED` (kiểm chứng bằng kiểm thử tương tác 10 máy trong 10 phút với `2.795` lượt truyền khớp SHA-256); không trừ `active_reads` khỏi `_remaining_unread_blocks()`; nâng hạn ghi nền `chat_history.json` lên `30 s` (`CHAT_HISTORY_SAVE_TIMEOUT`).
 
 ## [android-v2.3.0] - 2026-12-16
 

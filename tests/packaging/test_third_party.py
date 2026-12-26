@@ -1001,8 +1001,8 @@ def test_source_assets_pin_a_commit() -> None:
 
 def test_every_real_asset_file_matches_exactly_one_source_asset() -> None:
     rels = _real_asset_rels()
-    # 47 của A2 + `color` của D6 + `phone`, `share_android` cho Android
-    assert len([r for r in rels if r.endswith(".svg")]) == 50
+    # 47 của A2 + `color` của D6 + `phone`, `share_android`, `qr_code` dùng chung Android
+    assert len([r for r in rels if r.endswith(".svg")]) == 51
     for rel in rels:
         owners = [a.key for a in tp.SOURCE_ASSETS if any(_matches(p, rel) for p in a.patterns)]
         assert len(owners) == 1, (rel, owners)
@@ -1028,8 +1028,8 @@ def test_collect_components_puts_real_assets_into_asset_components(repo: Path, b
     icons, font = components[_ICON_KEY], components[_FONT_KEY]
     assert icons.license == "MIT"
     assert font.license == "OFL-1.1"
-    # 50 SVG (47 của A2 + `color` của D6 + `phone`, `share_android`) + LICENSE
-    assert len(icons.files) == 51
+    # 51 SVG (47 của A2 + `color` của D6 + `phone`, `share_android`, `qr_code`) + LICENSE
+    assert len(icons.files) == 52
     assert len(font.files) == 2  # .ttf + OFL.txt
     assert icons.license_path is not None
     assert font.license_path is not None

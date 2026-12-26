@@ -74,7 +74,7 @@ fun PairingDialog(
         properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false),
     ) {
         Surface(
-            shape = RoundedCornerShape(TeleportDimens.RadiusBlock),
+            shape = RoundedCornerShape(TeleportDimens.MobileRadiusDialog),
             color = t.surfaceRaised,
             contentColor = t.text,
             modifier = Modifier.padding(16.dp).widthIn(max = 460.dp).fillMaxWidth(),
@@ -233,7 +233,7 @@ private fun PairingCode(
                 } else if (index > 0) {
                     Spacer(Modifier.width(digitGap))
                 }
-                val shape = RoundedCornerShape(TeleportDimens.RadiusControl)
+                val shape = RoundedCornerShape(TeleportDimens.MobileRadiusControl)
                 Box(
                     modifier =
                         Modifier

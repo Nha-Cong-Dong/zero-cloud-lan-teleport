@@ -1,5 +1,6 @@
 package io.github.tungkernel.teleport.ui.screens
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -7,9 +8,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -26,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,15 +38,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import io.github.tungkernel.teleport.app.ChatEntry
+import io.github.tungkernel.teleport.app.ExportedFile
 import io.github.tungkernel.teleport.app.PeerStatus
+import io.github.tungkernel.teleport.app.TransferSnapshot
+import io.github.tungkernel.teleport.ui.FileKind
 import io.github.tungkernel.teleport.ui.R
 import io.github.tungkernel.teleport.ui.UiCopy
 import io.github.tungkernel.teleport.ui.components.ActionRow
+import io.github.tungkernel.teleport.ui.components.CompactImageThumb
 import io.github.tungkernel.teleport.ui.components.ConnectByIpDialog
 import io.github.tungkernel.teleport.ui.components.DeviceAvatar
 import io.github.tungkernel.teleport.ui.components.IconAction
@@ -52,14 +62,18 @@ import io.github.tungkernel.teleport.ui.components.PrimaryButton
 import io.github.tungkernel.teleport.ui.components.QuietButton
 import io.github.tungkernel.teleport.ui.components.SecondaryButton
 import io.github.tungkernel.teleport.ui.components.SectionHeader
+import io.github.tungkernel.teleport.ui.components.SegmentedControl
 import io.github.tungkernel.teleport.ui.components.SettingRow
 import io.github.tungkernel.teleport.ui.components.StatusChip
+import io.github.tungkernel.teleport.ui.components.ThumbnailCache
 import io.github.tungkernel.teleport.ui.components.Tone
 import io.github.tungkernel.teleport.ui.components.ToneText
+import io.github.tungkernel.teleport.ui.fileKindFor
 import io.github.tungkernel.teleport.ui.formatSafTreeLabel
 import io.github.tungkernel.teleport.ui.presenceLine
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
+import java.util.Calendar
 import java.util.Locale
 
 /**
@@ -76,6 +90,8 @@ fun DeviceInfoScreen(
     nickname: String = "",
     clipboardSyncEnabled: Boolean = false,
     peerReceiveTreeUri: String? = null,
+    peerTransfers: List<TransferSnapshot> = emptyList(),
+    peerMessages: List<ChatEntry> = emptyList(),
     copy: UiCopy,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)?,
@@ -85,6 +101,7 @@ fun DeviceInfoScreen(
     onSaveNickname: (String) -> Unit = {},
     onToggleClipboardSync: (Boolean) -> Unit = {},
     onSelectPeerFolder: (Uri?) -> Unit = {},
+    onOpenExportedFile: (ExportedFile) -> Unit = {},
     onReconnect: () -> Unit,
     onConnectByIp: (ip: String, port: Int) -> Unit,
     onInvalidAddress: () -> Unit,
@@ -107,38 +124,24 @@ fun DeviceInfoScreen(
         onCopiedValue(peer.shortFingerprint)
     }
     DeviceInfoContent(
-        peer = peer,
-        os = effectiveOs,
-        autoAcceptEnabled = autoAcceptEnabled,
-        pinned = pinned,
-        nickname = nickname,
-        clipboardSyncEnabled = clipboardSyncEnabled,
-        peerReceiveTreeUri = peerReceiveTreeUri,
-        copy = copy,
-        modifier = modifier,
-        onBack = onBack,
-        onSearchInChat = onSearchInChat,
-        onToggleAutoAccept = onToggleAutoAccept,
-        onTogglePin = onTogglePin,
-        onSaveNickname = onSaveNickname,
+        peer = peer, os = effectiveOs, autoAcceptEnabled = autoAcceptEnabled, pinned = pinned,
+        nickname = nickname, clipboardSyncEnabled = clipboardSyncEnabled,
+        peerReceiveTreeUri = peerReceiveTreeUri, peerTransfers = peerTransfers,
+        peerMessages = peerMessages, copy = copy, modifier = modifier, onBack = onBack,
+        onSearchInChat = onSearchInChat, onToggleAutoAccept = onToggleAutoAccept,
+        onTogglePin = onTogglePin, onSaveNickname = onSaveNickname,
         onToggleClipboardSync = onToggleClipboardSync,
         onChoosePeerFolder = { folderLauncher.launch(null) },
         onResetPeerFolder = { onSelectPeerFolder(null) },
-        onReconnect = onReconnect,
-        onCopyFingerprint = copyFingerprint,
-        onOpenConnectIp = { showConnectIp = true },
+        onOpenExportedFile = onOpenExportedFile, onReconnect = onReconnect,
+        onCopyFingerprint = copyFingerprint, onOpenConnectIp = { showConnectIp = true },
         onRequestClearHistory = { confirmClearHistory = true },
         onRequestUnpair = { confirmUnpair = true },
     )
     DeviceInfoDialogs(
-        peer = peer,
-        showConnectIp = showConnectIp,
-        confirmClearHistory = confirmClearHistory,
-        confirmUnpair = confirmUnpair,
-        copy = copy,
-        onDismissConnectIp = { showConnectIp = false },
-        onConnectByIp = onConnectByIp,
-        onInvalidAddress = onInvalidAddress,
+        peer = peer, showConnectIp = showConnectIp, confirmClearHistory = confirmClearHistory,
+        confirmUnpair = confirmUnpair, copy = copy, onDismissConnectIp = { showConnectIp = false },
+        onConnectByIp = onConnectByIp, onInvalidAddress = onInvalidAddress,
         onDismissClearHistory = { confirmClearHistory = false },
         onConfirmClearHistory = {
             confirmClearHistory = false
@@ -161,6 +164,8 @@ private fun DeviceInfoContent(
     nickname: String,
     clipboardSyncEnabled: Boolean,
     peerReceiveTreeUri: String?,
+    peerTransfers: List<TransferSnapshot>,
+    peerMessages: List<ChatEntry>,
     copy: UiCopy,
     modifier: Modifier,
     onBack: (() -> Unit)?,
@@ -171,6 +176,7 @@ private fun DeviceInfoContent(
     onToggleClipboardSync: (Boolean) -> Unit,
     onChoosePeerFolder: () -> Unit,
     onResetPeerFolder: () -> Unit,
+    onOpenExportedFile: (ExportedFile) -> Unit,
     onReconnect: () -> Unit,
     onCopyFingerprint: () -> Unit,
     onOpenConnectIp: () -> Unit,
@@ -209,11 +215,17 @@ private fun DeviceInfoContent(
                 onResetPeerFolder = onResetPeerFolder,
             )
             Spacer(Modifier.height(20.dp))
+            SharedMediaSection(
+                transfers = peerTransfers,
+                messages = peerMessages,
+                copy = copy,
+                onOpenExportedFile = onOpenExportedFile,
+            )
+            Spacer(Modifier.height(20.dp))
             ConnectionSecuritySection(
                 peer = peer,
                 copy = copy,
                 onCopyFingerprint = onCopyFingerprint,
-                onOpenConnectIp = onOpenConnectIp,
                 onRequestClearHistory = onRequestClearHistory,
                 onRequestUnpair = onRequestUnpair,
             )
@@ -385,7 +397,7 @@ private fun PeerNicknameRow(
     val t = Teleport.tokens
     var draft by remember(nickname) { mutableStateOf(nickname) }
     val changed = draft.trim() != nickname.trim()
-    val shape = RoundedCornerShape(TeleportDimens.RadiusControl)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusControl)
     SettingRow(
         title = copy.nicknameLabel,
         description = copy.nicknameHint,
@@ -405,6 +417,18 @@ private fun PeerNicknameRow(
                             .background(t.surfaceRaised)
                             .border(TeleportDimens.Hairline, t.borderStrong, shape)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (draft.isEmpty()) {
+                                Text(
+                                    text = copy.nicknameLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = t.textMuted,
+                                )
+                            }
+                            inner()
+                        }
+                    },
                 )
                 Spacer(Modifier.width(8.dp))
                 PrimaryButton(text = copy.saveLabel, onClick = { onSave(draft.trim()) }, enabled = changed)
@@ -469,7 +493,6 @@ private fun ConnectionSecuritySection(
     peer: PeerStatus,
     copy: UiCopy,
     onCopyFingerprint: () -> Unit,
-    onOpenConnectIp: () -> Unit,
     onRequestClearHistory: () -> Unit,
     onRequestUnpair: () -> Unit,
 ) {
@@ -477,11 +500,6 @@ private fun ConnectionSecuritySection(
     var showSecurityDetails by remember(peer.deviceId) { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth()) {
         SectionHeader(text = copy.connectionSectionLabel)
-        ActionRow(
-            text = copy.connectByIpLabel,
-            icon = R.drawable.ic_globe,
-            onClick = onOpenConnectIp,
-        )
         ActionRow(
             text = copy.securityDetailsLabel,
             icon = R.drawable.ic_shield_checkmark,
@@ -501,7 +519,7 @@ private fun ConnectionSecuritySection(
                     color = t.accentText,
                     modifier =
                         Modifier
-                            .clip(RoundedCornerShape(TeleportDimens.RadiusControl))
+                            .clip(RoundedCornerShape(TeleportDimens.MobileRadiusThumb))
                             .clickable(role = Role.Button, onClick = onCopyFingerprint)
                             .padding(vertical = 4.dp),
                 )
@@ -522,6 +540,199 @@ private fun ConnectionSecuritySection(
 }
 
 private const val DEVICE_ID_CHARS = 8
+private const val SHARED_TAB_PHOTOS = 0
+private const val SHARED_TAB_FILES = 1
+private const val SHARED_TAB_LINKS = 2
+private val SHARED_URL_REGEX = Regex("https?://[^\\s<>\"']+")
+
+@Composable
+private fun SharedMediaSection(
+    transfers: List<TransferSnapshot>,
+    messages: List<ChatEntry>,
+    copy: UiCopy,
+    onOpenExportedFile: (ExportedFile) -> Unit,
+) {
+    val context = LocalContext.current
+    val isEn = copy.settingsTitle == "Settings"
+    var selectedTab by remember { mutableIntStateOf(SHARED_TAB_PHOTOS) }
+    val photos =
+        remember(transfers) {
+            buildList {
+                for (tr in transfers.asReversed()) {
+                    for (exp in tr.exportedFiles) {
+                        if (fileKindFor(exp.displayName, 1) == FileKind.IMAGE) {
+                            add(SharedPhotoEntry(exp.location, tr.timestampMs, exp))
+                        }
+                    }
+                    if (tr.exportedFiles.isEmpty()) {
+                        for (uri in ThumbnailCache.findCachedThumbnails(context, tr.transferId)) {
+                            add(SharedPhotoEntry(uri, tr.timestampMs, null))
+                        }
+                    }
+                }
+            }.take(32)
+        }
+    val docs =
+        remember(transfers) {
+            transfers.asReversed().flatMap { tr ->
+                tr.exportedFiles.filter { fileKindFor(it.displayName, 1) != FileKind.IMAGE }
+            }.take(12)
+        }
+    val links =
+        remember(messages) {
+            messages.asReversed().flatMap { msg ->
+                SHARED_URL_REGEX.findAll(msg.text).map { it.value }.toList()
+            }.distinct().take(12)
+        }
+    val tabs =
+        if (isEn) {
+            listOf(SHARED_TAB_PHOTOS to "Photos", SHARED_TAB_FILES to "Files", SHARED_TAB_LINKS to "Links")
+        } else {
+            listOf(SHARED_TAB_PHOTOS to "Ảnh", SHARED_TAB_FILES to "File", SHARED_TAB_LINKS to "Liên kết")
+        }
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionHeader(text = if (isEn) "Shared media & files" else "Ảnh & file đã chia sẻ")
+        SegmentedControl(options = tabs, selected = selectedTab, onSelect = { selectedTab = it })
+        when (selectedTab) {
+            SHARED_TAB_PHOTOS ->
+                SharedPhotosStrip(photos = photos, isEn = isEn, onOpenExportedFile = onOpenExportedFile)
+            SHARED_TAB_FILES ->
+                SharedDocsList(docs = docs, isEn = isEn, onOpenExportedFile = onOpenExportedFile)
+            else ->
+                SharedLinksList(links = links, isEn = isEn)
+        }
+    }
+}
+
+private data class SharedPhotoEntry(
+    val uriString: String,
+    val timestampMs: Long,
+    val exported: ExportedFile?,
+)
+
+private fun monthHeadingLabel(
+    timestampMs: Long,
+    isEn: Boolean,
+): String? {
+    if (timestampMs <= 0L) return null
+    val cal = Calendar.getInstance().apply { timeInMillis = timestampMs }
+    val month = cal.get(Calendar.MONTH) + 1
+    val year = cal.get(Calendar.YEAR)
+    return if (isEn) "$month/$year" else "Tháng $month năm $year"
+}
+
+@Composable
+private fun SharedPhotosStrip(
+    photos: List<SharedPhotoEntry>,
+    isEn: Boolean,
+    onOpenExportedFile: (ExportedFile) -> Unit,
+) {
+    val t = Teleport.tokens
+    if (photos.isEmpty()) {
+        ToneText(
+            text = if (isEn) "No shared photos yet." else "Chưa có ảnh nào được chia sẻ.",
+            tone = Tone.MUTED,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        return
+    }
+    val grouped = remember(photos, isEn) { photos.groupBy { monthHeadingLabel(it.timestampMs, isEn) } }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        for ((label, itemsInMonth) in grouped) {
+            val shape = RoundedCornerShape(TeleportDimens.MobileRadiusCard)
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(t.surfaceRaised)
+                        .border(TeleportDimens.Hairline, t.border, shape)
+                        .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!label.isNullOrBlank()) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = t.text,
+                    )
+                }
+                for (rowItems in itemsInMonth.chunked(4)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        for (entry in rowItems) {
+                            CompactImageThumb(
+                                uriString = entry.uriString,
+                                size = 72.dp,
+                                onClick = { entry.exported?.let(onOpenExportedFile) },
+                                modifier = Modifier.weight(1f).aspectRatio(1f),
+                            )
+                        }
+                        repeat(4 - rowItems.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SharedDocsList(
+    docs: List<ExportedFile>,
+    isEn: Boolean,
+    onOpenExportedFile: (ExportedFile) -> Unit,
+) {
+    if (docs.isEmpty()) {
+        ToneText(
+            text = if (isEn) "No shared files yet." else "Chưa có file nào được chia sẻ.",
+            tone = Tone.MUTED,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (doc in docs) {
+            ActionRow(
+                text = doc.displayName,
+                icon = R.drawable.ic_document,
+                onClick = { onOpenExportedFile(doc) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SharedLinksList(
+    links: List<String>,
+    isEn: Boolean,
+) {
+    val context = LocalContext.current
+    if (links.isEmpty()) {
+        ToneText(
+            text = if (isEn) "No shared links yet." else "Chưa có liên kết nào.",
+            tone = Tone.MUTED,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (url in links) {
+            ActionRow(
+                text = url,
+                icon = R.drawable.ic_globe,
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                },
+            )
+        }
+    }
+}
 
 /** Hộp xác nhận xóa lịch sử trò chuyện và lượt truyền. */
 @Composable
@@ -536,6 +747,7 @@ fun ClearHistoryConfirmDialog(
     val t = Teleport.tokens
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(TeleportDimens.MobileRadiusDialog),
         containerColor = t.surfaceRaised,
         titleContentColor = t.text,
         textContentColor = t.textMuted,
@@ -563,6 +775,7 @@ fun UnpairConfirmDialog(
         }
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(TeleportDimens.MobileRadiusDialog),
         containerColor = t.surfaceRaised,
         titleContentColor = t.text,
         textContentColor = t.textMuted,

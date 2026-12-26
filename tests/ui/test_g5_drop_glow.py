@@ -356,9 +356,11 @@ def test_glowing_row_background_is_blend_of_sidebar_and_accent_subtle(
 
 
 @MODES
-def test_glow_applies_in_compact_form(window, qtbot, ui_theme, dark):
+def test_glow_applies_in_compact_form(window, qtbot, ui_theme, monkeypatch, dark):
     from teleport.ui import conversations, theme
 
+    # Dùng màu nhấn sắc độ rõ (`mint`) để tránh pixel khử răng cưa viền avatar trùng `graphite` sáng.
+    monkeypatch.setattr(theme, "_accent", "mint")
     tok = ui_theme(dark)
     sel, other = dview("A-Sel"), dview("B-Other")
     window.devices.reset([sel, other])

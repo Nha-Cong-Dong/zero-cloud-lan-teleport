@@ -137,11 +137,11 @@ Khi muốn gửi ảnh, video hoặc tài liệu giữa máy tính và điện t
 
 ---
 
-## 8. Sử Dụng Trên Android (`v2.3.0`)
+## 8. Sử Dụng Trên Android (`v2.4.0`)
 
-- **Cài đặt:** Tải file `zcl-teleport-android-2.3.0.apk` từ trang phát hành của dự án và cho phép cài đặt từ nguồn tin cậy trên thiết bị Android 10 trở lên (có thể cài đè trực tiếp lên bản cũ để giữ nguyên danh sách máy tin cậy và lịch sử trò chuyện).
-- **Tự tìm máy & quét mã QR:** Khi mở ứng dụng, điện thoại tự quét mạng Wi-Fi và nối lại các máy đã ghép đôi. Để ghép máy mới, bấm **Tìm máy mới** (dấu `+`) trên trang chính, bấm **Quét mã QR** để quét mã từ máy tính/Web LAN Hub, hoặc nhập tay **Kết nối bằng IP** rồi đối chiếu mã 6 số. Chạm vào thẻ **Máy này** bất cứ lúc nào để sao chép riêng từng địa chỉ IP của điện thoại.
-- **Gửi file, chụp ảnh, xem ảnh vuốt ngang & gửi nhiều máy:** Trong khung trò chuyện, bạn vẫn có thể soạn tin hoặc gửi file kể cả khi máy kia đang ngoại tuyến (ứng dụng tự xếp hàng và đẩy đi khi nối lại). Bấm nút `+` để chọn **Chụp ảnh**, **Ảnh & video**, **Chọn file**, **Chọn thư mục**, **Gửi bộ nhớ tạm** hoặc **Dán từ bộ nhớ tạm**; các ảnh/file chọn trong một lượt sẽ nằm gọn ở khay xếp chờ cho tới khi bạn bấm **Gửi**. Chạm vào bất kỳ ảnh nào trong khung trò chuyện (hoặc trong mục **Xem tất cả file**) để mở trình xem toàn màn hình, hỗ trợ **vuốt trái/phải** chuyển nhanh qua toàn bộ ảnh trong cuộc trò chuyện, phóng to hai ngón/chạm đúp và **Chia sẻ** / **Mở** trực tiếp. Trên thẻ truyền đang chạy có nút **Tạm dừng** / **Tiếp tục**; khi chia sẻ từ ứng dụng khác, bạn có thể bấm **Chọn nhiều máy** để gửi một lần cho cả nhóm.
+- **Cài đặt:** Tải file `zcl-teleport-android-2.4.0.apk` từ trang phát hành của dự án và cho phép cài đặt từ nguồn tin cậy trên thiết bị Android 10 trở lên (có thể cài đè trực tiếp lên bản cũ để giữ nguyên danh sách máy tin cậy và lịch sử trò chuyện).
+- **Tự tìm máy, ghép đôi QR & chia sẻ trình duyệt:** Khi mở ứng dụng, điện thoại tự quét mạng Wi-Fi và nối lại các máy đã ghép đôi. Để ghép máy mới, bấm **Tìm máy mới** trên trang chính, bấm **Quét mã QR** để quét mã từ máy tính/Web LAN Hub, hoặc nhập tay **Kết nối bằng IP** rồi đối chiếu mã 6 số. Bấm biểu tượng quả địa cầu ở góc trên để mở nhanh chế độ chia sẻ qua trình duyệt ngay từ điện thoại, hoặc chạm vào thẻ **Máy này** để xem và sao chép riêng từng địa chỉ IP.
+- **Gửi file, chụp ảnh, xem ảnh & xóa từng tin nhắn:** Trong khung trò chuyện, bạn vẫn có thể soạn tin hoặc gửi file kể cả khi máy kia đang ngoại tuyến (ứng dụng tự xếp hàng và đẩy đi khi nối lại). Nhấn giữ vào một tin nhắn bất kỳ để **Sao chép** hoặc **Xóa tin nhắn** riêng lẻ. Bấm nút `+` để chọn **Chụp ảnh**, **Ảnh & video**, **Chọn file**, **Chọn thư mục**, **Gửi bộ nhớ tạm** hoặc **Dán từ bộ nhớ tạm**; các ảnh/file chọn trong một lượt nằm gọn ở khay xếp chờ cho tới khi bạn bấm **Gửi**. Khi nhận nhiều file, bạn có thể bỏ chọn những file không cần tải. Chạm vào bất kỳ ảnh nào trong khung trò chuyện (hoặc trong mục **Ảnh & file đã chia sẻ** ở trang **Thông tin máy**) để mở trình xem toàn màn hình hỗ trợ vuốt trái/phải, phóng to hai ngón/chạm đúp và **Chia sẻ** / **Mở** trực tiếp. Trên thẻ truyền đang chạy có nút **Tạm dừng** / **Tiếp tục**; khi chia sẻ từ ứng dụng khác, bạn có thể bấm **Chọn nhiều máy** để gửi một lần cho cả nhóm.
 - **Tùy chỉnh từng máy, biên lai & ô Cài đặt nhanh:** Trong **Thông tin máy** (biểu tượng `i`), bạn có thể **Ghim lên đầu danh sách**, đặt **Biệt danh cục bộ**, bật **Đồng bộ bộ nhớ tạm** và chọn **Thư mục nhận riêng** cho từng máy. Trong **Cài đặt → Nâng cao** có công tắc **Smart Delta**, mục **Biên lai ký số** và nút **Xuất file log chẩn đoán**. Bạn cũng có thể thêm ô **ZCL Teleport** vào thanh Cài đặt nhanh của Android để bật/tắt chế độ nhận nền bằng một chạm.
 - **Lưu ý khi gửi file nhiều GiB:** Không cần giữ sáng màn hình vì ứng dụng giữ dịch vụ nền trong lúc truyền và tự tắt khi xong; trên một số máy có chế độ tối ưu pin gắt, nên đặt ngoại lệ pin cho ZCL Teleport trong **Cài đặt → Nâng cao** nếu muốn truyền liên tục nhiều giờ.
 
@@ -158,4 +158,4 @@ Nếu ứng dụng giúp bạn tiết kiệm thời gian mỗi ngày, bạn có 
 
 ---
 
-*Tài liệu được cập nhật ngày: 2026-12-16 · Tác giả: Nguyễn Hoàng Tùng (@tungkernel)*
+*Tài liệu được cập nhật ngày: 2026-12-26 · Tác giả: Nguyễn Hoàng Tùng (@tungkernel)*

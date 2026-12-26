@@ -262,7 +262,8 @@ def test_h1_history_bubbles_sorted_by_finished_at_with_direction_and_text(view, 
         assert b.at == e.finished_at.timestamp()
         text = texts_of(b)
         assert file_label(e.names[0]) in text, text
-        assert format_size(e.total_bytes) in text and local_hhmm(e.finished_at) in text, text
+        assert format_size(e.total_bytes) in text, text
+        assert local_hhmm(e.finished_at) in b.toolTip() or local_hhmm(e.finished_at) in b.accessibleName()
     assert bubbles[0].direction is Side.OUT and bubbles[1].direction is Side.IN
     assert bubbles[0].status_label.text() == SENT
     assert bubbles[1].status_label.text() == SAVED

@@ -273,6 +273,9 @@ from teleport.ui.widgets_display import (
     _paint_avatar_fading as _paint_avatar_fading,
 )
 from teleport.ui.widgets_display import (
+    avatar_kind_for_os as avatar_kind_for_os,
+)
+from teleport.ui.widgets_display import (
     bubble_path as bubble_path,
 )
 from teleport.ui.widgets_display import (

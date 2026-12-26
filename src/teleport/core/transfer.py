@@ -915,7 +915,14 @@ class TransferEngine:
 
     def _on_resume_transfer(self, peer: _Peer, msg: TransferResume, now: float) -> None:
         t = self._find_any(peer, msg.transfer_id)
-        if t is None or not t.paused:
+        if t is None:
+            return
+        if not t.paused:
+            # Nếu `TransferPause` trước đó đến lúc bên nhận chưa vào `_Phase.RUNNING` (nên bị bỏ
+            # qua), bên gửi có thể đã bỏ qua `Resume` khi đang tạm dừng; đồng bộ lại ngay để
+            # tránh treo cả hai phía.
+            if isinstance(t, _Recv) and t.phase is _Phase.RUNNING and peer.control is not None and t.created:
+                self._apply_resume(peer, t, now, notify_peer=False)
             return
         self._apply_resume(peer, t, now, notify_peer=False)
 

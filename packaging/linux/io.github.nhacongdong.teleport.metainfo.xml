@@ -29,6 +29,11 @@
   </provides>
 
   <releases>
+    <release version="1.14.0" date="2026-12-26">
+      <description>
+        <p>Làm mới giao diện với tông tối than ấm (Than chì mặc định), lưới ảnh chia sẻ 4 cột theo tháng, ghép đôi QR trực tiếp, xóa từng tin nhắn đồng bộ đa nền tảng, chọn nhận một phần, nén zstd-v1, đồng bộ thư mục 1-1, tối ưu hiệu năng truyền đợt 2 và vá lỗi tạm dừng sớm cùng hiển thị 12 bộ màu.</p>
+      </description>
+    </release>
     <release version="1.13.0" date="2026-12-16">
       <description>
         <p>Nâng cấp hiệu năng truyền file qua Wi-Fi với luồng bền vững đa tệp (stream-v1) và đa luồng TCP song song (multi-stream-v1), tối ưu tầng vận chuyển, đĩa và Web Guest HTTP Keep-Alive, chống treo Wi-Fi kèm ưu tiên dây mạng LAN, và gộp trang giới thiệu tĩnh cùng quy trình kiểm thử ổn định hơn.</p>

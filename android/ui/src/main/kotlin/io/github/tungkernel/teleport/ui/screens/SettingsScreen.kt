@@ -411,7 +411,7 @@ private fun SectionNavItem(
     onClick: () -> Unit,
 ) {
     val t = Teleport.tokens
-    val shape = RoundedCornerShape(TeleportDimens.RadiusCard)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusInner)
     Row(
         modifier =
             Modifier
@@ -601,8 +601,29 @@ private fun LazyListScope.devicesPrivacySection(
             }
         }
     }
-    item { SwitchRow(copy.visibleLabel, copy.visibleHint, data.settings.visible, copy, actions.onToggleVisible) }
-    item { SwitchRow(copy.stealthLabel, copy.stealthHint, data.settings.stealth, copy, actions.onToggleStealth) }
+    item {
+        VisibilityModeRow(
+            visible = data.settings.visible,
+            stealth = data.settings.stealth,
+            isEn = data.settings.language == AppSettings.LANG_EN,
+            onSelectMode = { mode ->
+                when (mode) {
+                    VISIBILITY_EVERYONE -> {
+                        actions.onToggleStealth(false)
+                        actions.onToggleVisible(true)
+                    }
+                    VISIBILITY_PAIRED_ONLY -> {
+                        actions.onToggleStealth(false)
+                        actions.onToggleVisible(false)
+                    }
+                    else -> {
+                        actions.onToggleVisible(false)
+                        actions.onToggleStealth(true)
+                    }
+                }
+            },
+        )
+    }
     item {
         SettingRow(
             title = copy.clearAllHistoryTitle,
@@ -626,7 +647,7 @@ private fun TrustedPeerSettingsRow(
     onUnpair: () -> Unit,
 ) {
     val t = Teleport.tokens
-    val shape = RoundedCornerShape(TeleportDimens.RadiusCard)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusCard)
     Row(
         modifier =
             Modifier
@@ -927,7 +948,7 @@ private fun DeviceNameRow(
     val submit = { if (canSave) onSaveName(draft.trim()) }
     SettingRow(title = copy.deviceNameLabel, description = copy.deviceNameHint, below = {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            val shape = RoundedCornerShape(TeleportDimens.RadiusControl)
+            val shape = RoundedCornerShape(TeleportDimens.MobileRadiusControl)
             BasicTextField(
                 value = draft,
                 onValueChange = { draft = it },
@@ -949,4 +970,69 @@ private fun DeviceNameRow(
             PrimaryButton(text = copy.saveLabel, onClick = submit, enabled = canSave)
         }
     })
+}
+
+private const val VISIBILITY_EVERYONE = 0
+private const val VISIBILITY_PAIRED_ONLY = 1
+private const val VISIBILITY_STEALTH = 2
+
+@Composable
+private fun VisibilityModeRow(
+    visible: Boolean,
+    stealth: Boolean,
+    isEn: Boolean,
+    onSelectMode: (Int) -> Unit,
+) {
+    val selected =
+        when {
+            stealth -> VISIBILITY_STEALTH
+            visible -> VISIBILITY_EVERYONE
+            else -> VISIBILITY_PAIRED_ONLY
+        }
+    val options =
+        if (isEn) {
+            listOf(
+                VISIBILITY_EVERYONE to "Everyone",
+                VISIBILITY_PAIRED_ONLY to "Paired only",
+                VISIBILITY_STEALTH to "Hidden",
+            )
+        } else {
+            listOf(
+                VISIBILITY_EVERYONE to "Mọi máy",
+                VISIBILITY_PAIRED_ONLY to "Đã ghép",
+                VISIBILITY_STEALTH to "Ẩn hẳn",
+            )
+        }
+    val desc =
+        when (selected) {
+            VISIBILITY_EVERYONE ->
+                if (isEn) {
+                    "Visible to nearby devices on the same Wi-Fi for quick pairing."
+                } else {
+                    "Mọi máy cùng Wi-Fi có thể nhìn thấy thiết bị này trên Radar để ghép đôi."
+                }
+            VISIBILITY_PAIRED_ONLY ->
+                if (isEn) {
+                    "Hidden from unknown devices; paired devices can still connect automatically."
+                } else {
+                    "Máy lạ không thấy thiết bị này khi tìm; chỉ máy đã ghép đôi kết nối được."
+                }
+            else ->
+                if (isEn) {
+                    "Stops local discovery broadcasts completely. Paired devices connect via known IP."
+                } else {
+                    "Tắt hoàn toàn phát tín hiệu trong mạng nội bộ. Máy đã ghép chỉ kết nối khi biết IP."
+                }
+        }
+    SettingRow(
+        title = if (isEn) "Visibility on local network" else "Hiển thị trên mạng nội bộ",
+        description = desc,
+        below = {
+            SegmentedControl(
+                options = options,
+                selected = selected,
+                onSelect = onSelectMode,
+            )
+        },
+    )
 }

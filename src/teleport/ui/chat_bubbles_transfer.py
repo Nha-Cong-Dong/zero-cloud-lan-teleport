@@ -30,6 +30,7 @@ from teleport.ui.chat_bubbles_base import (
     _Bubble,
     _button,
     _format_file_list,
+    _icon_action,
     _label,
     _peer_text,
     _routed_subfolder,
@@ -39,6 +40,7 @@ from teleport.ui.chat_bubbles_base import (
     clock_text,
     file_icon,
     files_text,
+    full_timestamp_text,
     set_tone,
 )
 from teleport.ui.offer import OfferEntry, OfferPhase
@@ -217,6 +219,8 @@ class OfferPanel(QWidget):
             return
         self._answered = True
         bubble = self.parentWidget()
+        while bubble is not None and not isinstance(bubble, _Bubble):
+            bubble = bubble.parentWidget()
         if bubble is not None:
             bubble.setFocus(Qt.FocusReason.OtherFocusReason)  # nút sắp tắt rồi bị gỡ
         self.accept_button.setEnabled(False)
@@ -304,37 +308,36 @@ class TransferBubble(_Bubble):
         self.files_list_label = _label(wrap=True, caption=True, tone="muted")
         self.files_list_label.setObjectName("bubbleFilesList")
         self.files_list_label.setVisible(False)
-        self.open_file_button = _button(self)
+        self.open_file_button = _icon_action("document", self)
         self.open_file_button.setObjectName("openFileBubbleButton")
         self.open_file_button.clicked.connect(self.open_file_clicked)
         self.open_file_button.setVisible(False)
-        self.open_button = _button(self)
+        self.open_button = _icon_action("folder_open", self)
         self.open_button.clicked.connect(self.open_clicked)
-        self.resend_button = _button(self)
+        self.resend_button = _button(self, accent=True)
         self.resend_button.clicked.connect(self._on_resend)
-        self.change_dir_button = _button(self)
+        self.change_dir_button = _button(self, accent=True)
         self.change_dir_button.setObjectName("changeReceiveDirBubbleButton")
         self.change_dir_button.clicked.connect(self.change_dir_clicked)
-        self.files_toggle_button = _button(self)
+        self.files_toggle_button = _icon_action("more_horizontal", self)
         self.files_toggle_button.setObjectName("toggleFilesBubbleButton")
         self.files_toggle_button.clicked.connect(self._toggle_file_list)
         self.files_toggle_button.setVisible(False)
-        self.receipt_button = _button(self)
+        self.receipt_button = _icon_action("document_pdf", self)
         self.receipt_button.setObjectName("exportReceiptBubbleButton")
         self.receipt_button.clicked.connect(self.export_receipt_clicked)
         self.receipt_button.setVisible(False)
         self._actions_bar = QWidget(self)
         self._actions_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         buttons = QHBoxLayout(self._actions_bar)
-        buttons.setContentsMargins(0, 2, 0, 0)
-        buttons.setSpacing(theme.SPACING[1])
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.setSpacing(6)
         buttons.addWidget(self.open_file_button)
         buttons.addWidget(self.open_button)
         buttons.addWidget(self.resend_button)
         buttons.addWidget(self.change_dir_button)
         buttons.addWidget(self.files_toggle_button)
         buttons.addWidget(self.receipt_button)
-        buttons.addStretch(1)
         self.extension_slot = QVBoxLayout()
         self.extension_slot.setContentsMargins(0, 0, 0, 0)
         body = self.body()
@@ -343,8 +346,8 @@ class TransferBubble(_Bubble):
         body.addWidget(self.detail_label)
         body.addWidget(self.sparkline)
         body.addWidget(self.files_list_label)
-        body.addWidget(self._actions_bar)
         body.addLayout(self.extension_slot)
+        self.set_side_actions(self._actions_bar)
         self.icon_label.set_icon("document")
         self._render()
 
@@ -820,9 +823,11 @@ class TransferBubble(_Bubble):
             return  # `ChatBubble.__init__` gọi trước khi lớp con dựng xong
         title = self._title()
         self.title_label.set_full_text(title)
-        when = clock_text(self.at)
         size = texts.format_size(max(0, self.total_bytes))
-        self.size_label.setText(f"{size} · {when}" if when else size)
+        self.size_label.setText(size)
+        hover_ts = full_timestamp_text(self.at)
+        tip_parts = [p for p in (size if self._has_thumb else "", hover_ts) if p]
+        self.setToolTip(" · ".join(tip_parts))
         names = self.info.names if self.info is not None else self.offer_names
         self.icon_label.set_icon(file_icon(names, self.file_count))
         self.progress_bar.setAccessibleName(t("Chat", "Tiến độ"))
@@ -847,6 +852,8 @@ class TransferBubble(_Bubble):
         self._update_file_list()
         self._update_receipt()
         self._sync_actions_bar()
+        self._sync_thumb_header()
+        self._sync_warm_mono_palette()
 
     def _sync_actions_bar(self) -> None:
         any_btn = any(
@@ -936,6 +943,16 @@ class TransferBubble(_Bubble):
         if self.saved_paths:
             return self.saved_paths
         return (self.last_path,) if self.last_path is not None else ()
+
+    def _populate_context_menu(self, menu: object) -> None:
+        if not isinstance(menu, QMenu):
+            return
+        if not self.open_file_button.isHidden():
+            menu.addAction(self.open_file_button.text(), self.open_file_clicked.emit)
+        if not self.open_button.isHidden():
+            menu.addAction(self.open_button.text(), self.open_clicked.emit)
+        if not self.files_toggle_button.isHidden():
+            menu.addAction(self.files_toggle_button.text(), self._toggle_file_list)
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         if (

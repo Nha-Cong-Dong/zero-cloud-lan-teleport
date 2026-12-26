@@ -248,6 +248,8 @@ def test_language_row_moved_from_general_to_appearance(ui):
 
 
 def test_page_forwards_language_theme_accent_signals(ui):
+    from teleport.ui import theme
+
     page = ui.page
     open_section(page, "APPEARANCE")
     settle(ui.qtbot)
@@ -258,13 +260,15 @@ def test_page_forwards_language_theme_accent_signals(ui):
     combo.activated.emit(index)
     mode_buttons(page)[2].click()
     swatch(page, "violet").click()
-    swatch(page, "mint").click()
+    swatch(page, theme.DEFAULT_ACCENT).click()
     assert ui.spy.of("language_selected") == ["vi"]
     assert ui.spy.of("theme_selected") == ["dark"]
     assert ui.spy.of("accent_selected") == ["violet", None]
 
 
 def test_set_values_sets_theme_and_accent_without_signal(ui):
+    from teleport.ui import theme
+
     page = ui.page
     page.set_values(snapshot(theme="dark", accent="rose"))
     settle(ui.qtbot)
@@ -272,7 +276,7 @@ def test_set_values_sets_theme_and_accent_without_signal(ui):
     assert checked_accent(page) == "rose"
     page.set_values(snapshot(theme="light", accent="khong_co"))
     assert checked_mode(page) == "light"
-    assert checked_accent(page) == "mint", "mã lạ hiện màu mặc định"
+    assert checked_accent(page) == theme.DEFAULT_ACCENT, "mã lạ hiện màu mặc định"
     assert ui.spy.log == []
 
 
@@ -555,7 +559,7 @@ def test_mint_choice_saves_none_and_applies_default(env):
     env.start()
     assert theme.current_accent() == "rose"
     env.trace.clear()
-    swatch(env.page, "mint").click()
+    swatch(env.page, theme.DEFAULT_ACCENT).click()
     env.host.run_calls()
     settle(env.qtbot)
     assert node_writes(env.trace) == [{"accent": None}]

@@ -95,7 +95,7 @@ class LocalFileSource(
             Filenames.prepareOutgoingRelPath(rawRelPath)
         }
     override val size: Long = if (isDir) 0L else file.length()
-    override val mtimeSec: Long = (file.lastModified() / MILLIS_PER_SEC).coerceAtLeast(0L)
+    override val mtimeSec: Long = file.lastModified().coerceAtLeast(0L)
     override val persistenceDescriptor: SendSourceDescriptor =
         SendSourceDescriptor(SendSourceDescriptor.KIND_FILE, file.absolutePath)
 
@@ -130,7 +130,7 @@ class LocalFileSource(
             return false
         }
         val currentSize = file.length()
-        val currentMtime = (file.lastModified() / MILLIS_PER_SEC).coerceAtLeast(0L)
+        val currentMtime = file.lastModified().coerceAtLeast(0L)
         return currentSize == size && currentMtime == mtimeSec
     }
 
@@ -143,10 +143,6 @@ class LocalFileSource(
     private fun closeLocked() {
         runCatching { openRaf?.close() }
         openRaf = null
-    }
-
-    companion object {
-        private const val MILLIS_PER_SEC = 1_000L
     }
 }
 

@@ -122,7 +122,7 @@ private fun OnboardingBrandHeader(copy: UiCopy) {
         modifier =
             Modifier
                 .size(64.dp)
-                .clip(RoundedCornerShape(TeleportDimens.RadiusBlock))
+                .clip(RoundedCornerShape(TeleportDimens.MobileRadiusBlock))
                 .background(ONBOARDING_LOGO_BG),
         contentAlignment = Alignment.Center,
     ) {
@@ -153,7 +153,7 @@ private fun OnboardingNameField(
         title = copy.deviceNameLabel,
         description = copy.deviceNameHint,
         below = {
-            val shape = RoundedCornerShape(TeleportDimens.RadiusControl)
+            val shape = RoundedCornerShape(TeleportDimens.MobileRadiusControl)
             BasicTextField(
                 value = nameDraft,
                 onValueChange = onNameChange,

@@ -977,11 +977,6 @@ FITS_KNOWN_GAPS: dict[str, str] = {
         "(OfferPanel) bị cắt chữ English (“Always accept from this device”); kiểm: nút/ô một dòng "
         "sizeHint ≤ width; file chủ `ui/chat_bubbles.py` (G4/F5); Windows thật xanh"
     ),
-    "chat_clipboard_note": (
-        "E1c-2: chỉ khi chữ thân dùng font thay thế (offscreen, chưa nạp font điểm nhấn): nhãn "
-        "`clipboardNoteTitle` không xuống dòng nên luồng chat cuộn ngang ở English; kiểm: vùng cuộn không "
-        "cuộn ngang; file chủ `ui/chat_bubbles.py` (G4/F5); Windows thật xanh"
-    ),
 }
 
 

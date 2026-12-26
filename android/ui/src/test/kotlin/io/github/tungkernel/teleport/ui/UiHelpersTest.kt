@@ -98,14 +98,14 @@ class UiHelpersTest {
             val light = colorSchemeFor(lightTokens)
             val dark = colorSchemeFor(darkTokens)
             assertEquals(0xFFFAF7F2.toInt(), light.background.toArgb())
-            assertEquals(0xFF141416.toInt(), dark.background.toArgb())
+            assertEquals(0xFF1B1A14.toInt(), dark.background.toArgb())
             assertEquals(lightTokens.accentStrong, light.primary)
             assertEquals(lightTokens.bubbleOut, lightTokens.accentSubtle)
             assertTrue(light.primary != dark.primary)
             assertTrue(accentLabelFor(copyForLanguage(AppSettings.LANG_VI), accent).isNotBlank())
         }
-        // Mã lạ về bộ mặc định `mint`.
-        assertEquals(teleportTokens(false, AppSettings.ACCENT_MINT), teleportTokens(false, "khong-co"))
+        // Mã lạ về bộ mặc định (`graphite`).
+        assertEquals(teleportTokens(false, AppSettings.DEFAULT_ACCENT), teleportTokens(false, "khong-co"))
         assertEquals(0xFF1E7F61.toInt(), teleportTokens(false, AppSettings.ACCENT_MINT).accentStrong.toArgb())
     }
 

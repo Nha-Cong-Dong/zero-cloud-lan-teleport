@@ -193,7 +193,13 @@ def _handle(self: ChatView, update: TransferUpdate) -> None:
             elif existing.file_count > 1 and existing.saved_paths:
                 img_paths = [p for p in existing.saved_paths if is_thumbnailable(p)]
                 if len(img_paths) >= 2:
-                    self._request_bubble_grid_thumbs(existing, img_paths)
+                    self._request_bubble_grid_thumbs(
+                        existing,
+                        img_paths,
+                        total_hint=existing.file_count
+                        if len(img_paths) == len(existing.saved_paths)
+                        else None,
+                    )
     elif isinstance(update, TransferFinished):
         if update.result is TransferResult.SUSPENDED:
             return  # chỉ khi host dừng: giữ bong bóng như cũ
@@ -488,7 +494,7 @@ def load_history(
                 else:
                     cand_paths = []
                 if len([p for p in cand_paths if p.is_absolute() and is_thumbnailable(p)]) >= 2:
-                    self._request_bubble_grid_thumbs(bubble, cand_paths)
+                    self._request_bubble_grid_thumbs(bubble, cand_paths, total_hint=item.file_count)
             batch.append((bubble, self._next_seq()))
         if batch:
             thread.add_many(batch)

@@ -438,8 +438,9 @@ class _Prompt:
         self.files_label = PeerTextLabel(wrap=False, object_name="offerFiles")
         self.select_files_btn = QPushButton()
         self.select_files_btn.setObjectName("offerSelectFiles")
-        self.select_files_btn.setFlat(True)
+        self.select_files_btn.setProperty("bubbleAction", "true")
         self.select_files_btn.setAutoDefault(False)
+        self.select_files_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.select_files_btn.setVisible(len(self.offer.files) >= 2)
         self.select_files_btn.clicked.connect(self._toggle_file_picker)
 
@@ -552,9 +553,9 @@ class _Prompt:
         self.files_label.setText("\n".join(lines))
         t = QCoreApplication.translate
         if self.file_picker_scroll.isVisible():
-            self.select_files_btn.setText(t("Offer", "Thu gọn danh sách tệp"))
+            self.select_files_btn.setText(t("Offer", "Thu gọn danh sách file"))
         else:
-            self.select_files_btn.setText(t("Offer", "Chọn tệp cụ thể…"))
+            self.select_files_btn.setText(t("Offer", "Chọn file cụ thể…"))
         self.note_label.setText(disconnected_text(_peer_of(self.offer)))
         self.change_button.setText(change_text())
         self.change_button.setAccessibleName(change_name())

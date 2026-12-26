@@ -244,35 +244,35 @@ class Tokens:
 
 
 # (sáng, tối) cho từng token trung tính; cùng `_ACCENTS[mã]`, thiếu hay thừa tên so với `Tokens` thì
-# `tokens()` ném TypeError.
+# `tokens()` ném TypeError. Chế độ tối dùng nền than ấm dịu mắt thay cho đen gắt.
 _TOKENS: dict[str, tuple[str, str]] = {
-    "surface": ("#FAF7F2", "#141416"),
-    "surface_raised": ("#FFFFFF", "#1D1D20"),
-    "sidebar": ("#F4EFEA", "#0F0F11"),
-    "selected": ("#E8E0D5", "#2B2B2F"),
-    "border": ("#E6DFD5", "#2D2D32"),
-    "border_strong": ("#786958", "#7A7A82"),
-    "text": ("#241E1A", "#F0F0F2"),
-    "text_muted": ("#665B4E", "#B0B0B8"),
-    "bubble_in": ("#FFFFFF", "#1D1D20"),
-    "track": ("#E8E0D5", "#2B2B2F"),
-    "offline": ("#75685B", "#8E8E96"),
-    "success": ("#1B6E4E", "#85EDCA"),
-    "success_bg": ("#E5F8F0", "#172E25"),
-    "warning": ("#8A5A00", "#F3C77C"),
-    "warning_bg": ("#FBEFD5", "#332815"),
+    "surface": ("#FAF7F2", "#1B1A14"),
+    "surface_raised": ("#FFFFFF", "#26251D"),
+    "sidebar": ("#F4EFEA", "#15140F"),
+    "selected": ("#E8E0D5", "#333127"),
+    "border": ("#E6DFD5", "#38362B"),
+    "border_strong": ("#786958", "#868173"),
+    "text": ("#241E1A", "#F2F0E8"),
+    "text_muted": ("#665B4E", "#BBB6A7"),
+    "bubble_in": ("#FFFFFF", "#2C2B23"),
+    "track": ("#E8E0D5", "#343228"),
+    "offline": ("#75685B", "#9B9687"),
+    "success": ("#1B6E4E", "#8AE5C3"),
+    "success_bg": ("#E5F8F0", "#1B3027"),
+    "warning": ("#8A5A00", "#F4CB80"),
+    "warning_bg": ("#FBEFD5", "#352B17"),
     "danger": ("#B5384D", "#FDAAB3"),
-    "danger_bg": ("#FDECEE", "#381E23"),
+    "danger_bg": ("#FDECEE", "#3A2125"),
 }
 
 # Bảy token nhấn (sáng, tối) của từng bộ màu nhấn, theo bảng spec D6 mục 2.3; `bubble_out` =
-# `accent_subtle`. `mint` là bộ gốc của spec A1.
+# `accent_subtle`. `graphite` (đá trung tính dịu mắt) là bộ mặc định.
 _ACCENTS: dict[str, dict[str, tuple[str, str]]] = {
     "mint": {
         "accent": ("#BFEBD9", "#2B5A4A"),
         "accent_hover": ("#AEE3CD", "#25503F"),
         "accent_pressed": ("#9DDBC1", "#204636"),
-        "accent_text": ("#0B5E47", "#A3E6CB"),
+        "accent_text": ("#0B5E47", "#A8EBD0"),
         "accent_strong": ("#1E7F61", "#5CC9A0"),
         "accent_subtle": ("#D9F2E6", "#21443A"),
         "bubble_out": ("#D9F2E6", "#21443A"),
@@ -281,7 +281,7 @@ _ACCENTS: dict[str, dict[str, tuple[str, str]]] = {
         "accent": ("#C7DFF7", "#24476A"),
         "accent_hover": ("#B5D3F2", "#1F3E5D"),
         "accent_pressed": ("#A3C7ED", "#1A3550"),
-        "accent_text": ("#0B4F86", "#A9CFF5"),
+        "accent_text": ("#0B4F86", "#ADD3F8"),
         "accent_strong": ("#1F6FB2", "#6AAEEB"),
         "accent_subtle": ("#DDEBF9", "#1F3A55"),
         "bubble_out": ("#DDEBF9", "#1F3A55"),
@@ -290,7 +290,7 @@ _ACCENTS: dict[str, dict[str, tuple[str, str]]] = {
         "accent": ("#DCD3F5", "#43356E"),
         "accent_hover": ("#CFC3F0", "#3B2F61"),
         "accent_pressed": ("#C2B3EB", "#332854"),
-        "accent_text": ("#4B2E91", "#CFC0F7"),
+        "accent_text": ("#4B2E91", "#D4C6FA"),
         "accent_strong": ("#6A4BC4", "#A68CF0"),
         "accent_subtle": ("#EAE4F9", "#352A55"),
         "bubble_out": ("#EAE4F9", "#352A55"),
@@ -299,7 +299,7 @@ _ACCENTS: dict[str, dict[str, tuple[str, str]]] = {
         "accent": ("#F6CFD8", "#6A2A3D"),
         "accent_hover": ("#F1BDCA", "#5E2536"),
         "accent_pressed": ("#ECABBC", "#52202F"),
-        "accent_text": ("#8A1F43", "#F7B9CA"),
+        "accent_text": ("#8A1F43", "#F9BFCF"),
         "accent_strong": ("#B23A62", "#EE7D9E"),
         "accent_subtle": ("#FAE1E7", "#4F2330"),
         "bubble_out": ("#FAE1E7", "#4F2330"),
@@ -308,23 +308,23 @@ _ACCENTS: dict[str, dict[str, tuple[str, str]]] = {
         "accent": ("#F6DFB0", "#5C4417"),
         "accent_hover": ("#F1D398", "#503B14"),
         "accent_pressed": ("#ECC780", "#443211"),
-        "accent_text": ("#6B4300", "#F5D08A"),
+        "accent_text": ("#6B4300", "#F7D490"),
         "accent_strong": ("#9A6200", "#E0A845"),
         "accent_subtle": ("#FAEBCB", "#45361A"),
         "bubble_out": ("#FAEBCB", "#45361A"),
     },
     "graphite": {
-        "accent": ("#DED8CE", "#4A433A"),
-        "accent_hover": ("#D3CCC0", "#413B33"),
-        "accent_pressed": ("#C8C0B2", "#38332C"),
-        "accent_text": ("#3A342C", "#E6DED1"),
-        "accent_strong": ("#5E564B", "#B5AA98"),
-        "accent_subtle": ("#ECE7DF", "#3A342D"),
-        "bubble_out": ("#ECE7DF", "#3A342D"),
+        "accent": ("#DED8CE", "#4E4A3E"),
+        "accent_hover": ("#D3CCC0", "#444036"),
+        "accent_pressed": ("#C8C0B2", "#3B372E"),
+        "accent_text": ("#3A342C", "#EAE2D5"),
+        "accent_strong": ("#5E564B", "#C6BEA8"),
+        "accent_subtle": ("#ECE7DF", "#3B382F"),
+        "bubble_out": ("#ECE7DF", "#3B382F"),
     },
 }
 
-DEFAULT_ACCENT = "mint"
+DEFAULT_ACCENT = "graphite"
 ACCENTS: tuple[str, ...] = tuple(_ACCENTS)  # thứ tự hiển thị trong Cài đặt
 ACCENT_TOKENS = (
     "accent",
@@ -640,12 +640,25 @@ class _FocusUXFilter(QObject):
                 if cb is not None:
                     cb.setText(text)
 
-            _add(
+            copy_act = _add(
                 t("Theme", "Sao chép"),
                 QKeySequence.StandardKey.Copy,
                 enabled=bool(copy_val),
                 slot=_copy_lbl,
             )
+            parent = target.parentWidget()
+            extend = None
+            while parent is not None:
+                cand = getattr(parent, "extend_text_context_menu", None)
+                if callable(cand):
+                    extend = cand
+                    break
+                parent = parent.parentWidget()
+            if extend is not None:
+                from teleport.ui import icons as _icons
+
+                tok = tokens_for(target)
+                copy_act.setIcon(_icons.icon("copy", 20, tok.text, tok.text_muted))
             menu.addSeparator()
             _add(
                 t("Theme", "Chọn tất cả"),
@@ -653,9 +666,7 @@ class _FocusUXFilter(QObject):
                 enabled=bool(raw),
                 slot=lambda _=False, lbl=target: lbl.setSelection(0, len(lbl.text())),
             )
-            parent = target.parentWidget()
-            extend = getattr(parent, "extend_text_context_menu", None) if parent is not None else None
-            if callable(extend):
+            if extend is not None:
                 extend(menu)
         else:
             read_only = target.isReadOnly()
@@ -870,6 +881,23 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
             f'QPushButton[bubbleAction="true"][{MOUSE_FOCUS_PROPERTY}="true"]:focus {{'
             f" border-color: {t.border.name()}; }}"
         ),
+        f'QToolButton[sideCircleAction="true"] {{ background: {t.surface_raised.name()};'
+        f" border: 1px solid {t.border.name()}; border-radius: 14px; padding: 0px; }}"
+        f'QToolButton[sideCircleAction="true"]:hover {{ background: {t.selected.name()};'
+        f" border-color: {t.border_strong.name()}; }}"
+        f'QToolButton[sideCircleAction="true"]:pressed {{ background: {t.border.name()}; }}',
+        f'QPushButton[bubbleLink="true"] {{ background: transparent; border: 1px solid transparent;'
+        f" border-radius: 4px; padding: 2px 6px; color: {t.text_muted.name()}; font-weight: 500; }}",
+        f'QPushButton[bubbleLink="true"][bubbleLinkAccent="true"] {{ color: {t.accent_text.name()}; }}',
+        f'QPushButton[bubbleLink="true"]:hover {{ background: {t.selected.name()};'
+        f" color: {t.accent_text.name()}; }}",
+        f'QPushButton[bubbleLink="true"]:pressed {{ background: {t.border.name()};'
+        f" color: {t.text.name()}; }}",
+        f'QPushButton[bubbleLink="true"]:focus {{ border-color: {ring}; color: {t.accent_text.name()}; }}',
+        (
+            f'QPushButton[bubbleLink="true"][{MOUSE_FOCUS_PROPERTY}="true"]:focus {{'
+            " border-color: transparent; }"
+        ),
         f"#emptyActionButton {{ background-color: {colors['normal'][1].name()};"
         f" color: {colors['normal'][0].name()}; border: 2px solid {edge}; border-radius: {RADIUS_CARD}px;"
         " padding: 8px 28px; font-weight: 600; }",
@@ -886,6 +914,14 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
     }
     lines += [
         f'QLabel[{TONE_PROPERTY}="{name}"] {{ color: {color.name()}; }}' for name, color in tones.items()
+    ]
+    light_tok = tokens(False)
+    lines += [
+        f'QLabel[onLightOut="true"] {{ color: {t.surface.name()}; }}',
+        f'QLabel[onLightOut="muted"] {{ color: {blend(t.surface, t.text, 0.30).name()}; }}',
+        f'QLabel[onLightOut="danger"] {{ color: {light_tok.danger.name()}; }}',
+        f'QLabel[onLightOut="success"] {{ color: {light_tok.success.name()}; }}',
+        f'QLabel[onLightOut="accent"] {{ color: {light_tok.accent_text.name()}; }}',
     ]
     surface = f"QFrame[{SURFACE_PROPERTY}="
     border = t.border.name()
@@ -940,11 +976,11 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
         (
             f'QMenu[{MENU_PROPERTY}="true"] {{ background-color: {t.surface_raised.name()};'
             f" color: {t.text.name()}; border: 1px solid {blend(t.border, t.border_strong, 0.45).name()};"
-            f" border-radius: {RADIUS_CARD}px; padding: 4px; }}"
+            " border-radius: 12px; padding: 6px; }"
         ),
         (
             f'QMenu[{MENU_PROPERTY}="true"]::item {{ background: transparent; color: {t.text.name()};'
-            f" border-radius: {RADIUS_CONTROL}px; padding: 6px 18px 6px 14px; margin: 1px 0px; }}"
+            f" border-radius: {RADIUS_CARD}px; padding: 7px 18px 7px 12px; margin: 1px 0px; }}"
         ),
         (
             f'QMenu[{MENU_PROPERTY}="true"]::item:selected'
@@ -958,16 +994,16 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
         (
             f'QPlainTextEdit[{CHAT_INPUT_PROPERTY}="true"] {{'
             f" background-color: {t.surface_raised.name()}; color: {t.text.name()};"
-            f" border: 1px solid {t.border_strong.name()};"
-            f" border-radius: {RADIUS_CONTROL}px; padding: 3px 8px; }}"
+            f" border: 1px solid {t.border.name()};"
+            " border-radius: 17px; padding: 5px 14px; }"
         ),
         (
             f'QPlainTextEdit[{CHAT_INPUT_PROPERTY}="true"]:focus {{'
-            f" border: 2px solid {ring}; padding: 2px 7px; }}"
+            f" border: 2px solid {ring}; padding: 4px 13px; }}"
         ),
         (
             f'QPlainTextEdit[{CHAT_INPUT_PROPERTY}="true"][{MOUSE_FOCUS_PROPERTY}="true"]:focus {{'
-            f" border: 1px solid {edge}; padding: 3px 8px; }}"
+            f" border: 1px solid {t.border_strong.name()}; padding: 5px 14px; }}"
         ),
         (
             f'QPlainTextEdit[{CHAT_INPUT_PROPERTY}="true"]:disabled {{'

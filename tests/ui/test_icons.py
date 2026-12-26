@@ -51,6 +51,7 @@ SPEC_NAMES = frozenset(
         "globe", "lock_closed", "arrow_swap", "wrench",
         "color",  # spec D6: icon mục “Giao diện” của Cài đặt
         "phone", "share_android",  # nguồn biểu tượng dùng chung cho Android v2.1.0
+        "qr_code",  # mã QR ghép đôi & quét QR dùng chung Desktop/Android
     }
 )  # fmt: skip
 # Tên có dấu † trong spec: thêm bản 24 px.
@@ -120,10 +121,10 @@ def assert_tinted(pixmap: QPixmap, color: QColor, label: str = "") -> None:
 # =================================================================================================
 
 
-def test_spec_lists_45_names_and_50_files():
-    """Tự kiểm bảng: A2 (42 tên, 47 file), D6 (`color`) và Android (`phone`, `share_android`)."""
-    assert len(SPEC_NAMES) == 45
-    assert len(ALL_PAIRS) == 50
+def test_spec_lists_46_names_and_51_files():
+    """Tự kiểm bảng: A2 (42 tên, 47 file), D6 (`color`) và Android (`phone`, `share_android`, `qr_code`)."""
+    assert len(SPEC_NAMES) == 46
+    assert len(ALL_PAIRS) == 51
 
 
 def test_every_spec_icon_has_its_svg_file():

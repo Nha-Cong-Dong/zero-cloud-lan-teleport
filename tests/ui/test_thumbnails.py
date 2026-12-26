@@ -103,7 +103,13 @@ def test_quick_preview_dialog_and_bubble_thumbnail_click(qapp, qtbot, tmp_path):
     dlg.resize(520, 380)
     pix = dlg.image_label.pixmap()
     assert pix is not None and not pix.isNull()
-    assert "pic.png" in dlg.name_label.text()
+    assert not dlg.name_label.isVisible()
+    assert not dlg.info_panel.isVisible()
+    assert "pic.png" in dlg.info_details_label.text()
+    dlg.info_button.click()
+    assert dlg.info_panel.isVisible()
+    dlg.toggle_info_panel()
+    assert not dlg.info_panel.isVisible()
 
     dlg.open_button.click()
     assert opened == [img_path]
@@ -158,8 +164,9 @@ def test_quick_preview_zoom_and_fullscreen(qapp, qtbot, tmp_path):
     assert not dlg.reveal_button.isVisible()
     assert not dlg.prev_button.isVisible()
     assert not dlg.next_button.isVisible()
-    assert "PNG" in dlg.meta_label.text()
-    assert "400 × 300" in dlg.meta_label.text()
+    assert "PNG" in dlg.info_details_label.text()
+    assert "400 × 300" in dlg.info_details_label.text()
+    assert dlg.meta_label.text() == ""
     assert dlg.zoom_factor == 1.0
     base_w = dlg.image_label.pixmap().width()
 
@@ -200,17 +207,17 @@ def test_quick_preview_zoom_and_fullscreen(qapp, qtbot, tmp_path):
     # Xoay phải bằng nút và phím R -> đổi kích thước ảnh + copy đúng ảnh đã xoay
     dlg.rotate_button.click()
     assert dlg.rotation_degrees == 90
-    assert "300 × 400" in dlg.meta_label.text()
+    assert "300 × 400" in dlg.info_details_label.text()
 
     r_ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_R, Qt.KeyboardModifier.NoModifier)
     dlg.keyPressEvent(r_ev)
     assert r_ev.isAccepted()
     assert dlg.rotation_degrees == 180
-    assert "400 × 300" in dlg.meta_label.text()
+    assert "400 × 300" in dlg.info_details_label.text()
 
     dlg.rotate_button.click()
     assert dlg.rotation_degrees == 270
-    assert "300 × 400" in dlg.meta_label.text()
+    assert "300 × 400" in dlg.info_details_label.text()
 
     # Bật toàn màn hình rồi bấm Esc để thoát toàn màn hình (không đóng cửa sổ)
     dlg.fullscreen_button.click()
@@ -281,7 +288,7 @@ def test_quick_preview_gallery_navigation_and_reveal(qapp, qtbot, tmp_path):
     assert dlg.prev_button.isEnabled()
     assert dlg.next_button.isEnabled()
     assert "2 / 3" in dlg.meta_label.text()
-    assert "320 × 240" in dlg.meta_label.text()
+    assert "320 × 240" in dlg.info_details_label.text()
 
     right_ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier)
     dlg.keyPressEvent(right_ev)

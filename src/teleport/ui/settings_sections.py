@@ -5,9 +5,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QPushButton,
     QScrollArea,
@@ -199,9 +201,23 @@ def _build_devices(self: SettingsPage) -> None:
     layout.addStretch(1)
 
 
+def _sub_heading(parent: QWidget, object_name: str) -> QLabel:
+    lbl = _plain(parent, object_name=object_name)
+    lbl.setProperty(theme.TONE_PROPERTY, "muted")
+    font = theme.font_for(theme.TextStyle.CAPTION, lbl.font())
+    font.setWeight(QFont.Weight.DemiBold)
+    lbl.setFont(font)
+    lbl.setContentsMargins(2, theme.SPACING[2], 0, 0)
+    return lbl
+
+
 def _build_advanced(self: SettingsPage) -> None:
     adv_content = self._section_contents[Section.ADVANCED]
     adv_layout = self._section_layouts[Section.ADVANCED]
+
+    # Chia mục Nâng cao thành 3 nhóm rõ ràng (Truyền file · Tự động hóa · Chẩn đoán & Ứng dụng)
+    self.adv_transfer_heading = _sub_heading(adv_content, "advTransferHeading")
+    adv_layout.addWidget(self.adv_transfer_heading)
 
     # Các tùy chọn chuyên sâu gom vào mục Nâng cao để người dùng phổ thông không bị rối.
     self.stealth_row = self._row(Section.ADVANCED, "stealthRow")
@@ -264,6 +280,9 @@ def _build_advanced(self: SettingsPage) -> None:
     self.delta_switch.clicked.connect(self._on_delta_clicked)
     self.delta_row.set_control(self.delta_switch)
 
+    self.adv_automation_heading = _sub_heading(adv_content, "advAutomationHeading")
+    adv_layout.addWidget(self.adv_automation_heading)
+
     self.routing_row = self._row(Section.ADVANCED, "routingRulesRow")
     self.add_routing_button = QPushButton(self.routing_row)
     self.add_routing_button.setObjectName("addRoutingRuleButton")
@@ -318,6 +337,9 @@ def _build_advanced(self: SettingsPage) -> None:
     self._watch_layout.setSpacing(ROW_SPACING)
     self.watch_list.setVisible(False)
     adv_layout.addWidget(self.watch_list)
+
+    self.adv_diag_heading = _sub_heading(adv_content, "advDiagHeading")
+    adv_layout.addWidget(self.adv_diag_heading)
 
     self.verify_receipt_row = self._row(Section.ADVANCED, "verifyReceiptRow")
     self.verify_receipt_button = QPushButton(self.verify_receipt_row)

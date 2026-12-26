@@ -62,6 +62,8 @@ nhận”, mô tả là chữ đầy đủ).
 from __future__ import annotations
 
 import contextlib
+import shutil
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
@@ -69,11 +71,14 @@ from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRect, Qt,
 from PySide6.QtGui import (
     QAccessible,
     QAccessibleEvent,
+    QBrush,
     QFont,
     QFontMetrics,
     QGuiApplication,
+    QImage,
     QPainter,
     QPaintEvent,
+    QPixmap,
     QResizeEvent,
     QShowEvent,
 )
@@ -83,6 +88,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu,
     QProgressBar,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QToolTip,
@@ -91,6 +97,7 @@ from PySide6.QtWidgets import (
 )
 
 from teleport.core.display import display_name
+from teleport.core.qr import encode_qr
 from teleport.ui import icons, shortcuts, texts, theme
 from teleport.ui.buttons import AnimatedButton, CopiedFeedback
 from teleport.ui.first_run import FirstRunForm
@@ -289,6 +296,209 @@ def hidden_badge_description() -> str:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ActiveTransferSummary:
+    """Tóm tắt một lượt truyền đang hoạt động để hiện trong Popover Máy này."""
+
+    device_id: str
+    peer_name: str
+    label: str
+    progress_pct: int
+
+
+def _home_qr_pixmap(address: str, *, target_px: int = 148) -> QPixmap:
+    payload = address if address.startswith("teleport://") else f"teleport://{address}"
+    matrix = encode_qr(payload)
+    size = len(matrix)
+    border = 3
+    total = size + 2 * border
+    cell = max(3, target_px // max(1, total))
+    full = total * cell
+    tok = theme.tokens(dark=False)
+    img = QImage(full, full, QImage.Format.Format_RGB32)
+    img.fill(tok.surface_raised)
+    painter = QPainter(img)
+    try:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(tok.text))
+        for r, row in enumerate(matrix):
+            for c, on in enumerate(row):
+                if on:
+                    painter.drawRect((c + border) * cell, (r + border) * cell, cell, cell)
+    finally:
+        painter.end()
+    return QPixmap.fromImage(img).scaled(
+        target_px,
+        target_px,
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.FastTransformation,
+    )
+
+
+class ThisDevicePopover(QFrame):
+    """Popover nổi gắn vào thẻ Máy này: QR ghép đôi, IP, dung lượng trống, lượt truyền và thao tác nhanh."""
+
+    copy_requested = Signal()
+    pause_toggled = Signal(bool)
+    hidden_toggled = Signal(bool)
+    open_folder_requested = Signal()
+    transfer_device_clicked = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        self.setObjectName("thisDevicePopover")
+        self.setProperty(theme.SURFACE_PROPERTY, "card")
+        self.setFixedWidth(316)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(theme.SPACING[3], theme.SPACING[3], theme.SPACING[3], theme.SPACING[3])
+        root.setSpacing(theme.SPACING[2])
+
+        self.title_label = _static_label("thisDevicePopoverTitle", self)
+        title_font = theme.font_for(theme.TextStyle.SECTION, self.title_label.font())
+        title_font.setBold(True)
+        self.title_label.setFont(title_font)
+        root.addWidget(self.title_label)
+
+        self.qr_label = QLabel(self)
+        self.qr_label.setObjectName("thisDevicePopoverQr")
+        self.qr_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.qr_label.setFixedSize(156, 156)
+        root.addWidget(self.qr_label, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        self.qr_hint = _static_label("thisDevicePopoverQrHint", self)
+        self.qr_hint.setWordWrap(True)
+        self.qr_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.qr_hint.setProperty(theme.TONE_PROPERTY, "muted")
+        self.qr_hint.setFont(theme.font_for(theme.TextStyle.CAPTION, self.qr_hint.font()))
+        root.addWidget(self.qr_hint)
+
+        addr_row = QHBoxLayout()
+        addr_row.setSpacing(theme.SPACING[1])
+        self.addr_label = _static_label("thisDevicePopoverAddress", self)
+        mono = theme.font_for(theme.TextStyle.CAPTION, self.addr_label.font())
+        mono.setFamilies(["monospace", "Consolas", "Courier New"])
+        self.addr_label.setFont(mono)
+        self.addr_label.setProperty(theme.TONE_PROPERTY, "accent")
+        self.copy_btn = QPushButton(self)
+        self.copy_btn.setObjectName("thisDevicePopoverCopyBtn")
+        self.copy_btn.clicked.connect(self._on_copy)
+        addr_row.addWidget(self.addr_label, 1)
+        addr_row.addWidget(self.copy_btn, 0)
+        root.addLayout(addr_row)
+
+        self.disk_label = _static_label("thisDevicePopoverDisk", self)
+        self.disk_label.setProperty(theme.TONE_PROPERTY, "muted")
+        self.disk_label.setFont(theme.font_for(theme.TextStyle.CAPTION, self.disk_label.font()))
+        root.addWidget(self.disk_label)
+
+        self.queue_container = QFrame(self)
+        self.queue_container.setObjectName("thisDevicePopoverQueue")
+        self.queue_container.setProperty(theme.SURFACE_PROPERTY, "raised")
+        self._queue_layout = QVBoxLayout(self.queue_container)
+        self._queue_layout.setContentsMargins(
+            theme.SPACING[2], theme.SPACING[2], theme.SPACING[2], theme.SPACING[2]
+        )
+        self._queue_layout.setSpacing(4)
+        self.queue_container.setVisible(False)
+        root.addWidget(self.queue_container)
+
+        actions_row = QHBoxLayout()
+        actions_row.setSpacing(theme.SPACING[1])
+        self.pause_btn = QPushButton(self)
+        self.pause_btn.setObjectName("thisDevicePopoverPauseBtn")
+        self.pause_btn.setCheckable(True)
+        self.pause_btn.clicked.connect(lambda checked: self.pause_toggled.emit(bool(checked)))
+        self.folder_btn = QPushButton(self)
+        self.folder_btn.setObjectName("thisDevicePopoverFolderBtn")
+        self.folder_btn.clicked.connect(self._on_open_folder)
+        actions_row.addWidget(self.pause_btn, 1)
+        actions_row.addWidget(self.folder_btn, 1)
+        root.addLayout(actions_row)
+
+    def _on_copy(self) -> None:
+        self.copy_requested.emit()
+        self.close()
+
+    def _on_open_folder(self) -> None:
+        self.open_folder_requested.emit()
+        self.close()
+
+    def populate(
+        self,
+        *,
+        name: str,
+        address: str | None,
+        receive_dir: Path | None,
+        paused: bool,
+        active_transfers: tuple[ActiveTransferSummary, ...],
+    ) -> None:
+        t = QCoreApplication.translate
+        self.title_label.setText(name or t("Home", "Máy này"))
+        self.qr_hint.setText(t("Home", "Quét mã trên điện thoại để ghép đôi nhanh"))
+        self.copy_btn.setText(t("Home", "Chép"))
+        self.pause_btn.setText(t("Home", "Tiếp tục nhận") if paused else t("Home", "Tạm dừng nhận"))
+        self.pause_btn.setChecked(paused)
+        self.folder_btn.setText(t("Home", "Mở thư mục"))
+        self.folder_btn.setVisible(receive_dir is not None)
+
+        if address:
+            self.addr_label.setText(address)
+            self.addr_label.setVisible(True)
+            self.copy_btn.setVisible(True)
+            try:
+                self.qr_label.setPixmap(_home_qr_pixmap(address, target_px=148))
+                self.qr_label.setVisible(True)
+                self.qr_hint.setVisible(True)
+            except Exception:
+                self.qr_label.setVisible(False)
+                self.qr_hint.setVisible(False)
+        else:
+            self.addr_label.setVisible(False)
+            self.copy_btn.setVisible(False)
+            self.qr_label.setVisible(False)
+            self.qr_hint.setVisible(False)
+
+        disk_text = ""
+        if receive_dir is not None:
+            with contextlib.suppress(OSError):
+                free_bytes = shutil.disk_usage(receive_dir).free
+                disk_text = texts.fill(
+                    t("Home", "Thư mục nhận còn trống {size}"),
+                    size=texts.format_size(free_bytes),
+                )
+        self.disk_label.setText(disk_text)
+        self.disk_label.setVisible(bool(disk_text))
+
+        while self._queue_layout.count():
+            item = self._queue_layout.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.deleteLater()
+        if active_transfers:
+            hdr = _static_label("thisDeviceQueueHeader", self.queue_container)
+            hdr.setFont(theme.font_for(theme.TextStyle.CAPTION, hdr.font()))
+            hdr.setProperty(theme.TONE_PROPERTY, "accent")
+            hdr.setText(t("Home", "Đang truyền (%n lượt)", None, len(active_transfers)))
+            self._queue_layout.addWidget(hdr)
+            for tr in active_transfers[:5]:
+                short_lbl = tr.label if len(tr.label) <= 18 else tr.label[:17] + "…"
+                btn = QPushButton(f"{tr.peer_name} · {short_lbl} ({tr.progress_pct}%)", self.queue_container)
+                btn.setFlat(True)
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.setStyleSheet("text-align: left; padding: 3px 4px;")
+                btn.clicked.connect(lambda _c=False, did=tr.device_id: self._jump(did))
+                self._queue_layout.addWidget(btn)
+            self.queue_container.setVisible(True)
+        else:
+            self.queue_container.setVisible(False)
+        self.adjustSize()
+
+    def _jump(self, device_id: str) -> None:
+        self.transfer_device_clicked.emit(device_id)
+        self.close()
+
+
 class MachineCard(QFrame):
     """Chân cột trái: máy này (tên, địa chỉ, nút chép, huy hiệu trạng thái)."""
 
@@ -296,6 +506,7 @@ class MachineCard(QFrame):
     pause_toggled = Signal(bool)
     hidden_toggled = Signal(bool)
     open_folder_requested = Signal()
+    transfer_device_clicked = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -310,8 +521,10 @@ class MachineCard(QFrame):
         self._hidden = False
         self._copy_value: str | None = None
         self._receive_dir: Path | None = None
+        self._active_transfers: tuple[ActiveTransferSummary, ...] = ()
         self._status_menu_enabled = False
         self._status_menu: QMenu | None = None
+        self._popover: ThisDevicePopover | None = None
 
         self.avatar = DeviceAvatar(
             self,
@@ -348,6 +561,14 @@ class MachineCard(QFrame):
         self.open_folder_button.setObjectName("machineOpenFolderButton")
         self.open_folder_button.clicked.connect(self.open_folder_requested)
         self.open_folder_button.setVisible(False)
+        self.qr_button = IconButton(
+            "qr_code",
+            QCoreApplication.translate("Home", "Mã QR & thông tin máy này"),
+            self,
+        )
+        self.qr_button.setObjectName("machineQrButton")
+        self.qr_button.clicked.connect(self.open_device_popover)
+        self.qr_button.setVisible(False)
         self.badge = StatusBadge(self)
         self.badge.setObjectName("machineBadge")
         self.badge.installEventFilter(self)
@@ -366,9 +587,10 @@ class MachineCard(QFrame):
         text_column.addLayout(address_row)
         badge_row = QHBoxLayout()
         badge_row.setContentsMargins(0, 0, 0, 0)
-        badge_row.setSpacing(theme.SPACING[1])
+        badge_row.setSpacing(theme.SPACING[0])
         badge_row.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignVCenter)
         badge_row.addStretch(1)
+        badge_row.addWidget(self.qr_button, 0, Qt.AlignmentFlag.AlignVCenter)
         badge_row.addWidget(self.open_folder_button, 0, Qt.AlignmentFlag.AlignVCenter)
         text_column.addLayout(badge_row)
         self.text_column = text_column
@@ -444,12 +666,42 @@ class MachineCard(QFrame):
         self._update_badge()
 
     def set_copy_value(self, value: str | None) -> None:
-        """Chuỗi địa chỉ IP để chép qua menu trạng thái hoặc thanh thu gọn (ẩn khỏi mặt tiền)."""
+        """Chuỗi địa chỉ IP để chép qua menu trạng thái, popover QR hoặc thanh thu gọn."""
         value = value or None
         if value != self._copy_value:
             self.copy_feedback.cancel()
         self._copy_value = value
         self.copy_button.setVisible(False)
+        self.qr_button.setVisible(value is not None or bool(self._active_transfers))
+
+    def set_active_transfers(
+        self, items: list[ActiveTransferSummary] | tuple[ActiveTransferSummary, ...]
+    ) -> None:
+        """Cập nhật danh sách lượt truyền đang chạy cho popover tổng quan."""
+        self._active_transfers = tuple(items)
+        self.qr_button.setVisible(self._copy_value is not None or bool(self._active_transfers))
+
+    def open_device_popover(self) -> None:
+        """Mở popover nhanh của thẻ Máy này (mã QR ghép đôi, IP, dung lượng trống, lượt truyền)."""
+        pop = self._popover
+        if pop is None:
+            pop = ThisDevicePopover(self)
+            pop.copy_requested.connect(self._copy)
+            pop.pause_toggled.connect(self.pause_toggled)
+            pop.hidden_toggled.connect(self.hidden_toggled)
+            pop.open_folder_requested.connect(self.open_folder_requested)
+            pop.transfer_device_clicked.connect(self.transfer_device_clicked)
+            self._popover = pop
+        pop.populate(
+            name=self.name_label.text(),
+            address=self._copy_value,
+            receive_dir=self._receive_dir,
+            paused=self._receiving_paused,
+            active_transfers=self._active_transfers,
+        )
+        anchor = self.mapToGlobal(QPoint(12, -pop.height() - 6))
+        pop.move(max(8, anchor.x()), max(8, anchor.y()))
+        pop.show()
 
     def set_receive_dir(self, path: Path | None) -> None:
         """Đặt thư mục nhận hiện tại cho nút mở nhanh trên thẻ Máy này."""
@@ -473,6 +725,7 @@ class MachineCard(QFrame):
         self.name_label.setAccessibleName(caption)
         self._render_copy_button()
         self._update_folder_button()
+        self.qr_button.set_label(t("Home", "Mã QR & thông tin máy này"))
         self._update_badge()
 
     # ---- Bên trong -----------------------------------------------------------------------------

@@ -28,6 +28,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
+    QContextMenuEvent,
     QDrag,
     QFocusEvent,
     QFont,
@@ -61,11 +62,11 @@ from teleport.app.transfers import TransferResult
 from teleport.ui import chat_motion, icons, offer, shell, texts, theme
 from teleport.ui.chat_motion import ThreadMotion, check_fraction, flash_extra, tint_alpha
 from teleport.ui.transfers_view import BAR_MAX
-from teleport.ui.widgets import ChatBubble, bubble_path
+from teleport.ui.widgets import BubbleEmphasis, ChatBubble, bubble_path
 from teleport.ui.widgets import Direction as Side
 
 SEPARATOR_GAP = 3600.0  # giây; cách bong bóng trước ≥ mức này thì có dòng mốc
-BUBBLE_MIN_WIDTH = 260  # px
+BUBBLE_MIN_WIDTH = 216  # px
 _ICON = 20  # px, icon loại file
 _STATUS_ICON = 16  # px, icon trạng thái (pixmap 20 thu vào)
 _FOCUS_INSET = 3  # px, vòng tiêu điểm thụt vào trong bong bóng
@@ -173,6 +174,25 @@ def clock_text(at: float) -> str:
     except (OverflowError, OSError, ValueError):
         return ""
     return QTime(moment.hour, moment.minute).toString(QCoreApplication.translate("Chat", "HH:mm"))
+
+
+def full_timestamp_text(at: float) -> str:
+    """Mốc thời gian đầy đủ cho tooltip khi di chuột: “07:59 · 20 Tháng 9, 2026”."""
+    if at <= 0:
+        return ""
+    try:
+        moment = datetime.datetime.fromtimestamp(at)
+    except (OverflowError, OSError, ValueError):
+        return ""
+    t = QCoreApplication.translate
+    clock = QTime(moment.hour, moment.minute).toString(t("Chat", "HH:mm"))
+    return texts.fill(
+        t("Chat", "{time} · {day} Tháng {month}, {year}"),
+        time=clock,
+        day=str(moment.day),
+        month=str(moment.month),
+        year=str(moment.year),
+    )
 
 
 def change_dir_text() -> str:
@@ -283,7 +303,7 @@ class _ElidedLabel(QLabel):
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
 
     def full_text(self) -> str:
         return self._full
@@ -344,25 +364,33 @@ class _IconLabel(QLabel):
     def token(self) -> str:
         return self._token
 
-    def set_icon(self, name: str | None, token: str = "text_muted") -> None:
+    def set_icon(
+        self,
+        name: str | None,
+        token: str = "text_muted",
+        *,
+        preserve_visibility: bool = False,
+    ) -> None:
         if name == self._name and token == self._token and (name is None or not self.pixmap().isNull()):
             return
         self._name, self._token = name, token
-        self.refresh()
+        self.refresh(preserve_visibility=preserve_visibility)
 
-    def refresh(self) -> None:
+    def refresh(self, *, preserve_visibility: bool = False) -> None:
         if self._name is None:
             self.clear()
             self.setVisible(False)
             return
+        was_hidden = self.isHidden()
         color = getattr(theme.tokens_for(self), self._token)
         self.setPixmap(icons.pixmap(self._name, _ICON, color, self.devicePixelRatioF()))
-        self.setVisible(True)
+        if not preserve_visibility or not was_hidden:
+            self.setVisible(True)
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
-        if event.type() in (*_PALETTE_EVENTS, QEvent.Type.DevicePixelRatioChange):
-            self.refresh()
+        if event.type() in (*_PALETTE_EVENTS, QEvent.Type.StyleChange, QEvent.Type.DevicePixelRatioChange):
+            self.refresh(preserve_visibility=True)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         fraction = self.sweep() if self.sweep is not None else None
@@ -459,8 +487,10 @@ def paint_thin_bar(
         painter.end()
 
 
-THUMB_SINGLE_SIZE = 48
-THUMB_GRID_SIZE = 56
+THUMB_SINGLE_SIZE = 56
+THUMB_SINGLE_WIDTH = 196
+THUMB_SINGLE_HEIGHT = 136
+THUMB_GRID_SIZE = 94
 
 
 class WrapAnywhereLabel(QLabel):
@@ -587,10 +617,11 @@ def paint_cover_thumb(
     if extra_count > 0:
         painter.save()
         painter.setClipPath(clip)
-        scrim = QColor(tokens.text)
-        scrim.setAlpha(155)
+        overlay = theme.tokens(dark=True)
+        scrim = QColor(overlay.surface)
+        scrim.setAlpha(172)
         painter.fillRect(rect, scrim)
-        painter.setPen(tokens.surface_raised)
+        painter.setPen(overlay.text)
         font = painter.font()
         font.setBold(True)
         font.setPointSizeF(max(11.0, font.pointSizeF() + 2.0))
@@ -609,7 +640,7 @@ class _ThumbLabel(QLabel):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._cover_pixmap: QPixmap | None = None
-        self.setFixedSize(THUMB_SINGLE_SIZE, THUMB_SINGLE_SIZE)
+        self.setFixedSize(THUMB_SINGLE_WIDTH, THUMB_SINGLE_HEIGHT)
 
     def setPixmap(self, pixmap: QPixmap | QImage) -> None:
         pix = QPixmap.fromImage(pixmap) if isinstance(pixmap, QImage) else pixmap
@@ -626,7 +657,7 @@ class _ThumbLabel(QLabel):
         painter = QPainter(self)
         try:
             rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-            paint_cover_thumb(painter, rect, self._cover_pixmap, theme.tokens_for(self), radius=8.0)
+            paint_cover_thumb(painter, rect, self._cover_pixmap, theme.tokens_for(self), radius=10.0)
         finally:
             painter.end()
 
@@ -780,7 +811,7 @@ class _ThumbTile(QLabel):
 
 
 class _ThumbGrid(QWidget):
-    """Dải thu nhỏ gọn 1 hàng tối đa 4 ô vuông (`56×56`) cho lượt gửi/nhận nhiều ảnh (+ `+N`)."""
+    """Lưới ảnh thu nhỏ 2×2 (`84×84` mỗi ô, tối đa 4 ô, ô thứ 4 phủ `+N`) cho lượt nhiều ảnh."""
 
     tile_clicked = Signal(Path)
 
@@ -789,7 +820,7 @@ class _ThumbGrid(QWidget):
         self.setObjectName("bubbleThumbGrid")
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._grid = QGridLayout(self)
-        self._grid.setContentsMargins(0, theme.SPACING[1], 0, 0)
+        self._grid.setContentsMargins(0, 2, 0, 0)
         self._grid.setSpacing(6)
         self._tiles: list[_ThumbTile] = []
         self._paths: list[Path] = []
@@ -821,7 +852,7 @@ class _ThumbGrid(QWidget):
         tile = _ThumbTile(self)
         tile.setPixmap(pixmap)
         tile.clicked.connect(lambda p=path: self.tile_clicked.emit(p))
-        self._grid.addWidget(tile, 0, idx)
+        self._grid.addWidget(tile, idx // 2, idx % 2)
         self._tiles.append(tile)
         self._paths.append(path)
         self._path_keys.add(key)
@@ -845,9 +876,10 @@ class _Bubble(ChatBubble):
         super().__init__(side, parent)
         self.at = at
         self._thumb_path: Path | None = None
+        self._has_thumb = False
         self._drag_origin: QPoint | None = None
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self.setMinimumWidth(BUBBLE_MIN_WIDTH)
+        self.setMinimumWidth(0)
         self.icon_label = _IconLabel(_ICON)
         self.thumb_label = _ThumbLabel(self)
         self.thumb_label.setObjectName("bubbleThumb")
@@ -872,17 +904,17 @@ class _Bubble(ChatBubble):
         self.status_label.setFont(status_font)
         self.detail_label = _label(wrap=True, caption=True, tone="muted")
 
-        names = QVBoxLayout()
-        names.setContentsMargins(0, 0, 0, 0)
-        names.setSpacing(2)
-        names.addWidget(self.title_label)
-        names.addWidget(self.size_label)
+        self._names_col = QVBoxLayout()
+        self._names_col.setContentsMargins(0, 0, 0, 0)
+        self._names_col.setSpacing(1)
+        self._names_col.addWidget(self.title_label)
+        self._names_col.addWidget(self.size_label)
+        self._size_inline = False
         self.head = QHBoxLayout()
         self.head.setContentsMargins(0, 0, 0, 0)
-        self.head.setSpacing(theme.SPACING[2])
+        self.head.setSpacing(theme.SPACING[1])
         self.head.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.head.addWidget(self.thumb_label, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.head.addLayout(names, 1)
+        self.head.addLayout(self._names_col, 1)
         self._status_bar = QWidget(self)
         self._status_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.status_row = QHBoxLayout(self._status_bar)
@@ -891,15 +923,23 @@ class _Bubble(ChatBubble):
         self.status_row.addWidget(self.status_icon, 0, Qt.AlignmentFlag.AlignVCenter)
         self.status_row.addWidget(self.status_label, 0, Qt.AlignmentFlag.AlignVCenter)
         self.status_row.addStretch(1)
+        self.body().addWidget(self.thumb_label, 0, Qt.AlignmentFlag.AlignLeft)
         self.body().addLayout(self.head)
         self.body().addWidget(self.thumb_grid, 0, Qt.AlignmentFlag.AlignLeft)
 
     def add_grid_thumbnail(self, pixmap: QPixmap | None, path: Path, total: int) -> None:
-        """Thêm một ô ảnh vào lưới 2×2 (lượt nhiều ảnh)."""
+        """Thêm một ô ảnh vào lưới 2×2 (lượt nhiều ảnh) và gom cỡ lên cùng dòng đầu cho gọn."""
         if pixmap is None or pixmap.isNull():
             return
         self.thumb_grid.set_total(total)
         self.thumb_grid.add_tile(pixmap, path)
+        if not self._size_inline and not self.thumb_grid.isHidden():
+            self._size_inline = True
+            self._names_col.removeWidget(self.size_label)
+            self.head.addWidget(
+                self.size_label, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            )
+            self.body().setContentsMargins(8, 8, 8, 8)
 
     def _drag_paths(self) -> Sequence[Path]:
         """Danh sách file cục bộ có thể kéo ra ngoài từ bong bóng này (lớp con ghi đè)."""
@@ -932,23 +972,90 @@ class _Bubble(ChatBubble):
         self._drag_origin = None
         super().mouseReleaseEvent(event)
 
+    def _populate_context_menu(self, menu: object) -> None:
+        """Lớp con ghi đè để thêm hành động nhanh (Mở file, Hiện trong thư mục, …) vào menu chuột phải."""
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        """Menu chuột phải trên bong bóng: xem ảnh, mở/hiện file và Thông số file gọn gàng."""
+        from PySide6.QtWidgets import QMenu
+
+        t = QCoreApplication.translate
+        menu = QMenu(self)
+        theme.style_menu(menu)
+        if self._thumb_path is not None:
+            menu.addAction(t("Chat", "Xem ảnh"), self._on_thumb_clicked)
+        self._populate_context_menu(menu)
+        if menu.actions():
+            menu.addSeparator()
+        info_act = menu.addAction(t("Chat", "Thông số file…"))
+        info_act.triggered.connect(self._show_file_specs)
+        menu.popup(event.globalPos())
+        event.accept()
+
+    def _show_file_specs(self) -> None:
+        from PySide6.QtWidgets import QDialog, QPushButton
+
+        t = QCoreApplication.translate
+        dlg = QDialog(self.window())
+        dlg.setObjectName("bubbleSpecsDialog")
+        dlg.setWindowTitle(t("Chat", "Thông số file"))
+        dlg.setModal(False)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(theme.SPACING[3], theme.SPACING[3], theme.SPACING[3], theme.SPACING[3])
+        lay.setSpacing(theme.SPACING[2])
+        lines = [f"{t('Chat', 'Tên')}: {self.title_label.full_text()}"]
+        if self.size_label.text():
+            lines.append(f"{t('Chat', 'Cỡ & giờ')}: {self.size_label.text()}")
+        if self._thumb_path is not None:
+            lines.append(f"{t('Chat', 'Đường dẫn')}: {self._thumb_path}")
+        body = _label(wrap=True)
+        body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        body.setText("\n".join(lines))
+        lay.addWidget(body)
+        close_btn = QPushButton(t("Chat", "Đóng"), dlg)
+        close_btn.clicked.connect(dlg.close)
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        btn_row.addWidget(close_btn)
+        lay.addLayout(btn_row)
+        dlg.resize(420, 160)
+        dlg.show()
+
+    def _sync_thumb_header(self) -> None:
+        """Khi bong bóng ảnh đơn có xem trước: ẩn icon, tên file, cỡ và thu viền sát khung ảnh."""
+        if self._has_thumb:
+            self.icon_label.setVisible(False)
+            self.title_label.setVisible(False)
+            self.size_label.setVisible(False)
+            self.body().setContentsMargins(4, 4, 4, 4)
+            self.body().setSpacing(0)
+        else:
+            self.title_label.setVisible(True)
+            self.size_label.setVisible(True)
+            self.body().setContentsMargins(10, 8, 10, 8)
+            self.body().setSpacing(6)
+
     def set_thumbnail(self, pixmap: QPixmap | None, path: Path | None = None) -> None:
         """Hiện ảnh thu nhỏ ở đầu bong bóng khi có pixmap hợp lệ, ngược lại giữ icon loại file."""
         valid = pixmap is not None and not pixmap.isNull()
         if valid and pixmap is not None:
             self._thumb_path = path
+            self._has_thumb = True
             self.thumb_label.setPixmap(pixmap)
             self.thumb_label.setCursor(
                 Qt.CursorShape.PointingHandCursor if path is not None else Qt.CursorShape.ArrowCursor
             )
             self.thumb_label.setVisible(True)
-            self.icon_label.setVisible(False)
+            self._sync_thumb_header()
         else:
             self._thumb_path = None
+            self._has_thumb = False
             self.thumb_label.clear()
             self.thumb_label.setCursor(Qt.CursorShape.ArrowCursor)
             self.thumb_label.setVisible(False)
             self.icon_label.setVisible(True)
+            self._sync_thumb_header()
 
     def _on_thumb_clicked(self) -> None:
         if self._thumb_path is not None:
@@ -990,10 +1097,57 @@ class _Bubble(ChatBubble):
             return None
         return check_fraction(chat_motion._now() - st.done_at)
 
+    def _is_warm_mono_out(self) -> bool:
+        return (
+            self.direction is Side.OUT
+            and self.emphasis is not BubbleEmphasis.DANGER
+            and theme.is_dark_palette(QApplication.palette())
+            and theme.current_accent() == "graphite"
+        )
+
+    def _bubble_fill(self, t: theme.Tokens) -> QColor:
+        if self._is_warm_mono_out():
+            return t.text
+        return super()._bubble_fill(t)
+
+    def _sync_warm_mono_palette(self) -> None:
+        warm = self._is_warm_mono_out()
+        labels: list[QLabel] = [self.title_label, self.size_label, self.status_label, self.detail_label]
+        files_lbl = getattr(self, "files_list_label", None)
+        if isinstance(files_lbl, QLabel):
+            labels.append(files_lbl)
+        if warm:
+            self.title_label.setProperty("onLightOut", "true")
+            self.size_label.setProperty("onLightOut", "muted")
+            for lbl in labels[2:]:
+                tone = lbl.property(theme.TONE_PROPERTY)
+                if tone in ("danger", "success", "accent"):
+                    lbl.setProperty("onLightOut", str(tone))
+                elif tone == "muted":
+                    lbl.setProperty("onLightOut", "muted")
+                else:
+                    lbl.setProperty("onLightOut", "true")
+            if self.icon_label.icon_name is not None:
+                self.icon_label.set_icon(self.icon_label.icon_name, "surface", preserve_visibility=True)
+        else:
+            for lbl in labels:
+                lbl.setProperty("onLightOut", None)
+            if self.icon_label.icon_name is not None and self.icon_label.token == "surface":
+                self.icon_label.set_icon(self.icon_label.icon_name, "text_muted", preserve_visibility=True)
+        if self._has_thumb:
+            self.icon_label.setVisible(False)
+        for lbl in labels:
+            st = lbl.style()
+            st.unpolish(lbl)
+            st.polish(lbl)
+
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
         if event.type() == QEvent.Type.LanguageChange:
             self._render()
+        elif event.type() in (*_PALETTE_EVENTS, QEvent.Type.StyleChange) and hasattr(self, "title_label"):
+            self._sync_warm_mono_palette()
+            self.update()
 
     def focusInEvent(self, event: QFocusEvent) -> None:
         super().focusInEvent(event)
@@ -1010,7 +1164,7 @@ class _Bubble(ChatBubble):
             return
         dark = theme.is_dark_palette(QApplication.palette())
         inset = _FOCUS_INSET
-        path = bubble_path(QRectF(self.rect()).adjusted(inset, inset, -inset, -inset), self.direction)
+        path = bubble_path(self.bubble_rect().adjusted(inset, inset, -inset, -inset), self.direction)
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -1021,12 +1175,94 @@ class _Bubble(ChatBubble):
             painter.end()
 
 
-def _button(parent: QWidget) -> QPushButton:
+class _BubbleIconAction(QPushButton):
+    """Nút thao tác hình tròn (`28×28`) đặt gọn bên cạnh bong bóng trong `BubbleRow`.
+
+    Vẫn là `QPushButton` giữ nguyên `.text()` và `accessibleName()` cho trình đọc màn hình;
+    di chuột hiện chú giải đầy đủ để không chiếm diện tích bên trong bong bóng.
+    """
+
+    def __init__(self, icon_name: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._icon_name = icon_name
+        self._hovered = False
+        self.setAutoDefault(False)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(28, 28)
+        self.setVisible(False)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def set_icon_name(self, icon_name: str) -> None:
+        if icon_name != self._icon_name:
+            self._icon_name = icon_name
+            self.update()
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        from teleport.ui.widgets import safe_tooltip
+
+        self.setToolTip(safe_tooltip(text) if text else "")
+
+    def sizeHint(self) -> QSize:
+        return QSize(28, 28)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(28, 28)
+
+    def enterEvent(self, event: object) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)  # type: ignore[arg-type]
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        t = theme.tokens_for(self)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            if self.isDown():
+                bg, border_col = t.border, t.border_strong
+            elif self._hovered:
+                bg, border_col = t.selected, t.border_strong
+            else:
+                bg, border_col = t.surface_raised, t.border
+            painter.setBrush(bg)
+            painter.setPen(QPen(border_col, 1.0))
+            painter.drawEllipse(rect)
+            if theme.shows_focus_ring(self):
+                dark = theme.is_dark_palette(QApplication.palette())
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(theme.focus_ring_color(dark), 1.5))
+                painter.drawEllipse(rect.adjusted(1.0, 1.0, -1.0, -1.0))
+            color = t.accent_text if (self._hovered or self.isDown()) else t.text_muted
+            pix = icons.pixmap(self._icon_name, _ICON, color, self.devicePixelRatioF())
+            target = QRectF((self.width() - 16) / 2.0, (self.height() - 16) / 2.0, 16.0, 16.0)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.drawPixmap(target, pix, QRectF(pix.rect()))
+        finally:
+            painter.end()
+
+
+def _icon_action(icon_name: str, parent: QWidget) -> _BubbleIconAction:
+    return _BubbleIconAction(icon_name, parent)
+
+
+def _button(parent: QWidget, *, accent: bool = False) -> QPushButton:
     button = QPushButton(parent)
     button.setAutoDefault(False)
     button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # Tab do `ui.chat` (roving tabindex)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
+    button.setFont(theme.font_for(theme.TextStyle.CAPTION, button.font()))
     button.setVisible(False)
-    button.setProperty("bubbleAction", True)
+    button.setProperty("bubbleLink", True)
+    if accent:
+        button.setProperty("bubbleLinkAccent", True)
     return button
 
 
