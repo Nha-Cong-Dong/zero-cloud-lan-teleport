@@ -211,24 +211,42 @@ def test_thumb_grid_deduplicates_paths_and_uses_single_row(qtbot, tmp_path: Path
     qtbot.addWidget(b)
     pix = QPixmap(64, 32)
     pix.fill(QColor(40, 120, 90))
-    imgs = [tmp_path / f"img_{i}.png" for i in range(5)]
+    imgs = [tmp_path / f"img_{i}.png" for i in range(10)]
 
-    # Mô phỏng FileDone gọi lặp cho 3 ảnh đầu: không được nhân đôi thành 4 ô.
+    # Mô phỏng FileDone gọi lặp cho 3 ảnh đầu: không nhân đôi và xếp ngang 1 hàng (3 ảnh).
     for p in imgs[:2]:
         b.add_grid_thumbnail(pix, p, total=2)
     for p in imgs[:3]:
         b.add_grid_thumbnail(pix, p, total=3)
     assert len(b.thumb_grid._tiles) == 3
+    assert b.thumb_grid.row_counts() == (3,)
     assert b.thumb_grid._tiles[2]._extra_count == 0
-    for idx, tile in enumerate(b.thumb_grid._tiles):
-        pos = b.thumb_grid._grid.getItemPosition(b.thumb_grid._grid.indexOf(tile))
-        assert pos[0] == idx // 2 and pos[1] == idx % 2
 
-    # Thêm ảnh thứ 4 và báo tổng 5 ảnh -> 4 ô, ô cuối hiện +1.
+    # 4–5 ảnh vẫn xếp ngang 1 hàng khi khung đủ rộng; thu hẹp thì tự chia cân đối 3+2.
     b.add_grid_thumbnail(pix, imgs[3], total=5)
     b.add_grid_thumbnail(pix, imgs[4], total=5)
-    assert len(b.thumb_grid._tiles) == 4
-    assert b.thumb_grid._tiles[3]._extra_count == 1
+    assert len(b.thumb_grid._tiles) == 5
+    assert b.thumb_grid.row_counts() == (5,)
+    b.thumb_grid.set_max_width(360)
+    assert b.thumb_grid.row_counts() == (3, 2)
+    b.thumb_grid.set_max_width(640)
+    assert b.thumb_grid.row_counts() == (5,)
+
+    # Đủ 8+ ảnh (tổng 10) -> tối đa 8 ô chia 2 hàng 4×2, ô thứ 8 phủ +2.
+    for p in imgs[5:]:
+        b.add_grid_thumbnail(pix, p, total=10)
+    assert len(b.thumb_grid._tiles) == 8
+    assert b.thumb_grid.row_counts() == (4, 4)
+    assert b.thumb_grid._tiles[7]._extra_count == 2
+
+    # Hai bản sao cùng một đường dẫn ở 2 slot riêng vẫn hiển thị đủ 2 ô ảnh.
+    b_dup = TransferBubble(TransferKey(DEV_A, Direction.SEND, "7" * 32))
+    qtbot.addWidget(b_dup)
+    b_dup.add_grid_thumbnail(pix, imgs[0], total=2, slot=0)
+    b_dup.add_grid_thumbnail(pix, imgs[0], total=2, slot=1)
+    assert len(b_dup.thumb_grid._tiles) == 2
+    assert b_dup.thumb_grid.row_counts() == (2,)
+    assert not b_dup.thumb_grid.isHidden()
 
 
 def test_text_bubble_wraps_long_unbroken_token(qtbot) -> None:
@@ -659,3 +677,454 @@ def test_shared_photo_grid_never_shows_1970_heading(qtbot, tmp_path: Path) -> No
     panel.set_shared_items(photos=[photo], files=(), links=())
     texts_no_at = [lbl.text() for lbl in panel.media_list_host.findChildren(QLabel)]
     assert all("1970" not in s for s in texts_no_at)
+
+
+def test_core_history_remove_entry_and_single_item() -> None:
+    import datetime
+
+    from teleport.core.history import remove_entry, remove_entry_item
+
+    now = datetime.datetime(2026, 12, 26, 12, 0, tzinfo=datetime.UTC)
+    e_single = HistoryEntry(
+        direction=Direction.RECEIVE,
+        device_id=DEV_A,
+        device_name="Phone",
+        transfer_id="1" * 32,
+        file_count=1,
+        total_bytes=100,
+        done_bytes=100,
+        names=("doc.pdf",),
+        result=TransferResult.DONE,
+        finished_at=now,
+        saved_path="C:/recv/doc.pdf",
+        saved_paths=("C:/recv/doc.pdf",),
+    )
+    e_batch = HistoryEntry(
+        direction=Direction.RECEIVE,
+        device_id=DEV_A,
+        device_name="Phone",
+        transfer_id="2" * 32,
+        file_count=3,
+        total_bytes=300,
+        done_bytes=300,
+        names=("a.jpg", "b.jpg", "c.jpg"),
+        result=TransferResult.DONE,
+        finished_at=now,
+        saved_path="C:/recv/a.jpg",
+        saved_paths=("C:/recv/a.jpg", "C:/recv/b.jpg", "C:/recv/c.jpg"),
+    )
+
+    # Xóa 1 ảnh đầu trong nhóm 3 ảnh: file_count còn 2, saved_path đổi sang ảnh kế tiếp.
+    after_one = remove_entry_item(
+        (e_single, e_batch), Direction.RECEIVE, DEV_A, "2" * 32, path="C:/recv/a.jpg"
+    )
+    assert len(after_one) == 2
+    batch2 = after_one[1]
+    assert batch2.file_count == 2
+    assert batch2.names == ("b.jpg", "c.jpg")
+    assert batch2.saved_paths == ("C:/recv/b.jpg", "C:/recv/c.jpg")
+    assert batch2.saved_path == "C:/recv/b.jpg"
+
+    # Xóa trọn mục file đơn.
+    after_single = remove_entry(after_one, Direction.RECEIVE, DEV_A, "1" * 32)
+    assert [e.transfer_id for e in after_single] == ["2" * 32]
+
+    # Xóa dần 2 ảnh cuối trong nhóm: xóa ảnh cuối cùng sẽ bỏ trọn mục khỏi lịch sử.
+    after_two = remove_entry_item(after_single, Direction.RECEIVE, DEV_A, "2" * 32, index=0)
+    assert len(after_two) == 1
+    assert after_two[0].file_count == 1
+    after_last = remove_entry_item(after_two, Direction.RECEIVE, DEV_A, "2" * 32, index=0)
+    assert after_last == ()
+
+
+def test_chat_view_delete_photo_file_and_batch_item(qtbot, tmp_path: Path) -> None:
+    import datetime
+
+    from PySide6.QtGui import QColor, QImage
+
+    from teleport.ui.chat_bubbles import HistoryBubble
+    from teleport.ui.thumbnails import QuickPreviewDialog
+
+    p1 = tmp_path / "p1.png"
+    p2 = tmp_path / "p2.png"
+    doc = tmp_path / "notes.pdf"
+    img = QImage(32, 32, QImage.Format.Format_RGB32)
+    img.fill(QColor(80, 120, 180))
+    assert img.save(str(p1))
+    assert img.save(str(p2))
+    doc.write_bytes(b"%PDF-1.4")
+
+    now = datetime.datetime(2026, 12, 26, 12, 0, tzinfo=datetime.UTC)
+    e_doc = HistoryEntry(
+        direction=Direction.RECEIVE,
+        device_id=DEV_A,
+        device_name="Phone",
+        transfer_id="a" * 32,
+        file_count=1,
+        total_bytes=8,
+        done_bytes=8,
+        names=("notes.pdf",),
+        result=TransferResult.DONE,
+        finished_at=now,
+        saved_path=str(doc),
+        saved_paths=(str(doc),),
+    )
+    e_photos = HistoryEntry(
+        direction=Direction.RECEIVE,
+        device_id=DEV_A,
+        device_name="Phone",
+        transfer_id="b" * 32,
+        file_count=2,
+        total_bytes=64,
+        done_bytes=64,
+        names=("p1.png", "p2.png"),
+        result=TransferResult.DONE,
+        finished_at=now,
+        saved_path=str(p1),
+        saved_paths=(str(p1), str(p2)),
+    )
+
+    from teleport.ui.chat import ChatView
+    from teleport.ui.radar import DeviceListModel
+
+    model = DeviceListModel()
+    view = ChatView(model)
+    qtbot.addWidget(view)
+    with qtbot.waitSignal(view.history_needed, timeout=2000):
+        view.set_device(DEV_A)
+    view.load_history(DEV_A, [e_doc, e_photos])
+
+    deleted_transfers: list[tuple[str, str, str]] = []
+    deleted_items: list[tuple[str, str, str, str, int]] = []
+    view.delete_transfer_requested.connect(lambda d, dr, t: deleted_transfers.append((d, dr, t)))
+    view.delete_transfer_item_requested.connect(lambda d, dr, t, p, i: deleted_items.append((d, dr, t, p, i)))
+
+    thread = view.thread_for(DEV_A)
+    assert thread is not None
+    bubbles = [b for b in thread.bubbles() if isinstance(b, HistoryBubble)]
+    assert len(bubbles) == 2
+    b_doc = next(b for b in bubbles if b.entry.transfer_id == "a" * 32)
+    b_photos = next(b for b in bubbles if b.entry.transfer_id == "b" * 32)
+
+    # Xóa 1 ảnh trong nhóm 2 ảnh: còn 1 ảnh trong bong bóng và phát tín hiệu xóa mục con.
+    b_photos.delete_item_clicked.emit(p1, 0)
+    assert len(deleted_items) == 1
+    assert deleted_items[0][:3] == (DEV_A, "receive", "b" * 32)
+    assert b_photos.entry.file_count == 1
+    assert b_photos.entry.saved_paths == (str(p2),)
+
+    # Xóa file đơn bằng nút xóa trên bong bóng.
+    b_doc.delete_button.click()
+    assert (DEV_A, "receive", "a" * 32) in deleted_transfers
+    assert len(thread.bubbles()) == 1
+
+    # Xóa ảnh qua QuickPreviewDialog (ảnh cuối -> đóng dialog và xóa bong bóng).
+    dlg = QuickPreviewDialog(
+        p2, view, paths=[p2], on_delete=lambda p: view._delete_transfer_item(b_photos, p, 0)
+    )
+    qtbot.addWidget(dlg)
+    dlg.delete_button.click()
+    assert (DEV_A, "receive", "b" * 32) in deleted_transfers
+    assert len(thread.bubbles()) == 0
+
+
+def test_text_bubble_hover_and_right_click_zero_geometry_flicker(qtbot) -> None:
+    """Di chuột, chuột phải và rời chuột trên tin nhắn dài không làm thẻ nhảy cỡ hay giật chớp."""
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QContextMenuEvent, QEnterEvent
+    from PySide6.QtWidgets import QApplication, QMenu
+
+    from teleport.ui import theme
+    from teleport.ui.chat import ChatView
+    from teleport.ui.radar import DeviceListModel
+
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+    theme.set_preference(app, theme.Mode.DARK, "graphite")
+    try:
+        view = ChatView(DeviceListModel())
+        qtbot.addWidget(view)
+        view.set_device(DEV_A)
+        view.resize(1100, 700)
+        view.show()
+        qtbot.waitExposed(view)
+
+        b_out = view.add_text_message(DEV_A, "f" * 600, outgoing=True, msg_id="1" * 32, status="queued")
+        b_in = view.add_text_message(DEV_A, "g" * 600, outgoing=False, msg_id="2" * 32, status="sent")
+        for _ in range(6):
+            QApplication.processEvents()
+        qtbot.wait(50)
+        for _ in range(6):
+            QApplication.processEvents()
+
+        for bubble in (b_out, b_in):
+            row = bubble.parentWidget()
+            assert row is not None
+            base_w = bubble._card.width()
+            base_h = bubble._card.height()
+            base_edge = (
+                bubble.mapTo(row, bubble._card.geometry().topRight()).x()
+                if bubble.outgoing
+                else bubble.mapTo(row, bubble._card.geometry().topLeft()).x()
+            )
+            base_hfw = row.heightForWidth(row.width())
+
+            for _ in range(3):
+                QApplication.sendEvent(
+                    bubble, QEnterEvent(QPointF(100, 40), QPointF(100, 40), QPointF(100, 40))
+                )
+                assert bubble._card.width() == base_w
+                assert bubble._card.height() == base_h
+                QApplication.processEvents()
+                assert bubble._card.width() == base_w
+                assert bubble._card.height() == base_h
+                assert row.heightForWidth(row.width()) == base_hfw
+                edge = (
+                    bubble.mapTo(row, bubble._card.geometry().topRight()).x()
+                    if bubble.outgoing
+                    else bubble.mapTo(row, bubble._card.geometry().topLeft()).x()
+                )
+                assert edge == base_edge
+
+                pos = bubble.message_label.rect().center()
+                QApplication.sendEvent(
+                    bubble.message_label,
+                    QContextMenuEvent(
+                        QContextMenuEvent.Reason.Mouse, pos, bubble.message_label.mapToGlobal(pos)
+                    ),
+                )
+                QApplication.sendEvent(bubble, QEvent(QEvent.Type.Leave))
+                assert bubble._card.width() == base_w
+                assert bubble._card.height() == base_h
+                QApplication.processEvents()
+                assert bubble._card.width() == base_w
+                assert bubble._card.height() == base_h
+                assert round(bubble.bubble_rect().width()) == base_w
+                assert row.heightForWidth(row.width()) == base_hfw
+                for w in QApplication.topLevelWidgets():
+                    if isinstance(w, QMenu) and w.objectName() == "textContextMenu":
+                        w.close()
+    finally:
+        theme._reset_for_tests()
+        theme.apply(app)
+
+
+def test_trash_icon_outermost_and_photo_right_click_zero_jump(qtbot, tmp_path) -> None:
+    """Nút thùng rác luôn nằm ngoài cùng 2 bên; chuột phải vào ảnh không làm giật hay dịch chuyển."""
+    import datetime
+
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QColor, QContextMenuEvent, QEnterEvent, QImage
+    from PySide6.QtWidgets import QApplication, QMenu
+
+    from teleport.ui import theme
+    from teleport.ui.chat import ChatView
+    from teleport.ui.chat_bubbles import HistoryBubble
+    from teleport.ui.radar import DeviceListModel
+
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+    theme.set_preference(app, theme.Mode.DARK, "graphite")
+    try:
+        img_paths = []
+        for idx in range(3):
+            p = tmp_path / f"photo_{idx}.png"
+            img = QImage(320, 240, QImage.Format.Format_RGB32)
+            img.fill(QColor(60 + idx * 40, 120, 180))
+            assert img.save(str(p))
+            img_paths.append(p)
+
+        view = ChatView(DeviceListModel())
+        qtbot.addWidget(view)
+        with qtbot.waitSignal(view.history_needed, timeout=2000):
+            view.set_device(DEV_A)
+        view.resize(1100, 700)
+        view.show()
+        qtbot.waitExposed(view)
+
+        # 1. Vị trí thùng rác ngoài cùng trên TextBubble (mình gửi: trái; máy kia: phải)
+        t_out = view.add_text_message(DEV_A, "Tin gửi đi", outgoing=True, msg_id="a" * 32)
+        t_in = view.add_text_message(DEV_A, "Tin nhận về", outgoing=False, msg_id="b" * 32)
+        lay_out = t_out._actions_bar.layout()
+        lay_in = t_in._actions_bar.layout()
+        assert lay_out is not None and lay_in is not None
+        assert lay_out.itemAt(0).widget() is t_out.delete_button
+        assert lay_in.itemAt(lay_in.count() - 1).widget() is t_in.delete_button
+
+        # 2. Vị trí thùng rác ngoài cùng + chuột phải không giật trên HistoryBubble ảnh (gửi & nhận)
+        now = datetime.datetime(2026, 12, 26, 14, 0, tzinfo=datetime.UTC)
+        e_out = HistoryEntry(
+            direction=Direction.SEND,
+            device_id=DEV_A,
+            device_name="Redmi Note 13",
+            transfer_id="1" * 32,
+            result=TransferResult.DONE,
+            finished_at=now,
+            names=tuple(p.name for p in img_paths),
+            file_count=len(img_paths),
+            total_bytes=3000,
+            done_bytes=3000,
+            saved_path=None,
+            source_paths=tuple(str(p) for p in img_paths),
+        )
+        e_in = HistoryEntry(
+            direction=Direction.RECEIVE,
+            device_id=DEV_A,
+            device_name="Redmi Note 13",
+            transfer_id="2" * 32,
+            result=TransferResult.DONE,
+            finished_at=now + datetime.timedelta(seconds=1),
+            names=(img_paths[0].name,),
+            file_count=1,
+            total_bytes=1000,
+            done_bytes=1000,
+            saved_path=str(img_paths[0]),
+            saved_paths=(str(img_paths[0]),),
+        )
+        view.load_history(DEV_A, [e_out, e_in])
+        for _ in range(6):
+            QApplication.processEvents()
+        qtbot.wait(50)
+        for _ in range(6):
+            QApplication.processEvents()
+
+        hb_out = next(
+            b
+            for b in view.thread_for(DEV_A).bubbles()
+            if isinstance(b, HistoryBubble) and b.entry.transfer_id == "1" * 32
+        )
+        hb_in = next(
+            b
+            for b in view.thread_for(DEV_A).bubbles()
+            if isinstance(b, HistoryBubble) and b.entry.transfer_id == "2" * 32
+        )
+        hlay_out = hb_out._actions_bar.layout()
+        hlay_in = hb_in._actions_bar.layout()
+        assert hlay_out is not None and hlay_in is not None
+        assert hlay_out.itemAt(0).widget() is hb_out.delete_button
+        assert hlay_in.itemAt(hlay_in.count() - 1).widget() is hb_in.delete_button
+
+        # Hover rồi chuột phải vào bong bóng ảnh + Qt gửi Leave khi mở QMenu -> không nhảy geometry
+        for hb in (hb_out, hb_in):
+            row = hb.parentWidget()
+            assert row is not None
+            QApplication.sendEvent(hb, QEnterEvent(QPointF(80, 40), QPointF(80, 40), QPointF(80, 40)))
+            QApplication.processEvents()
+            assert not hb.delete_button.isHidden()
+            card_geo = hb._card.geometry()
+            card_pos_in_row = hb.mapTo(row, card_geo.topLeft())
+
+            pos = hb._card.rect().center()
+            QApplication.sendEvent(
+                hb, QContextMenuEvent(QContextMenuEvent.Reason.Mouse, pos, hb.mapToGlobal(pos))
+            )
+            QApplication.sendEvent(hb, QEvent(QEvent.Type.Leave))
+            QApplication.processEvents()
+
+            # Khi menu đang mở, nút xóa không bị giấu vội và thẻ ảnh không dịch chuyển 1 pixel nào
+            assert not hb.delete_button.isHidden()
+            assert hb._card.size() == card_geo.size()
+            assert hb.mapTo(row, hb._card.geometry().topLeft()) == card_pos_in_row
+
+            for w in QApplication.topLevelWidgets():
+                if isinstance(w, QMenu) and w.objectName() == "transferBubbleContextMenu":
+                    w.close()
+            QApplication.processEvents()
+    finally:
+        theme._reset_for_tests()
+        theme.apply(app)
+
+
+def test_received_photo_batch_renamed_hides_detail_and_stays_frameless(qtbot, tmp_path: Path) -> None:
+    """Nhận lô ảnh bị đổi tên / tiết kiệm delta vẫn ẩn dòng chữ phụ và giữ khung ảnh không viền."""
+    from PySide6.QtGui import QColor, QImage, QPixmap
+    from PySide6.QtWidgets import QApplication
+
+    from teleport.app.transfers import (
+        Direction,
+        FileDone,
+        TransferFinished,
+        TransferInfo,
+        TransferKey,
+        TransferResult,
+        TransferStatus,
+        TransferStatusChanged,
+    )
+    from teleport.core.messages import FileEntry
+    from teleport.ui import theme
+    from teleport.ui.chat import ChatView, TransferBubble
+
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+    theme._reset_for_tests()
+    theme.apply(app)
+    try:
+        orig_names = ("1000018421.png", "a.png", "b.png", "c.png")
+        img_paths: list[Path] = []
+        for idx in range(4):
+            p = tmp_path / (f"1000018421 ({idx + 1}).png" if idx == 0 else orig_names[idx])
+            im = QImage(32, 32, QImage.Format.Format_RGB32)
+            im.fill(QColor(110 + idx * 15, 130, 170))
+            assert im.save(str(p), "PNG")
+            img_paths.append(p)
+
+        view = ChatView(DeviceListModel())
+        qtbot.addWidget(view)
+        view.set_device(DEV_A)
+        view.resize(900, 620)
+        view.show()
+
+        k = TransferKey(DEV_A, Direction.RECEIVE, "9" * 32)
+        entries = tuple(FileEntry(n, 1_000_000, 1_700_000_000_000) for n in orig_names)
+        info_active = TransferInfo(
+            key=k,
+            status=TransferStatus.TRANSFERRING,
+            files=entries,
+            names=orig_names,
+            file_index=0,
+            done_bytes=0,
+            total_bytes=4_000_000,
+            unsynced_bytes=0,
+        )
+        info_done = TransferInfo(
+            key=k,
+            status=TransferStatus.VERIFYING,
+            files=entries,
+            names=orig_names,
+            file_index=3,
+            done_bytes=4_000_000,
+            total_bytes=4_000_000,
+            unsynced_bytes=0,
+        )
+        view.handle(TransferStatusChanged(info_active))
+        for idx, p in enumerate(img_paths):
+            view.handle(FileDone(key=k, file_index=idx, name=orig_names[idx], path=p))
+        view.handle(
+            TransferFinished(
+                info=info_done,
+                result=TransferResult.DONE,
+                by_peer=False,
+                reason=None,
+                file_index=3,
+                reject=None,
+                delta_reused_bytes=1_600_000,
+            )
+        )
+        b = next(
+            row
+            for row in view.thread_for(DEV_A).bubbles()
+            if isinstance(row, TransferBubble) and row.key == k
+        )
+        pix = QPixmap(64, 64)
+        pix.fill(QColor(120, 140, 180))
+        for idx, p in enumerate(img_paths):
+            b.add_grid_thumbnail(pix, p, 4, slot=idx)
+        QApplication.processEvents()
+
+        assert b.detail_label.isHidden()
+        assert b._is_clean_photo_bubble()
+        assert not b._draws_card_frame()
+        assert "1000018421 (1).png" in b.toolTip()
+    finally:
+        theme._reset_for_tests()
+        theme.apply(app)

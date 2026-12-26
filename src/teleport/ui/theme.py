@@ -146,6 +146,7 @@ from PySide6.QtGui import (
     QFont,
     QFontDatabase,
     QGuiApplication,
+    QKeyEvent,
     QKeySequence,
     QMouseEvent,
     QPainter,
@@ -194,7 +195,7 @@ PRIMARY_BORDER_WIDTH = 2  # px, viền của nút chính (`stylesheet`, lớp ph
 _PRIMARY_FRAME = 2 * 2 + 2 * PRIMARY_BORDER_WIDTH  # px: padding dọc 2·2 + viền hai cạnh (`stylesheet`)
 DIALOG_MIN_WIDTH = 460  # px, hộp nhận file và hộp ghép đôi
 SPACING = (4, 8, 12, 16, 24, 32)  # px
-RADIUS_CONTROL, RADIUS_CARD, RADIUS_BLOCK, RADIUS_BUBBLE, RADIUS_BUBBLE_TAIL = 6, 8, 12, 14, 4
+RADIUS_CONTROL, RADIUS_CARD, RADIUS_BLOCK, RADIUS_BUBBLE, RADIUS_BUBBLE_TAIL = 10, 12, 16, 18, 6
 ACCENT_FAMILY = "Bricolage Grotesque"
 BASE_MIN_POINT_SIZE = 11.5  # pt (≈ 15 px ở 96 DPI), cỡ chữ thân tối thiểu
 _CONNECTED_PROPERTY = "teleport_theme_connected"  # đã nối `colorSchemeChanged`
@@ -543,11 +544,37 @@ def style_menu(menu: QMenu) -> QMenu:
     return menu
 
 
+_KEYBOARD_FOCUS_REASONS = frozenset(
+    {
+        Qt.FocusReason.TabFocusReason,
+        Qt.FocusReason.BacktabFocusReason,
+        Qt.FocusReason.ShortcutFocusReason,
+        Qt.FocusReason.MenuBarFocusReason,
+    }
+)
+_GLOBAL_NAV_KEYS = frozenset({Qt.Key.Key_Tab, Qt.Key.Key_Backtab, Qt.Key.Key_F6})
+_LOCAL_NAV_KEYS = frozenset(
+    {
+        Qt.Key.Key_Up,
+        Qt.Key.Key_Down,
+        Qt.Key.Key_Left,
+        Qt.Key.Key_Right,
+        Qt.Key.Key_Home,
+        Qt.Key.Key_End,
+        Qt.Key.Key_PageUp,
+        Qt.Key.Key_PageDown,
+    }
+)
+
+
 class _FocusUXFilter(QObject):
-    """Bộ lọc ứng dụng: gắn `mouseFocus` khi bấm chuột để ẩn viền thừa và bỏ chọn khi bấm khoảng trống."""
+    """Bộ lọc ứng dụng: chỉ hiện vòng tiêu điểm khi điều hướng bằng bàn phím, ẩn viền thừa khi
+    bấm chuột, khởi động, đổi tab hay xóa widget đang giữ tiêu điểm; bấm khoảng trống thì bỏ chọn."""
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
+        self._keyboard_mode = False
+        self._suppress_hide_tab_focus = False
         self._interactive_press: tuple[QPoint, weakref.ref[QWidget]] | None = None
         self._context_menu: QMenu | None = None
 
@@ -716,6 +743,8 @@ class _FocusUXFilter(QObject):
         if isinstance(watched, QWidget):
             etype = event.type()
             if etype == QEvent.Type.ContextMenu and isinstance(event, QContextMenuEvent):
+                if event.reason() == QContextMenuEvent.Reason.Mouse:
+                    self._keyboard_mode = False
                 parent = watched.parentWidget()
                 target: QWidget = parent if isinstance(parent, QPlainTextEdit) else watched
                 if target.contextMenuPolicy() == Qt.ContextMenuPolicy.DefaultContextMenu:
@@ -733,9 +762,37 @@ class _FocusUXFilter(QObject):
                         self._open_text_context_menu(target, event.globalPos())
                         event.accept()
                         return True
+            elif etype == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
+                self._suppress_hide_tab_focus = False
+                key = event.key()
+                if key in _GLOBAL_NAV_KEYS or (
+                    key in _LOCAL_NAV_KEYS and not isinstance(watched, QLineEdit | QPlainTextEdit | QTextEdit)
+                ):
+                    self._keyboard_mode = True
+            elif (
+                etype == QEvent.Type.Hide or (etype == QEvent.Type.EnabledChange and not watched.isEnabled())
+            ) and not self._keyboard_mode:
+                focused = QApplication.focusWidget()
+                if focused is not None and (focused is watched or watched.isAncestorOf(focused)):
+                    self._suppress_hide_tab_focus = True
             elif etype == QEvent.Type.FocusIn and isinstance(event, QFocusEvent):
-                if event.reason() != Qt.FocusReason.PopupFocusReason:
-                    self._set_mouse_focus(watched, event.reason() == Qt.FocusReason.MouseFocusReason)
+                reason = event.reason()
+                if reason == Qt.FocusReason.TabFocusReason and self._suppress_hide_tab_focus:
+                    self._suppress_hide_tab_focus = False
+                    self._set_mouse_focus(watched, True)
+                else:
+                    self._suppress_hide_tab_focus = False
+                    if reason in _KEYBOARD_FOCUS_REASONS:
+                        self._keyboard_mode = True
+                        self._set_mouse_focus(watched, False)
+                    elif reason == Qt.FocusReason.MouseFocusReason:
+                        self._keyboard_mode = False
+                        self._set_mouse_focus(watched, True)
+                    elif reason == Qt.FocusReason.PopupFocusReason:
+                        if not self._keyboard_mode:
+                            self._set_mouse_focus(watched, True)
+                    else:
+                        self._set_mouse_focus(watched, not self._keyboard_mode)
             elif etype == QEvent.Type.FocusOut and isinstance(event, QFocusEvent):
                 if event.reason() != Qt.FocusReason.PopupFocusReason:
                     self._set_mouse_focus(watched, False)
@@ -745,24 +802,23 @@ class _FocusUXFilter(QObject):
                 and event.button() == Qt.MouseButton.LeftButton
             ):
                 self._interactive_press = None
-            elif (
-                etype == QEvent.Type.MouseButtonPress
-                and isinstance(event, QMouseEvent)
-                and event.button() == Qt.MouseButton.LeftButton
-            ):
-                gpos = event.globalPosition().toPoint()
-                if not self._is_empty_space_target(watched):
-                    self._interactive_press = (gpos, weakref.ref(watched))
-                elif not self._is_propagated_from_interactive(watched, gpos):
-                    self._interactive_press = None
-                    focused = QApplication.focusWidget()
-                    if focused is not None and focused.window() is watched.window():
-                        focused.clearFocus()
-                        if isinstance(focused, QLabel):
-                            focused.setSelection(0, 0)
-                        win = watched.window()
-                        if win is not None:
-                            win.setAttribute(Qt.WidgetAttribute.WA_KeyboardFocusChange, False)
+            elif etype == QEvent.Type.MouseButtonPress and isinstance(event, QMouseEvent):
+                self._keyboard_mode = False
+                self._suppress_hide_tab_focus = False
+                if event.button() == Qt.MouseButton.LeftButton:
+                    gpos = event.globalPosition().toPoint()
+                    if not self._is_empty_space_target(watched):
+                        self._interactive_press = (gpos, weakref.ref(watched))
+                    elif not self._is_propagated_from_interactive(watched, gpos):
+                        self._interactive_press = None
+                        focused = QApplication.focusWidget()
+                        if focused is not None and focused.window() is watched.window():
+                            focused.clearFocus()
+                            if isinstance(focused, QLabel):
+                                focused.setSelection(0, 0)
+                            win = watched.window()
+                            if win is not None:
+                                win.setAttribute(Qt.WidgetAttribute.WA_KeyboardFocusChange, False)
         return False
 
 
@@ -978,7 +1034,7 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
         (
             f'QMenu[{MENU_PROPERTY}="true"] {{ background-color: {t.surface_raised.name()};'
             f" color: {t.text.name()}; border: 1px solid {blend(t.border, t.border_strong, 0.45).name()};"
-            " border-radius: 12px; padding: 6px; }"
+            " border-radius: 14px; padding: 6px; }"
         ),
         (
             f'QMenu[{MENU_PROPERTY}="true"]::item {{ background: transparent; color: {t.text.name()};'

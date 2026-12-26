@@ -193,6 +193,28 @@ class TransferEngine(
         publishSnapshots()
     }
 
+    /** Xóa một lượt truyền đã kết thúc khỏi danh sách hiển thị và lịch sử trong RAM. */
+    fun removeHistoryTransfer(transferId: String): Boolean {
+        val removedFromHistory = synchronized(snapshotLock) { historyBuffer.removeTransfer(transferId) }
+        val active = activeTransfers[transferId]
+        val removedActive =
+            active != null &&
+                isTerminalTransferStatus(active.state.status) &&
+                activeTransfers.remove(transferId, active)
+        if (removedFromHistory || removedActive) {
+            publishSnapshots()
+            return true
+        }
+        return false
+    }
+
+    /** Thay thế bản ghi một lượt truyền đã kết thúc sau khi xóa bớt một ảnh/tệp bên trong. */
+    fun updateHistoryTransfer(updated: TransferSnapshot) {
+        synchronized(snapshotLock) { historyBuffer.replaceTransfer(updated) }
+        pruneTerminalActiveTransfers(activeTransfers) { it.state.transferId == updated.transferId }
+        publishSnapshots()
+    }
+
     /** Xóa toàn bộ lịch sử lượt truyền đã kết thúc của mọi thiết bị. */
     fun removeAllHistory() {
         synchronized(snapshotLock) { historyBuffer.clearAll() }

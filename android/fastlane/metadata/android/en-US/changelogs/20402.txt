@@ -1,0 +1,4 @@
+ZCL Teleport Android 2.4.2:
+- Frameless multi-photo grid layout, a new "All photos" album grid view for photo batches, and a fix for black-screen full-size image viewing.
+- Per-item deletion for individual photos, files, and batch items in chat history (local display only; original files on storage are untouched).
+- Synchronized modern rounded corners across cards, chat bubbles, and controls.

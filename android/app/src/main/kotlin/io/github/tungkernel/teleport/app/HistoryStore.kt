@@ -290,6 +290,18 @@ internal class TransferHistoryBuffer {
         items.removeAll { it.peerDeviceId == peerDeviceId }
     }
 
+    fun removeTransfer(transferId: String): Boolean = items.removeAll { it.transferId == transferId }
+
+    fun replaceTransfer(updated: TransferSnapshot): Boolean {
+        val idx = items.indexOfFirst { it.transferId == updated.transferId }
+        if (idx >= 0) {
+            items[idx] = updated
+            return true
+        }
+        items.add(updated)
+        return true
+    }
+
     fun clearAll() {
         items.clear()
     }

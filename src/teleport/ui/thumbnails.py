@@ -20,6 +20,7 @@ from PySide6.QtCore import (
     QEvent,
     QObject,
     QPoint,
+    QRectF,
     QRunnable,
     QSize,
     Qt,
@@ -28,7 +29,10 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
+    QAction,
     QColor,
+    QContextMenuEvent,
+    QEnterEvent,
     QIcon,
     QImage,
     QImageReader,
@@ -36,6 +40,8 @@ from PySide6.QtGui import (
     QKeySequence,
     QMouseEvent,
     QPainter,
+    QPainterPath,
+    QPaintEvent,
     QPen,
     QPixmap,
     QResizeEvent,
@@ -47,11 +53,13 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMenu,
     QScrollArea,
     QSlider,
+    QStackedWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -282,6 +290,105 @@ def _normalize_gallery(path: Path, paths: Sequence[Path] | None) -> tuple[list[P
     return result, idx
 
 
+class _AlbumGridTile(QWidget):
+    """Ô ảnh bo góc không viền thô cho tab lưới tất cả ảnh trong `QuickPreviewDialog`."""
+
+    clicked = Signal()
+    delete_requested = Signal()
+
+    def __init__(
+        self,
+        path: Path,
+        pixmap: QPixmap,
+        parent: QWidget | None = None,
+        *,
+        deletable: bool = False,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("quickPreviewGridTile")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setToolTip(safe_tooltip(path.name))
+        self.setAccessibleName(path.name)
+        self._pixmap = pixmap if not pixmap.isNull() else None
+        self._hovered = False
+        self._deletable = deletable
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        if not self._deletable:
+            super().contextMenuEvent(event)
+            return
+        t = QCoreApplication.translate
+        tok = theme.tokens_for(self)
+        menu = QMenu(self)
+        menu.setObjectName("quickPreviewGridContextMenu")
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        theme.style_menu(menu)
+        menu.addAction(t("Chat", "Xem ảnh"), self.clicked.emit)
+        menu.addSeparator()
+        del_act = QAction(
+            icons.icon("delete", 20, tok.danger, tok.text_muted),
+            t("Chat", "Xóa ảnh"),
+            menu,
+        )
+        del_act.triggered.connect(self.delete_requested)
+        menu.addAction(del_act)
+        menu.popup(event.globalPos())
+        event.accept()
+
+    def enterEvent(self, event: QEnterEvent) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            t = theme.tokens_for(self)
+            rect = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
+            clip = QPainterPath()
+            clip.addRoundedRect(rect, 12.0, 12.0)
+            painter.fillPath(clip, t.surface)
+            if self._pixmap is not None:
+                painter.save()
+                painter.setClipPath(clip)
+                pw = float(self._pixmap.width())
+                ph = float(self._pixmap.height())
+                if pw > 0.0 and ph > 0.0:
+                    scale = max(rect.width() / pw, rect.height() / ph)
+                    dw, dh = pw * scale, ph * scale
+                    dx = rect.x() + (rect.width() - dw) / 2.0
+                    dy = rect.y() + (rect.height() - dh) / 2.0
+                    painter.drawPixmap(QRectF(dx, dy, dw, dh), self._pixmap, QRectF(self._pixmap.rect()))
+                painter.restore()
+            else:
+                ico = icons.pixmap("image", 24, t.text_muted)
+                ix = rect.x() + (rect.width() - 24) / 2.0
+                iy = rect.y() + (rect.height() - 24) / 2.0
+                painter.drawPixmap(int(ix), int(iy), ico)
+            if self._hovered:
+                painter.setPen(QPen(t.accent_strong, 2.0))
+            else:
+                border = QColor(t.border)
+                border.setAlpha(110)
+                painter.setPen(QPen(border, 1.0))
+            painter.drawPath(clip)
+        finally:
+            painter.end()
+
+
 class QuickPreviewDialog(QDialog):
     """Cửa sổ xem trước ảnh nhanh theo phong cách Photos (xoay, sao chép, trượt zoom, chuyển ảnh)."""
 
@@ -293,6 +400,8 @@ class QuickPreviewDialog(QDialog):
         paths: Sequence[Path] | None = None,
         on_open: Callable[[Path], None] | None = None,
         on_reveal: Callable[[Path], None] | None = None,
+        on_delete: Callable[[Path], bool] | None = None,
+        start_in_grid: bool = False,
     ) -> None:
         super().__init__(parent)
         self._ready = False
@@ -305,6 +414,7 @@ class QuickPreviewDialog(QDialog):
         self._path = self._paths[self._index]
         self._on_open = on_open
         self._on_reveal = on_reveal
+        self._on_delete = on_delete
         self._source = self._load_source(self._path)
         self._rotation: int = 0
         self._zoom: float = 1.0
@@ -337,6 +447,18 @@ class QuickPreviewDialog(QDialog):
         self.info_button.setCheckable(True)
         self.info_button.toggled.connect(self._set_info_visible)
 
+        self.grid_button = IconButton("image", t("Chat", "Tất cả ảnh"), self, show_text=True)
+        self.grid_button.setObjectName("quickPreviewGridBtn")
+        self.grid_button.setCheckable(True)
+        self.grid_button.toggled.connect(self._set_grid_mode)
+        self.grid_button.setVisible(len(self._paths) > 1)
+
+        self.delete_button = IconButton("delete", t("Chat", "Xóa ảnh"), self, show_text=False)
+        self.delete_button.setObjectName("quickPreviewDeleteBtn")
+        self.delete_button.set_icon_color(theme.tokens_for(self).danger)
+        self.delete_button.clicked.connect(self._handle_delete_current)
+        self.delete_button.setVisible(self._on_delete is not None)
+
         # Không bày tên file dài lên thanh xem ảnh để giữ trải nghiệm xem ảnh thoáng gọn;
         # tên file và thông số đầy đủ nằm trong bảng Thông số (nút i hoặc nhấp chuột phải).
         self.name_label = QLabel("", self)
@@ -357,6 +479,8 @@ class QuickPreviewDialog(QDialog):
         top_bar.addWidget(self.copy_button)
         top_bar.addWidget(self.reveal_button)
         top_bar.addWidget(self.info_button)
+        top_bar.addWidget(self.grid_button)
+        top_bar.addWidget(self.delete_button)
         top_bar.addStretch(1)
         top_bar.addWidget(self.name_label)
         top_bar.addWidget(self.open_button)
@@ -405,7 +529,7 @@ class QuickPreviewDialog(QDialog):
         self.prev_button.setObjectName("quickPreviewPrevBtn")
         self.prev_button.setProperty(theme.ICON_BUTTON_PROPERTY, True)
         self.prev_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.prev_button.setFixedSize(36, 48)
+        self.prev_button.setFixedSize(42, 42)
         prev_tip = t("Chat", "Ảnh trước")
         self.prev_button.setAccessibleName(prev_tip)
         self.prev_button.setToolTip(safe_tooltip(prev_tip))
@@ -415,11 +539,12 @@ class QuickPreviewDialog(QDialog):
         self.next_button.setObjectName("quickPreviewNextBtn")
         self.next_button.setProperty(theme.ICON_BUTTON_PROPERTY, True)
         self.next_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.next_button.setFixedSize(36, 48)
+        self.next_button.setFixedSize(42, 42)
         next_tip = t("Chat", "Ảnh sau")
         self.next_button.setAccessibleName(next_tip)
         self.next_button.setToolTip(safe_tooltip(next_tip))
         self.next_button.clicked.connect(self.show_next)
+        self._was_maximized = False
 
         # ---- Thanh đáy: Thông tin ảnh + Cụm thu phóng & Toàn màn hình ----------------------------
         self.meta_label = QLabel("", self)
@@ -485,11 +610,31 @@ class QuickPreviewDialog(QDialog):
         bottom_bar.addWidget(self.zoom_in_button)
         bottom_bar.addWidget(self.fullscreen_button)
 
+        # ---- Tab lưới toàn bộ ảnh trong lô / cuộc trò chuyện ------------------------------------
+        self.grid_scroll = QScrollArea(self)
+        self.grid_scroll.setObjectName("quickPreviewGridScroll")
+        self.grid_scroll.setWidgetResizable(True)
+        self.grid_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.grid_scroll.setProperty(theme.SURFACE_PROPERTY, "raised")
+        self._grid_container = QWidget(self.grid_scroll)
+        self._grid_layout = QGridLayout(self._grid_container)
+        self._grid_layout.setContentsMargins(
+            theme.SPACING[3], theme.SPACING[3], theme.SPACING[3], theme.SPACING[3]
+        )
+        self._grid_layout.setSpacing(theme.SPACING[2])
+        self.grid_scroll.setWidget(self._grid_container)
+        self._grid_built = False
+
+        self.view_stack = QStackedWidget(self)
+        self.view_stack.setObjectName("quickPreviewStack")
+        self.view_stack.addWidget(self.scroll_area)
+        self.view_stack.addWidget(self.grid_scroll)
+
         root = QVBoxLayout(self)
         root.setContentsMargins(theme.SPACING[3], theme.SPACING[2], theme.SPACING[3], theme.SPACING[2])
         root.setSpacing(theme.SPACING[2])
         root.addLayout(top_bar)
-        root.addWidget(self.scroll_area, 1)
+        root.addWidget(self.view_stack, 1)
         root.addWidget(self.info_panel)
         root.addLayout(bottom_bar)
 
@@ -497,6 +642,8 @@ class QuickPreviewDialog(QDialog):
         self._refresh_tool_icons()
         self._sync_current_image()
         self._position_nav_buttons()
+        if start_in_grid and len(self._paths) > 1:
+            self._set_grid_mode(True)
 
     @property
     def current_path(self) -> Path:
@@ -521,22 +668,40 @@ class QuickPreviewDialog(QDialog):
 
     def _refresh_tool_icons(self) -> None:
         tok = theme.tokens_for(self)
+        dark = theme.is_dark_palette(self.palette())
         dpr = float(self.devicePixelRatioF() or 1.0)
-        prev_pm = icons.pixmap("chevron_left", 20, tok.text, dpr=dpr)
+        nav_fg = tok.text
+        nav_disabled_fg = QColor(nav_fg)
+        nav_disabled_fg.setAlpha(95)
+        prev_pm = icons.pixmap("chevron_left", 20, nav_fg, dpr=dpr)
+        prev_dis_pm = icons.pixmap("chevron_left", 20, nav_disabled_fg, dpr=dpr)
         next_pm = prev_pm.transformed(QTransform().scale(-1, 1))
-        self.prev_button.setIcon(QIcon(prev_pm))
-        self.next_button.setIcon(QIcon(next_pm))
-        nav_bg = tok.surface_raised.name()
-        nav_hover = tok.selected.name()
-        nav_border = tok.border_strong.name()
+        next_dis_pm = prev_dis_pm.transformed(QTransform().scale(-1, 1))
+        prev_icon = QIcon(prev_pm)
+        prev_icon.addPixmap(prev_dis_pm, QIcon.Mode.Disabled)
+        next_icon = QIcon(next_pm)
+        next_icon.addPixmap(next_dis_pm, QIcon.Mode.Disabled)
+        self.prev_button.setIcon(prev_icon)
+        self.next_button.setIcon(next_icon)
+
+        def _alpha_css(color: QColor, alpha: int) -> str:
+            c = QColor(color)
+            c.setAlpha(alpha)
+            return c.name(QColor.NameFormat.HexArgb)
+
+        nav_bg = _alpha_css(tok.surface if dark else tok.surface_raised, 194 if dark else 224)
+        nav_hover = _alpha_css(tok.surface_raised if dark else tok.selected, 240 if dark else 245)
+        nav_dis = _alpha_css(tok.surface if dark else tok.surface_raised, 92 if dark else 115)
+        nav_border = _alpha_css(tok.text, 56) if dark else tok.border_strong.name()
         for btn, bid in (
             (self.prev_button, "quickPreviewPrevBtn"),
             (self.next_button, "quickPreviewNextBtn"),
         ):
             btn.setStyleSheet(
                 f"QToolButton#{bid} {{ background: {nav_bg}; border: 1px solid {nav_border};"
-                f" border-radius: {theme.RADIUS_CARD}px; }}"
+                " border-radius: 21px; padding: 0px; }}"
                 f" QToolButton#{bid}:hover {{ background: {nav_hover}; }}"
+                f" QToolButton#{bid}:disabled {{ background: {nav_dis}; border-color: transparent; }}"
             )
         self.zoom_out_button.setIcon(_draw_line_icon("minus", tok.text))
         self.zoom_in_button.setIcon(_draw_line_icon("plus", tok.text))
@@ -590,6 +755,121 @@ class QuickPreviewDialog(QDialog):
         self._update_meta()
         self.set_zoom(self._zoom) if has_image else None
         self._update_pixmap()
+        self._position_nav_buttons()
+
+    def _populate_album_grid(self) -> None:
+        if self._grid_built:
+            return
+        self._grid_built = True
+        while self._grid_layout.count():
+            item = self._grid_layout.takeAt(0)
+            w = item.widget() if item is not None else None
+            if w is not None:
+                w.deleteLater()
+        cols = min(6, len(self._paths)) if len(self._paths) >= 5 else max(2, len(self._paths))
+        tile_w, tile_h = 176, 196
+        deletable = self._on_delete is not None
+        for idx, p in enumerate(self._paths):
+            tile = _AlbumGridTile(
+                p, self._load_grid_thumb(p, tile_w, tile_h), self._grid_container, deletable=deletable
+            )
+            tile.setFixedSize(tile_w, tile_h)
+            tile.clicked.connect(lambda i=idx: self._open_from_grid(i))
+            if deletable:
+                tile.delete_requested.connect(lambda path=p: self._delete_path(path))
+            self._grid_layout.addWidget(tile, idx // cols, idx % cols)
+        self._grid_layout.setRowStretch((len(self._paths) + cols - 1) // cols, 1)
+
+    def _handle_delete_current(self) -> None:
+        self._delete_path(self._path)
+
+    def _delete_path(self, target: Path) -> None:
+        if self._on_delete is None:
+            return
+        if not self._on_delete(target):
+            return
+        key = os.path.normcase(os.fspath(target))
+        idx = next((i for i, item in enumerate(self._paths) if os.path.normcase(os.fspath(item)) == key), -1)
+        if idx < 0:
+            return
+        self._paths.pop(idx)
+        if not self._paths:
+            self.close()
+            return
+        self._index = min(self._index, len(self._paths) - 1)
+        self._path = self._paths[self._index]
+        self._source = self._load_source(self._path)
+        self._rotation = 0
+        self._zoom = 1.0
+        self._grid_built = False
+        self.grid_button.setVisible(len(self._paths) > 1)
+        if self.view_stack.currentIndex() == 1 and len(self._paths) > 1:
+            self._populate_album_grid()
+            t = QCoreApplication.translate
+            self.setWindowTitle(f"{t('Chat', 'Tất cả ảnh')} ({len(self._paths)})")
+        else:
+            self._set_grid_mode(False)
+            self._sync_current_image()
+
+    @staticmethod
+    def _load_grid_thumb(path: Path, width: int, height: int) -> QPixmap:
+        reader = QImageReader(os.fspath(path))
+        reader.setAutoTransform(True)
+        raw = reader.size()
+        if raw.isValid() and raw.width() > 0 and raw.height() > 0:
+            scaled = raw.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatioByExpanding)
+            reader.setScaledSize(scaled)
+        img = reader.read()
+        if img.isNull():
+            return QPixmap()
+        if img.width() > width or img.height() > height:
+            x = max(0, (img.width() - width) // 2)
+            y = max(0, (img.height() - height) // 2)
+            img = img.copy(x, y, min(width, img.width()), min(height, img.height()))
+        return QPixmap.fromImage(img)
+
+    def _open_from_grid(self, index: int) -> None:
+        self._index = max(0, min(len(self._paths) - 1, index))
+        self._path = self._paths[self._index]
+        self._source = self._load_source(self._path)
+        self._rotation = 0
+        self._zoom = 1.0
+        self._set_grid_mode(False)
+        self._sync_current_image()
+
+    def _set_grid_mode(self, enabled: bool) -> None:
+        show_grid = bool(enabled) and len(self._paths) > 1
+        if show_grid:
+            self._populate_album_grid()
+        self.view_stack.setCurrentIndex(1 if show_grid else 0)
+        if self.grid_button.isChecked() != show_grid:
+            self.grid_button.blockSignals(True)
+            self.grid_button.setChecked(show_grid)
+            self.grid_button.blockSignals(False)
+        t = QCoreApplication.translate
+        if show_grid:
+            self.setWindowTitle(f"{t('Chat', 'Tất cả ảnh')} ({len(self._paths)})")
+            self._set_info_visible(False)
+            for w in (
+                self.rotate_button,
+                self.copy_button,
+                self.reveal_button,
+                self.info_button,
+                self.delete_button,
+                self.zoom_reset_button,
+                self.zoom_out_button,
+                self.zoom_slider,
+                self.zoom_in_button,
+                self.fullscreen_button,
+                self.meta_label,
+            ):
+                w.setVisible(False)
+        elif self._ready:
+            self.reveal_button.setVisible(self._on_reveal is not None)
+            self.delete_button.setVisible(self._on_delete is not None)
+            self.info_button.setVisible(True)
+            self.meta_label.setVisible(True)
+            self._sync_current_image()
 
     def _set_info_visible(self, visible: bool) -> None:
         self.info_panel.setVisible(visible)
@@ -604,7 +884,10 @@ class QuickPreviewDialog(QDialog):
 
     def _open_context_menu(self, pos: QPoint) -> None:
         t = QCoreApplication.translate
+        tok = theme.tokens_for(self)
         menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        theme.style_menu(menu)
         if not self._source.isNull():
             menu.addAction(t("Chat", "Sao chép ảnh"), self.copy_image)
             menu.addAction(t("Chat", "Xoay phải"), self.rotate_clockwise)
@@ -617,7 +900,16 @@ class QuickPreviewDialog(QDialog):
             t("Chat", "Ẩn thông số ảnh") if self.info_panel.isVisible() else t("Chat", "Thông số ảnh…")
         )
         menu.addAction(info_label, self.toggle_info_panel)
-        menu.exec(self.scroll_area.mapToGlobal(pos))
+        if self._on_delete is not None:
+            menu.addSeparator()
+            del_act = QAction(
+                icons.icon("delete", 20, tok.danger, tok.text_muted),
+                t("Chat", "Xóa ảnh"),
+                menu,
+            )
+            del_act.triggered.connect(self._handle_delete_current)
+            menu.addAction(del_act)
+        menu.popup(self.scroll_area.mapToGlobal(pos))
 
     def _update_meta(self) -> None:
         t = QCoreApplication.translate
@@ -645,11 +937,16 @@ class QuickPreviewDialog(QDialog):
     def _position_nav_buttons(self) -> None:
         if len(self._paths) <= 1:
             return
-        sa = self.scroll_area.size()
-        y_prev = max(8, (sa.height() - self.prev_button.height()) // 2)
-        y_next = max(8, (sa.height() - self.next_button.height()) // 2)
-        self.prev_button.move(10, y_prev)
-        self.next_button.move(max(10, sa.width() - self.next_button.width() - 10), y_next)
+        vp = self.scroll_area.viewport().geometry()
+        if vp.width() <= 0 or vp.height() <= 0:
+            vp = self.scroll_area.rect()
+        margin = 14
+        y_prev = vp.top() + max(8, (vp.height() - self.prev_button.height()) // 2)
+        y_next = vp.top() + max(8, (vp.height() - self.next_button.height()) // 2)
+        x_prev = vp.left() + margin
+        x_next = max(x_prev, vp.left() + vp.width() - self.next_button.width() - margin)
+        self.prev_button.move(x_prev, y_prev)
+        self.next_button.move(x_next, y_next)
         self.prev_button.raise_()
         self.next_button.raise_()
 
@@ -743,8 +1040,12 @@ class QuickPreviewDialog(QDialog):
     def toggle_fullscreen(self) -> None:
         """Chuyển đổi qua lại giữa chế độ thường và toàn màn hình."""
         if self.isFullScreen():
-            self.showNormal()
+            if self._was_maximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
         else:
+            self._was_maximized = self.isMaximized()
             self.showFullScreen()
         self._sync_fullscreen_button()
         self._update_pixmap()
@@ -770,11 +1071,16 @@ class QuickPreviewDialog(QDialog):
         self.image_label.resize(scaled.size())
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if watched is self.scroll_area.viewport() and not self._source.isNull():
+        if watched is self.scroll_area.viewport():
             etype = event.type()
-            if etype == QEvent.Type.Resize:
-                self._update_pixmap()
-            elif etype == QEvent.Type.Wheel and isinstance(event, QWheelEvent):
+            if etype in (QEvent.Type.Resize, QEvent.Type.Show):
+                self._position_nav_buttons()
+                if not self._source.isNull():
+                    self._update_pixmap()
+                return False
+            if self._source.isNull():
+                return super().eventFilter(watched, event)
+            if etype == QEvent.Type.Wheel and isinstance(event, QWheelEvent):
                 delta = event.angleDelta().y()
                 if delta > 0:
                     self.zoom_in()
@@ -824,6 +1130,7 @@ class QuickPreviewDialog(QDialog):
         super().showEvent(event)
         if getattr(self, "_ready", False):
             self._position_nav_buttons()
+            QTimer.singleShot(0, self._position_nav_buttons)
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
@@ -852,29 +1159,30 @@ class QuickPreviewDialog(QDialog):
             self.toggle_fullscreen()
             event.accept()
             return
-        if key == Qt.Key.Key_R:
-            self.rotate_clockwise()
-            event.accept()
-            return
-        if key == Qt.Key.Key_Left and self.show_prev():
-            event.accept()
-            return
-        if key == Qt.Key.Key_Right and self.show_next():
-            event.accept()
-            return
-        if key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
-            self.zoom_in()
-            event.accept()
-            return
-        if key == Qt.Key.Key_Minus:
-            self.zoom_out()
-            event.accept()
-            return
-        if key == Qt.Key.Key_0:
-            self.reset_zoom()
-            event.accept()
-            return
-        if event.matches(QKeySequence.StandardKey.Copy) and self.copy_image():
-            event.accept()
-            return
+        if self.view_stack.currentIndex() == 0:
+            if key == Qt.Key.Key_R:
+                self.rotate_clockwise()
+                event.accept()
+                return
+            if key == Qt.Key.Key_Left and self.show_prev():
+                event.accept()
+                return
+            if key == Qt.Key.Key_Right and self.show_next():
+                event.accept()
+                return
+            if key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+                self.zoom_in()
+                event.accept()
+                return
+            if key == Qt.Key.Key_Minus:
+                self.zoom_out()
+                event.accept()
+                return
+            if key == Qt.Key.Key_0:
+                self.reset_zoom()
+                event.accept()
+                return
+            if event.matches(QKeySequence.StandardKey.Copy) and self.copy_image():
+                event.accept()
+                return
         super().keyPressEvent(event)

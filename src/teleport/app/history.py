@@ -52,8 +52,11 @@ from teleport.core.history import (
     decode_history,
     encode_history,
     remove_device,
+    remove_entry,
+    remove_entry_item,
     trim_history,
 )
+from teleport.core.transfer import Direction
 
 HISTORY_NAME = "history.json"
 HISTORY_BACKUP_NAME = "history.json.bak"
@@ -265,6 +268,46 @@ class HistoryStore:
             log.warning("%s không đọc được lúc nạp: chỉ xóa lịch sử trong bộ nhớ, không ghi đè", HISTORY_NAME)
             return
         self._schedule()
+
+    def remove_entry(self, direction: Direction | str, device_id: str, transfer_id: str) -> bool:
+        """Xóa một mục lịch sử truyền file theo khóa `(direction, device_id, transfer_id)`."""
+        remaining = remove_entry(self._entries, direction, device_id, transfer_id)
+        if len(remaining) == len(self._entries):
+            return False
+        self._entries = remaining
+        self._dirty = True
+        if self._stopped:
+            log.warning("có thể không ghi được %s: node đã đóng, chỉ xóa lịch sử trong bộ nhớ", HISTORY_NAME)
+            return True
+        if self._loaded and not self._writable:
+            log.warning("%s không đọc được lúc nạp: chỉ xóa lịch sử trong bộ nhớ, không ghi đè", HISTORY_NAME)
+            return True
+        self._schedule()
+        return True
+
+    def remove_entry_item(
+        self,
+        direction: Direction | str,
+        device_id: str,
+        transfer_id: str,
+        *,
+        path: str | None = None,
+        index: int | None = None,
+    ) -> bool:
+        """Xóa một ảnh/file cụ thể trong mục lịch sử nhiều file (hoặc cả mục nếu là file cuối)."""
+        updated = remove_entry_item(self._entries, direction, device_id, transfer_id, path=path, index=index)
+        if updated == self._entries:
+            return False
+        self._entries = updated
+        self._dirty = True
+        if self._stopped:
+            log.warning("có thể không ghi được %s: node đã đóng, chỉ xóa lịch sử trong bộ nhớ", HISTORY_NAME)
+            return True
+        if self._loaded and not self._writable:
+            log.warning("%s không đọc được lúc nạp: chỉ xóa lịch sử trong bộ nhớ, không ghi đè", HISTORY_NAME)
+            return True
+        self._schedule()
+        return True
 
     async def load(self, timeout: float) -> None:
         """Nạp `history.json` qua executor (gọi một lần; lần hai → RuntimeError).

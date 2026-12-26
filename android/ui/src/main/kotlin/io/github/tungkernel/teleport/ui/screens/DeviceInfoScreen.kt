@@ -56,8 +56,10 @@ import io.github.tungkernel.teleport.ui.components.CompactImageThumb
 import io.github.tungkernel.teleport.ui.components.ConnectByIpDialog
 import io.github.tungkernel.teleport.ui.components.DeviceAvatar
 import io.github.tungkernel.teleport.ui.components.IconAction
+import io.github.tungkernel.teleport.ui.components.ImagePreviewDialog
 import io.github.tungkernel.teleport.ui.components.LabeledSwitch
 import io.github.tungkernel.teleport.ui.components.PageTopBar
+import io.github.tungkernel.teleport.ui.components.PreviewImageItem
 import io.github.tungkernel.teleport.ui.components.PrimaryButton
 import io.github.tungkernel.teleport.ui.components.QuietButton
 import io.github.tungkernel.teleport.ui.components.SecondaryButton
@@ -102,6 +104,7 @@ fun DeviceInfoScreen(
     onToggleClipboardSync: (Boolean) -> Unit = {},
     onSelectPeerFolder: (Uri?) -> Unit = {},
     onOpenExportedFile: (ExportedFile) -> Unit = {},
+    onDeleteTransferItem: (String, Int, String?) -> Unit = { _, _, _ -> },
     onReconnect: () -> Unit,
     onConnectByIp: (ip: String, port: Int) -> Unit,
     onInvalidAddress: () -> Unit,
@@ -133,7 +136,8 @@ fun DeviceInfoScreen(
         onToggleClipboardSync = onToggleClipboardSync,
         onChoosePeerFolder = { folderLauncher.launch(null) },
         onResetPeerFolder = { onSelectPeerFolder(null) },
-        onOpenExportedFile = onOpenExportedFile, onReconnect = onReconnect,
+        onOpenExportedFile = onOpenExportedFile, onDeleteTransferItem = onDeleteTransferItem,
+        onReconnect = onReconnect,
         onCopyFingerprint = copyFingerprint, onOpenConnectIp = { showConnectIp = true },
         onRequestClearHistory = { confirmClearHistory = true },
         onRequestUnpair = { confirmUnpair = true },
@@ -177,6 +181,7 @@ private fun DeviceInfoContent(
     onChoosePeerFolder: () -> Unit,
     onResetPeerFolder: () -> Unit,
     onOpenExportedFile: (ExportedFile) -> Unit,
+    onDeleteTransferItem: (String, Int, String?) -> Unit,
     onReconnect: () -> Unit,
     onCopyFingerprint: () -> Unit,
     onOpenConnectIp: () -> Unit,
@@ -220,6 +225,7 @@ private fun DeviceInfoContent(
                 messages = peerMessages,
                 copy = copy,
                 onOpenExportedFile = onOpenExportedFile,
+                onDeleteTransferItem = onDeleteTransferItem,
             )
             Spacer(Modifier.height(20.dp))
             ConnectionSecuritySection(
@@ -543,6 +549,8 @@ private const val DEVICE_ID_CHARS = 8
 private const val SHARED_TAB_PHOTOS = 0
 private const val SHARED_TAB_FILES = 1
 private const val SHARED_TAB_LINKS = 2
+private const val MAX_SHARED_PHOTOS = 32
+private const val MAX_SHARED_ITEMS = 12
 private val SHARED_URL_REGEX = Regex("https?://[^\\s<>\"']+")
 
 @Composable
@@ -551,63 +559,142 @@ private fun SharedMediaSection(
     messages: List<ChatEntry>,
     copy: UiCopy,
     onOpenExportedFile: (ExportedFile) -> Unit,
+    onDeleteTransferItem: (String, Int, String?) -> Unit,
 ) {
     val context = LocalContext.current
     val isEn = copy.settingsTitle == "Settings"
     var selectedTab by remember { mutableIntStateOf(SHARED_TAB_PHOTOS) }
-    val photos =
-        remember(transfers) {
-            buildList {
-                for (tr in transfers.asReversed()) {
-                    for (exp in tr.exportedFiles) {
-                        if (fileKindFor(exp.displayName, 1) == FileKind.IMAGE) {
-                            add(SharedPhotoEntry(exp.location, tr.timestampMs, exp))
-                        }
-                    }
-                    if (tr.exportedFiles.isEmpty()) {
-                        for (uri in ThumbnailCache.findCachedThumbnails(context, tr.transferId)) {
-                            add(SharedPhotoEntry(uri, tr.timestampMs, null))
-                        }
-                    }
-                }
-            }.take(32)
-        }
-    val docs =
-        remember(transfers) {
-            transfers.asReversed().flatMap { tr ->
-                tr.exportedFiles.filter { fileKindFor(it.displayName, 1) != FileKind.IMAGE }
-            }.take(12)
-        }
-    val links =
-        remember(messages) {
-            messages.asReversed().flatMap { msg ->
-                SHARED_URL_REGEX.findAll(msg.text).map { it.value }.toList()
-            }.distinct().take(12)
-        }
+    val photos = remember(transfers) { collectSharedPhotos(context, transfers) }
+    val docs = remember(transfers) { collectSharedDocs(transfers) }
+    val links = remember(messages) { collectSharedLinks(messages) }
     val tabs =
         if (isEn) {
             listOf(SHARED_TAB_PHOTOS to "Photos", SHARED_TAB_FILES to "Files", SHARED_TAB_LINKS to "Links")
         } else {
             listOf(SHARED_TAB_PHOTOS to "Ảnh", SHARED_TAB_FILES to "File", SHARED_TAB_LINKS to "Liên kết")
         }
+    var previewPhotoIndex by remember { mutableStateOf<Int?>(null) }
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionHeader(text = if (isEn) "Shared media & files" else "Ảnh & file đã chia sẻ")
         SegmentedControl(options = tabs, selected = selectedTab, onSelect = { selectedTab = it })
         when (selectedTab) {
             SHARED_TAB_PHOTOS ->
-                SharedPhotosStrip(photos = photos, isEn = isEn, onOpenExportedFile = onOpenExportedFile)
+                SharedPhotosStrip(photos = photos, isEn = isEn, onClickPhoto = { previewPhotoIndex = it })
             SHARED_TAB_FILES ->
-                SharedDocsList(docs = docs, isEn = isEn, onOpenExportedFile = onOpenExportedFile)
+                SharedDocsList(
+                    docs = docs,
+                    isEn = isEn,
+                    copy = copy,
+                    onOpenExportedFile = onOpenExportedFile,
+                    onDeleteDoc = { doc ->
+                        onDeleteTransferItem(doc.transferId, doc.indexInTransfer, doc.exported.location)
+                    },
+                )
             else ->
                 SharedLinksList(links = links, isEn = isEn)
         }
     }
+    previewPhotoIndex?.let { startIdx ->
+        SharedPhotosPreviewHost(
+            photos = photos,
+            startIndex = startIdx,
+            copy = copy,
+            onDismiss = { previewPhotoIndex = null },
+            onOpenExportedFile = onOpenExportedFile,
+            onDeletePhoto = { item ->
+                onDeleteTransferItem(item.transferId, item.indexInTransfer, item.uriString)
+                if (photos.size <= 1) previewPhotoIndex = null
+            },
+        )
+    }
+}
+
+private data class SharedDocEntry(
+    val exported: ExportedFile,
+    val transferId: String,
+    val indexInTransfer: Int,
+)
+
+private fun collectSharedPhotos(
+    context: android.content.Context,
+    transfers: List<TransferSnapshot>,
+): List<SharedPhotoEntry> =
+    buildList {
+        for (tr in transfers.asReversed()) {
+            tr.exportedFiles.forEachIndexed { idx, exp ->
+                if (fileKindFor(exp.displayName, 1) == FileKind.IMAGE) {
+                    add(SharedPhotoEntry(exp.location, tr.timestampMs, exp, tr.transferId, idx))
+                }
+            }
+            if (tr.exportedFiles.isEmpty()) {
+                val cached = ThumbnailCache.findCachedThumbnails(context, tr.transferId)
+                cached.forEachIndexed { diskIdx, uri ->
+                    val name = tr.files.getOrNull(diskIdx)?.name ?: tr.currentFileName
+                    add(SharedPhotoEntry(uri, tr.timestampMs, null, tr.transferId, diskIdx, name))
+                }
+            }
+        }
+    }.take(MAX_SHARED_PHOTOS)
+
+private fun collectSharedDocs(transfers: List<TransferSnapshot>): List<SharedDocEntry> =
+    transfers.asReversed().flatMap { tr ->
+        tr.exportedFiles.mapIndexedNotNull { idx, exp ->
+            if (fileKindFor(exp.displayName, 1) != FileKind.IMAGE) {
+                SharedDocEntry(exp, tr.transferId, idx)
+            } else {
+                null
+            }
+        }
+    }.take(MAX_SHARED_ITEMS)
+
+private fun collectSharedLinks(messages: List<ChatEntry>): List<String> =
+    messages.asReversed().flatMap { msg ->
+        SHARED_URL_REGEX.findAll(msg.text).map { it.value }.toList()
+    }.distinct().take(MAX_SHARED_ITEMS)
+
+@Composable
+private fun SharedPhotosPreviewHost(
+    photos: List<SharedPhotoEntry>,
+    startIndex: Int,
+    copy: UiCopy,
+    onDismiss: () -> Unit,
+    onOpenExportedFile: (ExportedFile) -> Unit,
+    onDeletePhoto: (PreviewImageItem) -> Unit,
+) {
+    if (photos.isEmpty()) {
+        onDismiss()
+        return
+    }
+    val galleryItems =
+        remember(photos) {
+            photos.map { entry ->
+                PreviewImageItem(
+                    uriString = entry.uriString,
+                    displayName = entry.exported?.displayName ?: entry.displayName,
+                    exported = entry.exported,
+                    transferId = entry.transferId,
+                    indexInTransfer = entry.indexInTransfer,
+                )
+            }
+        }
+    ImagePreviewDialog(
+        items = galleryItems,
+        initialIndex = startIndex.coerceIn(0, galleryItems.lastIndex),
+        copy = copy,
+        onDismiss = onDismiss,
+        onOpenExternal = { item -> item.exported?.let(onOpenExportedFile) },
+        onShare = { item -> item.exported?.let(onOpenExportedFile) },
+        onDelete = onDeletePhoto,
+    )
 }
 
 private data class SharedPhotoEntry(
     val uriString: String,
     val timestampMs: Long,
     val exported: ExportedFile?,
+    val transferId: String = "",
+    val indexInTransfer: Int = 0,
+    val displayName: String = "",
 )
 
 private fun monthHeadingLabel(
@@ -625,7 +712,7 @@ private fun monthHeadingLabel(
 private fun SharedPhotosStrip(
     photos: List<SharedPhotoEntry>,
     isEn: Boolean,
-    onOpenExportedFile: (ExportedFile) -> Unit,
+    onClickPhoto: (Int) -> Unit,
 ) {
     val t = Teleport.tokens
     if (photos.isEmpty()) {
@@ -636,7 +723,11 @@ private fun SharedPhotosStrip(
         )
         return
     }
-    val grouped = remember(photos, isEn) { photos.groupBy { monthHeadingLabel(it.timestampMs, isEn) } }
+    val indexed = remember(photos) { photos.mapIndexed { idx, entry -> idx to entry } }
+    val grouped =
+        remember(indexed, isEn) {
+            indexed.groupBy { monthHeadingLabel(it.second.timestampMs, isEn) }
+        }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for ((label, itemsInMonth) in grouped) {
             val shape = RoundedCornerShape(TeleportDimens.MobileRadiusCard)
@@ -662,11 +753,11 @@ private fun SharedPhotosStrip(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        for (entry in rowItems) {
+                        for ((globalIdx, entry) in rowItems) {
                             CompactImageThumb(
                                 uriString = entry.uriString,
                                 size = 72.dp,
-                                onClick = { entry.exported?.let(onOpenExportedFile) },
+                                onClick = { onClickPhoto(globalIdx) },
                                 modifier = Modifier.weight(1f).aspectRatio(1f),
                             )
                         }
@@ -682,10 +773,13 @@ private fun SharedPhotosStrip(
 
 @Composable
 private fun SharedDocsList(
-    docs: List<ExportedFile>,
+    docs: List<SharedDocEntry>,
     isEn: Boolean,
+    copy: UiCopy,
     onOpenExportedFile: (ExportedFile) -> Unit,
+    onDeleteDoc: (SharedDocEntry) -> Unit,
 ) {
+    val t = Teleport.tokens
     if (docs.isEmpty()) {
         ToneText(
             text = if (isEn) "No shared files yet." else "Chưa có file nào được chia sẻ.",
@@ -696,11 +790,24 @@ private fun SharedDocsList(
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (doc in docs) {
-            ActionRow(
-                text = doc.displayName,
-                icon = R.drawable.ic_document,
-                onClick = { onOpenExportedFile(doc) },
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    ActionRow(
+                        text = doc.exported.displayName,
+                        icon = R.drawable.ic_document,
+                        onClick = { onOpenExportedFile(doc.exported) },
+                    )
+                }
+                IconAction(
+                    icon = R.drawable.ic_delete,
+                    contentDescription = copy.deleteFileLabel,
+                    tint = t.danger,
+                    onClick = { onDeleteDoc(doc) },
+                )
+            }
         }
     }
 }

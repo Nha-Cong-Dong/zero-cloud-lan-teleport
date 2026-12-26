@@ -72,6 +72,66 @@ class AppModuleTest {
     }
 
     @Test
+    fun deleteSingleTransferAndBatchItemPersists() {
+        val dir = tempFolder.newFolder("tx_del")
+        val executor = DiskExecutor()
+        val mgr = NodeHistoryManager(dir, executor)
+        val batch =
+            TransferSnapshot(
+                transferId = "tx_batch",
+                peerDeviceId = "peer1",
+                peerName = "MayA",
+                direction = Direction.RECEIVE,
+                status = TransferStatus.COMPLETED,
+                statusMessage = "Đã lưu",
+                completedBytes = 300L,
+                totalBytes = 300L,
+                currentFileIndex = 2,
+                totalFiles = 3,
+                currentFileName = "a.jpg",
+                exportedFiles =
+                    listOf(
+                        ExportedFile("a.jpg", "a.jpg", "content://media/1"),
+                        ExportedFile("b.jpg", "b.jpg", "content://media/2"),
+                        ExportedFile("c.jpg", "c.jpg", "content://media/3"),
+                    ),
+                files =
+                    listOf(
+                        TransferFileSummary("a.jpg", "a.jpg", 100L),
+                        TransferFileSummary("b.jpg", "b.jpg", 100L),
+                        TransferFileSummary("c.jpg", "c.jpg", 100L),
+                    ),
+                timestampMs = 1000L,
+            )
+        val single =
+            batch.copy(
+                transferId = "tx_doc",
+                totalFiles = 1,
+                totalBytes = 50L,
+                completedBytes = 50L,
+                currentFileName = "notes.pdf",
+                exportedFiles = listOf(ExportedFile("notes.pdf", "notes.pdf", "content://media/9")),
+                files = listOf(TransferFileSummary("notes.pdf", "notes.pdf", 50L)),
+            )
+        mgr.recordTransfer(batch)
+        mgr.recordTransfer(single)
+
+        val (changed, updated) = mgr.removeTransferItem("tx_batch", 0, "content://media/1")
+        assertTrue(changed)
+        assertEquals(2, updated?.totalFiles)
+        assertEquals(listOf("b.jpg", "c.jpg"), updated?.exportedFiles?.map { it.displayName })
+        assertEquals(200L, updated?.totalBytes)
+
+        assertTrue(mgr.removeTransfer("tx_doc"))
+        assertFalse(mgr.removeTransfer("missing"))
+
+        kotlinx.coroutines.runBlocking { executor.settle() }
+        val reloaded = HistoryStore.load(dir)
+        assertEquals(listOf("tx_batch"), reloaded.transfers.map { it.transferId })
+        assertEquals(2, reloaded.transfers.first().totalFiles)
+    }
+
+    @Test
     fun historyStoreHandlesCorruptJsonAndTrimsLimits() {
         val dir = tempFolder.newFolder("history")
         File(dir, HistoryStore.HISTORY_FILE).writeText("{not-valid-json")

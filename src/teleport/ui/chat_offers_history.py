@@ -413,6 +413,106 @@ def _delete_text_bubble(self: ChatView, bubble: TextBubble) -> None:
         self.delete_text_requested.emit(device_id, msg_id, outgoing)
 
 
+def remove_transfer_bubble(self: ChatView, bubble: HistoryBubble | TransferBubble) -> bool:
+    """Gỡ một bong bóng ảnh/file đã kết thúc khỏi luồng hiện tại và đồng bộ ngăn thông tin."""
+    key = bubble.key
+    thread = self._threads.get(key.device_id)
+    if thread is None:
+        return False
+    with self._changes():
+        removed = thread.remove(bubble)
+        if removed:
+            if isinstance(bubble, TransferBubble) and self._bubbles.get(key) is bubble:
+                del self._bubbles[key]
+            self._mark_changed()
+            self._update_page()
+            if not self.info_panel.isHidden():
+                self._refresh_shared_media()
+        return removed
+
+
+def _delete_transfer_bubble(self: ChatView, bubble: HistoryBubble | TransferBubble) -> None:
+    if isinstance(bubble, TransferBubble) and not bubble.finished:
+        return
+    key = bubble.key
+    if self.remove_transfer_bubble(bubble):
+        self.delete_transfer_requested.emit(key.device_id, key.direction.value, key.transfer_id)
+
+
+def _delete_transfer_item(
+    self: ChatView,
+    bubble: HistoryBubble | TransferBubble,
+    path: Path,
+    index: int = -1,
+) -> bool:
+    """Xóa một ảnh/file cụ thể trong bong bóng nhiều mục; nếu là mục cuối thì xóa cả bong bóng."""
+    from teleport.core.history import remove_entry_item
+
+    if isinstance(bubble, TransferBubble) and not bubble.finished:
+        return False
+    key = bubble.key
+    if isinstance(bubble, HistoryBubble):
+        if bubble.entry.file_count <= 1:
+            self._delete_transfer_bubble(bubble)
+            return True
+        updated = remove_entry_item(
+            (bubble.entry,),
+            key.direction,
+            key.device_id,
+            key.transfer_id,
+            path=str(path),
+            index=index if index >= 0 else None,
+        )
+        if not updated:
+            self._delete_transfer_bubble(bubble)
+            return True
+        new_entry = updated[0]
+        if new_entry == bubble.entry:
+            return False
+        with self._changes():
+            bubble.apply_updated_entry(new_entry)
+            if new_entry.file_count == 1:
+                raw_single = new_entry.saved_path or (
+                    new_entry.source_paths[0] if new_entry.source_paths else None
+                )
+                if raw_single and Path(raw_single).is_absolute() and is_thumbnailable(Path(raw_single)):
+                    self._request_bubble_thumb(bubble, Path(raw_single))
+            else:
+                raw_paths = new_entry.saved_paths if new_entry.saved_paths else new_entry.source_paths
+                cand_paths = [Path(s) for s in raw_paths]
+                if len([p for p in cand_paths if p.is_absolute() and is_thumbnailable(p)]) >= 2:
+                    self._request_bubble_grid_thumbs(bubble, cand_paths, total_hint=new_entry.file_count)
+            self._mark_changed()
+            if not self.info_panel.isHidden():
+                self._refresh_shared_media()
+        self.delete_transfer_item_requested.emit(
+            key.device_id, key.direction.value, key.transfer_id, str(path), index
+        )
+        return True
+
+    if bubble.file_count <= 1:
+        self._delete_transfer_bubble(bubble)
+        return True
+    if not bubble.remove_path_item(path, index):
+        self._delete_transfer_bubble(bubble)
+        return True
+    with self._changes():
+        rem = bubble.saved_paths if key.direction is Direction.RECEIVE else bubble.source_paths
+        if bubble.file_count == 1 and rem:
+            single = rem[0]
+            if single.is_absolute() and is_thumbnailable(single):
+                self._request_bubble_thumb(bubble, single)
+        elif len([p for p in rem if p.is_absolute() and is_thumbnailable(p)]) >= 2:
+            self._request_bubble_grid_thumbs(bubble, list(rem), total_hint=bubble.file_count)
+        self._mark_changed()
+        if not self.info_panel.isHidden():
+            self._refresh_shared_media()
+    self.delete_transfer_item_requested.emit(
+        key.device_id, key.direction.value, key.transfer_id, str(path), index
+    )
+    return True
+
+
 # ---- Lịch sử --------------------------------------------------------------------------------
 
 
@@ -478,6 +578,8 @@ def load_history(
             bubble.resend_clicked.connect(lambda paths, d=device_id: self._resend_history_clicked(d, paths))
             bubble.export_receipt_clicked.connect(lambda k=bubble.key: self.export_receipt_requested.emit(k))
             bubble.thumbnail_clicked.connect(self._open_thumb_preview)
+            bubble.delete_clicked.connect(lambda b=bubble: self._delete_transfer_bubble(b))
+            bubble.delete_item_clicked.connect(lambda p, i, b=bubble: self._delete_transfer_item(b, p, i))
             if item.file_count == 1:
                 raw_single = item.saved_path or (item.source_paths[0] if item.source_paths else None)
                 if raw_single:
@@ -573,6 +675,8 @@ def _add_bubble(self: ChatView, key: TransferKey, *, arrive: bool = True) -> Tra
     bubble.offer_change.connect(self.change_receive_dir_requested)
     bubble.change_dir_clicked.connect(self.change_receive_dir_requested)
     bubble.thumbnail_clicked.connect(self._open_thumb_preview)
+    bubble.delete_clicked.connect(lambda b=bubble: self._delete_transfer_bubble(b))
+    bubble.delete_item_clicked.connect(lambda p, i, b=bubble: self._delete_transfer_item(b, p, i))
     self._bubbles[key] = bubble
     reveal = arrive and key.direction is Direction.RECEIVE
     if reveal:

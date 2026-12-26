@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +34,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -203,6 +207,17 @@ fun CompactImageThumb(
     }
 }
 
+/** Trạng thái tiến độ nổi trên ảnh khi lượt gửi/nhận ảnh đang chạy (không bọc khung thẻ cồng kềnh). */
+data class PhotoTransferOverlay(
+    val fraction: Float,
+    val label: String,
+    val isPaused: Boolean,
+    val canPauseResume: Boolean,
+    val onPause: () -> Unit,
+    val onResume: () -> Unit,
+    val onCancel: () -> Unit,
+)
+
 /**
  * Thẻ ảnh đơn tối giản cho luồng chat: chỉ hiện ảnh bo góc lớn sạch sẽ (ẩn tên file và giờ thường trực).
  * Chạm để phóng to toàn màn hình; giữ lâu để xem mốc thời gian cụ thể.
@@ -214,6 +229,8 @@ fun CleanPhotoBubble(
     timestampLabel: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    progressOverlay: PhotoTransferOverlay? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val t = Teleport.tokens
@@ -224,16 +241,22 @@ fun CleanPhotoBubble(
             bitmap = ThumbnailCache.loadThumbnail(context, uriString)
         }
     }
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(CLEAN_PHOTO_RADIUS)
     Box(
         modifier =
             modifier
-                .size(width = 244.dp, height = 204.dp)
+                .size(width = CLEAN_PHOTO_WIDTH, height = CLEAN_PHOTO_HEIGHT)
                 .clip(shape)
                 .background(t.surfaceRaised)
                 .combinedClickable(
                     onClick = onClick,
-                    onLongClick = { showTimestamp = !showTimestamp },
+                    onLongClick = {
+                        if (onLongClick != null) {
+                            onLongClick()
+                        } else {
+                            showTimestamp = !showTimestamp
+                        }
+                    },
                 ),
         contentAlignment = Alignment.Center,
     ) {
@@ -253,20 +276,326 @@ fun CleanPhotoBubble(
                 modifier = Modifier.size(28.dp),
             )
         }
-        if (showTimestamp && timestampLabel.isNotBlank()) {
-            Text(
-                text = timestampLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = androidx.compose.ui.graphics.Color.White,
-                modifier =
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.62f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
+        if (progressOverlay != null) {
+            PhotoProgressOverlayBar(
+                overlay = progressOverlay,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        } else if (showTimestamp && timestampLabel.isNotBlank()) {
+            PhotoTimestampPill(
+                label = timestampLabel,
+                modifier = Modifier.align(Alignment.BottomEnd),
             )
         }
+    }
+}
+
+/**
+ * Thẻ lưới nhiều ảnh tối giản đồng bộ với [CleanPhotoBubble]: không khung bọc thẻ, không tiêu đề “N file”,
+ * ghép ảnh bo góc liền mạch (2 ảnh cạnh nhau, 3 ảnh kiểu 1+2, 4+ ảnh lưới 2×2 kèm `+N`), giữ lâu hiện giờ.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun CleanPhotoGridBubble(
+    uriStrings: List<String>,
+    totalPhotoCount: Int,
+    timestampLabel: String,
+    onClickIndex: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    progressOverlay: PhotoTransferOverlay? = null,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val visible = uriStrings.take(MAX_THUMB_STRIP)
+    val overflow = (totalPhotoCount.coerceAtLeast(uriStrings.size) - MAX_THUMB_STRIP).coerceAtLeast(0)
+    var showTimestamp by remember(uriStrings) { mutableStateOf(false) }
+    val shape = RoundedCornerShape(CLEAN_PHOTO_RADIUS)
+    val gridHeight =
+        when (visible.size) {
+            2 -> CLEAN_GRID_TWO_HEIGHT
+            3 -> CLEAN_PHOTO_HEIGHT
+            else -> CLEAN_GRID_FOUR_HEIGHT
+        }
+    Box(
+        modifier =
+            modifier
+                .size(width = CLEAN_PHOTO_WIDTH, height = gridHeight)
+                .clip(shape)
+                .background(Teleport.tokens.surfaceRaised),
+    ) {
+        CleanMosaicLayout(
+            visible = visible,
+            overflow = overflow,
+            onClickIndex = onClickIndex,
+            onLongClick = {
+                if (onLongClick != null) {
+                    onLongClick()
+                } else {
+                    showTimestamp = !showTimestamp
+                }
+            },
+        )
+        if (progressOverlay != null) {
+            PhotoProgressOverlayBar(
+                overlay = progressOverlay,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        } else if (showTimestamp && timestampLabel.isNotBlank()) {
+            PhotoTimestampPill(
+                label = timestampLabel,
+                modifier = Modifier.align(Alignment.BottomEnd),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CleanMosaicLayout(
+    visible: List<String>,
+    overflow: Int,
+    onClickIndex: (Int) -> Unit,
+    onLongClick: () -> Unit,
+) {
+    when (visible.size) {
+        2 -> CleanTwoPhotoRow(visible, onClickIndex, onLongClick)
+        3 -> CleanThreePhotoMosaic(visible, onClickIndex, onLongClick)
+        else -> CleanFourPhotoGrid(visible, overflow, onClickIndex, onLongClick)
+    }
+}
+
+@Composable
+private fun CleanTwoPhotoRow(
+    visible: List<String>,
+    onClickIndex: (Int) -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
+        visible.forEachIndexed { idx, uri ->
+            MosaicPhotoTile(
+                uriString = uri,
+                extraCount = 0,
+                onClick = { onClickIndex(idx) },
+                onLongClick = onLongClick,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CleanThreePhotoMosaic(
+    visible: List<String>,
+    onClickIndex: (Int) -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
+        MosaicPhotoTile(
+            uriString = visible[0],
+            extraCount = 0,
+            onClick = { onClickIndex(0) },
+            onLongClick = onLongClick,
+            modifier = Modifier.weight(1.15f).fillMaxHeight(),
+        )
+        Column(
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(MOSAIC_GAP),
+        ) {
+            MosaicPhotoTile(
+                uriString = visible[1],
+                extraCount = 0,
+                onClick = { onClickIndex(1) },
+                onLongClick = onLongClick,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+            MosaicPhotoTile(
+                uriString = visible[2],
+                extraCount = 0,
+                onClick = { onClickIndex(2) },
+                onLongClick = onLongClick,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CleanFourPhotoGrid(
+    visible: List<String>,
+    overflow: Int,
+    onClickIndex: (Int) -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(MOSAIC_GAP),
+        ) {
+            visible.take(2).forEachIndexed { idx, uri ->
+                MosaicPhotoTile(
+                    uriString = uri,
+                    extraCount = 0,
+                    onClick = { onClickIndex(idx) },
+                    onLongClick = onLongClick,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(MOSAIC_GAP),
+        ) {
+            visible.drop(2).forEachIndexed { offset, uri ->
+                val realIdx = offset + 2
+                MosaicPhotoTile(
+                    uriString = uri,
+                    extraCount = if (realIdx == MAX_THUMB_STRIP - 1) overflow else 0,
+                    onClick = { onClickIndex(realIdx) },
+                    onLongClick = onLongClick,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MosaicPhotoTile(
+    uriString: String,
+    extraCount: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val t = Teleport.tokens
+    var bitmap by remember(uriString) { mutableStateOf(ThumbnailCache.getCachedThumbnail(uriString)) }
+    LaunchedEffect(uriString) {
+        if (bitmap == null) {
+            bitmap = ThumbnailCache.loadThumbnail(context, uriString)
+        }
+    }
+    Box(
+        modifier =
+            modifier
+                .background(t.surface)
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        val img = bitmap
+        if (img != null) {
+            Image(
+                bitmap = img,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(
+                painter = painterResource(R.drawable.ic_image),
+                contentDescription = null,
+                tint = t.textMuted,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        if (extraCount > 0) {
+            Box(
+                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.56f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "+$extraCount",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotoTimestampPill(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = Color.White,
+        modifier =
+            modifier
+                .padding(8.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.Black.copy(alpha = 0.66f))
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+}
+
+@Composable
+private fun PhotoProgressOverlayBar(
+    overlay: PhotoTransferOverlay,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.72f))
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = overlay.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (overlay.canPauseResume) {
+                OverlayCircleButton(
+                    iconRes = if (overlay.isPaused) R.drawable.ic_play else R.drawable.ic_pause,
+                    onClick = if (overlay.isPaused) overlay.onResume else overlay.onPause,
+                )
+            }
+            OverlayCircleButton(iconRes = R.drawable.ic_dismiss, onClick = overlay.onCancel)
+        }
+        LinearProgressIndicator(
+            progress = { overlay.fraction.coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+            color = Color.White,
+            trackColor = Color.White.copy(alpha = 0.28f),
+            gapSize = 0.dp,
+            drawStopIndicator = {},
+        )
+    }
+}
+
+@Composable
+private fun OverlayCircleButton(
+    iconRes: Int,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.18f))
+                .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(13.dp),
+        )
     }
 }
 
@@ -548,3 +877,9 @@ fun BubbleActionChip(
 }
 
 private const val MAX_THUMB_STRIP = 4
+private val CLEAN_PHOTO_WIDTH = 244.dp
+private val CLEAN_PHOTO_HEIGHT = 204.dp
+private val CLEAN_GRID_TWO_HEIGHT = 152.dp
+private val CLEAN_GRID_FOUR_HEIGHT = 224.dp
+private val CLEAN_PHOTO_RADIUS = 22.dp
+private val MOSAIC_GAP = 3.dp

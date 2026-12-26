@@ -30,6 +30,7 @@ from teleport.ui.chat_bubbles import (
     HistoryBubble,
     TransferBubble,
 )
+from teleport.ui.chat_bubbles_base import THUMB_GRID_MAX_TILES
 from teleport.ui.chat_chrome import (
     PasteOutcome,
     paste_no_device_text,
@@ -287,7 +288,7 @@ def _request_bubble_thumb(self: ChatView, bubble: TransferBubble | HistoryBubble
     self._thumbs.request(
         path,
         on_ready,
-        size=200,
+        size=280,
         dpr=dpr,
     )
 
@@ -309,15 +310,15 @@ def _request_bubble_grid_thumbs(
         else len(imgs)
     )
     bubble.thumb_grid.set_total(total)
-    for img_path in imgs[:4]:
-        if bubble.thumb_grid.has_path(img_path):
+    for idx, img_path in enumerate(imgs[:THUMB_GRID_MAX_TILES]):
+        if bubble.thumb_grid.has_slot(idx):
             continue
 
-        def _on_tile(pix: QPixmap | None, p: Path = img_path, tot: int = total) -> None:
+        def _on_tile(pix: QPixmap | None, p: Path = img_path, tot: int = total, s: int = idx) -> None:
             if isValid(bubble):
-                bubble.add_grid_thumbnail(pix, p, tot)
+                bubble.add_grid_thumbnail(pix, p, tot, slot=s)
 
-        self._thumbs.request(img_path, _on_tile, size=112, dpr=dpr)
+        self._thumbs.request(img_path, _on_tile, size=180, dpr=dpr)
 
 
 def _collect_preview_gallery(self: ChatView) -> list[Path]:
@@ -336,7 +337,8 @@ def _collect_preview_gallery(self: ChatView) -> list[Path]:
             else:
                 cands = []
         elif isinstance(b, TransferBubble):
-            cands = list(b.saved_paths) if b.saved_paths else ([b.last_path] if b.last_path else [])
+            raw = b.saved_paths or b.source_paths or b.thumb_grid.paths()
+            cands = list(raw) if raw else ([b.last_path] if b.last_path else [])
         else:
             continue
         for p in cands:
@@ -345,20 +347,87 @@ def _collect_preview_gallery(self: ChatView) -> list[Path]:
     return gallery
 
 
+def _find_batch_images(self: ChatView, path: Path) -> list[Path]:
+    """Nếu `path` thuộc một bong bóng nhiều ảnh, trả danh sách toàn bộ ảnh của lô đó."""
+    thread = self._threads.get(self._device_id) if self._device_id is not None else None
+    source_bubbles = thread.bubbles() if thread is not None else self.rows()
+    for b in source_bubbles:
+        if isinstance(b, HistoryBubble):
+            raw = b.entry.saved_paths or b.entry.source_paths
+            cands = [Path(s) for s in raw if is_thumbnailable(Path(s)) and Path(s).is_file()]
+        elif isinstance(b, TransferBubble):
+            raw_t = b.saved_paths or b.source_paths or b.thumb_grid.paths()
+            cands = [p for p in raw_t if is_thumbnailable(p) and p.is_file()]
+        else:
+            continue
+        if len(cands) >= 2 and path in cands:
+            return cands
+    return []
+
+
+def _find_bubble_for_path(
+    self: ChatView, path: Path | None, *, name: str = ""
+) -> tuple[HistoryBubble | TransferBubble, Path, int] | None:
+    """Tìm bong bóng đã kết thúc sở hữu `path` (hoặc tên file `name`) trong luồng hiện tại."""
+    thread = self._threads.get(self._device_id) if self._device_id is not None else None
+    source_bubbles = list(reversed(thread.bubbles())) if thread is not None else list(reversed(self.rows()))
+    target_cf = str(path).casefold() if path is not None else ""
+    name_cf = name.casefold()
+    for b in source_bubbles:
+        if isinstance(b, HistoryBubble):
+            raw = (
+                b.entry.saved_paths
+                or ([b.entry.saved_path] if b.entry.saved_path else ())
+                or b.entry.source_paths
+            )
+            cands = [Path(s) for s in raw]
+            names = b.entry.names
+        elif isinstance(b, TransferBubble) and b.finished:
+            raw_t = b.saved_paths or b.source_paths or b.thumb_grid.paths()
+            cands = list(raw_t) if raw_t else ([b.last_path] if b.last_path else [])
+            names = b.info.names if b.info is not None and b.info.names else b.offer_names
+        else:
+            continue
+        if target_cf:
+            for idx, cand in enumerate(cands):
+                if str(cand).casefold() == target_cf:
+                    return (b, cand, idx)
+        if name_cf:
+            for idx, cand in enumerate(cands):
+                if cand.name.casefold() == name_cf:
+                    return (b, cand, idx)
+            for idx, fname in enumerate(names):
+                if fname.replace("\\", "/").rsplit("/", 1)[-1].casefold() == name_cf:
+                    return (b, Path(fname), idx)
+    return None
+
+
+def _delete_preview_path(self: ChatView, path: Path) -> bool:
+    found = _find_bubble_for_path(self, path)
+    if found is None:
+        return False
+    bubble, matched_path, idx = found
+    return self._delete_transfer_item(bubble, matched_path, idx)
+
+
 def _open_thumb_preview(self: ChatView, path: Path) -> None:
     old = self._preview_dialog
     if old is not None and isValid(old):
         old.close()
+    batch = _find_batch_images(self, path)
+    gallery = batch if batch else _collect_preview_gallery(self)
     dlg = QuickPreviewDialog(
         path,
         self,
-        paths=_collect_preview_gallery(self),
+        paths=gallery,
         on_open=lambda p: self._open_single_file(p, None),
         on_reveal=lambda p: self._reveal((p,), self._receive_dir),
+        on_delete=lambda p: _delete_preview_path(self, p),
+        start_in_grid=bool(batch),
     )
     self._preview_dialog = dlg
     dlg.destroyed.connect(lambda _obj=None, target=dlg: self._clear_preview(target))
-    dlg.show()
+    dlg.showMaximized()
     dlg.raise_()
     dlg.activateWindow()
 
@@ -460,6 +529,18 @@ def _refresh_shared_media(self: ChatView) -> None:
 
 def _on_shared_file_clicked(self: ChatView, path: Path) -> None:
     self._reveal((path,), self._receive_dir)
+
+
+def _on_delete_shared_photo(self: ChatView, path: Path) -> None:
+    _delete_preview_path(self, path)
+
+
+def _on_delete_shared_file(self: ChatView, name: str, path: object) -> None:
+    found = _find_bubble_for_path(self, path if isinstance(path, Path) else None, name=name)
+    if found is None:
+        return
+    bubble, matched_path, idx = found
+    self._delete_transfer_item(bubble, matched_path, idx)
 
 
 def _on_shared_link_clicked(self: ChatView, url: str) -> None:

@@ -277,6 +277,7 @@ class TransferBubble(_Bubble):
         self.last_path: Path | None = None  # `FileDone.path` cuối (bên nhận)
         # Mọi `FileDone.path` bên nhận, tối đa `shell.REVEAL_MAX_ITEMS` cuối (“Hiện trong thư mục”).
         self.saved_paths: tuple[Path, ...] = ()
+        self.source_paths: tuple[Path, ...] = ()
         self.renamed: dict[int, str] = {}
         self._resend_known = False
         self._resend_used = False
@@ -327,17 +328,26 @@ class TransferBubble(_Bubble):
         self.receipt_button.setObjectName("exportReceiptBubbleButton")
         self.receipt_button.clicked.connect(self.export_receipt_clicked)
         self.receipt_button.setVisible(False)
+        self.delete_button = _icon_action("delete", self, danger=True)
+        self.delete_button.setObjectName("deleteTransferBubbleButton")
+        self.delete_button.clicked.connect(self.delete_clicked)
+        self.delete_button.setVisible(False)
         self._actions_bar = QWidget(self)
         self._actions_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         buttons = QHBoxLayout(self._actions_bar)
         buttons.setContentsMargins(0, 0, 0, 0)
         buttons.setSpacing(6)
+        # Thùng rác luôn nằm ngoài cùng hai bên: bên trái với lượt mình gửi, bên phải với lượt máy kia.
+        if self.direction is Side.OUT:
+            buttons.addWidget(self.delete_button)
         buttons.addWidget(self.open_file_button)
         buttons.addWidget(self.open_button)
         buttons.addWidget(self.resend_button)
         buttons.addWidget(self.change_dir_button)
         buttons.addWidget(self.files_toggle_button)
         buttons.addWidget(self.receipt_button)
+        if self.direction is Side.IN:
+            buttons.addWidget(self.delete_button)
         self.extension_slot = QVBoxLayout()
         self.extension_slot.setContentsMargins(0, 0, 0, 0)
         body = self.body()
@@ -754,13 +764,16 @@ class TransferBubble(_Bubble):
         self.detail_label.setText(detail)
         if kind is Kind.DONE:
             # Ẩn dòng “Đã lưu / Đã gửi” và chi tiết kỹ thuật khi đã xong để thẻ gọn như bản Web;
-            # chỉ giữ dòng phụ khi file bị đổi tên (tránh trùng), chi tiết đầy đủ đưa vào tooltip.
+            # chỉ giữ dòng phụ khi file thường bị đổi tên (ảnh thuần ẩn hẳn để giữ khung không viền),
+            # chi tiết đầy đủ đưa vào tooltip.
             self._status_bar.setVisible(False)
             self.status_icon.setVisible(False)
             self.status_label.setVisible(False)
-            show_rename = bool(self.renamed)
+            show_rename = bool(self.renamed) and not (self._has_thumb or self._is_photo_grid_only())
             self.detail_label.setVisible(show_rename)
             self.setToolTip(safe_tooltip(detail) if detail else "")
+            if self._has_thumb or self._is_photo_grid_only():
+                self._sync_thumb_header()
         else:
             self._status_bar.setVisible(True)
             self.status_label.setVisible(True)
@@ -839,6 +852,7 @@ class TransferBubble(_Bubble):
             (self.resend_button, t("Chat", "Gửi lại")),
             (self.change_dir_button, change_dir_text()),
             (self.receipt_button, t("Chat", "Xuất biên lai…")),
+            (self.delete_button, self._delete_label()),
         ):
             button.setText(text)
             button.setAccessibleName(text)
@@ -855,6 +869,59 @@ class TransferBubble(_Bubble):
         self._sync_thumb_header()
         self._sync_warm_mono_palette()
 
+    def _can_delete(self) -> bool:
+        return self.finished
+
+    def _on_hover_changed(self) -> None:
+        show = self._hovered and self.finished
+        if show:
+            if not self.delete_button.isHidden():
+                return
+            self.notify_side_actions_changed(assume_visible=True, extra_widgets=(self.delete_button,))
+            self.delete_button.setVisible(True)
+            self._sync_actions_bar()
+        else:
+            if self.delete_button.isHidden():
+                return
+            self.delete_button.setVisible(False)
+            self._sync_actions_bar()
+
+    def remove_path_item(self, path: Path, index: int = -1) -> bool:
+        """Gỡ một ảnh/file cụ thể khỏi bong bóng phiên nhiều file; trả False nếu không còn file nào."""
+        if self.file_count <= 1:
+            return False
+        key_cf = str(path).casefold()
+        if self.key.direction is Direction.RECEIVE:
+            cands = (
+                list(self.saved_paths) if self.saved_paths else ([self.last_path] if self.last_path else [])
+            )
+        else:
+            cands = list(self.source_paths) if self.source_paths else list(self.thumb_grid.paths())
+        pos = next((i for i, p in enumerate(cands) if str(p).casefold() == key_cf), -1)
+        if pos < 0 and 0 <= index < len(cands):
+            pos = index
+        if pos >= 0:
+            cands.pop(pos)
+        if self.key.direction is Direction.RECEIVE:
+            self.saved_paths = tuple(cands)
+            self.last_path = cands[-1] if cands else None
+        else:
+            self.source_paths = tuple(cands)
+        if self.offer_names and 0 <= (pos if pos >= 0 else index) < len(self.offer_names):
+            drop_i = pos if pos >= 0 else index
+            self.offer_names = tuple(n for i, n in enumerate(self.offer_names) if i != drop_i)
+        self.file_count = max(1, self.file_count - 1)
+        if self.file_count == 1 and cands:
+            self.first_name = cands[0].name
+        self._has_thumb = False
+        self._thumb_path = None
+        self._has_grid_thumb = False
+        self.thumb_label.clear()
+        self.thumb_label.setVisible(False)
+        self.thumb_grid.clear_grid()
+        self._render()
+        return True
+
     def _sync_actions_bar(self) -> None:
         any_btn = any(
             not btn.isHidden()
@@ -865,9 +932,11 @@ class TransferBubble(_Bubble):
                 self.change_dir_button,
                 self.files_toggle_button,
                 self.receipt_button,
+                self.delete_button,
             )
         )
         self._actions_bar.setVisible(any_btn)
+        self.notify_side_actions_changed()
 
     def set_receipt_available(self, available: bool) -> None:
         self._receipt_available = bool(available)
@@ -928,6 +997,7 @@ class TransferBubble(_Bubble):
             self.files_list_label.setText(_format_file_list(names, self.file_count))
         self.files_list_label.setVisible(self._files_expanded)
         self._sync_actions_bar()
+        self._sync_thumb_header()
 
     def _update_resend(self) -> None:
         self.resend_button.setVisible(self.resendable())

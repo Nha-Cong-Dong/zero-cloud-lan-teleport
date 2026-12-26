@@ -121,22 +121,59 @@ class HistoryBubble(_Bubble):
         self.receipt_button.setObjectName("exportReceiptBubbleButton")
         self.receipt_button.clicked.connect(self.export_receipt_clicked)
         self.receipt_button.setVisible(False)
+        self.delete_button = _icon_action("delete", self, danger=True)
+        self.delete_button.setObjectName("deleteHistoryBubbleButton")
+        self.delete_button.clicked.connect(self.delete_clicked)
+        self.delete_button.setVisible(False)
         self._actions_bar = QWidget(self)
         self._actions_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         buttons = QHBoxLayout(self._actions_bar)
         buttons.setContentsMargins(0, 0, 0, 0)
         buttons.setSpacing(6)
+        # Thùng rác luôn nằm ngoài cùng hai bên: bên trái với tin mình gửi, bên phải với tin máy kia.
+        if self.direction is Side.OUT:
+            buttons.addWidget(self.delete_button)
         buttons.addWidget(self.open_file_button)
         buttons.addWidget(self.open_button)
         buttons.addWidget(self.resend_button)
         buttons.addWidget(self.files_toggle_button)
         buttons.addWidget(self.receipt_button)
+        if self.direction is Side.IN:
+            buttons.addWidget(self.delete_button)
         self.body().addWidget(self._status_bar)
         self.body().addWidget(self.detail_label)
         self.body().addWidget(self.files_list_label)
         self.set_side_actions(self._actions_bar)
         self.set_emphasis(BubbleEmphasis.DANGER if self.kind is Kind.ERROR else BubbleEmphasis.NONE)
         self.set_receive_dir(receive_dir)
+        self._render()
+
+    def _can_delete(self) -> bool:
+        return True
+
+    def _on_hover_changed(self) -> None:
+        if self._hovered:
+            if not self.delete_button.isHidden():
+                return
+            self.notify_side_actions_changed(assume_visible=True, extra_widgets=(self.delete_button,))
+            self.delete_button.setVisible(True)
+            self._sync_actions_bar()
+        else:
+            if self.delete_button.isHidden():
+                return
+            self.delete_button.setVisible(False)
+            self._sync_actions_bar()
+
+    def apply_updated_entry(self, entry: HistoryEntry) -> None:
+        """Cập nhật lại mục lịch sử sau khi xóa bớt một ảnh/file bên trong nhóm."""
+        self.entry = entry
+        self._has_thumb = False
+        self._thumb_path = None
+        self._has_grid_thumb = False
+        self.thumb_label.clear()
+        self.thumb_label.setVisible(False)
+        self.thumb_grid.clear_grid()
+        self.set_receive_dir(self._receive_dir)
         self._render()
 
     def _sync_actions_bar(self) -> None:
@@ -148,9 +185,11 @@ class HistoryBubble(_Bubble):
                 self.resend_button,
                 self.files_toggle_button,
                 self.receipt_button,
+                self.delete_button,
             )
         )
         self._actions_bar.setVisible(any_btn)
+        self.notify_side_actions_changed()
 
     def folder(self) -> Path | None:
         """Thư mục cha của `saved_path` (để mở), hay None."""
@@ -206,6 +245,7 @@ class HistoryBubble(_Bubble):
             self.files_list_label.setText(_format_file_list(self.entry.names, self.entry.file_count))
         self.files_list_label.setVisible(self._files_expanded)
         self._sync_actions_bar()
+        self._sync_thumb_header()
 
     def set_peer(self, peer: str | None) -> None:
         self._peer = peer
@@ -310,6 +350,7 @@ class HistoryBubble(_Bubble):
             (self.open_button, t("Chat", "Hiện trong thư mục")),
             (self.resend_button, t("Chat", "Gửi lại")),
             (self.receipt_button, t("Chat", "Xuất biên lai…")),
+            (self.delete_button, self._delete_label()),
         ):
             button.setText(text)
             button.setAccessibleName(text)
@@ -797,8 +838,6 @@ class TextBubble(_Bubble):
         self._copy_feedback = CopiedFeedback(self.copy_button)
         self._copy_feedback.active_changed.connect(self._on_copy_feedback)
         self.copy_button.clicked.connect(self._on_copy_clicked)
-        side_row.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignVCenter)
-
         self.delete_button = IconButton(
             "delete",
             QCoreApplication.translate("Chat", "Xóa tin nhắn"),
@@ -811,19 +850,32 @@ class TextBubble(_Bubble):
         self.delete_button.setIconSize(QSize(15, 15))
         self.delete_button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.delete_button.clicked.connect(self.delete_clicked)
-        side_row.addWidget(self.delete_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        # Thùng rác luôn nằm ngoài cùng: bên trái khi mình gửi, bên phải khi máy kia gửi.
+        if outgoing:
+            side_row.addWidget(self.delete_button, 0, Qt.AlignmentFlag.AlignVCenter)
+            side_row.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        else:
+            side_row.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignVCenter)
+            side_row.addWidget(self.delete_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self._actions_bar.setVisible(False)
+        self._menu_open = False
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.set_side_actions(self._actions_bar)
         self._render()
 
     def enterEvent(self, event: object) -> None:
-        self._actions_bar.setVisible(True)
-        super().enterEvent(event)  # type: ignore[arg-type]
+        self.set_side_actions_visible(True)
+        super().enterEvent(event)
 
     def leaveEvent(self, event: QEvent) -> None:
-        self._actions_bar.setVisible(False)
+        if not self._menu_open:
+            self.set_side_actions_visible(False)
         super().leaveEvent(event)
+
+    def _on_context_menu_closed(self) -> None:
+        self._menu_open = False
+        if not self.underMouse():
+            self.set_side_actions_visible(False)
 
     @property
     def text(self) -> str:
@@ -878,6 +930,8 @@ class TextBubble(_Bubble):
         act = QAction(icons.icon("delete", 20, tok.danger, tok.text_muted), t("Chat", "Xóa tin nhắn"), menu)
         act.triggered.connect(self.delete_clicked)
         menu.addAction(act)
+        self._menu_open = True
+        menu.aboutToHide.connect(self._on_context_menu_closed)
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         t = QCoreApplication.translate
@@ -895,6 +949,8 @@ class TextBubble(_Bubble):
         )
         del_act.triggered.connect(self.delete_clicked)
         menu.addAction(del_act)
+        self._menu_open = True
+        menu.aboutToHide.connect(self._on_context_menu_closed)
         menu.popup(event.globalPos())
         event.accept()
 

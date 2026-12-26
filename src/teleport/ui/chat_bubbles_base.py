@@ -27,6 +27,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
+    QAction,
     QColor,
     QContextMenuEvent,
     QDrag,
@@ -48,7 +49,6 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QProgressBar,
@@ -488,9 +488,12 @@ def paint_thin_bar(
 
 
 THUMB_SINGLE_SIZE = 56
-THUMB_SINGLE_WIDTH = 196
-THUMB_SINGLE_HEIGHT = 136
-THUMB_GRID_SIZE = 94
+THUMB_SINGLE_WIDTH = 264
+THUMB_SINGLE_HEIGHT = 176
+THUMB_GRID_SIZE = 120
+THUMB_GRID_GAP = 4
+THUMB_GRID_MAX_TILES = 8
+THUMB_GRID_DEFAULT_MAX_WIDTH = 640
 
 
 class WrapAnywhereLabel(QLabel):
@@ -504,6 +507,15 @@ class WrapAnywhereLabel(QLabel):
         super().__init__(text, parent)
         self.setWordWrap(True)
         self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self._hfw_cache: dict[tuple[str, str, int, int], int] = {}
+        self._hint_cache: tuple[tuple[str, str, int], QSize] | None = None
+
+    def setText(self, text: str) -> None:
+        if text != self.text():
+            self._hfw_cache.clear()
+            self._hint_cache = None
+        super().setText(text)
+        self._enforce_wrap()
 
     def _enforce_wrap(self) -> None:
         for doc in self.findChildren(QTextDocument):
@@ -530,7 +542,6 @@ class WrapAnywhereLabel(QLabel):
         return self.wordWrap()
 
     def heightForWidth(self, width: int) -> int:
-        self._enforce_wrap()
         if not self.wordWrap():
             return super().heightForWidth(width)
         m = self.contentsMargins()
@@ -538,21 +549,33 @@ class WrapAnywhereLabel(QLabel):
         pad_x = m.left() + m.right() + 2 * margin
         pad_y = m.top() + m.bottom() + 2 * margin
         avail = max(1, width - pad_x)
+        key = (self.text(), self.font().key(), int(self.textFormat().value), avail)
+        cached = self._hfw_cache.get(key)
+        if cached is not None:
+            return cached + pad_y
         h = math.ceil(self._measure_doc(float(avail)).size().height())
-        return max(self.fontMetrics().height(), h) + pad_y
+        res = max(self.fontMetrics().height(), h)
+        if len(self._hfw_cache) >= 8:
+            self._hfw_cache.clear()
+        self._hfw_cache[key] = res
+        return res + pad_y
 
     def sizeHint(self) -> QSize:
-        self._enforce_wrap()
         if not self.wordWrap():
             return super().sizeHint()
         m = self.contentsMargins()
         margin = self.margin()
         pad_x = m.left() + m.right() + 2 * margin
         pad_y = m.top() + m.bottom() + 2 * margin
+        key = (self.text(), self.font().key(), int(self.textFormat().value))
+        if self._hint_cache is not None and self._hint_cache[0] == key:
+            sz = self._hint_cache[1]
+            return QSize(sz.width() + pad_x, sz.height() + pad_y)
         doc = self._measure_doc(-1.0)
-        w = math.ceil(doc.idealWidth()) + pad_x
-        h = max(self.fontMetrics().height(), math.ceil(doc.size().height())) + pad_y
-        return QSize(w, h)
+        w = math.ceil(doc.idealWidth())
+        h = max(self.fontMetrics().height(), math.ceil(doc.size().height()))
+        self._hint_cache = (key, QSize(w, h))
+        return QSize(w + pad_x, h + pad_y)
 
     def minimumSizeHint(self) -> QSize:
         if not self.wordWrap():
@@ -566,17 +589,12 @@ class WrapAnywhereLabel(QLabel):
         super().showEvent(event)
         self._enforce_wrap()
 
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event)
-        self._enforce_wrap()
-
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
-        self._enforce_wrap()
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        self._enforce_wrap()
-        super().paintEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._hfw_cache.clear()
+            self._hint_cache = None
+            self._enforce_wrap()
 
 
 def paint_cover_thumb(
@@ -628,8 +646,40 @@ def paint_cover_thumb(
         painter.setFont(font)
         painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), f"+{extra_count}")
         painter.restore()
-    painter.setPen(QPen(tokens.border, 1.0))
+    hairline = QColor(tokens.border)
+    hairline.setAlpha(105)
+    painter.setPen(QPen(hairline, 1.0))
     painter.drawPath(clip)
+
+
+def _render_cover_cache(
+    widget: QWidget,
+    pixmap: QPixmap | None,
+    *,
+    radius: float,
+    extra_count: int = 0,
+) -> QPixmap:
+    """Dựng sẵn pixmap bo góc cắt giữa một lần theo DPR hiện tại để cuộn chat mượt 60 FPS."""
+    w = max(1, widget.width())
+    h = max(1, widget.height())
+    dpr = max(1.0, float(widget.devicePixelRatioF()))
+    out = QPixmap(max(1, round(w * dpr)), max(1, round(h * dpr)))
+    out.setDevicePixelRatio(dpr)
+    out.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(out)
+    try:
+        rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
+        paint_cover_thumb(
+            painter,
+            rect,
+            pixmap,
+            theme.tokens_for(widget),
+            radius=radius,
+            extra_count=extra_count,
+        )
+    finally:
+        painter.end()
+    return out
 
 
 class _ThumbLabel(QLabel):
@@ -640,24 +690,41 @@ class _ThumbLabel(QLabel):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._cover_pixmap: QPixmap | None = None
+        self._rendered_key: tuple[int, int, int, float, int] | None = None
+        self._rendered_cache: QPixmap | None = None
         self.setFixedSize(THUMB_SINGLE_WIDTH, THUMB_SINGLE_HEIGHT)
 
     def setPixmap(self, pixmap: QPixmap | QImage) -> None:
         pix = QPixmap.fromImage(pixmap) if isinstance(pixmap, QImage) else pixmap
         self._cover_pixmap = pix if not pix.isNull() else None
+        self._rendered_key = None
+        self._rendered_cache = None
         super().setPixmap(pix)
         self.update()
 
     def clear(self) -> None:
         self._cover_pixmap = None
+        self._rendered_key = None
+        self._rendered_cache = None
         super().clear()
         self.update()
 
     def paintEvent(self, _event: QPaintEvent) -> None:
+        t = theme.tokens_for(self)
+        pix_key = int(self._cover_pixmap.cacheKey()) if self._cover_pixmap is not None else 0
+        key = (
+            pix_key,
+            self.width(),
+            self.height(),
+            round(float(self.devicePixelRatioF()), 2),
+            t.surface.rgb(),
+        )
+        if self._rendered_key != key or self._rendered_cache is None:
+            self._rendered_cache = _render_cover_cache(self, self._cover_pixmap, radius=14.0)
+            self._rendered_key = key
         painter = QPainter(self)
         try:
-            rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-            paint_cover_thumb(painter, rect, self._cover_pixmap, theme.tokens_for(self), radius=10.0)
+            painter.drawPixmap(0, 0, self._rendered_cache)
         finally:
             painter.end()
 
@@ -778,16 +845,24 @@ class _ThumbTile(QLabel):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._cover_pixmap: QPixmap | None = None
         self._extra_count = 0
+        self._rendered_key: tuple[int, int, int, float, int, int] | None = None
+        self._rendered_cache: QPixmap | None = None
 
     def setPixmap(self, pixmap: QPixmap | QImage) -> None:
         pix = QPixmap.fromImage(pixmap) if isinstance(pixmap, QImage) else pixmap
         self._cover_pixmap = pix if not pix.isNull() else None
+        self._rendered_key = None
+        self._rendered_cache = None
         super().setPixmap(pix)
         self.update()
 
     def set_extra_count(self, count: int) -> None:
-        self._extra_count = max(0, count)
-        self.update()
+        new_count = max(0, count)
+        if new_count != self._extra_count:
+            self._extra_count = new_count
+            self._rendered_key = None
+            self._rendered_cache = None
+            self.update()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
@@ -795,23 +870,33 @@ class _ThumbTile(QLabel):
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, _event: QPaintEvent) -> None:
-        painter = QPainter(self)
-        try:
-            rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-            paint_cover_thumb(
-                painter,
-                rect,
+        t = theme.tokens_for(self)
+        pix_key = int(self._cover_pixmap.cacheKey()) if self._cover_pixmap is not None else 0
+        key = (
+            pix_key,
+            self.width(),
+            self.height(),
+            round(float(self.devicePixelRatioF()), 2),
+            self._extra_count,
+            t.surface.rgb(),
+        )
+        if self._rendered_key != key or self._rendered_cache is None:
+            self._rendered_cache = _render_cover_cache(
+                self,
                 self._cover_pixmap,
-                theme.tokens_for(self),
-                radius=8.0,
+                radius=12.0,
                 extra_count=self._extra_count,
             )
+            self._rendered_key = key
+        painter = QPainter(self)
+        try:
+            painter.drawPixmap(0, 0, self._rendered_cache)
         finally:
             painter.end()
 
 
 class _ThumbGrid(QWidget):
-    """Lưới ảnh thu nhỏ 2×2 (`84×84` mỗi ô, tối đa 4 ô, ô thứ 4 phủ `+N`) cho lượt nhiều ảnh."""
+    """Dải ghép ảnh theo chiều ngang (tối đa 8 ô, 1–2 hàng cân đối không để trống góc, ô cuối `+N`)."""
 
     tile_clicked = Signal(Path)
 
@@ -819,49 +904,147 @@ class _ThumbGrid(QWidget):
         super().__init__(parent)
         self.setObjectName("bubbleThumbGrid")
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._grid = QGridLayout(self)
-        self._grid.setContentsMargins(0, 2, 0, 0)
-        self._grid.setSpacing(6)
+        self._vbox = QVBoxLayout(self)
+        self._vbox.setContentsMargins(0, 0, 0, 0)
+        self._vbox.setSpacing(THUMB_GRID_GAP)
+        self._row_layouts: list[QHBoxLayout] = []
+        self._row_counts_cache: tuple[int, ...] = ()
         self._tiles: list[_ThumbTile] = []
         self._paths: list[Path] = []
         self._path_keys: set[str] = set()
+        self._slots: set[int] = set()
         self._total = 0
+        self._max_width = THUMB_GRID_DEFAULT_MAX_WIDTH
+
+    def _clear_row_layouts(self) -> None:
+        for row in self._row_layouts:
+            while row.count():
+                row.takeAt(0)
+            self._vbox.removeItem(row)
+            row.deleteLater()
+        self._row_layouts.clear()
 
     def clear_grid(self) -> None:
+        self._clear_row_layouts()
         for tile in self._tiles:
-            self._grid.removeWidget(tile)
             tile.deleteLater()
         self._tiles.clear()
         self._paths.clear()
         self._path_keys.clear()
+        self._slots.clear()
+        self._row_counts_cache = ()
         self._total = 0
         self.setVisible(False)
 
     def has_path(self, path: Path) -> bool:
         return os.path.normcase(os.fspath(path)) in self._path_keys
 
+    def has_slot(self, slot: int) -> bool:
+        return slot in self._slots
+
+    def paths(self) -> tuple[Path, ...]:
+        return tuple(self._paths)
+
+    def row_counts(self) -> tuple[int, ...]:
+        return self._row_counts_cache
+
+    def tile_at_global(self, global_pos: QPoint) -> tuple[Path, int] | None:
+        """Trả về `(đường_dẫn, chỉ_số)` của ô ảnh dưới vị trí chuột toàn cục, hoặc None."""
+        for idx, tile in enumerate(self._tiles):
+            if (
+                tile.isVisible()
+                and tile.rect().contains(tile.mapFromGlobal(global_pos))
+                and idx < len(self._paths)
+            ):
+                return (self._paths[idx], idx)
+        return None
+
+    def set_max_width(self, max_width: int) -> None:
+        clamped = max(180, int(max_width))
+        if abs(clamped - self._max_width) < 4:
+            return
+        self._max_width = clamped
+        if self._tiles:
+            self._relayout_tiles()
+
     def set_total(self, total: int) -> None:
         self._total = max(0, total)
         self._sync_extra()
 
-    def add_tile(self, pixmap: QPixmap, path: Path) -> None:
-        key = os.path.normcase(os.fspath(path))
-        if key in self._path_keys or len(self._tiles) >= 4 or pixmap.isNull():
+    @staticmethod
+    def _layout_spec(count: int, cap: int) -> tuple[tuple[int, ...], int, int]:
+        """Trả về `(số_ảnh_mỗi_hàng, bề_rộng_lý_tưởng, chiều_cao_mỗi_hàng)` ưu tiên trải ngang."""
+        if count <= 1:
+            return ((1,), 164, 136)
+        if count == 2:
+            return ((2,), 332, 136)
+        if count == 3:
+            return ((3,), 470, 126)
+        if count == 4:
+            return ((4,), 580, 118)
+        if count == 5:
+            return ((5,), 626, 108) if cap >= 480 else ((3, 2), 450, 112)
+        if count == 6:
+            return ((6,), 668, 102) if cap >= 620 else ((3, 3), 470, 116)
+        if count == 7:
+            return ((4, 3), 580, 114)
+        return ((4, 4), 580, 114)
+
+    def _relayout_tiles(self) -> None:
+        self._clear_row_layouts()
+        count = len(self._tiles)
+        if count == 0:
+            self._row_counts_cache = ()
             return
-        idx = len(self._tiles)
+        counts, ideal_w, ideal_h = self._layout_spec(count, self._max_width)
+        self._row_counts_cache = counts
+        total_w = min(ideal_w, max(180, self._max_width))
+        scale = (total_w / ideal_w) if ideal_w > 0 else 1.0
+        row_h = max(72, round(ideal_h * scale))
+        cursor = 0
+        for row_len in counts:
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(THUMB_GRID_GAP)
+            avail = max(row_len * 48, total_w - (row_len - 1) * THUMB_GRID_GAP)
+            base_w, rem = divmod(avail, row_len)
+            for j in range(row_len):
+                tile = self._tiles[cursor]
+                cursor += 1
+                tile.setFixedSize(base_w + (1 if j < rem else 0), row_h)
+                row.addWidget(tile)
+            self._row_layouts.append(row)
+            self._vbox.addLayout(row)
+        self.updateGeometry()
+        parent = self.parentWidget()
+        if parent is not None:
+            parent.updateGeometry()
+
+    def add_tile(self, pixmap: QPixmap, path: Path, *, slot: int | None = None) -> None:
+        if len(self._tiles) >= THUMB_GRID_MAX_TILES or pixmap.isNull():
+            return
+        key = os.path.normcase(os.fspath(path))
+        if slot is not None:
+            if slot in self._slots:
+                return
+            self._slots.add(slot)
+        elif key in self._path_keys:
+            return
         tile = _ThumbTile(self)
         tile.setPixmap(pixmap)
         tile.clicked.connect(lambda p=path: self.tile_clicked.emit(p))
-        self._grid.addWidget(tile, idx // 2, idx % 2)
         self._tiles.append(tile)
         self._paths.append(path)
         self._path_keys.add(key)
+        self._relayout_tiles()
         self._sync_extra()
         self.setVisible(len(self._tiles) >= 2)
 
     def _sync_extra(self) -> None:
+        last_idx = THUMB_GRID_MAX_TILES - 1
+        extra = max(0, self._total - THUMB_GRID_MAX_TILES)
         for i, tile in enumerate(self._tiles):
-            tile.set_extra_count(max(0, self._total - 4) if i == 3 else 0)
+            tile.set_extra_count(extra if i == last_idx else 0)
 
 
 class _Bubble(ChatBubble):
@@ -870,6 +1053,8 @@ class _Bubble(ChatBubble):
 
     focus_entered = Signal()
     thumbnail_clicked = Signal(Path)
+    delete_clicked = Signal()
+    delete_item_clicked = Signal(Path, int)
     motion: ThreadMotion | None = None
 
     def __init__(self, side: Side, parent: QWidget | None, *, at: float) -> None:
@@ -877,7 +1062,11 @@ class _Bubble(ChatBubble):
         self.at = at
         self._thumb_path: Path | None = None
         self._has_thumb = False
+        self._has_grid_thumb = False
+        self._hovered = False
+        self._menu_open = False
         self._drag_origin: QPoint | None = None
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMinimumWidth(0)
         self.icon_label = _IconLabel(_ICON)
@@ -927,13 +1116,59 @@ class _Bubble(ChatBubble):
         self.body().addLayout(self.head)
         self.body().addWidget(self.thumb_grid, 0, Qt.AlignmentFlag.AlignLeft)
 
-    def add_grid_thumbnail(self, pixmap: QPixmap | None, path: Path, total: int) -> None:
-        """Thêm một ô ảnh vào lưới 2×2 (lượt nhiều ảnh) và gom cỡ lên cùng dòng đầu cho gọn."""
+    def _is_photo_grid_only(self) -> bool:
+        """True khi bong bóng nhiều file là nhóm ảnh thuần đã tải lưới thu nhỏ (ẩn tiêu đề như 1 ảnh)."""
+        if not self._has_grid_thumb or self.thumb_grid.isHidden():
+            return False
+        entry = getattr(self, "entry", None)
+        if entry is not None and entry.names:
+            return all(file_icon((name,), 1) == "image" for name in entry.names)
+        info = getattr(self, "info", None)
+        if info is not None and info.names:
+            return all(file_icon((name,), 1) == "image" for name in info.names)
+        return True
+
+    def _is_clean_photo_bubble(self) -> bool:
+        """True khi bong bóng chỉ hiển thị ảnh đơn/lưới ảnh thuần (không vẽ khung thẻ bên ngoài)."""
+        if not (self._has_thumb or self._is_photo_grid_only()):
+            return False
+        if self.emphasis is not BubbleEmphasis.NONE:
+            return False
+        if not self._status_bar.isHidden() or not self.detail_label.isHidden():
+            return False
+        if getattr(self, "_files_expanded", False):
+            return False
+        if getattr(self, "offer_panel", None) is not None:
+            return False
+        pbar = getattr(self, "progress_bar", None)
+        return not (pbar is not None and not pbar.isHidden())
+
+    def _draws_card_frame(self) -> bool:
+        return not self._is_clean_photo_bubble()
+
+    def set_available_card_width(self, card_width: int) -> None:
+        """Cập nhật bề ngang tối đa cho dải ảnh theo bề rộng thật của hàng chat (không bị cắt)."""
+        margins = self.body().contentsMargins()
+        inner_w = max(180, int(card_width) - margins.left() - margins.right())
+        self.thumb_grid.set_max_width(inner_w)
+        if self._has_thumb:
+            w = min(THUMB_SINGLE_WIDTH, inner_w)
+            h = max(100, round(w * THUMB_SINGLE_HEIGHT / THUMB_SINGLE_WIDTH))
+            if self.thumb_label.width() != w or self.thumb_label.height() != h:
+                self.thumb_label.setFixedSize(w, h)
+
+    def add_grid_thumbnail(
+        self, pixmap: QPixmap | None, path: Path, total: int, *, slot: int | None = None
+    ) -> None:
+        """Thêm một ô ảnh vào lưới ghép ảnh; ẩn tiêu đề & khung nếu là nhóm ảnh thuần như 1 ảnh."""
         if pixmap is None or pixmap.isNull():
             return
         self.thumb_grid.set_total(total)
-        self.thumb_grid.add_tile(pixmap, path)
-        if not self._size_inline and not self.thumb_grid.isHidden():
+        self.thumb_grid.add_tile(pixmap, path, slot=slot)
+        self._has_grid_thumb = True
+        if self._is_photo_grid_only():
+            self._sync_thumb_header()
+        elif not self._size_inline and not self.thumb_grid.isHidden():
             self._size_inline = True
             self._names_col.removeWidget(self.size_label)
             self.head.addWidget(
@@ -975,20 +1210,93 @@ class _Bubble(ChatBubble):
     def _populate_context_menu(self, menu: object) -> None:
         """Lớp con ghi đè để thêm hành động nhanh (Mở file, Hiện trong thư mục, …) vào menu chuột phải."""
 
+    def _can_delete(self) -> bool:
+        """Lớp con trả True khi bong bóng đã kết thúc và có thể xóa khỏi lịch sử."""
+        return False
+
+    def _delete_label(self) -> str:
+        t = QCoreApplication.translate
+        if self._has_thumb:
+            return t("Chat", "Xóa ảnh")
+        if self._is_photo_grid_only():
+            return t("Chat", "Xóa nhóm ảnh")
+        return t("Chat", "Xóa file")
+
+    def _on_hover_changed(self) -> None:
+        """Lớp con ghi đè để bật/tắt nút thao tác khi di chuột vào bong bóng."""
+
+    def enterEvent(self, event: object) -> None:
+        if not self._hovered:
+            self._hovered = True
+            self._on_hover_changed()
+        super().enterEvent(event)  # type: ignore[arg-type]
+
+    def leaveEvent(self, event: QEvent) -> None:
+        if not self._menu_open and self._hovered:
+            self._hovered = False
+            self._on_hover_changed()
+        super().leaveEvent(event)
+
+    def _on_context_menu_closed(self) -> None:
+        self._menu_open = False
+        hovered = self.underMouse()
+        if hovered != self._hovered:
+            self._hovered = hovered
+            self._on_hover_changed()
+
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
-        """Menu chuột phải trên bong bóng: xem ảnh, mở/hiện file và Thông số file gọn gàng."""
+        """Menu chuột phải trên bong bóng: xem ảnh, mở/hiện file, Thông số file và Xóa gọn gàng."""
         from PySide6.QtWidgets import QMenu
 
         t = QCoreApplication.translate
+        tok = theme.tokens_for(self)
         menu = QMenu(self)
+        menu.setObjectName("transferBubbleContextMenu")
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         theme.style_menu(menu)
-        if self._thumb_path is not None:
+        hit_tile = (
+            self.thumb_grid.tile_at_global(event.globalPos())
+            if self._has_grid_thumb and not self.thumb_grid.isHidden()
+            else None
+        )
+        if hit_tile is not None:
+            tile_path, _tile_idx = hit_tile
+
+            def _open_tile(_c: bool = False, p: Path = tile_path) -> None:
+                self.thumbnail_clicked.emit(p)
+
+            menu.addAction(t("Chat", "Xem ảnh"), _open_tile)
+        elif self._thumb_path is not None:
             menu.addAction(t("Chat", "Xem ảnh"), self._on_thumb_clicked)
         self._populate_context_menu(menu)
         if menu.actions():
             menu.addSeparator()
         info_act = menu.addAction(t("Chat", "Thông số file…"))
         info_act.triggered.connect(self._show_file_specs)
+        if self._can_delete():
+            menu.addSeparator()
+            if hit_tile is not None and len(self.thumb_grid.paths()) >= 2:
+                tile_path, tile_idx = hit_tile
+                del_one = QAction(
+                    icons.icon("delete", 20, tok.danger, tok.text_muted),
+                    t("Chat", "Xóa ảnh này"),
+                    menu,
+                )
+
+                def _emit_item(_c: bool = False, p: Path = tile_path, i: int = tile_idx) -> None:
+                    self.delete_item_clicked.emit(p, i)
+
+                del_one.triggered.connect(_emit_item)
+                menu.addAction(del_one)
+            del_act = QAction(
+                icons.icon("delete", 20, tok.danger, tok.text_muted),
+                self._delete_label(),
+                menu,
+            )
+            del_act.triggered.connect(self.delete_clicked)
+            menu.addAction(del_act)
+        self._menu_open = True
+        menu.aboutToHide.connect(self._on_context_menu_closed)
         menu.popup(event.globalPos())
         event.accept()
 
@@ -1023,18 +1331,27 @@ class _Bubble(ChatBubble):
         dlg.show()
 
     def _sync_thumb_header(self) -> None:
-        """Khi bong bóng ảnh đơn có xem trước: ẩn icon, tên file, cỡ và thu viền sát khung ảnh."""
-        if self._has_thumb:
+        """Ẩn icon, tên file, cỡ và thu viền sát ảnh cho bong bóng ảnh đơn hoặc nhóm ảnh thuần."""
+        if self._has_thumb or self._is_photo_grid_only():
             self.icon_label.setVisible(False)
             self.title_label.setVisible(False)
             self.size_label.setVisible(False)
-            self.body().setContentsMargins(4, 4, 4, 4)
-            self.body().setSpacing(0)
+            # Khi lượt truyền ảnh đã xong không lỗi, ẩn luôn dòng phụ (đổi tên / tiết kiệm delta)
+            # để giữ khung ảnh sạch không viền; thông tin đầy đủ vẫn ở tooltip & Thông số file.
+            if self._status_bar.isHidden() and self.emphasis is BubbleEmphasis.NONE:
+                self.detail_label.setVisible(False)
+            if self._is_clean_photo_bubble():
+                self.body().setContentsMargins(0, 0, 0, 0)
+                self.body().setSpacing(0)
+            else:
+                self.body().setContentsMargins(6, 6, 6, 6)
+                self.body().setSpacing(6)
         else:
             self.title_label.setVisible(True)
             self.size_label.setVisible(True)
             self.body().setContentsMargins(10, 8, 10, 8)
             self.body().setSpacing(6)
+        self.update()
 
     def set_thumbnail(self, pixmap: QPixmap | None, path: Path | None = None) -> None:
         """Hiện ảnh thu nhỏ ở đầu bong bóng khi có pixmap hợp lệ, ngược lại giữ icon loại file."""
@@ -1134,7 +1451,7 @@ class _Bubble(ChatBubble):
                 lbl.setProperty("onLightOut", None)
             if self.icon_label.icon_name is not None and self.icon_label.token == "surface":
                 self.icon_label.set_icon(self.icon_label.icon_name, "text_muted", preserve_visibility=True)
-        if self._has_thumb:
+        if self._has_thumb or self._is_photo_grid_only():
             self.icon_label.setVisible(False)
         t = theme.tokens_for(self)
         icon_fg = t.surface if warm else None
@@ -1188,9 +1505,10 @@ class _BubbleIconAction(QPushButton):
     di chuột hiện chú giải đầy đủ để không chiếm diện tích bên trong bong bóng.
     """
 
-    def __init__(self, icon_name: str, parent: QWidget | None = None) -> None:
+    def __init__(self, icon_name: str, parent: QWidget | None = None, *, danger: bool = False) -> None:
         super().__init__(parent)
         self._icon_name = icon_name
+        self._danger = danger
         self._hovered = False
         self.setAutoDefault(False)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
@@ -1246,7 +1564,8 @@ class _BubbleIconAction(QPushButton):
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.setPen(QPen(theme.focus_ring_color(dark), 1.5))
                 painter.drawEllipse(rect.adjusted(1.0, 1.0, -1.0, -1.0))
-            color = t.accent_text if (self._hovered or self.isDown()) else t.text_muted
+            active_color = t.danger if self._danger else t.accent_text
+            color = active_color if (self._hovered or self.isDown()) else t.text_muted
             pix = icons.pixmap(self._icon_name, _ICON, color, self.devicePixelRatioF())
             target = QRectF((self.width() - 16) / 2.0, (self.height() - 16) / 2.0, 16.0, 16.0)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
@@ -1255,8 +1574,8 @@ class _BubbleIconAction(QPushButton):
             painter.end()
 
 
-def _icon_action(icon_name: str, parent: QWidget) -> _BubbleIconAction:
-    return _BubbleIconAction(icon_name, parent)
+def _icon_action(icon_name: str, parent: QWidget, *, danger: bool = False) -> _BubbleIconAction:
+    return _BubbleIconAction(icon_name, parent, danger=danger)
 
 
 def _button(parent: QWidget, *, accent: bool = False) -> QPushButton:

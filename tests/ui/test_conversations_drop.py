@@ -362,10 +362,13 @@ def _row_rect(window, did: str) -> QRect:
 
 
 def _edges(rect: QRect) -> list[QRect]:
-    """Dải 4 px ở mép trên và mép dưới của hàng (bỏ góc bo), nơi chỉ có nền và viền."""
+    """Dải 4 px ở mép trên và mép dưới của hàng (bỏ góc bo `RADIUS_BLOCK`), nơi chỉ có nền và viền."""
+    from teleport.ui import theme
+
+    inset = theme.RADIUS_BLOCK + 6
     return [
-        QRect(rect.left() + 14, rect.top(), rect.width() - 28, 4),
-        QRect(rect.left() + 14, rect.bottom() - 3, rect.width() - 28, 4),
+        QRect(rect.left() + inset, rect.top(), rect.width() - 2 * inset, 4),
+        QRect(rect.left() + inset, rect.bottom() - 3, rect.width() - 2 * inset, 4),
     ]
 
 

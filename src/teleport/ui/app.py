@@ -687,6 +687,8 @@ class GuiApp(QObject):
         self.transfers.view.send_text_requested.connect(self._on_send_chat_text)
         self.transfers.view.retry_text_requested.connect(self._on_retry_chat_text)
         self.transfers.view.delete_text_requested.connect(self._on_delete_chat_text)
+        self.transfers.view.delete_transfer_requested.connect(self._on_delete_transfer)
+        self.transfers.view.delete_transfer_item_requested.connect(self._on_delete_transfer_item)
         self.transfers.view.clipboard_settings_requested.connect(self._open_clipboard_settings)
         self.transfers.view.notice_dismissed.connect(self._on_chat_notice_dismissed)
         self.transfers.view.set_quick_actions_available(True)
@@ -1459,6 +1461,8 @@ class GuiApp(QObject):
     _on_retry_chat_text = _clipboard._on_retry_chat_text
     _on_retry_chat_text_done = _clipboard._on_retry_chat_text_done
     _on_delete_chat_text = _clipboard._on_delete_chat_text
+    _on_delete_transfer = _clipboard._on_delete_transfer
+    _on_delete_transfer_item = _clipboard._on_delete_transfer_item
     _send_targets = _clipboard._send_targets
     _on_tray_send = _clipboard._on_tray_send
     _on_tray_discover = _clipboard._on_tray_discover

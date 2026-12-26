@@ -29,6 +29,11 @@
   </provides>
 
   <releases>
+    <release version="1.14.2" date="2026-12-27">
+      <description>
+        <p>Đồng bộ khung lưới ảnh không viền mở rộng ngang, bổ sung chế độ xem lưới Tất cả ảnh và cửa sổ xem ảnh mở tối đa, hỗ trợ xóa từng ảnh/file cục bộ trong lịch sử trò chuyện, khử giật chớp khi di chuột và cuộn chat, bỏ viền focus trắng thừa khi bấm chuột và đồng bộ bo tròn hiện đại đa nền tảng.</p>
+      </description>
+    </release>
     <release version="1.14.1" date="2026-12-26">
       <description>
         <p>Nâng độ tương phản toàn diện cho chế độ tối than ấm và màu nhấn Than chì (nền thẻ, viền, nút bấm, chữ phụ), tinh chỉnh công tắc bật/tắt sắc nét hơn, sửa tương phản nút Tạm dừng/Hủy trên bong bóng gửi nền kem và cập nhật bộ ảnh giao diện mới.</p>

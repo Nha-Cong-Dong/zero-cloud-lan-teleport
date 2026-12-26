@@ -95,6 +95,38 @@ internal class NodeHistoryManager(
         return removed
     }
 
+    fun removeTransfer(transferId: String): Boolean {
+        val removed = synchronized(lock) { transferHistory.removeAll { it.transferId == transferId } }
+        if (removed) persistAsync()
+        return removed
+    }
+
+    /**
+     * Xóa một ảnh/tệp cụ thể trong lượt truyền nhiều mục đã kết thúc.
+     * Trả về `Pair(cóThayĐổi, bảnCậpNhậtHoặcNullNếuĐãXóaCảLượt)`.
+     */
+    fun removeTransferItem(
+        transferId: String,
+        itemIndex: Int,
+        location: String? = null,
+    ): Pair<Boolean, TransferSnapshot?> {
+        val result =
+            synchronized(lock) {
+                val idx = transferHistory.indexOfFirst { it.transferId == transferId }
+                if (idx < 0) return@synchronized false to null
+                val updated = removeItemFromTransferSnapshot(transferHistory[idx], itemIndex, location)
+                if (updated == null) {
+                    transferHistory.removeAt(idx)
+                    true to null
+                } else {
+                    transferHistory[idx] = updated
+                    true to updated
+                }
+            }
+        if (result.first) persistAsync()
+        return result
+    }
+
     fun removeForPeer(peerDeviceId: String) {
         synchronized(lock) {
             _chatMessages.value = _chatMessages.value.filter { it.peerDeviceId != peerDeviceId }
@@ -122,3 +154,59 @@ internal class NodeHistoryManager(
         diskExecutor.enqueue { HistoryStore.save(configDir, data) }
     }
 }
+
+internal fun removeItemFromTransferSnapshot(
+    snap: TransferSnapshot,
+    itemIndex: Int,
+    location: String?,
+): TransferSnapshot? {
+    if (snap.totalFiles <= 1) return null
+    val expDrop = resolveExportedDropIndex(snap.exportedFiles, itemIndex, location)
+    val fileDrop = resolveFileDropIndex(snap.files, snap.exportedFiles.getOrNull(expDrop), itemIndex)
+    val nextExported = dropIndexIfValid(snap.exportedFiles, expDrop)
+    val droppedSize = snap.files.getOrNull(fileDrop)?.size?.coerceAtLeast(0L) ?: 0L
+    val nextFiles = dropIndexIfValid(snap.files, fileDrop)
+    val nextTotalFiles = (snap.totalFiles - 1).coerceAtLeast(0)
+    if (nextTotalFiles <= 0) return null
+    val nextTotalBytes = (snap.totalBytes - droppedSize).coerceAtLeast(0L)
+    val nextName =
+        nextFiles.firstOrNull()?.name
+            ?: nextExported.firstOrNull()?.displayName
+            ?: snap.currentFileName
+    return snap.copy(
+        totalFiles = nextTotalFiles,
+        totalBytes = nextTotalBytes,
+        completedBytes = snap.completedBytes.coerceAtMost(nextTotalBytes),
+        currentFileName = nextName,
+        exportedFiles = nextExported,
+        files = nextFiles,
+    )
+}
+
+private fun resolveExportedDropIndex(
+    exportedFiles: List<ExportedFile>,
+    itemIndex: Int,
+    location: String?,
+): Int =
+    when {
+        !location.isNullOrBlank() -> exportedFiles.indexOfFirst { it.location == location }
+        itemIndex in exportedFiles.indices -> itemIndex
+        else -> -1
+    }
+
+private fun resolveFileDropIndex(
+    files: List<TransferFileSummary>,
+    droppedExp: ExportedFile?,
+    itemIndex: Int,
+): Int {
+    if (droppedExp != null) {
+        val byRel = files.indexOfFirst { it.relPath == droppedExp.relPath || it.name == droppedExp.displayName }
+        if (byRel >= 0) return byRel
+    }
+    return if (itemIndex in files.indices) itemIndex else -1
+}
+
+private fun <T> dropIndexIfValid(
+    list: List<T>,
+    dropIndex: Int,
+): List<T> = if (dropIndex >= 0) list.filterIndexed { i, _ -> i != dropIndex } else list

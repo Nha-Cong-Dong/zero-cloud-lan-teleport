@@ -3,7 +3,9 @@ package io.github.tungkernel.teleport.ui.components
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.SystemClock
 import android.util.LruCache
 import android.util.Size
 import androidx.compose.ui.graphics.ImageBitmap
@@ -16,6 +18,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 /**
  * Bộ đệm ảnh thu nhỏ và ảnh xem trước trong RAM (32 MB, RGB_565 cho thumbnail) kết hợp chỉ mục đĩa
@@ -23,13 +26,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal object ThumbnailCache {
     private const val MAX_CACHE_KB = 32 * 1024
-    private const val MAX_DISK_CACHE_BYTES = 40L * 1024L * 1024L
+    private const val MAX_DISK_CACHE_BYTES = 48L * 1024L * 1024L
     private const val MAX_FAILED_CACHE_SIZE = 512
+    private const val FAILED_RETRY_MS = 5_000L
     private const val KILOBYTE = 1024
     private const val PREVIEW_MAX_PX = 1440
-    private const val THUMB_MAX_PX = 320
-    private const val DISK_THUMB_MAX_PX = 360
-    private const val DISK_JPEG_QUALITY = 82
+    private const val THUMB_MAX_PX = 360
+    private const val DISK_THUMB_MAX_PX = 720
+    private const val DISK_JPEG_QUALITY = 84
     private const val MAX_PERSIST_PER_TRANSFER = 12
     private const val MAX_CONCURRENT_DECODES = 2
     private const val DISK_DIR_NAME = "zcl_thumbs"
@@ -50,7 +54,7 @@ internal object ThumbnailCache {
             ): Int = (value.bitmap.byteCount / KILOBYTE).coerceAtLeast(1)
         }
 
-    private val failedKeys = ConcurrentHashMap.newKeySet<String>()
+    private val failedTimestamps = ConcurrentHashMap<String, Long>()
     private val transferDiskIndex = ConcurrentHashMap<String, List<String>>()
     private val indexLoaded = AtomicBoolean(false)
 
@@ -58,7 +62,8 @@ internal object ThumbnailCache {
         get() = indexLoaded.get()
 
     /** Tra cứu ảnh thu nhỏ đã có sẵn trong RAM (O(1), không chặn luồng UI, không nháy khung chờ khi cuộn). */
-    fun getCachedThumbnail(uriString: String): ImageBitmap? = cache.get("t:$uriString")?.imageBitmap
+    fun getCachedThumbnail(uriString: String): ImageBitmap? =
+        cache.get("p:$uriString")?.imageBitmap ?: cache.get("t:$uriString")?.imageBitmap
 
     /** Quét sẵn chỉ mục thư mục `zcl_thumbs/` một lần trên `Dispatchers.IO` để tránh `listFiles()` trên luồng UI. */
     suspend fun preloadTransferIndex(context: Context) {
@@ -84,12 +89,53 @@ internal object ThumbnailCache {
     suspend fun loadThumbnail(
         context: Context,
         uriString: String,
-    ): ImageBitmap? = loadScaled(context, uriString, THUMB_MAX_PX, cacheKey = "t:$uriString", preferRgb565 = true)
+    ): ImageBitmap? =
+        loadScaled(
+            context = context,
+            uriString = uriString,
+            maxSidePx = THUMB_MAX_PX,
+            cacheKey = "t:$uriString",
+            preferRgb565 = true,
+            useFailureCooldown = true,
+        )
 
+    /**
+     * Nạp ảnh độ phân giải cao cho trình xem toàn màn hình với chuỗi dự phòng nhiều lớp:
+     * ImageDecoder -> BitmapFactory -> ContentResolver.loadThumbnail -> RAM cache -> bản lưu đĩa `zcl_thumbs/`.
+     */
     suspend fun loadPreview(
         context: Context,
         uriString: String,
-    ): ImageBitmap? = loadScaled(context, uriString, PREVIEW_MAX_PX, cacheKey = "p:$uriString", preferRgb565 = false)
+        transferId: String = "",
+        indexInTransfer: Int = 0,
+    ): ImageBitmap? {
+        val full =
+            loadScaled(
+                context = context,
+                uriString = uriString,
+                maxSidePx = PREVIEW_MAX_PX,
+                cacheKey = "p:$uriString",
+                preferRgb565 = false,
+                useFailureCooldown = false,
+            )
+        if (full != null) return full
+        getCachedThumbnail(uriString)?.let { return it }
+        if (transferId.isNotBlank()) {
+            val diskUris = findCachedThumbnails(context, transferId)
+            val fallbackUri = diskUris.getOrNull(indexInTransfer) ?: diskUris.firstOrNull()
+            if (fallbackUri != null && fallbackUri != uriString) {
+                loadScaled(
+                    context = context,
+                    uriString = fallbackUri,
+                    maxSidePx = PREVIEW_MAX_PX,
+                    cacheKey = "p:$fallbackUri",
+                    preferRgb565 = false,
+                    useFailureCooldown = false,
+                )?.let { return it }
+            }
+        }
+        return loadThumbnail(context, uriString)
+    }
 
     /** Lưu ảnh thu nhỏ nén nhẹ vào `cacheDir/zcl_thumbs/<transferId>/` để dùng lại sau khi khởi động lại app. */
     suspend fun persistTransferThumbnails(
@@ -107,7 +153,7 @@ internal object ThumbnailCache {
             if (target.isFile && target.length() > 0L) return@forEachIndexed
             runCatching {
                 val bmp =
-                    decodeScaledBitmap(context, uri.toString(), DISK_THUMB_MAX_PX, preferRgb565 = true)
+                    decodeBestBitmap(context, uri.toString(), DISK_THUMB_MAX_PX, preferRgb565 = false)
                         ?: return@forEachIndexed
                 FileOutputStream(target).use { out ->
                     bmp.compress(Bitmap.CompressFormat.JPEG, DISK_JPEG_QUALITY, out)
@@ -137,6 +183,46 @@ internal object ThumbnailCache {
         return uris
     }
 
+    /** Xóa sạch ảnh thu nhỏ đĩa và chỉ mục RAM của một lượt truyền vừa bị xóa khỏi lịch sử. */
+    fun removeTransferThumbnails(
+        context: Context,
+        transferId: String,
+    ) {
+        val safeId = sanitizeId(transferId)
+        transferDiskIndex.remove(safeId)
+        val folder = File(File(context.applicationContext.cacheDir, DISK_DIR_NAME), safeId)
+        runCatching { folder.deleteRecursively() }
+    }
+
+    /** Xóa một ảnh thu nhỏ cụ thể trong bộ đệm đĩa của lượt truyền nhiều ảnh và cập nhật chỉ mục RAM. */
+    fun removeTransferThumbnailAt(
+        context: Context,
+        transferId: String,
+        itemIndex: Int,
+        uriString: String? = null,
+    ): List<String> {
+        val safeId = sanitizeId(transferId)
+        val folder = File(File(context.applicationContext.cacheDir, DISK_DIR_NAME), safeId)
+        val files =
+            folder.listFiles()
+                ?.filter { it.isFile && it.length() > 0L }
+                ?.sortedBy { it.nameWithoutExtension.toIntOrNull() ?: Int.MAX_VALUE }
+                .orEmpty()
+        val target =
+            files.firstOrNull { !uriString.isNullOrBlank() && Uri.fromFile(it).toString() == uriString }
+                ?: files.getOrNull(itemIndex)
+        if (target != null) {
+            runCatching { target.delete() }
+        }
+        val remaining = scanTransferDir(folder)
+        if (remaining.isEmpty()) {
+            transferDiskIndex.remove(safeId)
+        } else {
+            transferDiskIndex[safeId] = remaining
+        }
+        return remaining
+    }
+
     private fun scanTransferDir(folder: File): List<String> {
         val files = folder.listFiles()?.filter { it.isFile && it.length() > 0L } ?: return emptyList()
         return files
@@ -150,47 +236,104 @@ internal object ThumbnailCache {
         maxSidePx: Int,
         cacheKey: String,
         preferRgb565: Boolean,
+        useFailureCooldown: Boolean,
     ): ImageBitmap? {
         cache.get(cacheKey)?.let { return it.imageBitmap }
-        if (cacheKey in failedKeys) return null
+        if (useFailureCooldown && isInFailureCooldown(cacheKey)) return null
         return withContext(decodeDispatcher) {
             cache.get(cacheKey)?.let { return@withContext it.imageBitmap }
             val bmp =
                 runCatching {
-                    loadSystemThumbnailOrDecode(context, uriString, maxSidePx, preferRgb565)
+                    decodeBestBitmap(context, uriString, maxSidePx, preferRgb565)
                 }.getOrNull()
             if (bmp == null) {
-                if (failedKeys.size >= MAX_FAILED_CACHE_SIZE) failedKeys.clear()
-                failedKeys.add(cacheKey)
+                if (useFailureCooldown) {
+                    if (failedTimestamps.size >= MAX_FAILED_CACHE_SIZE) failedTimestamps.clear()
+                    failedTimestamps[cacheKey] = SystemClock.uptimeMillis()
+                }
                 return@withContext null
             }
+            failedTimestamps.remove(cacheKey)
             val img = bmp.asImageBitmap()
             cache.put(cacheKey, CachedImage(bmp, img))
             img
         }
     }
 
-    private fun loadSystemThumbnailOrDecode(
+    private fun isInFailureCooldown(cacheKey: String): Boolean {
+        val failedAt = failedTimestamps[cacheKey] ?: return false
+        return SystemClock.uptimeMillis() - failedAt < FAILED_RETRY_MS
+    }
+
+    private fun decodeBestBitmap(
         context: Context,
         uriString: String,
         maxSidePx: Int,
         preferRgb565: Boolean,
     ): Bitmap? {
         if (preferRgb565 && uriString.startsWith("content://")) {
-            val sysThumb =
-                runCatching {
-                    context.applicationContext.contentResolver.loadThumbnail(
-                        Uri.parse(uriString),
-                        Size(maxSidePx, maxSidePx),
-                        null,
-                    )
-                }.getOrNull()
-            if (sysThumb != null) return sysThumb
+            loadContentThumbnail(context, uriString, maxSidePx)?.let { return it }
         }
-        return decodeScaledBitmap(context, uriString, maxSidePx, preferRgb565)
+        decodeWithImageDecoder(context, uriString, maxSidePx, preferRgb565)?.let { return it }
+        decodeWithBitmapFactory(context, uriString, maxSidePx, preferRgb565)?.let { return it }
+        if (!preferRgb565 && uriString.startsWith("content://")) {
+            loadContentThumbnail(context, uriString, maxSidePx)?.let { return it }
+        }
+        return null
     }
 
-    private fun decodeScaledBitmap(
+    private fun loadContentThumbnail(
+        context: Context,
+        uriString: String,
+        maxSidePx: Int,
+    ): Bitmap? =
+        runCatching {
+            context.applicationContext.contentResolver.loadThumbnail(
+                Uri.parse(uriString),
+                Size(maxSidePx, maxSidePx),
+                null,
+            )
+        }.getOrNull()
+
+    private fun decodeWithImageDecoder(
+        context: Context,
+        uriString: String,
+        maxSidePx: Int,
+        preferRgb565: Boolean,
+    ): Bitmap? =
+        runCatching {
+            val source = createImageDecoderSource(context, uriString) ?: return@runCatching null
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.isMutableRequired = false
+                if (preferRgb565) {
+                    decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
+                }
+                val srcW = info.size.width
+                val srcH = info.size.height
+                val largest = maxOf(srcW, srcH)
+                if (largest > maxSidePx && srcW > 0 && srcH > 0) {
+                    val scale = maxSidePx.toFloat() / largest.toFloat()
+                    val dstW = (srcW * scale).roundToInt().coerceAtLeast(1)
+                    val dstH = (srcH * scale).roundToInt().coerceAtLeast(1)
+                    decoder.setTargetSize(dstW, dstH)
+                }
+            }
+        }.getOrNull()
+
+    private fun createImageDecoderSource(
+        context: Context,
+        uriString: String,
+    ): ImageDecoder.Source? {
+        val localFile = resolveLocalFile(uriString)
+        if (localFile != null) {
+            return if (localFile.isFile) ImageDecoder.createSource(localFile) else null
+        }
+        val uri = Uri.parse(uriString)
+        return ImageDecoder.createSource(context.applicationContext.contentResolver, uri)
+    }
+
+    private fun decodeWithBitmapFactory(
         context: Context,
         uriString: String,
         maxSidePx: Int,
@@ -217,17 +360,27 @@ internal object ThumbnailCache {
         return openStream(context, uriString)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
     }
 
+    private fun resolveLocalFile(uriString: String): File? {
+        if (uriString.startsWith("/")) {
+            return File(uriString)
+        }
+        val uri = Uri.parse(uriString)
+        if (uri.scheme == "file") {
+            val path = uri.path ?: return null
+            return File(path)
+        }
+        return null
+    }
+
     private fun openStream(
         context: Context,
         uriString: String,
     ): InputStream? {
-        val uri = Uri.parse(uriString)
-        if (uri.scheme == "file") {
-            val path = uri.path ?: return null
-            val f = File(path)
-            return if (f.isFile) f.inputStream() else null
+        val localFile = resolveLocalFile(uriString)
+        if (localFile != null) {
+            return if (localFile.isFile) localFile.inputStream() else null
         }
-        return context.applicationContext.contentResolver.openInputStream(uri)
+        return context.applicationContext.contentResolver.openInputStream(Uri.parse(uriString))
     }
 
     private fun sanitizeId(transferId: String): String =
