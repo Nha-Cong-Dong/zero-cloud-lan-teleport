@@ -263,7 +263,10 @@ def _apply_answer(
     if info is None:
         return None
     asking = key.direction is Direction.RECEIVE and info.status is TransferStatus.WAITING
-    node.transfers.decide(key, accept, file_indices=file_indices)
+    if file_indices is not None:
+        node.transfers.decide(key, accept, file_indices=file_indices)
+    else:
+        node.transfers.decide(key, accept)
     if not (accept and always and asking):
         return None
     try:

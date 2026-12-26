@@ -204,7 +204,12 @@ public enum TeleportMessage: Equatable, Sendable {
             )
 
         case "data_stream_open":
-            let streamId = (try? strictInt(dict, "stream_id")) ?? (try strictInt(dict, "stream_index"))
+            let streamId: Int
+            if let explicitId = try? strictInt(dict, "stream_id") {
+                streamId = explicitId
+            } else {
+                streamId = try strictInt(dict, "stream_index")
+            }
             let seq = (try? strictInt(dict, "seq")) ?? 0
             return .dataStreamOpen(
                 transferId: try strictString(dict, "transfer_id"),
