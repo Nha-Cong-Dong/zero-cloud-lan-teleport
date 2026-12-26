@@ -24,7 +24,7 @@
 > **Giới thiệu:** ZCL Teleport giúp bạn chuyển các file dung lượng rất lớn và đồng bộ nội dung sao chép giữa các máy tính trong cùng một mạng nội bộ nhanh chóng, bảo mật trực tiếp giữa hai máy mà không đi qua máy chủ bên ngoài hay thu thập thông tin người dùng. Khi đường truyền bị ngắt giữa chừng, ứng dụng tự động gửi tiếp phần còn lại ngay khi kết nối trở lại.
 
 > [!NOTE]
-> **Bản máy tính `v1.14.0` và bản Android `v2.4.0` (`android-v2.4.0`) đã sẵn sàng** cho Windows, macOS, Linux và Android. Chi tiết thay đổi: [docs/community/CHANGELOG.md](../community/CHANGELOG.md). Lộ trình và tiến độ: [docs/product/ke_hoach.md](ke_hoach.md) và [docs/product/ke_hoach_android.md](ke_hoach_android.md). Kết quả đo tốc độ thực tế: [docs/technical/benchmark.md](../technical/benchmark.md).
+> **Bản máy tính `v1.14.1` và bản Android `v2.4.1` (`android-v2.4.1`) đã sẵn sàng** cho Windows, macOS, Linux và Android. Chi tiết thay đổi: [docs/community/CHANGELOG.md](../community/CHANGELOG.md). Lộ trình và tiến độ: [docs/product/ke_hoach.md](ke_hoach.md) và [docs/product/ke_hoach_android.md](ke_hoach_android.md). Kết quả đo tốc độ thực tế: [docs/technical/benchmark.md](../technical/benchmark.md).
 
 ---
 

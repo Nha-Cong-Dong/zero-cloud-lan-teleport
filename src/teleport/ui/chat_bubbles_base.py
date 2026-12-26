@@ -62,7 +62,7 @@ from teleport.app.transfers import TransferResult
 from teleport.ui import chat_motion, icons, offer, shell, texts, theme
 from teleport.ui.chat_motion import ThreadMotion, check_fraction, flash_extra, tint_alpha
 from teleport.ui.transfers_view import BAR_MAX
-from teleport.ui.widgets import BubbleEmphasis, ChatBubble, bubble_path
+from teleport.ui.widgets import BubbleEmphasis, ChatBubble, IconButton, bubble_path
 from teleport.ui.widgets import Direction as Side
 
 SEPARATOR_GAP = 3600.0  # giây; cách bong bóng trước ≥ mức này thì có dòng mốc
@@ -1136,6 +1136,12 @@ class _Bubble(ChatBubble):
                 self.icon_label.set_icon(self.icon_label.icon_name, "text_muted", preserve_visibility=True)
         if self._has_thumb:
             self.icon_label.setVisible(False)
+        t = theme.tokens_for(self)
+        icon_fg = t.surface if warm else None
+        for btn_name in ("pause_button", "cancel_button"):
+            btn = getattr(self, btn_name, None)
+            if isinstance(btn, IconButton):
+                btn.set_icon_color(icon_fg)
         for lbl in labels:
             st = lbl.style()
             st.unpolish(lbl)

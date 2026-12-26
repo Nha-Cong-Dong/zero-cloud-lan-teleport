@@ -148,10 +148,10 @@ fun LabeledSwitch(
             enabled = enabled,
             colors =
                 SwitchDefaults.colors(
-                    checkedThumbColor = t.surfaceRaised,
+                    checkedThumbColor = if (t.isDark) t.surface else t.surfaceRaised,
                     checkedTrackColor = t.accentStrong,
                     checkedBorderColor = t.accentStrong,
-                    uncheckedThumbColor = t.borderStrong,
+                    uncheckedThumbColor = if (t.isDark) t.text else t.borderStrong,
                     uncheckedTrackColor = t.track,
                     uncheckedBorderColor = t.borderStrong,
                 ),

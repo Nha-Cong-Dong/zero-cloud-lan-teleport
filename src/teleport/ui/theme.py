@@ -247,16 +247,16 @@ class Tokens:
 # `tokens()` ném TypeError. Chế độ tối dùng nền than ấm dịu mắt thay cho đen gắt.
 _TOKENS: dict[str, tuple[str, str]] = {
     "surface": ("#FAF7F2", "#1B1A14"),
-    "surface_raised": ("#FFFFFF", "#26251D"),
+    "surface_raised": ("#FFFFFF", "#2A2820"),
     "sidebar": ("#F4EFEA", "#15140F"),
-    "selected": ("#E8E0D5", "#333127"),
-    "border": ("#E6DFD5", "#38362B"),
-    "border_strong": ("#786958", "#868173"),
-    "text": ("#241E1A", "#F2F0E8"),
-    "text_muted": ("#665B4E", "#BBB6A7"),
-    "bubble_in": ("#FFFFFF", "#2C2B23"),
-    "track": ("#E8E0D5", "#343228"),
-    "offline": ("#75685B", "#9B9687"),
+    "selected": ("#E8E0D5", "#3B392E"),
+    "border": ("#E6DFD5", "#4D4A3D"),
+    "border_strong": ("#786958", "#A8A294"),
+    "text": ("#241E1A", "#F8F6F0"),
+    "text_muted": ("#665B4E", "#D4CFC3"),
+    "bubble_in": ("#FFFFFF", "#323027"),
+    "track": ("#E8E0D5", "#3F3D32"),
+    "offline": ("#75685B", "#AEA89A"),
     "success": ("#1B6E4E", "#8AE5C3"),
     "success_bg": ("#E5F8F0", "#1B3027"),
     "warning": ("#8A5A00", "#F4CB80"),
@@ -314,13 +314,13 @@ _ACCENTS: dict[str, dict[str, tuple[str, str]]] = {
         "bubble_out": ("#FAEBCB", "#45361A"),
     },
     "graphite": {
-        "accent": ("#DED8CE", "#4E4A3E"),
-        "accent_hover": ("#D3CCC0", "#444036"),
-        "accent_pressed": ("#C8C0B2", "#3B372E"),
-        "accent_text": ("#3A342C", "#EAE2D5"),
-        "accent_strong": ("#5E564B", "#C6BEA8"),
-        "accent_subtle": ("#ECE7DF", "#3B382F"),
-        "bubble_out": ("#ECE7DF", "#3B382F"),
+        "accent": ("#DED8CE", "#5C564A"),
+        "accent_hover": ("#D3CCC0", "#514B40"),
+        "accent_pressed": ("#C8C0B2", "#454036"),
+        "accent_text": ("#3A342C", "#FAF8F2"),
+        "accent_strong": ("#5E564B", "#ECE7DA"),
+        "accent_subtle": ("#ECE7DF", "#433F35"),
+        "bubble_out": ("#ECE7DF", "#433F35"),
     },
 }
 
@@ -871,7 +871,8 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
             f'QToolButton#addDeviceButton[{MOUSE_FOCUS_PROPERTY}="true"]:focus {{'
             f" border-color: {t.border_strong.name()}; }}"
         ),
-        f'QPushButton[bubbleAction="true"] {{ background: transparent; border: 1px solid {t.border.name()};'
+        f'QPushButton[bubbleAction="true"] {{ background: transparent;'
+        f" border: 1px solid {blend(t.border, t.border_strong, 0.45).name()};"
         f" border-radius: {RADIUS_CONTROL}px; padding: 5px 12px; color: {t.text.name()}; }}",
         f'QPushButton[bubbleAction="true"]:hover {{ background: {t.selected.name()};'
         f" border-color: {t.border_strong.name()}; }}",
@@ -879,10 +880,11 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
         f'QPushButton[bubbleAction="true"]:focus {{ border-color: {ring}; }}',
         (
             f'QPushButton[bubbleAction="true"][{MOUSE_FOCUS_PROPERTY}="true"]:focus {{'
-            f" border-color: {t.border.name()}; }}"
+            f" border-color: {blend(t.border, t.border_strong, 0.45).name()}; }}"
         ),
         f'QToolButton[sideCircleAction="true"] {{ background: {t.surface_raised.name()};'
-        f" border: 1px solid {t.border.name()}; border-radius: 14px; padding: 0px; }}"
+        f" border: 1px solid {blend(t.border, t.border_strong, 0.45).name()}; border-radius: 14px;"
+        " padding: 0px; }"
         f'QToolButton[sideCircleAction="true"]:hover {{ background: {t.selected.name()};'
         f" border-color: {t.border_strong.name()}; }}"
         f'QToolButton[sideCircleAction="true"]:pressed {{ background: {t.border.name()}; }}',
