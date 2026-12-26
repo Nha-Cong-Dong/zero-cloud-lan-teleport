@@ -144,12 +144,19 @@ def recheck_space(self: TransferEngine, now: float) -> list[TransferAction]:
 
 
 def decide(
-    self: TransferEngine, device_id: str, transfer_id: str, accept: bool, now: float
+    self: TransferEngine,
+    device_id: str,
+    transfer_id: str,
+    accept: bool,
+    now: float,
+    *,
+    file_indices: Sequence[int] | None = None,
 ) -> list[TransferAction]:
     """Người dùng (hoặc `--yes`) trả lời `AskUser`.
 
     Đang kiểm lại chỗ trống (`recheck_space`): nhận → chỉ ghi lại, chấp nhận khi kết quả đủ chỗ
     (`space_checked`), bỏ nếu kết quả là từ chối; không nhận → từ chối ngay.
+    `file_indices` (nếu khác None, `selective-v1`): chỉ nhận tập con các chỉ số tệp được chọn.
     """
     validate_device_id(device_id)
     validate_transfer_id(transfer_id)
@@ -162,6 +169,18 @@ def decide(
     peer, t = found
     if not isinstance(t, _Recv) or t.phase is not _Phase.ASKING:
         return []
+    if accept and file_indices is not None:
+        n_files = len(t.offer.files)
+        cleaned = sorted({int(i) for i in file_indices})
+        if any(i < 0 or i >= n_files for i in cleaned):
+            raise ValueError("file_indices chứa chỉ số nằm ngoài phạm vi lời mời")
+        if not cleaned:
+            accept = False
+        elif len(cleaned) < n_files:
+            t.selected_indices = tuple(cleaned)
+            t.total_size = sum(t.offer.files[i].size for i in cleaned)
+        else:
+            t.selected_indices = None
     if not accept:
         self._reject(peer, t, Reject(transfer_id, RejectReason.USER), now)
     elif t.rechecking:
@@ -187,7 +206,7 @@ def temp_created(self: TransferEngine, device_id: str, transfer_id: str, now: fl
     peer, t = found
     t.created = True
     if peer.control is not None:
-        self._send(peer, Accept(transfer_id))
+        self._send(peer, t.make_accept())
         if t.stream_mode:
             _stream.stream_fill_pipeline(self, peer, t, now)
         elif not t.delta_pending and (not t.swarm_active or t.n_f == 0 or t.have_count == t.n_f):
@@ -449,8 +468,9 @@ def finalized(
     self._report(FileVerified(t.key, file_index, name))
     t.verified_bytes += t.size_f
     n = len(t.offer.files)
-    if file_index + 1 < n:
-        self._start_file(peer, t, file_index + 1, now)
+    next_idx = t.next_selected_index(file_index)
+    if next_idx is not None:
+        self._start_file(peer, t, next_idx, now)
         return self._finish()
     t.file_index = n
     t.have_count = t.have_bytes = 0
@@ -526,7 +546,7 @@ def _on_offer(self: TransferEngine, peer: _Peer, msg: Offer, now: float) -> None
         return
     if isinstance(t, _Recv):
         if t.phase is _Phase.RUNNING and t.created:
-            self._send(peer, Accept(transfer_id))
+            self._send(peer, t.make_accept())
             if (
                 not t.delta_pending
                 and not t.sent_resume
@@ -589,7 +609,7 @@ def _accept_offer(self: TransferEngine, peer: _Peer, t: _Recv, now: float) -> No
     if not t.swarm_active and _stream.peer_supports_stream(self, peer):
         _stream.stream_init_recv(self, peer, t, now)
     else:
-        self._start_file(peer, t, 0, now)  # `accept` và `resume` chờ `temp_created`
+        self._start_file(peer, t, t.first_selected_index(), now)  # `accept` và `resume` chờ `temp_created`
 
 
 def _advance_queue(self: TransferEngine, peer: _Peer) -> None:

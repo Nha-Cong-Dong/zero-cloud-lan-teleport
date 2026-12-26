@@ -2101,6 +2101,11 @@
     </message>
     <message>
         <location filename="../offer.py"/>
+        <source>Chọn tệp cụ thể…</source>
+        <translation>Select specific files…</translation>
+    </message>
+    <message>
+        <location filename="../offer.py"/>
         <source>Chờ đổi thư mục nhận xong</source>
         <translation>Wait until the receive folder has changed</translation>
     </message>
@@ -2128,6 +2133,11 @@
         <location filename="../offer.py"/>
         <source>Nhận</source>
         <translation>Accept</translation>
+    </message>
+    <message>
+        <location filename="../offer.py"/>
+        <source>Thu gọn danh sách tệp</source>
+        <translation>Hide file list</translation>
     </message>
     <message>
         <location filename="../offer.py"/>
@@ -4907,6 +4917,16 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Phòng thu tệp</source>
+        <translation>Drop-only room</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Phòng thu tệp (Ẩn khách với nhau)</source>
+        <translation>Drop-only room (Hide guests from each other)</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>QR Wi-Fi…</source>
         <translation>Wi-Fi QR…</translation>
     </message>
@@ -5144,6 +5164,11 @@
         <location filename="../web_guest_page.py"/>
         <source>Đã đổi quyền phiên — mã QR mới đã được tạo, mã cũ không còn hiệu lực.</source>
         <translation>Session permissions changed — a new QR code has been created and the old one is no longer valid.</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Đóng &amp; mở thư mục</source>
+        <translation>Close &amp; open folder</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>

@@ -114,6 +114,7 @@ fun HomeScreen(
     onPairNew: () -> Unit,
     onOpenSettings: () -> Unit,
     onCopiedAddress: (String) -> Unit,
+    onOpenWebGuest: () -> Unit = {},
 ) {
     val t = Teleport.tokens
     val state = rememberHomeScreenState(pendingShare)
@@ -122,7 +123,12 @@ fun HomeScreen(
             filterAndSortHomePeers(peers, messages, transfers, pinnedPeerIds, nicknames, state.filterQuery)
         }
     Column(modifier = modifier.background(if (sidebar) t.sidebar else t.surface)) {
-        HomeHeader(copy = copy, onPairNew = onPairNew, onOpenSettings = onOpenSettings)
+        HomeHeader(
+            copy = copy,
+            onPairNew = onPairNew,
+            onOpenWebGuest = onOpenWebGuest,
+            onOpenSettings = onOpenSettings,
+        )
         HomeTopBanners(
             hasLocalEndpoint = localEndpoints.isNotEmpty(),
             pendingShare = pendingShare,
@@ -429,6 +435,7 @@ private val LOGO_BACKGROUND = Color(0xFF141416)
 private fun HomeHeader(
     copy: UiCopy,
     onPairNew: () -> Unit,
+    onOpenWebGuest: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val t = Teleport.tokens
@@ -462,6 +469,7 @@ private fun HomeHeader(
             color = t.text,
             modifier = Modifier.weight(1f),
         )
+        IconAction(icon = R.drawable.ic_globe, contentDescription = "Web Guest", onClick = onOpenWebGuest)
         IconAction(icon = R.drawable.ic_add, contentDescription = copy.pairNewDeviceLabel, onClick = onPairNew)
         IconAction(icon = R.drawable.ic_settings, contentDescription = copy.settingsTitle, onClick = onOpenSettings)
     }
@@ -721,12 +729,20 @@ private fun ThisDeviceAddressSheet(
     val defaultPortSuffix = ":${TeleportClient.DEFAULT_PORT}"
     val displayList = localEndpoints.map { it.removeSuffix(defaultPortSuffix) }
     val primary = displayList.firstOrNull()
+    val primaryRawEndpoint = localEndpoints.firstOrNull()
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = t.surfaceRaised, contentColor = t.text) {
         Column(
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(text = deviceName, style = MaterialTheme.typography.titleMedium, color = t.text)
+            if (primaryRawEndpoint != null) {
+                PairingQrBox(
+                    endpoint = primaryRawEndpoint,
+                    contentDescription = copy.thisDeviceInfoTitle,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+            }
             ToneText(text = copy.localEndpointLabel, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall)
             ThisDeviceAddressList(displayList, copy) { endpoint ->
                 clipboard.setText(AnnotatedString(endpoint))

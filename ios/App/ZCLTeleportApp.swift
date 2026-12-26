@@ -14,7 +14,7 @@ struct ZCLTeleportApp: App {
                         Image(systemName: "exclamationmark.triangle")
                             .font(.system(size: 40, weight: .regular))
                             .foregroundStyle(.red)
-                        Text("Không thể khởi động ZCL Teleport")
+                        Text(viewModel.copy.startupFailedTitle)
                             .font(.headline)
                         Text(error)
                             .font(.subheadline)
@@ -34,21 +34,27 @@ struct ZCLTeleportApp: App {
                     .environmentObject(viewModel)
             }
             .alert(
-                "Lời mời nhận tệp",
+                viewModel.copy.incomingOfferTitle,
                 isPresented: Binding(
                     get: { viewModel.activeIncomingOffer != nil },
                     set: { if !$0 { viewModel.activeIncomingOffer = nil } }
                 ),
                 presenting: viewModel.activeIncomingOffer
             ) { offer in
-                Button("Từ chối", role: .cancel) {
+                Button(viewModel.copy.reject, role: .cancel) {
                     viewModel.respondOffer(transferId: offer.transferId, accept: false)
                 }
-                Button("Nhận tệp") {
+                Button(viewModel.copy.acceptFiles) {
                     viewModel.respondOffer(transferId: offer.transferId, accept: true)
                 }
             } message: { offer in
-                Text("\(offer.deviceName) muốn gửi \(offer.files.count) tệp (\(ByteFormatter.format(offer.totalBytes))).")
+                Text(
+                    viewModel.copy.incomingOfferMessage(
+                        name: offer.deviceName,
+                        count: offer.files.count,
+                        sizeText: ByteFormatter.format(offer.totalBytes)
+                    )
+                )
             }
             .onChange(of: scenePhase) { newPhase in
                 viewModel.handleScenePhase(newPhase)

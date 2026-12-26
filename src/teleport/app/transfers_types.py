@@ -47,6 +47,8 @@ from teleport.core.messages import (
     SwarmPull,
     SwarmPullReject,
     SwarmState,
+    TransferPause,
+    TransferResume,
     Verified,
 )
 from teleport.core.outbox import OutboxRecord
@@ -147,6 +149,8 @@ _TRANSFER_MESSAGE_TYPES = (
     Cancel,
     DeltaProbe,
     DeltaMatch,
+    TransferPause,
+    TransferResume,
 )
 _SWARM_MESSAGE_TYPES = (
     SwarmJoin,

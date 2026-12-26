@@ -7,6 +7,8 @@ import time
 import urllib.parse
 from typing import TYPE_CHECKING
 
+from teleport.net.web_guest_types import GuestScope
+
 if TYPE_CHECKING:
     from teleport.net.web_guest import WebGuestHttpServer
 
@@ -24,6 +26,14 @@ async def _handle_hub_post(
     if body is None:
         return
     self._last_activity = time.monotonic()
+
+    if self.scope is GuestScope.DROP_ONLY and path != "/api/peers/register":
+        await self._send_json(
+            writer,
+            403,
+            {"ok": False, "error": "Chế độ phòng thu tệp không hỗ trợ trao đổi giữa các khách"},
+        )
+        return
 
     if path == "/api/peers/register":
         raw_name = body.get("name", "")

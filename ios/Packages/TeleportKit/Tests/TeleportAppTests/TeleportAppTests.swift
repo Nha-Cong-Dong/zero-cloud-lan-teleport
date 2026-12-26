@@ -41,10 +41,12 @@ final class TeleportAppTests: XCTestCase {
             stateURL: stateURL,
             relPath: "docs/hello.txt",
             fileSize: Int64(payload.count),
-            expectedMerkleRootHex: expectedRoot
+            expectedMerkleRootHex: expectedRoot,
+            subfolderName: DiskActor.makeTransferSubfolderName(deviceName: "Laptop")
         )
         XCTAssertEqual(try Data(contentsOf: finalURL), payload)
         XCTAssertEqual(finalURL.lastPathComponent, "hello.txt")
+        XCTAssertTrue(finalURL.path.contains("Laptop ("))
     }
 
     func testSettingsStorePersistence() throws {
@@ -58,11 +60,18 @@ final class TeleportAppTests: XCTestCase {
         XCTAssertEqual(settings.accent, .mint)
 
         settings.deviceName = "iPhone 16"
-        settings.accent = .sky
+        settings.accent = .ocean
+        settings.createSubfolderPerTransfer = true
         try store.save(settings)
 
         let reloaded = SettingsStore(fileURL: url)
         XCTAssertEqual(reloaded.load().deviceName, "iPhone 16")
-        XCTAssertEqual(reloaded.load().accent, .sky)
+        XCTAssertEqual(reloaded.load().accent, .ocean)
+        XCTAssertTrue(reloaded.load().createSubfolderPerTransfer)
+
+        // Kiểm tra tương thích ngược mã màu nhấn cũ ("sky" -> .ocean).
+        let legacyJSON = Data(#""sky""#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(AppAccent.self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy, .ocean)
     }
 }

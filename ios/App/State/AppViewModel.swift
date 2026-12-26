@@ -29,12 +29,16 @@ public final class AppViewModel: ObservableObject {
         setupNode()
     }
 
+    public var copy: AppCopy {
+        AppCopy(language: settings.language)
+    }
+
     private func setupNode() {
         let fm = FileManager.default
         guard let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
               let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first,
               let documents = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            startupError = "Không truy cập được thư mục lưu trữ cục bộ của iOS."
+            startupError = copy.storageUnavailable
             return
         }
         let configDir = appSupport.appendingPathComponent("ZCLTeleport", isDirectory: true)
@@ -50,7 +54,7 @@ public final class AppViewModel: ObservableObject {
             self.localAddresses = LANInterfaces.localIPv4Addresses()
             startNode()
         } catch {
-            startupError = "Lỗi danh tính thiết bị: \(error.localizedDescription)"
+            startupError = copy.identityError(error.localizedDescription)
         }
     }
 
@@ -68,7 +72,7 @@ public final class AppViewModel: ObservableObject {
                 try await node.start()
                 await refreshSnapshot()
             } catch {
-                self.statusBanner = "Không mở được cổng mạng nội bộ: \(error.localizedDescription)"
+                self.statusBanner = self.copy.portBindError(error.localizedDescription)
             }
         }
     }
@@ -114,10 +118,10 @@ public final class AppViewModel: ObservableObject {
             activePairingPrompt = nil
             switch result {
             case let .success(dev):
-                statusBanner = "Đã ghép đôi thành công với \(dev.name)."
+                statusBanner = copy.pairedSuccess(dev.name)
                 await refreshSnapshot()
             case let .failure(err):
-                statusBanner = "Ghép đôi không thành công: \(err.localizedDescription)"
+                statusBanner = copy.pairedFailure(err.localizedDescription)
             }
         case let .incomingOffer(offer):
             activeIncomingOffer = offer
@@ -157,7 +161,7 @@ public final class AppViewModel: ObservableObject {
                 await refreshSnapshot()
             }
         } catch {
-            statusBanner = "Không lưu được cài đặt: \(error.localizedDescription)"
+            statusBanner = copy.settingsSaveError(error.localizedDescription)
         }
     }
 
@@ -195,10 +199,26 @@ public final class AppViewModel: ObservableObject {
         Task { await node?.respondToOffer(transferId: transferId, accept: accept) }
     }
 
+    public func pauseTransfer(_ transferId: String, deviceId: String) {
+        Task { await node?.pauseTransfer(transferId: transferId, deviceId: deviceId) }
+    }
+
+    public func resumeTransfer(_ transferId: String, deviceId: String) {
+        Task { await node?.resumeTransfer(transferId: transferId, deviceId: deviceId) }
+    }
+
     public func cleanOrphanPartials() {
         Task {
             let count = await node?.disk.cleanOrphanPartials() ?? 0
-            statusBanner = count > 0 ? "Đã dọn \(count) thư mục nhận dở." : "Không có tệp nhận dở nào."
+            statusBanner = copy.cleanedPartials(count)
+        }
+    }
+
+    public func copyDiagnosticSummary() {
+        Task {
+            guard let summary = await node?.diagnosticSummary() else { return }
+            UIPasteboard.general.string = summary
+            statusBanner = copy.diagCopiedBanner
         }
     }
 

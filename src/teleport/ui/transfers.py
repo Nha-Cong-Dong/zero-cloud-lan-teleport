@@ -239,7 +239,13 @@ class _AlwaysFailed:
 _ALWAYS_SAVED = "always_saved"  # kết quả của `_apply_answer`: đã lưu “Luôn nhận”
 
 
-def _apply_answer(node: Node, key: TransferKey, accept: bool, always: bool) -> object:
+def _apply_answer(
+    node: Node,
+    key: TransferKey,
+    accept: bool,
+    always: bool,
+    file_indices: tuple[int, ...] | None = None,
+) -> object:
     """Chạy trên thread node (một khối đồng bộ): gửi quyết định, rồi lưu “Luôn nhận” khi cần.
 
     Lượt không còn → None. Lỗi của `decide` ném ra (host trả về làm kết quả). “Luôn nhận” chỉ lưu khi
@@ -257,7 +263,10 @@ def _apply_answer(node: Node, key: TransferKey, accept: bool, always: bool) -> o
     if info is None:
         return None
     asking = key.direction is Direction.RECEIVE and info.status is TransferStatus.WAITING
-    node.transfers.decide(key, accept)
+    if file_indices is not None:
+        node.transfers.decide(key, accept, file_indices=file_indices)
+    else:
+        node.transfers.decide(key, accept)
     if not (accept and always and asking):
         return None
     try:
@@ -845,8 +854,15 @@ class TransfersController(QObject):
         host = self._host
         if host is None:
             return
+        selected = self.offer_book.selected_indices(key)
         host.call(
-            functools.partial(_apply_answer, key=key, accept=bool(accept), always=bool(always)),
+            functools.partial(
+                _apply_answer,
+                key=key,
+                accept=bool(accept),
+                always=bool(always),
+                file_indices=selected,
+            ),
             functools.partial(self._on_answer_done, host, key),
         )
 

@@ -30,6 +30,8 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>ZCL Teleport cần quyền mạng cục bộ để tìm và truyền tệp trực tiếp với các thiết bị trong cùng mạng LAN.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>ZCL Teleport cần quyền máy ảnh để quét mã QR ghép đôi nhanh giữa các thiết bị trong mạng nội bộ.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

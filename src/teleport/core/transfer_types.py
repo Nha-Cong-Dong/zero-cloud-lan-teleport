@@ -942,6 +942,7 @@ class _Send:
     stream_seq: int = 0
     stream_files_sent: set[int] = field(default_factory=set)
     stream_retry_msg: DataStreamOpen | None = None
+    selected_indices: frozenset[int] | None = None
 
 
 @dataclass(slots=True, eq=False)
@@ -1031,6 +1032,29 @@ class _Recv:
     early_roots: dict[int, bytes] = field(default_factory=dict)
     pipe_next: int = 0
     next_finalize: int = 0
+    selected_indices: tuple[int, ...] | None = None
+
+    def is_selected(self, index: int) -> bool:
+        if self.selected_indices is None:
+            return 0 <= index < len(self.offer.files)
+        return index in self.selected_indices
+
+    def first_selected_index(self) -> int:
+        if self.selected_indices:
+            return self.selected_indices[0]
+        return 0
+
+    def next_selected_index(self, after: int) -> int | None:
+        if self.selected_indices is None:
+            nxt = after + 1
+            return nxt if nxt < len(self.offer.files) else None
+        for idx in self.selected_indices:
+            if idx > after:
+                return idx
+        return None
+
+    def make_accept(self) -> Accept:
+        return Accept(self.key.transfer_id, file_indices=self.selected_indices)
 
 
 _Transfer = _Send | _Recv

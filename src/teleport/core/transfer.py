@@ -684,7 +684,7 @@ class TransferEngine:
                     self._send(peer, Complete(s.key.transfer_id, index, state.root.hex()))
         running = peer.running
         if running is not None and running.created:
-            self._send(peer, Accept(running.key.transfer_id))
+            self._send(peer, running.make_accept())
             if not running.swarm_active and _stream.peer_supports_stream(self, peer):
                 if not running.stream_mode:
                     _stream.stream_adopt_restored_recv(self, peer, running, now)

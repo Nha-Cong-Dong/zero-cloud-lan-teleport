@@ -9,6 +9,10 @@ import sys
 import uuid
 from pathlib import Path
 
+from teleport.app.node import Node
+from teleport.app.node_types import DeviceConnected
+from teleport.app.settings import Settings
+from teleport.app.transfers_types import FileDone, TransferFinished, TransferStatusChanged, TransferUpdate
 from teleport.core.bitfield import Bitfield
 from teleport.core.blocks import BLOCK_SIZE, block_count, block_length
 from teleport.core.merkle import MerkleStream
@@ -24,6 +28,7 @@ from teleport.core.messages import (
     Resume,
     Verified,
 )
+from teleport.core.transfer import Direction, TransferKey, TransferStatus
 from teleport.net.connection import Connection, ConnectionLostError, ControlChannel, Listener
 from teleport.trust.identity import load_or_create_identity, peer_cert_from_pem
 from teleport.trust.store import TrustStore
@@ -256,6 +261,95 @@ async def _stream_outgoing_blocks(
     await ctrl.send(Complete(transfer_id=opening.transfer_id, file_index=0, merkle_root=stream.root().hex()))
 
 
+async def _run_python_node(
+    home_dir: Path,
+    kt_pem: str,
+    recv_dir: Path,
+    rate_limit: int | None,
+) -> None:
+    load_or_create_identity(home_dir)
+    store = TrustStore.load(home_dir)
+    store.add(peer_cert_from_pem(kt_pem), "KotlinNode")
+    Settings(create_subfolder=False).save(home_dir)
+    recv_dir.mkdir(parents=True, exist_ok=True)
+    saved_files: dict[str, dict[str, str]] = {}
+
+    def on_event(ev: object) -> None:
+        if isinstance(ev, DeviceConnected):
+            _emit({"event": "peer_connected", "device_id": ev.device.device_id})
+
+    def on_transfer(ev: TransferUpdate) -> None:
+        if isinstance(ev, TransferStatusChanged):
+            if ev.info.status is TransferStatus.PAUSED:
+                _emit(
+                    {
+                        "event": "transfer_paused",
+                        "transfer_id": ev.info.key.transfer_id,
+                        "direction": ev.info.key.direction.value,
+                    }
+                )
+        elif isinstance(ev, FileDone):
+            if ev.path is not None:
+                bucket = saved_files.setdefault(ev.key.transfer_id, {})
+                bucket[ev.name] = str(ev.path)
+        elif isinstance(ev, TransferFinished):
+            _emit(
+                {
+                    "event": "transfer_finished",
+                    "transfer_id": ev.info.key.transfer_id,
+                    "direction": ev.info.key.direction.value,
+                    "result": ev.result.value,
+                    "files": saved_files.pop(ev.info.key.transfer_id, {}),
+                }
+            )
+
+    node = Node(
+        config_dir=home_dir,
+        name="PythonRealNode",
+        host="127.0.0.1",
+        port=0,
+        mdns=None,
+        auto_connect=False,
+        receive_dir=recv_dir,
+        auto_accept=True,
+        rate_limit=rate_limit,
+        on_event=on_event,
+        on_transfer_event=on_transfer,
+    )
+    await node.start()
+    _emit(
+        {
+            "event": "ready",
+            "port": node.port,
+            "device_id": node.identity.device_id,
+            "cert_pem": node.identity.cert_pem(),
+        }
+    )
+    try:
+        while True:
+            line = await asyncio.to_thread(sys.stdin.readline)
+            if not line:
+                break
+            cmd_text = line.strip()
+            if cmd_text == "QUIT":
+                break
+            if not cmd_text.startswith("{"):
+                continue
+            cmd = json.loads(cmd_text)
+            action = cmd.get("cmd")
+            if action == "send":
+                key = await node.transfers.send(cmd["device_id"], [Path(p) for p in cmd["paths"]])
+                _emit({"event": "send_started", "transfer_id": key.transfer_id})
+            elif action == "pause":
+                key = TransferKey(cmd["transfer_id"], Direction(cmd["direction"]))
+                _emit({"event": "pause_ack", "ok": node.transfers.pause_transfer(key)})
+            elif action == "resume":
+                key = TransferKey(cmd["transfer_id"], Direction(cmd["direction"]))
+                _emit({"event": "resume_ack", "ok": node.transfers.resume_transfer(key)})
+    finally:
+        await node.close()
+
+
 def main() -> None:
     mode = sys.argv[1]
     home = Path(sys.argv[2])
@@ -265,6 +359,9 @@ def main() -> None:
         asyncio.run(_run_server_receives(home, kt_pem, target))
     elif mode == "python_server_sends":
         asyncio.run(_run_server_sends(home, kt_pem, target))
+    elif mode == "python_node":
+        rate_limit = int(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] != "0" else None
+        asyncio.run(_run_python_node(home, kt_pem, target, rate_limit))
     else:
         raise SystemExit(f"chế độ lạ: {mode}")
 

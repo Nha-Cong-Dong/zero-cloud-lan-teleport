@@ -9,6 +9,7 @@ struct DeviceListView: View {
     @State private var showRadar = false
     @State private var showSettings = false
 
+    private var copy: AppCopy { vm.copy }
     private var palette: TeleportPalette {
         TeleportPalette.forScheme(colorScheme, accent: vm.settings.accent)
     }
@@ -42,14 +43,14 @@ struct DeviceListView: View {
 
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Text("Máy tin cậy")
+                            Text(copy.trustedDevicesTitle)
                                 .font(.headline)
                                 .foregroundStyle(palette.textPrimary)
                             Spacer()
                             Button {
                                 showRadar = true
                             } label: {
-                                Label("Tìm máy mới", systemImage: "dot.radiowaves.left.and.right")
+                                Label(copy.findNewDevices, systemImage: "dot.radiowaves.left.and.right")
                                     .font(.subheadline.weight(.medium))
                             }
                             .tint(palette.accent)
@@ -72,7 +73,7 @@ struct DeviceListView: View {
                 .padding(16)
             }
             .background(palette.bgCanvas.ignoresSafeArea())
-            .navigationTitle("ZCL Teleport")
+            .navigationTitle(copy.appName)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -117,14 +118,14 @@ struct DeviceListView: View {
                         Text(vm.settings.deviceName)
                             .font(.headline)
                             .foregroundStyle(palette.textPrimary)
-                        Text("Máy này")
+                        Text(copy.thisDeviceBadge)
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(palette.accentSoft, in: Capsule())
                             .foregroundStyle(palette.accent)
                     }
-                    Text(vm.settings.visible ? "Đang hiện trong mạng nội bộ" : "Đang ẩn với máy lạ")
+                    Text(vm.settings.visible ? copy.visibleSubtitle : copy.hiddenSubtitle)
                         .font(.caption)
                         .foregroundStyle(palette.textSecondary)
                 }
@@ -146,14 +147,14 @@ struct DeviceListView: View {
             Image(systemName: "laptopcomputer.and.iphone")
                 .font(.system(size: 32, weight: .light))
                 .foregroundStyle(palette.textMuted)
-            Text("Chưa có máy nào được ghép đôi")
+            Text(copy.noPairedDevicesTitle)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(palette.textPrimary)
-            Text("Chạm Tìm máy mới để ghép đôi nhanh với máy tính hoặc điện thoại trong cùng Wi-Fi.")
+            Text(copy.noPairedDevicesBody)
                 .font(.caption)
                 .foregroundStyle(palette.textSecondary)
                 .multilineTextAlignment(.center)
-            Button("Tìm máy mới") {
+            Button(copy.findNewDevices) {
                 showRadar = true
             }
             .buttonStyle(.borderedProminent)
@@ -186,7 +187,7 @@ struct DeviceListView: View {
                 Text(device.nickname?.isEmpty == false ? device.nickname! : device.name)
                     .font(.body.weight(.medium))
                     .foregroundStyle(palette.textPrimary)
-                Text("\(ByteFormatter.osLabel(device.os)) · \(isOnline ? "Trực tuyến" : "Ngoại tuyến")")
+                Text("\(ByteFormatter.osLabel(device.os)) · \(isOnline ? copy.online : copy.offline)")
                     .font(.caption)
                     .foregroundStyle(isOnline ? palette.success : palette.textSecondary)
             }
@@ -205,9 +206,9 @@ struct DeviceListView: View {
     private var localAddressesSheet: some View {
         NavigationStack {
             List {
-                Section("Địa chỉ mạng nội bộ") {
+                Section(copy.localAddressesSection) {
                     if vm.localAddresses.isEmpty {
-                        Text("Chưa có địa chỉ Wi-Fi nội bộ")
+                        Text(copy.noLocalAddress)
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(vm.localAddresses, id: \.self) { ip in
@@ -225,16 +226,16 @@ struct DeviceListView: View {
                         }
                     }
                 }
-                Section("Chi tiết bảo mật") {
-                    LabeledContent("Pin ngắn", value: vm.localShortPin)
-                    LabeledContent("Mã thiết bị", value: String(vm.localDeviceId.prefix(12)))
+                Section(copy.securityDetailsSection) {
+                    LabeledContent(copy.shortPinLabel, value: vm.localShortPin)
+                    LabeledContent(copy.deviceIdLabel, value: String(vm.localDeviceId.prefix(12)))
                 }
             }
-            .navigationTitle("Địa chỉ máy này")
+            .navigationTitle(copy.localAddressesTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Xong") { showIPSheet = false }
+                    Button(copy.done) { showIPSheet = false }
                 }
             }
         }

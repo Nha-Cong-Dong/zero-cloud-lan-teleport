@@ -296,7 +296,7 @@ async def _handle_get(
         await self._send_response(writer, 200, "application/json; charset=utf-8", body)
 
     elif path.startswith("/api/shared/") and path.endswith("/tree"):
-        if self.scope is GuestScope.RECEIVE_ONLY:
+        if self.scope in (GuestScope.RECEIVE_ONLY, GuestScope.DROP_ONLY):
             await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
             return
         file_id = path[len("/api/shared/") : -len("/tree")].strip("/")
@@ -328,7 +328,7 @@ async def _handle_get(
         await self._handle_resumable_status(peer_id, query, headers, writer)
 
     elif path == "/api/download-zip":
-        if self.scope is GuestScope.RECEIVE_ONLY:
+        if self.scope in (GuestScope.RECEIVE_ONLY, GuestScope.DROP_ONLY):
             await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
             return
         cookie_pid = self._cookie_peer_id(headers)
@@ -353,7 +353,7 @@ async def _handle_get(
         self._consume_one_shot()
 
     elif path.startswith("/api/download/"):
-        if self.scope is GuestScope.RECEIVE_ONLY:
+        if self.scope in (GuestScope.RECEIVE_ONLY, GuestScope.DROP_ONLY):
             await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
             return
         # Tải tệp hoặc thư mục xuống điện thoại
@@ -419,6 +419,9 @@ async def _handle_get(
             self._consume_one_shot()
 
     elif path.startswith("/api/relay/download/"):
+        if self.scope is GuestScope.DROP_ONLY:
+            await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+            return
         relay_id = path.split("/api/relay/download/", 1)[1].strip("/")
         await self._handle_relay_download(relay_id, peer_id, writer)
 
@@ -967,6 +970,13 @@ async def _handle_post(
         return
     if path.startswith("/api/peers/"):
         await self._handle_hub_post(client_ip, peer_id, path, headers, reader, writer)
+        return
+    if path.startswith("/api/relay/") and self.scope is GuestScope.DROP_ONLY:
+        await self._send_json(
+            writer,
+            403,
+            {"ok": False, "error": "Chế độ phòng thu tệp không hỗ trợ chuyển tiếp giữa các khách"},
+        )
         return
     if path == "/api/relay/offer":
         await self._handle_relay_offer(client_ip, peer_id, headers, reader, writer)

@@ -16,6 +16,8 @@ import io.github.tungkernel.teleport.app.TeleportNode
 import io.github.tungkernel.teleport.app.TeleportNodeConfig
 import io.github.tungkernel.teleport.app.TeleportService
 import io.github.tungkernel.teleport.app.TransferSnapshot
+import io.github.tungkernel.teleport.app.WebGuestController
+import io.github.tungkernel.teleport.app.WebGuestSessionState
 import io.github.tungkernel.teleport.app.guessMimeType
 import io.github.tungkernel.teleport.core.DiscoveredDevice
 import io.github.tungkernel.teleport.net.AndroidNsdDiscovery
@@ -56,6 +58,16 @@ class TeleportAppHost private constructor(
     internal val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val configDir = File(appContext.filesDir, CONFIG_SUBDIR).apply { mkdirs() }
     private val stagingDir = File(appContext.filesDir, STAGING_SUBDIR).apply { mkdirs() }
+    private val webGuestDir = File(appContext.filesDir, WEB_GUEST_SUBDIR).apply { mkdirs() }
+    private val webGuestController =
+        WebGuestController(
+            receiveDir = webGuestDir,
+            deviceNameProvider = { _settings.value.deviceName },
+            lanHostProvider = {
+                listLocalLanIpv4Addresses().firstOrNull() ?: "127.0.0.1"
+            },
+        )
+    val webGuestSession: StateFlow<WebGuestSessionState?> = webGuestController.session
     private val collectorJobs = mutableListOf<Job>()
 
     private val _settings =
@@ -619,6 +631,20 @@ class TeleportAppHost private constructor(
         }
     }
 
+    fun startWebGuest() {
+        scope.launch {
+            runActionSafely {
+                webGuestController.start()
+            }
+        }
+    }
+
+    fun stopWebGuest() {
+        scope.launch {
+            runCatching { webGuestController.stop() }
+        }
+    }
+
     internal suspend fun runActionSafely(block: suspend () -> Unit) {
         try {
             block()
@@ -635,6 +661,7 @@ class TeleportAppHost private constructor(
     companion object {
         private const val CONFIG_SUBDIR = "zcl_teleport_cfg"
         private const val STAGING_SUBDIR = "zcl_teleport_stg"
+        private const val WEB_GUEST_SUBDIR = "zcl_teleport_web_guest"
         private const val OS_NAME = "android"
         private const val TRUST_STORE_FILE = "trusted.json"
         private val IDENTITY_FILES = listOf("device.crt", "device.key.enc", "device.key")

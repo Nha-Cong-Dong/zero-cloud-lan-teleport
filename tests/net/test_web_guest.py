@@ -1418,5 +1418,90 @@ def test_web_guest_assets_have_keep_awake_and_background_hooks() -> None:
         "onUploadProgressTick",
         "getActiveRelayCount",
         "reconnectEvents",
+        "scopeDropOnly",
     ):
         assert needle in combined, f"Thiếu {needle} trong tài nguyên Web Guest"
+
+
+@pytest.mark.asyncio
+async def test_web_guest_drop_only_session_isolates_peers_and_splits_dirs(tmp_path: Path) -> None:
+    """Chế độ Phòng thu tệp (DROP_ONLY): ẩn danh sách tệp/khách khác, chặn tải & relay, tách thư mục con."""
+    upload_dir = tmp_path / "drop_session"
+    shared = tmp_path / "secret.txt"
+    shared.write_text("host-only", encoding="utf-8")
+
+    server = WebGuestHttpServer(
+        token="drop_tok",
+        upload_dir=upload_dir,
+        scope=GuestScope.DROP_ONLY,
+    )
+    fid = server.add_shared_file(shared)
+    port = await server.start(host="127.0.0.1", port=0)
+    try:
+        async with (
+            SimpleHttpClient(
+                base_url=f"http://127.0.0.1:{port}",
+                cookies={"teleport_token": "drop_tok", "teleport_peer": "aaaaaaaaaaaaaaaa"},
+            ) as client_a,
+            SimpleHttpClient(
+                base_url=f"http://127.0.0.1:{port}",
+                cookies={"teleport_token": "drop_tok", "teleport_peer": "bbbbbbbbbbbbbbbb"},
+            ) as client_b,
+        ):
+            assert (await client_a.get("/?token=drop_tok")).status_code == 200
+            assert (await client_b.get("/?token=drop_tok")).status_code == 200
+
+            # Đổi tên hiển thị qua /api/peers/register vẫn được phép
+            json_hdr = {"Content-Type": "application/json"}
+            reg_a = await client_a.post(
+                "/api/peers/register?token=drop_tok",
+                content=json.dumps({"name": "An"}).encode("utf-8"),
+                headers=json_hdr,
+            )
+            reg_b = await client_b.post(
+                "/api/peers/register?token=drop_tok",
+                content=json.dumps({"name": "Bình"}).encode("utf-8"),
+                headers=json_hdr,
+            )
+            assert reg_a.status_code == 200 and reg_b.status_code == 200
+
+            # /api/info không lộ danh sách tệp chia sẻ hay các khách khác
+            info_a = (await client_a.get("/api/info?token=drop_tok")).json()
+            assert info_a["scope"] == "drop_only"
+            assert info_a["files"] == []
+            assert info_a["peers"] == []
+
+            # Chặn tải tệp, tải ZIP và mọi hành động P2P/relay
+            assert (await client_a.get(f"/api/download/{fid}?token=drop_tok")).status_code == 403
+            assert (await client_a.get("/api/download-zip?token=drop_tok")).status_code == 403
+            assert (
+                await client_a.post(
+                    "/api/peers/pair-request?token=drop_tok",
+                    content=json.dumps({"target_id": reg_b.json()["peer_id"]}).encode("utf-8"),
+                    headers=json_hdr,
+                )
+            ).status_code == 403
+            assert (
+                await client_a.post(
+                    "/api/relay/offer?token=drop_tok",
+                    content=json.dumps(
+                        {"target_id": reg_b.json()["peer_id"], "filename": "x.bin", "size": 1}
+                    ).encode("utf-8"),
+                    headers=json_hdr,
+                )
+            ).status_code == 403
+
+            # Mỗi khách nộp tệp được tự động tách vào thư mục con theo tên khách
+            up_a = await client_a.post(
+                "/api/upload?token=drop_tok&name=bai_nop.txt",
+                content=b"nop tu An",
+            )
+            up_b = await client_b.post(
+                "/api/upload?token=drop_tok&name=bai_nop.txt",
+                content=b"nop tu Binh",
+            )
+            assert up_a.status_code == 200 and up_b.status_code == 200
+            assert (upload_dir / "An" / "bai_nop.txt").read_bytes() == b"nop tu An"
+            assert (upload_dir / "Bình" / "bai_nop.txt").read_bytes() == b"nop tu Binh"
+    finally:
+        await server.stop()

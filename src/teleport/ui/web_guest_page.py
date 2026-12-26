@@ -959,6 +959,11 @@ class WebGuestPage(QWidget):
         self.session_toggle_btn.setObjectName("webGuestSessionToggleBtn")
         self.session_toggle_btn.clicked.connect(self._toggle_session)
         self._action_btns_layout.addWidget(self.session_toggle_btn)
+        self.close_open_btn = AnimatedButton("", self.session_card)
+        self.close_open_btn.setObjectName("webGuestCloseOpenBtn")
+        self.close_open_btn.clicked.connect(self._close_and_open_receive_dir)
+        self.close_open_btn.setVisible(False)
+        self._action_btns_layout.addWidget(self.close_open_btn)
         self.options_toggle_btn = AnimatedButton("", self.session_card)
         self.options_toggle_btn.setObjectName("webGuestOptionsToggleBtn")
         self.options_toggle_btn.setCheckable(True)
@@ -985,6 +990,7 @@ class WebGuestPage(QWidget):
         self.scope_combo.addItem("", GuestScope.BOTH)
         self.scope_combo.addItem("", GuestScope.RECEIVE_ONLY)
         self.scope_combo.addItem("", GuestScope.SEND_ONLY)
+        self.scope_combo.addItem("", GuestScope.DROP_ONLY)
         self.scope_combo.currentIndexChanged.connect(self._on_options_changed)
         scope_col.addWidget(self.scope_label)
         scope_col.addWidget(self.scope_combo)
@@ -1291,6 +1297,14 @@ class WebGuestPage(QWidget):
 
             self._host.call(_remove)
         self._rebuild_chat_list()
+
+    def _close_and_open_receive_dir(self) -> None:
+        """Đóng phiên hiện tại và mở thư mục thu tệp trong trình quản lý tệp."""
+        target = self._session_info.receive_dir if self._session_info is not None else None
+        self.stop_session()
+        if target is not None:
+            target.mkdir(parents=True, exist_ok=True)
+            self._open_received(target)
 
     def stop_session(self) -> None:
         """Dừng phiên Web khách trên host hiện tại và cập nhật giao diện."""
@@ -1849,10 +1863,15 @@ class WebGuestPage(QWidget):
         async def _async_start(node: Node) -> tuple[GuestSessionInfo, list[tuple[str, Path, bool]]]:
             await node.stop_guest_session()
             recv_dir = node.transfers.receive_dir or default_receive_dir()
-            if getattr(node, "create_subfolder", True):
+            if scope is GuestScope.DROP_ONLY or getattr(node, "create_subfolder", True):
                 from teleport.app.transfers import make_transfer_subfolder_name
 
-                sub_name = make_transfer_subfolder_name(QCoreApplication.translate("WebGuest", "Trình duyệt"))
+                label = (
+                    QCoreApplication.translate("WebGuest", "Phòng thu tệp")
+                    if scope is GuestScope.DROP_ONLY
+                    else QCoreApplication.translate("WebGuest", "Trình duyệt")
+                )
+                sub_name = make_transfer_subfolder_name(label)
                 recv_dir = recv_dir / sub_name
                 recv_dir.mkdir(parents=True, exist_ok=True)
             ui_theme, ui_accent = _guest_appearance(node)
@@ -3365,6 +3384,14 @@ class WebGuestPage(QWidget):
         self.copy_short_btn.setEnabled(bool(self._session_info and self._session_info.short_url))
         self.copy_pin_btn.setEnabled(bool(self._session_info and self._session_info.pin))
         self.send_text_btn.setEnabled(self._session_active)
+        can_close_open = bool(
+            self._session_active
+            and self._session_info is not None
+            and self._session_info.receive_dir is not None
+            and self._session_info.scope is GuestScope.DROP_ONLY
+        )
+        self.close_open_btn.setVisible(can_close_open)
+        self.close_open_btn.setText(t("WebGuest", "Đóng & mở thư mục"))
 
     def retranslate(self) -> None:
         t = QCoreApplication.translate
@@ -3378,6 +3405,7 @@ class WebGuestPage(QWidget):
                 self.scope_combo.setItemText(0, t("WebGuest", "Hai chiều"))
                 self.scope_combo.setItemText(1, t("WebGuest", "Chỉ nhận từ trình duyệt"))
                 self.scope_combo.setItemText(2, t("WebGuest", "Chỉ gửi sang trình duyệt"))
+                self.scope_combo.setItemText(3, t("WebGuest", "Phòng thu tệp (Ẩn khách với nhau)"))
             finally:
                 self.scope_combo.blockSignals(False)
         self.timeout_label.setText(t("WebGuest", "Tự tắt khi không dùng:"))

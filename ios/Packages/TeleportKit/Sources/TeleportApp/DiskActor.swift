@@ -115,7 +115,8 @@ public actor DiskActor {
         stateURL: URL,
         relPath: String,
         fileSize: Int64,
-        expectedMerkleRootHex: String
+        expectedMerkleRootHex: String,
+        subfolderName: String? = nil
     ) throws -> URL {
         let cleanRel = try Filenames.sanitizeRelativePath(relPath)
         let blockCount = try Blocks.blockCount(fileSize: fileSize)
@@ -136,8 +137,15 @@ public actor DiskActor {
             throw DiskError.merkleRootMismatch
         }
 
-        try FileManager.default.createDirectory(at: receiveRootURL, withIntermediateDirectories: true)
-        let targetRawURL = receiveRootURL.appendingPathComponent(cleanRel)
+        let baseRoot: URL
+        if let rawSub = subfolderName?.trimmingCharacters(in: .whitespacesAndNewlines), !rawSub.isEmpty {
+            let cleanSub = Filenames.sanitizeComponent(rawSub)
+            baseRoot = receiveRootURL.appendingPathComponent(cleanSub, isDirectory: true)
+        } else {
+            baseRoot = receiveRootURL
+        }
+        try FileManager.default.createDirectory(at: baseRoot, withIntermediateDirectories: true)
+        let targetRawURL = baseRoot.appendingPathComponent(cleanRel)
         let parentDir = targetRawURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
 
@@ -148,6 +156,15 @@ public actor DiskActor {
         try FileManager.default.moveItem(at: partURL, to: finalURL)
         try? FileManager.default.removeItem(at: stateURL)
         return finalURL
+    }
+
+    public static func makeTransferSubfolderName(deviceName: String, at date: Date = Date()) -> String {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "yyyy-MM-dd HH-mm"
+        let trimmed = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = trimmed.isEmpty ? "Device" : String(trimmed.prefix(40))
+        return Filenames.sanitizeComponent("\(label) (\(fmt.string(from: date)))")
     }
 
     /// Tính Merkle root cho tệp nguồn trước khi gửi `complete`.

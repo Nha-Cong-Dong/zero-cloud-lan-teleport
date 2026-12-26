@@ -54,22 +54,23 @@ public struct TeleportPalette: Sendable {
     public static func color(for accent: AppAccent, isDark: Bool) -> Color {
         switch accent {
         case .mint: return Color(hex: isDark ? 0x34D399 : 0x0F9D76)
-        case .sky: return Color(hex: isDark ? 0x38BDF8 : 0x0284C7)
-        case .indigo: return Color(hex: isDark ? 0x818CF8 : 0x4F46E5)
-        case .amber: return Color(hex: isDark ? 0xFBBF24 : 0xD97706)
+        case .ocean: return Color(hex: isDark ? 0x38BDF8 : 0x0284C7)
+        case .violet: return Color(hex: isDark ? 0xA78BFA : 0x6D28D9)
         case .rose: return Color(hex: isDark ? 0xFB7185 : 0xE11D48)
-        case .slate: return Color(hex: isDark ? 0x94A3B8 : 0x475569)
+        case .amber: return Color(hex: isDark ? 0xFBBF24 : 0xD97706)
+        case .graphite: return Color(hex: isDark ? 0x94A3B8 : 0x475569)
         }
     }
 
-    public static func accentLabel(_ accent: AppAccent) -> String {
+    public static func accentLabel(_ accent: AppAccent, language: AppLanguage = .system) -> String {
+        let isVi = AppCopy.resolveIsVietnamese(language)
         switch accent {
-        case .mint: return "Bạc hà"
-        case .sky: return "Xanh trời"
-        case .indigo: return "Chàm"
-        case .amber: return "Hổ phách"
-        case .rose: return "Hồng"
-        case .slate: return "Xám đá"
+        case .mint: return isVi ? "Bạc hà" : "Mint"
+        case .ocean: return isVi ? "Đại dương" : "Ocean"
+        case .violet: return isVi ? "Tím" : "Violet"
+        case .rose: return isVi ? "Hồng" : "Rose"
+        case .amber: return isVi ? "Hổ phách" : "Amber"
+        case .graphite: return isVi ? "Than chì" : "Graphite"
         }
     }
 }

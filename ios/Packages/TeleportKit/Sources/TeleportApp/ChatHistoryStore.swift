@@ -6,8 +6,10 @@ public enum TransferDirection: String, Codable, Sendable {
 }
 
 public enum TransferStatus: String, Codable, Sendable {
+    case queued
     case pendingOffer
     case transferring
+    case paused
     case completed
     case rejected
     case cancelled

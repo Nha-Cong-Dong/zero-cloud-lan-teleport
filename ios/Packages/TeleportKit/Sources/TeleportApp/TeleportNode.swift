@@ -22,10 +22,38 @@ public enum NodeEvent: Sendable {
     case transferStateChanged(isActive: Bool)
 }
 
+private struct QueuedText: Sendable {
+    let msgId: String
+    let text: String
+}
+
+private struct OutgoingTransferState: Sendable {
+    let transferId: String
+    let deviceId: String
+    let urls: [URL]
+    let entries: [OfferFileEntry]
+    let totalBytes: Int64
+    var accepted: Bool
+}
+
+private struct IncomingTransferState: Sendable {
+    let transferId: String
+    let deviceId: String
+    let deviceName: String
+    let files: [OfferFileEntry]
+    let totalBytes: Int64
+    let subfolderName: String?
+    var completedFileIndices: Set<Int>
+}
+
 /// Nút mạng trung tâm của ZCL Teleport iOS: điều phối Listener, Bonjour, kết nối điều khiển,
-/// ghép đôi 6 số, nhắn tin `chat_text` và truyền/nhận tệp theo từng khối 1 MiB.
+/// ghép đôi 6 số, nhắn tin `chat_text`, hàng đợi ngoại tuyến, `pause-v1`, `resume` và `stream-v1`.
 public actor TeleportNode {
-    public static let appVersion = "1.0.0"
+    public static let appVersion = "1.1.0"
+    public static let supportedCapabilities: [String] = [
+        TeleportCapabilities.streamV1,
+        TeleportCapabilities.pauseV1,
+    ]
 
     public nonisolated let identity: DeviceIdentity
     public nonisolated let trustStore: TrustStore
@@ -39,16 +67,34 @@ public actor TeleportNode {
     private let bonjour = BonjourDiscovery()
 
     private var controlLinks: [String: TeleportConnection] = [:]
+    private var peerCapabilities: [String: Set<String>] = [:]
     private var discoveredById: [String: DiscoveredServiceRecord] = [:]
-    private var pendingOutgoingFiles: [String: [URL]] = [:]
-    private var pendingIncomingOffers: [String: (deviceId: String, files: [OfferFileEntry], totalBytes: Int64)] = [:]
+
+    private var queuedTextsByDevice: [String: [QueuedText]] = [:]
+    private var queuedOutgoingTransfersByDevice: [String: [OutgoingTransferState]] = [:]
+    private var activeOutgoingTransfers: [String: OutgoingTransferState] = [:]
+    private var outgoingResumeBitfields: [String: [Int: Bitfield]] = [:]
+    private var outgoingResumeSeq: [String: Int] = [:]
+
+    private var activeIncomingTransfers: [String: IncomingTransferState] = [:]
+    private var resumeSeqByDevice: [String: Int] = [:]
+
+    private var pausedTransfers: Set<String> = []
+    private var activeSendTasks: [String: Task<Void, Never>] = [:]
+    private var activeDataConnections: [String: TeleportConnection] = [:]
+
     private var waitingForPairMode: Bool = false
     private var activeTransferCount: Int = 0
 
     private var eventContinuations: [UUID: AsyncStream<NodeEvent>.Continuation] = [:]
     public private(set) var boundPort: UInt16 = 0
 
-    public init(configDirectory: URL, cachesDirectory: URL, documentsDirectory: URL, defaultDeviceName: String = "iPhone") throws {
+    public init(
+        configDirectory: URL,
+        cachesDirectory: URL,
+        documentsDirectory: URL,
+        defaultDeviceName: String = "iPhone"
+    ) throws {
         self.identityStore = IdentityStore(directoryURL: configDirectory)
         self.identity = try identityStore.loadOrCreate()
         self.trustStore = TrustStore(fileURL: configDirectory.appendingPathComponent("trusted.json"))
@@ -112,10 +158,19 @@ public actor TeleportNode {
         await listener?.stop()
         listener = nil
         boundPort = 0
+        for task in activeSendTasks.values {
+            task.cancel()
+        }
+        activeSendTasks.removeAll()
+        for conn in activeDataConnections.values {
+            await conn.close()
+        }
+        activeDataConnections.removeAll()
         for conn in controlLinks.values {
             await conn.close()
         }
         controlLinks.removeAll()
+        peerCapabilities.removeAll()
         emit(.stateChanged)
     }
 
@@ -130,6 +185,23 @@ public actor TeleportNode {
 
     public func discoveredDevices() -> [DiscoveredServiceRecord] {
         Array(discoveredById.values)
+    }
+
+    /// Xuất bản tóm tắt chẩn đoán an toàn (không chứa tên tệp, đường dẫn hay khóa bí mật).
+    public func diagnosticSummary() -> String {
+        let settings = settingsStore.load()
+        let trustedCount = (try? trustStore.allDevices().count) ?? 0
+        let lines = [
+            "ZCL Teleport iOS \(Self.appVersion)",
+            "protocol: \(DiscoveryCore.protocolVersion)",
+            "capabilities: \(Self.supportedCapabilities.joined(separator: ", "))",
+            "device_id: \(String(identity.deviceId.prefix(12)))...",
+            "port: \(boundPort)",
+            "visible: \(settings.visible), stealth: \(settings.stealth)",
+            "trusted_devices: \(trustedCount), connected: \(controlLinks.count), discovered: \(discoveredById.count)",
+            "active_transfers: \(activeTransferCount), paused: \(pausedTransfers.count)",
+        ]
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - Ghép đôi & Hủy ghép đôi
@@ -155,6 +227,9 @@ public actor TeleportNode {
 
     public func unpair(deviceId: String) async throws {
         _ = try trustStore.remove(deviceId: deviceId)
+        queuedTextsByDevice.removeValue(forKey: deviceId)
+        queuedOutgoingTransfersByDevice.removeValue(forKey: deviceId)
+        peerCapabilities.removeValue(forKey: deviceId)
         if let conn = controlLinks.removeValue(forKey: deviceId) {
             await conn.close()
         }
@@ -166,7 +241,7 @@ public actor TeleportNode {
         }
     }
 
-    // MARK: - Nhắn tin & Gửi tệp
+    // MARK: - Nhắn tin, Gửi tệp/thư mục & Hàng đợi ngoại tuyến
 
     public func sendChatText(to deviceId: String, text: String) async throws {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -177,41 +252,66 @@ public actor TeleportNode {
         emit(.chatUpdated(deviceId: deviceId))
 
         if let conn = controlLinks[deviceId] {
-            try await conn.sendMessage(.chatText(msgId: msgId, text: trimmed))
+            do {
+                try await conn.sendMessage(.chatText(msgId: msgId, text: trimmed))
+                return
+            } catch {
+                // Rớt kết nối ngay lúc gửi -> đẩy sang hàng đợi ngoại tuyến để tự gửi lại.
+            }
         }
+        var queue = queuedTextsByDevice[deviceId] ?? []
+        queue.append(QueuedText(msgId: msgId, text: trimmed))
+        queuedTextsByDevice[deviceId] = queue
     }
 
     public func sendFiles(to deviceId: String, urls: [URL]) async throws {
-        guard !urls.isEmpty, let conn = controlLinks[deviceId] else { return }
+        let collected = try collectOutgoingFiles(from: urls)
+        guard !collected.urls.isEmpty else { return }
+
         let transferId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        var entries: [OfferFileEntry] = []
-        var totalBytes: Int64 = 0
-
-        for (index, url) in urls.enumerated() {
-            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-            let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-            let cleanName = Filenames.sanitizeComponent(url.lastPathComponent)
-            entries.append(OfferFileEntry(fileIndex: index, relPath: cleanName, size: size))
-            totalBytes += size
-        }
-
-        pendingOutgoingFiles[transferId] = urls
-        let chatItem = ChatItem(
-            deviceId: deviceId,
-            isOutgoing: true,
+        let outgoing = OutgoingTransferState(
             transferId: transferId,
-            fileNames: entries.map(\.relPath),
-            totalBytes: totalBytes,
-            status: .pendingOffer
+            deviceId: deviceId,
+            urls: collected.urls,
+            entries: collected.entries,
+            totalBytes: collected.totalBytes,
+            accepted: false
         )
-        await chatHistory.append(chatItem)
-        emit(.chatUpdated(deviceId: deviceId))
 
-        try await conn.sendMessage(.offer(transferId: transferId, files: entries, totalBytes: totalBytes))
+        if let conn = controlLinks[deviceId] {
+            activeOutgoingTransfers[transferId] = outgoing
+            let chatItem = ChatItem(
+                deviceId: deviceId,
+                isOutgoing: true,
+                transferId: transferId,
+                fileNames: collected.entries.map(\.relPath),
+                totalBytes: collected.totalBytes,
+                status: .pendingOffer
+            )
+            await chatHistory.append(chatItem)
+            emit(.chatUpdated(deviceId: deviceId))
+            try await conn.sendMessage(
+                .offer(transferId: transferId, files: collected.entries, totalBytes: collected.totalBytes)
+            )
+        } else {
+            var list = queuedOutgoingTransfersByDevice[deviceId] ?? []
+            list.append(outgoing)
+            queuedOutgoingTransfersByDevice[deviceId] = list
+            let chatItem = ChatItem(
+                deviceId: deviceId,
+                isOutgoing: true,
+                transferId: transferId,
+                fileNames: collected.entries.map(\.relPath),
+                totalBytes: collected.totalBytes,
+                status: .queued
+            )
+            await chatHistory.append(chatItem)
+            emit(.chatUpdated(deviceId: deviceId))
+        }
     }
 
     public func respondToOffer(transferId: String, accept: Bool) async {
-        guard let pending = pendingIncomingOffers.removeValue(forKey: transferId),
+        guard let pending = activeIncomingTransfers[transferId],
               let conn = controlLinks[pending.deviceId] else {
             return
         }
@@ -221,13 +321,144 @@ public actor TeleportNode {
             }
             emit(.chatUpdated(deviceId: pending.deviceId))
             try? await conn.sendMessage(.accept(transferId: transferId))
+            await sendResumeForPendingFiles(incoming: pending, connection: conn)
         } else {
+            activeIncomingTransfers.removeValue(forKey: transferId)
             await chatHistory.updateTransfer(deviceId: pending.deviceId, transferId: transferId) {
                 $0.status = .rejected
             }
             emit(.chatUpdated(deviceId: pending.deviceId))
             try? await conn.sendMessage(.reject(transferId: transferId, reason: "rejected"))
         }
+    }
+
+    /// Tạm dừng thủ công một lượt truyền đang chạy (`pause-v1`).
+    public func pauseTransfer(transferId: String, deviceId: String) async {
+        guard activeOutgoingTransfers[transferId] != nil || activeIncomingTransfers[transferId] != nil else {
+            return
+        }
+        pausedTransfers.insert(transferId)
+        activeSendTasks.removeValue(forKey: transferId)?.cancel()
+        if let dataConn = activeDataConnections.removeValue(forKey: transferId) {
+            await dataConn.close()
+        }
+        await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
+            $0.status = .paused
+            $0.speedBytesPerSec = 0
+        }
+        emit(.chatUpdated(deviceId: deviceId))
+
+        if peerCapabilities[deviceId]?.contains(TeleportCapabilities.pauseV1) == true,
+           let ctrl = controlLinks[deviceId] {
+            try? await ctrl.sendMessage(.transferPause(transferId: transferId))
+        }
+    }
+
+    /// Tiếp tục một lượt truyền đang tạm dừng (`pause-v1`).
+    public func resumeTransfer(transferId: String, deviceId: String) async {
+        guard pausedTransfers.remove(transferId) != nil else { return }
+        await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
+            $0.status = .transferring
+        }
+        emit(.chatUpdated(deviceId: deviceId))
+
+        guard let ctrl = controlLinks[deviceId] else { return }
+        if peerCapabilities[deviceId]?.contains(TeleportCapabilities.pauseV1) == true {
+            try? await ctrl.sendMessage(.transferResume(transferId: transferId))
+        }
+        if let incoming = activeIncomingTransfers[transferId] {
+            await sendResumeForPendingFiles(incoming: incoming, connection: ctrl)
+        } else if activeOutgoingTransfers[transferId] != nil {
+            launchOutgoingTransferTask(transferId: transferId, deviceId: deviceId, controlConn: ctrl)
+        }
+    }
+
+    private func flushOfflineQueues(for deviceId: String, connection: TeleportConnection) async {
+        if let texts = queuedTextsByDevice.removeValue(forKey: deviceId) {
+            for item in texts {
+                do {
+                    try await connection.sendMessage(.chatText(msgId: item.msgId, text: item.text))
+                } catch {
+                    var remaining = queuedTextsByDevice[deviceId] ?? []
+                    remaining.append(item)
+                    queuedTextsByDevice[deviceId] = remaining
+                }
+            }
+        }
+        if let queuedTransfers = queuedOutgoingTransfersByDevice.removeValue(forKey: deviceId) {
+            for outgoing in queuedTransfers {
+                activeOutgoingTransfers[outgoing.transferId] = outgoing
+                await chatHistory.updateTransfer(deviceId: deviceId, transferId: outgoing.transferId) {
+                    $0.status = .pendingOffer
+                }
+                emit(.chatUpdated(deviceId: deviceId))
+                do {
+                    try await connection.sendMessage(
+                        .offer(
+                            transferId: outgoing.transferId,
+                            files: outgoing.entries,
+                            totalBytes: outgoing.totalBytes
+                        )
+                    )
+                } catch {
+                    activeOutgoingTransfers.removeValue(forKey: outgoing.transferId)
+                    var remaining = queuedOutgoingTransfersByDevice[deviceId] ?? []
+                    remaining.append(outgoing)
+                    queuedOutgoingTransfersByDevice[deviceId] = remaining
+                }
+            }
+        }
+    }
+
+    // MARK: - Thu thập tệp & thư mục đệ quy
+
+    private func collectOutgoingFiles(from urls: [URL]) throws -> (urls: [URL], entries: [OfferFileEntry], totalBytes: Int64) {
+        var flatURLs: [URL] = []
+        var entries: [OfferFileEntry] = []
+        var totalBytes: Int64 = 0
+        let fm = FileManager.default
+
+        for url in urls {
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
+            if !isDir.boolValue {
+                let attrs = try fm.attributesOfItem(atPath: url.path)
+                let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+                let cleanName = Filenames.sanitizeComponent(url.lastPathComponent)
+                entries.append(OfferFileEntry(fileIndex: flatURLs.count, relPath: cleanName, size: size))
+                flatURLs.append(url)
+                totalBytes += size
+            } else {
+                let rootName = Filenames.sanitizeComponent(url.lastPathComponent)
+                let basePath = url.standardizedFileURL.path
+                guard let enumerator = fm.enumerator(
+                    at: url,
+                    includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+                    options: [.skipsHiddenFiles]
+                ) else { continue }
+                let allObjects = enumerator.allObjects.compactMap { $0 as? URL }
+                for child in allObjects.sorted(by: { $0.path < $1.path }) {
+                    let values = try? child.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                    guard values?.isRegularFile == true else { continue }
+                    let childPath = child.standardizedFileURL.path
+                    var relative = childPath
+                    if relative.hasPrefix(basePath) {
+                        relative = String(relative.dropFirst(basePath.count))
+                    }
+                    relative = relative.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    let combined = relative.isEmpty ? "\(rootName)/\(child.lastPathComponent)" : "\(rootName)/\(relative)"
+                    let cleanRel = (try? Filenames.sanitizeRelativePath(combined)) ?? Filenames.sanitizeComponent(child.lastPathComponent)
+                    let size = Int64(values?.fileSize ?? 0)
+                    entries.append(OfferFileEntry(fileIndex: flatURLs.count, relPath: cleanRel, size: size))
+                    flatURLs.append(child)
+                    totalBytes += size
+                }
+            }
+        }
+        return (flatURLs, entries, totalBytes)
     }
 
     // MARK: - Xử lý kết nối đến & vòng đọc điều khiển
@@ -257,12 +488,13 @@ public actor TeleportNode {
                 expectedFingerprint: peer.fingerprint
             )
             let serverHello = try await conn.receiveMessage(maxSize: Framing.maxPairingMessageSize)
-            guard case let .hello(proto, peerId, _, _, _, _) = serverHello,
+            guard case let .hello(proto, peerId, _, _, _, caps) = serverHello,
                   proto == DiscoveryCore.protocolVersion,
                   peerId == peer.deviceId else {
                 await conn.close()
                 return
             }
+            peerCapabilities[peer.deviceId] = Set(caps)
             let settings = settingsStore.load()
             try await conn.sendMessage(
                 .hello(
@@ -271,7 +503,7 @@ public actor TeleportNode {
                     name: settings.deviceName,
                     appVersion: Self.appVersion,
                     os: "ios",
-                    capabilities: []
+                    capabilities: Self.supportedCapabilities
                 ),
                 maxSize: Framing.maxPairingMessageSize
             )
@@ -300,13 +532,13 @@ public actor TeleportNode {
                     name: settings.deviceName,
                     appVersion: Self.appVersion,
                     os: "ios",
-                    capabilities: []
+                    capabilities: Self.supportedCapabilities
                 ),
                 maxSize: Framing.maxPairingMessageSize
             )
 
             let peerHello = try await conn.receiveMessage(maxSize: Framing.maxPairingMessageSize)
-            guard case let .hello(proto, peerId, _, _, peerOS, _) = peerHello,
+            guard case let .hello(proto, peerId, _, _, peerOS, caps) = peerHello,
                   proto == DiscoveryCore.protocolVersion else {
                 await conn.close()
                 return
@@ -344,6 +576,7 @@ public actor TeleportNode {
                     await conn.close()
                     return
                 }
+                peerCapabilities[cert.deviceId] = Set(caps)
                 registerControlLink(deviceId: cert.deviceId, connection: conn, isOutbound: false)
 
             case let .dataOpen(transferId, fileIndex, _):
@@ -352,6 +585,13 @@ public actor TeleportNode {
                     return
                 }
                 await handleIncomingDataConnection(conn, deviceId: cert.deviceId, transferId: transferId, fileIndex: fileIndex)
+
+            case let .dataStreamOpen(transferId, _, _):
+                guard let cert = peerCert, trustStore.isTrusted(fingerprint: cert.fingerprint) else {
+                    await conn.close()
+                    return
+                }
+                await handleIncomingStreamConnection(conn, deviceId: cert.deviceId, transferId: transferId)
 
             default:
                 await conn.close()
@@ -374,7 +614,8 @@ public actor TeleportNode {
         emit(.stateChanged)
 
         Task {
-            await runControlLoop(deviceId: deviceId, connection: connection)
+            await self.flushOfflineQueues(for: deviceId, connection: connection)
+            await self.runControlLoop(deviceId: deviceId, connection: connection)
         }
     }
 
@@ -419,6 +660,11 @@ public actor TeleportNode {
         case let .offer(transferId, files, totalBytes):
             let devName = trustStore.device(forId: deviceId)?.name ?? deviceId
             let autoAccept = trustStore.device(forId: deviceId)?.autoAccept ?? false
+            let settings = settingsStore.load()
+            let subfolder = settings.createSubfolderPerTransfer
+                ? DiskActor.makeTransferSubfolderName(deviceName: devName)
+                : nil
+
             let item = ChatItem(
                 deviceId: deviceId,
                 isOutgoing: false,
@@ -429,7 +675,15 @@ public actor TeleportNode {
             )
             await chatHistory.append(item)
             emit(.chatUpdated(deviceId: deviceId))
-            pendingIncomingOffers[transferId] = (deviceId, files, totalBytes)
+            activeIncomingTransfers[transferId] = IncomingTransferState(
+                transferId: transferId,
+                deviceId: deviceId,
+                deviceName: devName,
+                files: files,
+                totalBytes: totalBytes,
+                subfolderName: subfolder,
+                completedFileIndices: []
+            )
 
             if autoAccept {
                 await respondToOffer(transferId: transferId, accept: true)
@@ -444,22 +698,70 @@ public actor TeleportNode {
             }
 
         case let .accept(transferId):
+            if var outgoing = activeOutgoingTransfers[transferId] {
+                outgoing.accepted = true
+                activeOutgoingTransfers[transferId] = outgoing
+            }
             await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
                 $0.status = .transferring
             }
             emit(.chatUpdated(deviceId: deviceId))
-            await startSendingFiles(transferId: transferId, to: deviceId, controlConn: connection)
+            launchOutgoingTransferTask(transferId: transferId, deviceId: deviceId, controlConn: connection)
+
+        case let .resume(transferId, fileIndex, seq, bitfieldB64):
+            guard let outgoing = activeOutgoingTransfers[transferId],
+                  let entry = outgoing.entries.first(where: { $0.fileIndex == fileIndex }),
+                  let bfBytes = TeleportCrypto.strictBase64Decode(bitfieldB64),
+                  let blockCount = try? Blocks.blockCount(fileSize: entry.size),
+                  let bf = try? Bitfield(blockCount: blockCount, bytes: bfBytes) else {
+                return
+            }
+            var map = outgoingResumeBitfields[transferId] ?? [:]
+            map[fileIndex] = bf
+            outgoingResumeBitfields[transferId] = map
+            outgoingResumeSeq[transferId] = max(outgoingResumeSeq[transferId] ?? 0, seq)
+            if outgoing.accepted && activeSendTasks[transferId] == nil && !pausedTransfers.contains(transferId) {
+                launchOutgoingTransferTask(transferId: transferId, deviceId: deviceId, controlConn: connection)
+            }
+
+        case let .transferPause(transferId):
+            pausedTransfers.insert(transferId)
+            activeSendTasks.removeValue(forKey: transferId)?.cancel()
+            if let dataConn = activeDataConnections.removeValue(forKey: transferId) {
+                await dataConn.close()
+            }
+            await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
+                $0.status = .paused
+                $0.speedBytesPerSec = 0
+            }
+            emit(.chatUpdated(deviceId: deviceId))
+
+        case let .transferResume(transferId):
+            pausedTransfers.remove(transferId)
+            await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
+                $0.status = .transferring
+            }
+            emit(.chatUpdated(deviceId: deviceId))
+            if let incoming = activeIncomingTransfers[transferId] {
+                await sendResumeForPendingFiles(incoming: incoming, connection: connection)
+            } else if activeOutgoingTransfers[transferId] != nil {
+                launchOutgoingTransferTask(transferId: transferId, deviceId: deviceId, controlConn: connection)
+            }
 
         case let .reject(transferId, _):
-            pendingOutgoingFiles.removeValue(forKey: transferId)
+            cleanupOutgoingTransfer(transferId: transferId)
             await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
                 $0.status = .rejected
             }
             emit(.chatUpdated(deviceId: deviceId))
 
         case let .cancel(transferId, _):
-            pendingOutgoingFiles.removeValue(forKey: transferId)
-            pendingIncomingOffers.removeValue(forKey: transferId)
+            cleanupOutgoingTransfer(transferId: transferId)
+            activeIncomingTransfers.removeValue(forKey: transferId)
+            pausedTransfers.remove(transferId)
+            if let dataConn = activeDataConnections.removeValue(forKey: transferId) {
+                await dataConn.close()
+            }
             await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
                 $0.status = .cancelled
             }
@@ -470,8 +772,27 @@ public actor TeleportNode {
         }
     }
 
-    private func startSendingFiles(transferId: String, to deviceId: String, controlConn: TeleportConnection) async {
-        guard let urls = pendingOutgoingFiles.removeValue(forKey: transferId),
+    // MARK: - Gửi tệp (stream-v1 & fallback data_open + resume)
+
+    private func launchOutgoingTransferTask(
+        transferId: String,
+        deviceId: String,
+        controlConn: TeleportConnection
+    ) {
+        activeSendTasks[transferId]?.cancel()
+        let task: Task<Void, Never> = Task { [weak self] in
+            guard let self else { return }
+            await self.runOutgoingTransfer(transferId: transferId, to: deviceId, controlConn: controlConn)
+        }
+        activeSendTasks[transferId] = task
+    }
+
+    private func runOutgoingTransfer(
+        transferId: String,
+        to deviceId: String,
+        controlConn: TeleportConnection
+    ) async {
+        guard let outgoing = activeOutgoingTransfers[transferId],
               let peer = trustStore.device(forId: deviceId),
               let discovered = discoveredById[deviceId],
               let host = discovered.addresses.first,
@@ -480,77 +801,325 @@ public actor TeleportNode {
         }
 
         beginTransferActivity()
-        defer { endTransferActivity() }
+        defer {
+            activeSendTasks.removeValue(forKey: transferId)
+            endTransferActivity()
+        }
+
+        let useStreamV1 = peerCapabilities[deviceId]?.contains(TeleportCapabilities.streamV1) == true
+        do {
+            if useStreamV1 {
+                try await sendViaPersistentStream(
+                    outgoing: outgoing,
+                    host: host,
+                    port: discovered.port,
+                    secId: secId,
+                    peerFingerprint: peer.fingerprint,
+                    controlConn: controlConn
+                )
+            } else {
+                try await sendViaPerFileConnections(
+                    outgoing: outgoing,
+                    host: host,
+                    port: discovered.port,
+                    secId: secId,
+                    peerFingerprint: peer.fingerprint,
+                    controlConn: controlConn
+                )
+            }
+
+            guard !pausedTransfers.contains(transferId) else { return }
+            cleanupOutgoingTransfer(transferId: transferId)
+            await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
+                $0.status = .completed
+            }
+            emit(.chatUpdated(deviceId: deviceId))
+        } catch is CancellationError {
+            // Đã tạm dừng hoặc hủy có chủ đích.
+        } catch {
+            guard !pausedTransfers.contains(transferId) else { return }
+            cleanupOutgoingTransfer(transferId: transferId)
+            await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
+                $0.status = .failed
+            }
+            emit(.chatUpdated(deviceId: deviceId))
+        }
+    }
+
+    private func sendViaPersistentStream(
+        outgoing: OutgoingTransferState,
+        host: String,
+        port: UInt16,
+        secId: SecIdentity,
+        peerFingerprint: String,
+        controlConn: TeleportConnection
+    ) async throws {
+        let dataConn = try await TeleportConnection.openTrusted(
+            host: host,
+            port: port,
+            secIdentity: secId,
+            expectedFingerprint: peerFingerprint
+        )
+        activeDataConnections[outgoing.transferId] = dataConn
+        defer {
+            activeDataConnections.removeValue(forKey: outgoing.transferId)
+            Task { await dataConn.close() }
+        }
+
+        _ = try await dataConn.receiveMessage(maxSize: Framing.maxPairingMessageSize)
+        let settings = settingsStore.load()
+        try await dataConn.sendMessage(
+            .hello(
+                protocolVersion: DiscoveryCore.protocolVersion,
+                deviceId: identity.deviceId,
+                name: settings.deviceName,
+                appVersion: Self.appVersion,
+                os: "ios",
+                capabilities: Self.supportedCapabilities
+            ),
+            maxSize: Framing.maxPairingMessageSize
+        )
+        let seq = outgoingResumeSeq[outgoing.transferId] ?? 1
+        try await dataConn.sendMessage(
+            .dataStreamOpen(transferId: outgoing.transferId, streamId: 0, seq: seq),
+            maxSize: Framing.maxPairingMessageSize
+        )
 
         var sentTotal: Int64 = 0
         let startedAt = Date()
 
-        do {
-            for (fileIndex, url) in urls.enumerated() {
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        for (fileIndex, url) in outgoing.urls.enumerated() {
+            try Task.checkCancellation()
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
 
-                let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-                let fileSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-                let blockCount = try Blocks.blockCount(fileSize: fileSize)
+            let fileSize = outgoing.entries[fileIndex].size
+            let blockCount = try Blocks.blockCount(fileSize: fileSize)
+            let resumeBf = outgoingResumeBitfields[outgoing.transferId]?[fileIndex]
+            var merkle = MerkleStream()
 
-                let dataConn = try await TeleportConnection.openTrusted(
-                    host: host,
-                    port: discovered.port,
-                    secIdentity: secId,
-                    expectedFingerprint: peer.fingerprint
-                )
-                defer { Task { await dataConn.close() } }
+            for idx in 0..<blockCount {
+                try Task.checkCancellation()
+                let (chunk, hash) = try await disk.readBlock(from: url, blockIndex: idx, fileSize: fileSize)
+                try merkle.feed(hash)
 
-                _ = try await dataConn.receiveMessage(maxSize: Framing.maxPairingMessageSize)
-                let settings = settingsStore.load()
-                try await dataConn.sendMessage(
-                    .hello(
-                        protocolVersion: DiscoveryCore.protocolVersion,
-                        deviceId: identity.deviceId,
-                        name: settings.deviceName,
-                        appVersion: Self.appVersion,
-                        os: "ios",
-                        capabilities: []
-                    ),
-                    maxSize: Framing.maxPairingMessageSize
-                )
-                try await dataConn.sendMessage(
-                    .dataOpen(transferId: transferId, fileIndex: fileIndex, role: "sender"),
-                    maxSize: Framing.maxPairingMessageSize
-                )
+                if resumeBf?.has(idx) != true {
+                    let header = StreamBlockHeader(
+                        fileIndex: UInt32(fileIndex),
+                        blockIndex: UInt32(idx),
+                        length: UInt32(chunk.count),
+                        sha256: hash
+                    )
+                    let headerBytes = try Blocks.encodeStreamHeader(header)
+                    var frame = Data(capacity: headerBytes.count + chunk.count)
+                    frame.append(headerBytes)
+                    frame.append(chunk)
+                    try await dataConn.sendRaw(frame)
+                }
 
-                var merkle = MerkleStream()
-                for idx in 0..<blockCount {
-                    let (chunk, hash) = try await disk.readBlock(from: url, blockIndex: idx, fileSize: fileSize)
-                    try merkle.feed(hash)
+                sentTotal += Int64(chunk.count)
+                let elapsed = max(0.1, Date().timeIntervalSince(startedAt))
+                await chatHistory.updateTransfer(deviceId: outgoing.deviceId, transferId: outgoing.transferId) {
+                    $0.transferredBytes = sentTotal
+                    $0.speedBytesPerSec = Double(sentTotal) / elapsed
+                }
+                emit(.chatUpdated(deviceId: outgoing.deviceId))
+            }
+
+            try await controlConn.sendMessage(
+                .complete(transferId: outgoing.transferId, fileIndex: fileIndex, merkleRoot: merkle.rootHex())
+            )
+        }
+    }
+
+    private func sendViaPerFileConnections(
+        outgoing: OutgoingTransferState,
+        host: String,
+        port: UInt16,
+        secId: SecIdentity,
+        peerFingerprint: String,
+        controlConn: TeleportConnection
+    ) async throws {
+        var sentTotal: Int64 = 0
+        let startedAt = Date()
+
+        for (fileIndex, url) in outgoing.urls.enumerated() {
+            try Task.checkCancellation()
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
+            let fileSize = outgoing.entries[fileIndex].size
+            let blockCount = try Blocks.blockCount(fileSize: fileSize)
+            let resumeBf = outgoingResumeBitfields[outgoing.transferId]?[fileIndex]
+
+            let dataConn = try await TeleportConnection.openTrusted(
+                host: host,
+                port: port,
+                secIdentity: secId,
+                expectedFingerprint: peerFingerprint
+            )
+            activeDataConnections[outgoing.transferId] = dataConn
+            defer {
+                activeDataConnections.removeValue(forKey: outgoing.transferId)
+                Task { await dataConn.close() }
+            }
+
+            _ = try await dataConn.receiveMessage(maxSize: Framing.maxPairingMessageSize)
+            let settings = settingsStore.load()
+            try await dataConn.sendMessage(
+                .hello(
+                    protocolVersion: DiscoveryCore.protocolVersion,
+                    deviceId: identity.deviceId,
+                    name: settings.deviceName,
+                    appVersion: Self.appVersion,
+                    os: "ios",
+                    capabilities: Self.supportedCapabilities
+                ),
+                maxSize: Framing.maxPairingMessageSize
+            )
+            try await dataConn.sendMessage(
+                .dataOpen(transferId: outgoing.transferId, fileIndex: fileIndex, role: "sender"),
+                maxSize: Framing.maxPairingMessageSize
+            )
+
+            var merkle = MerkleStream()
+            for idx in 0..<blockCount {
+                try Task.checkCancellation()
+                let (chunk, hash) = try await disk.readBlock(from: url, blockIndex: idx, fileSize: fileSize)
+                try merkle.feed(hash)
+
+                if resumeBf?.has(idx) != true {
                     let header = BlockHeader(index: UInt32(idx), length: UInt32(chunk.count), sha256: hash)
                     let headerBytes = try Blocks.encodeHeader(header)
                     var frame = Data(capacity: headerBytes.count + chunk.count)
                     frame.append(headerBytes)
                     frame.append(chunk)
                     try await dataConn.sendRaw(frame)
-
-                    sentTotal += Int64(chunk.count)
-                    let elapsed = max(0.1, Date().timeIntervalSince(startedAt))
-                    let speed = Double(sentTotal) / elapsed
-                    await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
-                        $0.transferredBytes = sentTotal
-                        $0.speedBytesPerSec = speed
-                    }
-                    emit(.chatUpdated(deviceId: deviceId))
                 }
 
-                try await controlConn.sendMessage(
-                    .complete(transferId: transferId, fileIndex: fileIndex, merkleRoot: merkle.rootHex())
-                )
+                sentTotal += Int64(chunk.count)
+                let elapsed = max(0.1, Date().timeIntervalSince(startedAt))
+                await chatHistory.updateTransfer(deviceId: outgoing.deviceId, transferId: outgoing.transferId) {
+                    $0.transferredBytes = sentTotal
+                    $0.speedBytesPerSec = Double(sentTotal) / elapsed
+                }
+                emit(.chatUpdated(deviceId: outgoing.deviceId))
             }
 
-            await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
-                $0.status = .completed
+            try await controlConn.sendMessage(
+                .complete(transferId: outgoing.transferId, fileIndex: fileIndex, merkleRoot: merkle.rootHex())
+            )
+        }
+    }
+
+    // MARK: - Nhận tệp (stream-v1 & data_open + resume + verified)
+
+    private func sendResumeForPendingFiles(incoming: IncomingTransferState, connection: TeleportConnection) async {
+        for entry in incoming.files where !incoming.completedFileIndices.contains(entry.fileIndex) {
+            guard let (_, _, bf) = try? await disk.prepareReceiveSession(
+                transferId: incoming.transferId,
+                fileIndex: entry.fileIndex,
+                relPath: entry.relPath,
+                fileSize: entry.size
+            ) else { continue }
+            let nextSeq = (resumeSeqByDevice[incoming.deviceId] ?? 0) + 1
+            resumeSeqByDevice[incoming.deviceId] = nextSeq
+            let bfB64 = TeleportCrypto.strictBase64Encode(bf.bytes)
+            try? await connection.sendMessage(
+                .resume(transferId: incoming.transferId, fileIndex: entry.fileIndex, seq: nextSeq, bitfieldB64: bfB64)
+            )
+        }
+    }
+
+    private func handleIncomingStreamConnection(
+        _ conn: TeleportConnection,
+        deviceId: String,
+        transferId: String
+    ) async {
+        beginTransferActivity()
+        activeDataConnections[transferId] = conn
+        defer {
+            activeDataConnections.removeValue(forKey: transferId)
+            endTransferActivity()
+            Task { await conn.close() }
+        }
+        guard var incoming = activeIncomingTransfers[transferId] else { return }
+        let fileSizes = incoming.files.map(\.size)
+
+        do {
+            var sessions: [Int: (partURL: URL, stateURL: URL, bitfield: Bitfield)] = [:]
+            var receivedBytes: Int64 = 0
+            for entry in incoming.files where !incoming.completedFileIndices.contains(entry.fileIndex) {
+                let s = try await disk.prepareReceiveSession(
+                    transferId: transferId,
+                    fileIndex: entry.fileIndex,
+                    relPath: entry.relPath,
+                    fileSize: entry.size
+                )
+                sessions[entry.fileIndex] = s
+                receivedBytes += min(entry.size, Int64(s.bitfield.completedCount) * Int64(Blocks.blockSize))
             }
-            emit(.chatUpdated(deviceId: deviceId))
+
+            // Hoàn tất ngay tệp 0 byte nếu có.
+            for entry in incoming.files where entry.size == 0 && !incoming.completedFileIndices.contains(entry.fileIndex) {
+                if let s = sessions.removeValue(forKey: entry.fileIndex) {
+                    try await finalizeReceivedFile(
+                        incoming: &incoming,
+                        entry: entry,
+                        partURL: s.partURL,
+                        stateURL: s.stateURL
+                    )
+                }
+            }
+
+            let startedAt = Date()
+            while incoming.completedFileIndices.count < incoming.files.count {
+                if pausedTransfers.contains(transferId) { return }
+                let headerData = try await conn.receiveExact(Blocks.streamBlockHeaderSize)
+                let sHeader = try Blocks.decodeStreamHeader(headerData)
+                try Blocks.checkStreamBlock(sHeader, fileSizes: fileSizes)
+                let fIdx = Int(sHeader.fileIndex)
+                guard var session = sessions[fIdx],
+                      let entry = incoming.files.first(where: { $0.fileIndex == fIdx }) else {
+                    continue
+                }
+                let payload = try await conn.receiveExact(Int(sHeader.length))
+                let singleHeader = BlockHeader(index: sHeader.blockIndex, length: sHeader.length, sha256: sHeader.sha256)
+                try await disk.writeBlock(
+                    partURL: session.partURL,
+                    stateURL: session.stateURL,
+                    transferId: transferId,
+                    fileIndex: fIdx,
+                    relPath: entry.relPath,
+                    fileSize: entry.size,
+                    header: singleHeader,
+                    payload: payload,
+                    bitfield: &session.bitfield
+                )
+                sessions[fIdx] = session
+
+                receivedBytes += Int64(payload.count)
+                let elapsed = max(0.1, Date().timeIntervalSince(startedAt))
+                await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
+                    $0.transferredBytes = receivedBytes
+                    $0.speedBytesPerSec = Double(receivedBytes) / elapsed
+                }
+                emit(.chatUpdated(deviceId: deviceId))
+
+                if session.bitfield.isComplete {
+                    sessions.removeValue(forKey: fIdx)
+                    try await finalizeReceivedFile(
+                        incoming: &incoming,
+                        entry: entry,
+                        partURL: session.partURL,
+                        stateURL: session.stateURL
+                    )
+                }
+            }
+
+            activeIncomingTransfers.removeValue(forKey: transferId)
         } catch {
+            guard !pausedTransfers.contains(transferId) else { return }
             await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
                 $0.status = .failed
             }
@@ -565,12 +1134,14 @@ public actor TeleportNode {
         fileIndex: Int
     ) async {
         beginTransferActivity()
+        activeDataConnections[transferId] = conn
         defer {
+            activeDataConnections.removeValue(forKey: transferId)
             endTransferActivity()
             Task { await conn.close() }
         }
-        guard let offer = pendingIncomingOffers[transferId],
-              let entry = offer.files.first(where: { $0.fileIndex == fileIndex }) else {
+        guard var incoming = activeIncomingTransfers[transferId],
+              let entry = incoming.files.first(where: { $0.fileIndex == fileIndex }) else {
             return
         }
 
@@ -582,9 +1153,10 @@ public actor TeleportNode {
                 fileSize: entry.size
             )
             let startedAt = Date()
-            var receivedBytes: Int64 = Int64(bitfield.completedCount) * Int64(Blocks.blockSize)
+            var receivedBytes: Int64 = min(entry.size, Int64(bitfield.completedCount) * Int64(Blocks.blockSize))
 
             while !bitfield.isComplete {
+                if pausedTransfers.contains(transferId) { return }
                 let headerData = try await conn.receiveExact(Blocks.blockHeaderSize)
                 let header = try Blocks.decodeHeader(headerData)
                 try Blocks.checkBlock(header, fileSize: entry.size)
@@ -609,28 +1181,63 @@ public actor TeleportNode {
                 emit(.chatUpdated(deviceId: deviceId))
             }
 
-            let merkleHex = try await disk.computeMerkleRoot(for: partURL, fileSize: entry.size)
-            let savedURL = try await disk.verifyAndFinalize(
+            try await finalizeReceivedFile(
+                incoming: &incoming,
+                entry: entry,
                 partURL: partURL,
-                stateURL: stateURL,
-                relPath: entry.relPath,
-                fileSize: entry.size,
-                expectedMerkleRootHex: merkleHex
+                stateURL: stateURL
             )
-
-            await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
-                $0.savedFilePaths.append(savedURL.path)
-                if $0.savedFilePaths.count >= offer.files.count {
-                    $0.status = .completed
-                }
+            if incoming.completedFileIndices.count >= incoming.files.count {
+                activeIncomingTransfers.removeValue(forKey: transferId)
+            } else {
+                activeIncomingTransfers[transferId] = incoming
             }
-            emit(.chatUpdated(deviceId: deviceId))
         } catch {
+            guard !pausedTransfers.contains(transferId) else { return }
             await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
                 $0.status = .failed
             }
             emit(.chatUpdated(deviceId: deviceId))
         }
+    }
+
+    private func finalizeReceivedFile(
+        incoming: inout IncomingTransferState,
+        entry: OfferFileEntry,
+        partURL: URL,
+        stateURL: URL
+    ) async throws {
+        let merkleHex = try await disk.computeMerkleRoot(for: partURL, fileSize: entry.size)
+        let savedURL = try await disk.verifyAndFinalize(
+            partURL: partURL,
+            stateURL: stateURL,
+            relPath: entry.relPath,
+            fileSize: entry.size,
+            expectedMerkleRootHex: merkleHex,
+            subfolderName: incoming.subfolderName
+        )
+        incoming.completedFileIndices.insert(entry.fileIndex)
+        activeIncomingTransfers[incoming.transferId] = incoming
+
+        if let ctrl = controlLinks[incoming.deviceId] {
+            try? await ctrl.sendMessage(.verified(transferId: incoming.transferId, fileIndex: entry.fileIndex))
+        }
+
+        let isAllDone = incoming.completedFileIndices.count >= incoming.files.count
+        await chatHistory.updateTransfer(deviceId: incoming.deviceId, transferId: incoming.transferId) {
+            $0.savedFilePaths.append(savedURL.path)
+            if isAllDone {
+                $0.status = .completed
+            }
+        }
+        emit(.chatUpdated(deviceId: incoming.deviceId))
+    }
+
+    private func cleanupOutgoingTransfer(transferId: String) {
+        activeOutgoingTransfers.removeValue(forKey: transferId)
+        outgoingResumeBitfields.removeValue(forKey: transferId)
+        outgoingResumeSeq.removeValue(forKey: transferId)
+        activeSendTasks.removeValue(forKey: transferId)?.cancel()
     }
 
     private func beginTransferActivity() {

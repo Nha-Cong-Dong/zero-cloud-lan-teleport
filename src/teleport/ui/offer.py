@@ -75,6 +75,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -294,6 +295,7 @@ class OfferEntry:
     accepted: bool | None = None  # quyết định đã gửi
     always: bool = False  # ô “Luôn nhận từ thiết bị này”
     connected: bool = True  # máy gửi còn kết nối điều khiển
+    selected_indices: tuple[int, ...] | None = None  # selective-v1: None = nhận toàn bộ
 
     @property
     def key(self) -> TransferKey:
@@ -357,6 +359,18 @@ class OfferBook(QObject):
             return
         entry.always = bool(on)
         self.changed.emit(key)
+
+    def set_selected_indices(self, key: TransferKey, indices: tuple[int, ...] | None) -> None:
+        """Lưu danh sách chỉ số tệp được chọn (`selective-v1`) cho lời mời PENDING."""
+        entry = self._entries.get(key)
+        if entry is None or entry.phase is not OfferPhase.PENDING:
+            return
+        entry.selected_indices = indices
+
+    def selected_indices(self, key: TransferKey) -> tuple[int, ...] | None:
+        """Trả danh sách chỉ số tệp được chọn (`None` = nhận toàn bộ)."""
+        entry = self._entries.get(key)
+        return None if entry is None else entry.selected_indices
 
     def set_connected(self, device_id: str, connected: bool) -> None:
         """Máy gửi còn hay mất kết nối điều khiển: cập nhật mọi lời mời của máy đó."""
@@ -422,6 +436,36 @@ class _Prompt:
             head_font.setPointSizeF(head_font.pointSizeF() * 1.25)
         self.head_label.setFont(head_font)
         self.files_label = PeerTextLabel(wrap=False, object_name="offerFiles")
+        self.select_files_btn = QPushButton()
+        self.select_files_btn.setObjectName("offerSelectFiles")
+        self.select_files_btn.setFlat(True)
+        self.select_files_btn.setAutoDefault(False)
+        self.select_files_btn.setVisible(len(self.offer.files) >= 2)
+        self.select_files_btn.clicked.connect(self._toggle_file_picker)
+
+        self.file_picker_scroll = QScrollArea(box)
+        self.file_picker_scroll.setObjectName("offerFilePicker")
+        self.file_picker_scroll.setWidgetResizable(True)
+        self.file_picker_scroll.setMaximumHeight(160)
+        self.file_picker_scroll.setVisible(False)
+        self._file_checks: list[QCheckBox] = []
+        if len(self.offer.files) >= 2:
+            picker_inner = QWidget(self.file_picker_scroll)
+            picker_layout = QVBoxLayout(picker_inner)
+            picker_layout.setContentsMargins(4, 4, 4, 4)
+            picker_layout.setSpacing(4)
+            for idx, (fname, fentry) in enumerate(zip(self.offer.names, self.offer.files, strict=False)):
+                chk = QCheckBox(
+                    f"{texts.file_label(fname)}  ({texts.format_size(max(0, fentry.size))})",
+                    picker_inner,
+                )
+                chk.setChecked(True)
+                chk.setProperty("file_index", idx)
+                chk.toggled.connect(self._on_file_selection_changed)
+                picker_layout.addWidget(chk)
+                self._file_checks.append(chk)
+            picker_layout.addStretch(1)
+            self.file_picker_scroll.setWidget(picker_inner)
         self.note_label = PeerTextLabel(wrap=True, object_name="offerDisconnected")
         self.note_label.setProperty(theme.TONE_PROPERTY, "muted")
         self.save_label = PeerTextLabel(wrap=True, object_name="offerSaveTo")
@@ -464,6 +508,12 @@ class _Prompt:
         layout.setSpacing(10)
         layout.addWidget(self.head_label)
         layout.addWidget(self.files_label)
+        if len(self.offer.files) >= 2:
+            sel_row = QHBoxLayout()
+            sel_row.addWidget(self.select_files_btn)
+            sel_row.addStretch(1)
+            layout.addLayout(sel_row)
+            layout.addWidget(self.file_picker_scroll)
         layout.addWidget(self.note_label)
         layout.addLayout(save_row)
         layout.addWidget(self.dir_error_label)
@@ -476,6 +526,21 @@ class _Prompt:
         self.retranslate()
         self.reject_button.setFocus()  # Tab tới “Nhận”; Enter / Space trên nút đang có focus
 
+    def _toggle_file_picker(self) -> None:
+        show = not self.file_picker_scroll.isVisible()
+        self.file_picker_scroll.setVisible(show)
+        self.files_label.setVisible(not show)
+        self.retranslate()
+
+    def _on_file_selection_changed(self) -> None:
+        chosen = tuple(idx for idx, chk in enumerate(self._file_checks) if chk.isChecked())
+        n_total = len(self._file_checks)
+        if len(chosen) == n_total:
+            self._owner.book.set_selected_indices(self.offer.key, None)
+        else:
+            self._owner.book.set_selected_indices(self.offer.key, chosen)
+        self.refresh()
+
     def retranslate(self) -> None:
         owner = self._owner
         head, lines, _save = offer_parts(self.offer, owner.receive_dir)
@@ -485,6 +550,11 @@ class _Prompt:
         self.box.setAccessibleDescription(head)  # trình đọc màn hình đọc câu đầu khi hộp mở
         self.head_label.setText(head)
         self.files_label.setText("\n".join(lines))
+        t = QCoreApplication.translate
+        if self.file_picker_scroll.isVisible():
+            self.select_files_btn.setText(t("Offer", "Thu gọn danh sách tệp"))
+        else:
+            self.select_files_btn.setText(t("Offer", "Chọn tệp cụ thể…"))
         self.note_label.setText(disconnected_text(_peer_of(self.offer)))
         self.change_button.setText(change_text())
         self.change_button.setAccessibleName(change_name())
@@ -508,7 +578,16 @@ class _Prompt:
         self.change_button.setVisible(owner.receive_dir is not None)
         self.change_button.setEnabled(not changing)
         hint = pending_accept_hint() if changing else ""
-        self.accept_button.setEnabled(not changing)
+        chosen = self.entry.selected_indices
+        none_selected = chosen is not None and len(chosen) == 0
+        self.accept_button.setEnabled(not changing and not none_selected)
+        if chosen is not None and 0 < len(chosen) < len(self.offer.files):
+            sel_bytes = sum(max(0, self.offer.files[i].size) for i in chosen)
+            self.accept_button.setText(
+                f"{accept_text()} ({len(chosen)}/{len(self.offer.files)} · {texts.format_size(sel_bytes)})"
+            )
+        else:
+            self.accept_button.setText(accept_text())
         self.accept_button.setToolTip(hint)
         self.accept_button.setAccessibleDescription(hint)
         error = "" if self.dir_error is None else texts.resolve(self.dir_error)

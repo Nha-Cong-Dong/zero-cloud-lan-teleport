@@ -13,6 +13,7 @@ object MessageRules {
     const val CAP_PAUSE_V1: String = "pause-v1"
     const val CAP_STREAM_V1: String = "stream-v1"
     const val CAP_MULTI_STREAM_V1: String = "multi-stream-v1"
+    const val CAP_SELECTIVE_V1: String = "selective-v1"
     const val MAX_DATA_STREAMS: Int = 4
     const val MAX_CAPABILITIES: Int = 16
     const val MAX_CAPABILITY_LEN: Int = 32
