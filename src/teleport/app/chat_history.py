@@ -33,6 +33,7 @@ from teleport.core.chat_history import (
 CHAT_HISTORY_NAME = "chat_history.json"
 CHAT_HISTORY_BACKUP_NAME = "chat_history.json.bak"
 CHAT_HISTORY_MIN_INTERVAL = 1.0
+CHAT_HISTORY_SAVE_TIMEOUT = 30.0
 
 _READ_FLAGS = (
     os.O_RDONLY
@@ -249,7 +250,7 @@ class ChatHistoryStore:
                     return
                 self._save_job = job
                 try:
-                    await job.result(5.0)
+                    await job.result(CHAT_HISTORY_SAVE_TIMEOUT)
                 except Exception as e:
                     log.warning("không ghi được %s (%s)", CHAT_HISTORY_NAME, type(e).__name__)
                 finally:

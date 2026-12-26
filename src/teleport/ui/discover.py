@@ -114,6 +114,7 @@ from PySide6.QtCore import (
     QObject,
     QPersistentModelIndex,
     QPointF,
+    QRect,
     QRectF,
     QSize,
     QSizeF,
@@ -150,6 +151,9 @@ from PySide6.QtWidgets import (
     QListView,
     QPushButton,
     QStackedWidget,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QVBoxLayout,
     QWidget,
 )
@@ -174,6 +178,7 @@ from teleport.ui.widgets import (
     InfoLevel,
     PageHeader,
     Presence,
+    avatar_kind_for_os,
     paint_avatar,
     safe_tooltip,
 )
@@ -1022,6 +1027,141 @@ class DiscoverProxyModel(QSortFilterProxyModel):
         return _discover_key(left) < _discover_key(right)
 
 
+class _DiscoverListDelegate(QStyledItemDelegate):
+    """Vẽ từng hàng của dạng danh sách bằng `paint_avatar` nét đơn, làm dịu máy đã ghép đôi."""
+
+    _AVATAR = 36
+    _PAD_X = 12
+    _PAD_Y = 9
+    _GAP = 12
+    _LINE_GAP = 2
+
+    def sizeHint(self, option: QStyleOptionViewItem, index: _Index) -> QSize:
+        base = QFont(option.font)
+        name_font = _name_font(base)
+        cap_font = theme.font_for(theme.TextStyle.CAPTION, base)
+        text_h = (
+            QFontMetrics(name_font).lineSpacing() + QFontMetrics(cap_font).lineSpacing() + self._LINE_GAP + 4
+        )
+        return QSize(240, max(self._AVATAR, text_h) + 2 * self._PAD_Y)
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: _Index) -> None:
+        view = index.data(DEVICE_ROLE)
+        if not isinstance(view, DeviceView):
+            super().paint(painter, option, index)
+            return
+        widget = option.widget
+        t = (
+            theme.tokens_for(widget)
+            if widget is not None
+            else theme.tokens(theme.is_dark_palette(option.palette))
+        )
+        dpr = float(widget.devicePixelRatioF()) if widget is not None else 1.0
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        focused = bool(option.state & QStyle.StateFlag.State_HasFocus) and (
+            widget is None or widget.hasFocus()
+        )
+
+        rect = option.rect.adjusted(2, 1, -2, -1)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if selected:
+            painter.setBrush(t.selected)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRoundedRect(rect, theme.RADIUS_CARD, theme.RADIUS_CARD)
+        elif hovered:
+            painter.setBrush(t.surface_raised)
+            painter.setPen(QPen(t.border, 1))
+            painter.drawRoundedRect(
+                QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), theme.RADIUS_CARD, theme.RADIUS_CARD
+            )
+
+        area = rect.adjusted(self._PAD_X, self._PAD_Y, -self._PAD_X, -self._PAD_Y)
+        av_y = area.top() + max(0, (area.height() - self._AVATAR) // 2)
+        av_rect = QRect(area.left(), av_y, self._AVATAR, self._AVATAR)
+        ring = t.selected if selected else t.surface
+        if view.paired:
+            painter.setOpacity(0.62)
+        paint_avatar(
+            painter,
+            QRectF(av_rect),
+            kind=avatar_kind_for_os(view.os),
+            presence=Presence.ONLINE if view.online else Presence.OFFLINE,
+            emphasis=False,
+            ring=ring,
+            tokens=t,
+            dpr=dpr,
+        )
+
+        text_left = av_rect.right() + 1 + self._GAP
+        badge_text = (
+            QCoreApplication.translate("Discover", "Đã ghép")
+            if view.paired
+            else QCoreApplication.translate("Discover", "Chưa ghép đôi")
+        )
+        cap_font = theme.font_for(theme.TextStyle.CAPTION, option.font)
+        cap_fm = QFontMetrics(cap_font)
+        badge_w = cap_fm.horizontalAdvance(badge_text) + 18
+        badge_h = cap_fm.lineSpacing() + 6
+        badge_x = area.right() - badge_w + 1
+        badge_y = area.top() + max(0, (area.height() - badge_h) // 2)
+        badge_rect = QRectF(badge_x, badge_y, badge_w, badge_h)
+
+        painter.setOpacity(1.0)
+        if view.paired:
+            painter.setBrush(t.surface_raised)
+            painter.setPen(QPen(t.border, 1))
+            badge_fg = t.text_muted
+        else:
+            painter.setBrush(t.accent_subtle)
+            painter.setPen(Qt.PenStyle.NoPen)
+            badge_fg = t.accent_text
+        painter.drawRoundedRect(badge_rect, badge_h / 2.0, badge_h / 2.0)
+        painter.setFont(cap_font)
+        painter.setPen(badge_fg)
+        painter.drawText(badge_rect, int(Qt.AlignmentFlag.AlignCenter), badge_text)
+
+        text_right = badge_x - self._GAP
+        text_w = max(40, text_right - text_left)
+        name_font = _name_font(option.font)
+        name_fm = QFontMetrics(name_font)
+        p_h = name_fm.lineSpacing() + 2
+        s_h = cap_fm.lineSpacing() + 1
+        top_y = area.top() + max(0, (area.height() - (p_h + s_h + self._LINE_GAP)) // 2)
+        name_rect = QRect(text_left, top_y, text_w, p_h)
+        sub_rect = QRect(text_left, top_y + p_h + self._LINE_GAP, text_w, s_h)
+
+        name_text = texts.peer_label(view.name, view.device_id)
+        os_label = texts.os_label(view.os)
+        status = (
+            QCoreApplication.translate("Radar", "đang kết nối")
+            if view.connected
+            else (
+                QCoreApplication.translate("Radar", "đang trong mạng")
+                if view.online
+                else QCoreApplication.translate("Radar", "không thấy trong mạng")
+            )
+        )
+        sub_text = f"{os_label} · {status}" if os_label else status
+
+        painter.setFont(name_font)
+        painter.setPen(t.text_muted if view.paired else t.text)
+        flags = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextSingleLine)
+        painter.drawText(name_rect, flags, name_fm.elidedText(name_text, Qt.TextElideMode.ElideRight, text_w))
+        painter.setFont(cap_font)
+        painter.setPen(t.text_muted)
+        painter.drawText(sub_rect, flags, cap_fm.elidedText(sub_text, Qt.TextElideMode.ElideRight, text_w))
+
+        if focused:
+            dark = theme.is_dark_palette(option.palette)
+            pen = QPen(QColor(theme.focus_ring_color(dark)), 2)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), theme.RADIUS_CARD, theme.RADIUS_CARD)
+        painter.restore()
+
+
 class _DiscoverList(QListView):
     """Danh sách máy; Enter/Return phát `row_entered`; kéo thả file lên hàng phát `files_dropped`."""
 
@@ -1198,6 +1338,8 @@ class DiscoverPage(QWidget):
         self.list_view = _DiscoverList(self.stack)
         self.list_view.setObjectName("discoverList")
         self.list_view.setModel(self.proxy)
+        self.list_view.setItemDelegate(_DiscoverListDelegate(self.list_view))
+        self.list_view.setMouseTracking(True)
         self.list_view.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.list_view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.list_view.setDragEnabled(False)

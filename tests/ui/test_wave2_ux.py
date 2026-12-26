@@ -222,7 +222,7 @@ def test_thumb_grid_deduplicates_paths_and_uses_single_row(qtbot, tmp_path: Path
     assert b.thumb_grid._tiles[2]._extra_count == 0
     for idx, tile in enumerate(b.thumb_grid._tiles):
         pos = b.thumb_grid._grid.getItemPosition(b.thumb_grid._grid.indexOf(tile))
-        assert pos[0] == 0 and pos[1] == idx
+        assert pos[0] == idx // 2 and pos[1] == idx % 2
 
     # Thêm ảnh thứ 4 và báo tổng 5 ảnh -> 4 ô, ô cuối hiện +1.
     b.add_grid_thumbnail(pix, imgs[3], total=5)
@@ -455,18 +455,16 @@ def test_text_bubble_long_unbroken_text_has_compact_height_and_footer_copy_butto
     qtbot.wait(20)
 
     msg_rect = bubble.message_label.geometry()
-    time_rect = bubble.time_label.geometry()
-    copy_rect = bubble.copy_button.geometry()
     expected_msg_h = bubble.message_label.heightForWidth(msg_rect.width())
 
-    # Không thừa khoảng trống dọc và không cắt cụt dòng văn bản.
+    # Không thừa khoảng trống dọc và không cắt cụt dòng văn bản; giờ gửi ẩn vào tooltip khi di chuột.
     assert abs(msg_rect.height() - expected_msg_h) <= 4
-    assert time_rect.height() <= 28
-    assert bubble.height() <= expected_msg_h + 56
-    # Nút sao chép nằm gọn ngay cạnh thời gian gửi ở hàng chân bong bóng.
-    assert copy_rect.top() >= msg_rect.bottom()
-    assert copy_rect.left() >= time_rect.right()
-    assert abs(copy_rect.center().y() - time_rect.center().y()) <= 6
+    assert bubble.time_label.isHidden()
+    assert bubble.toolTip()
+    assert bubble.height() <= expected_msg_h + 32
+    # Nút sao chép nằm gọn ở thanh nút tròn bên cạnh thẻ bong bóng (ẩn lúc nghỉ, hiện khi di chuột).
+    assert bubble.copy_button.parentWidget().parentWidget() is bubble
+    assert bubble.copy_button.parentWidget().isHidden()
 
 
 def test_text_bubble_delete_button_and_chat_view_removal(qtbot) -> None:
@@ -566,3 +564,98 @@ def test_chat_history_remove_single_entry() -> None:
     # Không truyền direction thì xóa theo (device_id, msg_id)
     after2 = remove_chat_entry(after, DEV_A, "3" * 32)
     assert [e.msg_id for e in after2] == ["1" * 32]
+
+
+def test_chat_composer_input_height_matches_adjacent_buttons(qtbot) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from teleport.ui import theme
+    from teleport.ui.chat_chrome import ChatComposer
+
+    app = QApplication.instance()
+    assert app is not None
+    theme.set_preference(app, theme.Mode.LIGHT, "graphite")
+    composer = ChatComposer()
+    qtbot.addWidget(composer)
+    composer.show()
+    qtbot.wait(10)
+    assert abs(composer.text_input.height() - composer.send_button.height()) <= 4
+    assert composer.text_input.height() <= 42
+
+
+def test_text_bubble_and_single_photo_survive_all_12_theme_accent_switches(qtbot, tmp_path: Path) -> None:
+    import datetime
+
+    from PySide6.QtGui import QColor, QPixmap
+    from PySide6.QtWidgets import QApplication
+
+    from teleport.ui import theme
+    from teleport.ui.chat_bubbles import HistoryBubble
+
+    app = QApplication.instance()
+    assert app is not None
+    theme.set_preference(app, theme.Mode.DARK, "graphite")
+    b_in = TextBubble(DEV_A, text="Tin nhận https://in.example", outgoing=False, at=1_798_260_000.0)
+    b_out = TextBubble(DEV_A, text="Tin gửi https://out.example", outgoing=True, at=1_798_260_000.0)
+    photo = tmp_path / "photo.png"
+    photo.write_bytes(b"ok")
+    entry = HistoryEntry(
+        transfer_id="9" * 32,
+        device_id=DEV_A,
+        device_name="Phone",
+        direction=Direction.RECEIVE,
+        names=("photo.png",),
+        file_count=1,
+        done_bytes=2,
+        total_bytes=2,
+        result=TransferResult.DONE,
+        finished_at=datetime.datetime(2026, 12, 26, 12, 0, tzinfo=datetime.UTC),
+        saved_path=str(photo),
+        source_paths=(),
+    )
+    hb = HistoryBubble(entry)
+    pix = QPixmap(80, 60)
+    pix.fill(QColor(60, 110, 160))
+    hb.set_thumbnail(pix, photo)
+    for w in (b_in, b_out, hb):
+        qtbot.addWidget(w)
+        w.show()
+    qtbot.wait(10)
+
+    try:
+        for mode in (theme.Mode.DARK, theme.Mode.LIGHT):
+            for acc in theme.ACCENTS:
+                theme.set_preference(app, mode, acc)
+                QApplication.processEvents()
+                expected_warm = mode is theme.Mode.DARK and acc == "graphite"
+                assert b_in.message_label.property("onLightOut") is None
+                assert (b_out.message_label.property("onLightOut") == "true") == expected_warm
+                assert hb.icon_label.isHidden()
+    finally:
+        theme._reset_for_tests()
+        theme.apply(app)
+
+
+def test_shared_photo_grid_never_shows_1970_heading(qtbot, tmp_path: Path) -> None:
+    import os
+
+    from PySide6.QtWidgets import QLabel
+
+    from teleport.ui.device_panel import DeviceInfoPanel
+
+    photo = tmp_path / "epoch_zero.jpg"
+    photo.write_bytes(b"img")
+    os.utime(photo, (0, 0))
+    panel = DeviceInfoPanel()
+    qtbot.addWidget(panel)
+
+    # Có mốc bubble.at hợp lệ: phải nhóm theo năm 2026, không bao giờ ra 1970.
+    panel.set_shared_items(photos=[(photo, 1_798_260_000.0)], files=(), links=())
+    texts_with_at = [lbl.text() for lbl in panel.media_list_host.findChildren(QLabel)]
+    assert any("2026" in s for s in texts_with_at)
+    assert all("1970" not in s for s in texts_with_at)
+
+    # Không có bubble.at và mtime = 0: bỏ tiêu đề tháng thay vì hiển thị Tháng 1 năm 1970.
+    panel.set_shared_items(photos=[photo], files=(), links=())
+    texts_no_at = [lbl.text() for lbl in panel.media_list_host.findChildren(QLabel)]
+    assert all("1970" not in s for s in texts_no_at)

@@ -216,6 +216,11 @@
         </translation>
     </message>
     <message>
+        <location filename="../chat_bubbles_base.py"/>
+        <source>Cỡ &amp; giờ</source>
+        <translation>Size &amp; time</translation>
+    </message>
+    <message>
         <location filename="../chat_chrome.py"/>
         <source>Dán từ clipboard</source>
         <translation>Paste from clipboard</translation>
@@ -452,6 +457,31 @@
         <translation>Notification</translation>
     </message>
     <message>
+        <location filename="../thumbnails.py"/>
+        <source>Thông số</source>
+        <translation>Details</translation>
+    </message>
+    <message>
+        <location filename="../chat_bubbles_base.py"/>
+        <source>Thông số file</source>
+        <translation>File details</translation>
+    </message>
+    <message>
+        <location filename="../chat_bubbles_base.py"/>
+        <source>Thông số file…</source>
+        <translation>File details…</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Thông số ảnh</source>
+        <translation>Photo details</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Thông số ảnh…</source>
+        <translation>Photo details…</translation>
+    </message>
+    <message>
         <location filename="../chat_chrome.py"/>
         <source>Thông tin máy</source>
         <translation>Device info</translation>
@@ -506,6 +536,16 @@
         <translation>Online</translation>
     </message>
     <message>
+        <location filename="../chat_bubbles_base.py"/>
+        <source>Tên</source>
+        <translation>Name</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Tên file</source>
+        <translation>File name</translation>
+    </message>
+    <message>
         <location filename="../chat_chrome.py"/>
         <source>Tìm file hoặc nội dung trong luồng…</source>
         <translation>Search files or messages in this thread…</translation>
@@ -544,6 +584,12 @@
             <numerusform>Show %n file</numerusform>
             <numerusform>Show %n files</numerusform>
         </translation>
+    </message>
+    <message>
+        <location filename="../chat_bubbles_base.py"/>
+        <location filename="../thumbnails.py"/>
+        <source>Xem ảnh</source>
+        <translation>View photo</translation>
     </message>
     <message>
         <location filename="../thumbnails.py"/>
@@ -597,6 +643,11 @@
         <translation>{key} here only sends files copied in {file_manager}. Text and images go through “Sync clipboard” with {name} (Settings ▸ Trusted devices, turned on for both devices): copy on this device, then paste directly on the other.</translation>
     </message>
     <message>
+        <location filename="../chat_bubbles_base.py"/>
+        <source>{time} · {day} Tháng {month}, {year}</source>
+        <translation>{time} · {day}/{month}/{year}</translation>
+    </message>
+    <message>
         <location filename="../chat_bubbles_items.py"/>
         <source>Đang chuẩn bị…</source>
         <translation>Preparing…</translation>
@@ -629,9 +680,20 @@
         <translation>Copied</translation>
     </message>
     <message>
+        <location filename="../chat_bubbles_base.py"/>
+        <source>Đóng</source>
+        <translation>Close</translation>
+    </message>
+    <message>
         <location filename="../chat_chrome.py"/>
         <source>Đóng tìm kiếm</source>
         <translation>Close search</translation>
+    </message>
+    <message>
+        <location filename="../chat_bubbles_base.py"/>
+        <location filename="../thumbnails.py"/>
+        <source>Đường dẫn</source>
+        <translation>Path</translation>
     </message>
     <message>
         <location filename="../chat_chrome.py"/>
@@ -673,6 +735,11 @@
         <location filename="../chat_bubbles_transfer.py"/>
         <source>Ẩn danh sách</source>
         <translation>Hide list</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Ẩn thông số ảnh</source>
+        <translation>Hide photo details</translation>
     </message>
     <message numerus="yes">
         <location filename="../chat_bubbles_base.py"/>
@@ -1010,6 +1077,21 @@
     </message>
     <message>
         <location filename="../device_panel.py"/>
+        <source>Chưa có file nào.</source>
+        <translation>No files yet.</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>Chưa có liên kết nào.</source>
+        <translation>No links yet.</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>Chưa có ảnh nào.</source>
+        <translation>No photos yet.</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
         <source>Cài đặt</source>
         <translation>Settings</translation>
     </message>
@@ -1022,6 +1104,11 @@
         <location filename="../device_panel.py"/>
         <source>Dùng thư mục nhận mặc định</source>
         <translation>Use default receive folder</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>File</source>
+        <translation>Files</translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>
@@ -1055,6 +1142,11 @@
     </message>
     <message>
         <location filename="../device_panel.py"/>
+        <source>Liên kết</source>
+        <translation>Links</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
         <source>Mặc định</source>
         <translation>Default</translation>
     </message>
@@ -1062,6 +1154,11 @@
         <location filename="../device_panel.py"/>
         <source>Theo mặc định chung</source>
         <translation>Follow global default</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>Tháng {month} năm {year}</source>
+        <translation>{month}/{year}</translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>
@@ -1075,7 +1172,7 @@
     </message>
     <message>
         <location filename="../device_panel.py"/>
-        <source>Tìm kiếm</source>
+        <source>Tìm</source>
         <translation>Search</translation>
     </message>
     <message>
@@ -1112,6 +1209,16 @@
         <location filename="../device_panel.py"/>
         <source>Đổi…</source>
         <translation>Change…</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>Ảnh</source>
+        <translation>Photos</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>Ảnh &amp; file đã chia sẻ</source>
+        <translation>Shared media &amp; files</translation>
     </message>
 </context>
 <context>
@@ -1834,6 +1941,11 @@
     </message>
     <message>
         <location filename="../home.py"/>
+        <source>Chép</source>
+        <translation>Copy</translation>
+    </message>
+    <message>
+        <location filename="../home.py"/>
         <source>Chép địa chỉ</source>
         <translation>Copy address</translation>
     </message>
@@ -1875,6 +1987,11 @@
     </message>
     <message>
         <location filename="../home.py"/>
+        <source>Mã QR &amp; thông tin máy này</source>
+        <translation>QR code &amp; this device info</translation>
+    </message>
+    <message>
+        <location filename="../home.py"/>
         <source>Mở thư mục</source>
         <translation>Open folder</translation>
     </message>
@@ -1885,6 +2002,11 @@
     </message>
     <message>
         <location filename="../home.py"/>
+        <source>Quét mã trên điện thoại để ghép đôi nhanh</source>
+        <translation>Scan on your phone to pair quickly</translation>
+    </message>
+    <message>
+        <location filename="../home.py"/>
         <source>Sẵn sàng nhận</source>
         <translation>Ready to receive</translation>
     </message>
@@ -1892,6 +2014,16 @@
         <location filename="../home.py"/>
         <source>Thư mục nhận</source>
         <translation>Receive folder</translation>
+    </message>
+    <message>
+        <location filename="../home.py"/>
+        <source>Thư mục nhận còn trống {size}</source>
+        <translation>{size} free in receive folder</translation>
+    </message>
+    <message>
+        <location filename="../home.py"/>
+        <source>Tiếp tục nhận</source>
+        <translation>Resume receiving</translation>
     </message>
     <message>
         <location filename="../home.py"/>
@@ -1909,6 +2041,14 @@
         <translation>
             <numerusform>%n transfer in progress</numerusform>
             <numerusform>%n transfers in progress</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../home.py"/>
+        <source>Đang truyền (%n lượt)</source>
+        <translation>
+            <numerusform>Transferring (%n transfer)</numerusform>
+            <numerusform>Transferring (%n transfers)</numerusform>
         </translation>
     </message>
     <message>
@@ -2101,8 +2241,8 @@
     </message>
     <message>
         <location filename="../offer.py"/>
-        <source>Chọn tệp cụ thể…</source>
-        <translation>Select specific files…</translation>
+        <source>Chọn file cụ thể…</source>
+        <translation>Choose specific files…</translation>
     </message>
     <message>
         <location filename="../offer.py"/>
@@ -2136,7 +2276,7 @@
     </message>
     <message>
         <location filename="../offer.py"/>
-        <source>Thu gọn danh sách tệp</source>
+        <source>Thu gọn danh sách file</source>
         <translation>Hide file list</translation>
     </message>
     <message>
@@ -2423,6 +2563,7 @@
         <translation>Found {name} but could not connect. The app on the phone may be paused in the background or this Wi-Fi network may be blocking devices from talking to each other. Open ZCL Teleport on the phone or try a Wi-Fi hotspot.</translation>
     </message>
     <message>
+        <location filename="../discover.py"/>
         <location filename="../radar.py"/>
         <source>không thấy trong mạng</source>
         <translation>not on the network</translation>
@@ -2458,6 +2599,12 @@
         <translation>{address} belongs to {other}, not {name}. Check the address and try again.</translation>
     </message>
     <message>
+        <location filename="../discover.py"/>
+        <source>đang kết nối</source>
+        <translation>connected</translation>
+    </message>
+    <message>
+        <location filename="../discover.py"/>
         <location filename="../radar.py"/>
         <source>đang trong mạng</source>
         <translation>on the network</translation>
@@ -2869,6 +3016,11 @@
         <location filename="../settings_sync.py"/>
         <source>Bật “Tự động nhận file” để không cần xác nhận mỗi lần gửi từ máy đó. Clipboard chỉ đồng bộ khi cả hai máy cùng bật.</source>
         <translation>Turn on “Auto-accept files” to receive from this device without confirmation. Clipboard syncs only when enabled on both devices.</translation>
+    </message>
+    <message>
+        <location filename="../settings_sync.py"/>
+        <source>CHẨN ĐOÁN &amp; ỨNG DỤNG</source>
+        <translation>DIAGNOSTICS &amp; APP</translation>
     </message>
     <message>
         <location filename="../settings_sync.py"/>
@@ -3336,6 +3488,11 @@
     </message>
     <message>
         <location filename="../settings_sync.py"/>
+        <source>TRUYỀN FILE &amp; RIÊNG TƯ MẠNG</source>
+        <translation>TRANSFERS &amp; NETWORK PRIVACY</translation>
+    </message>
+    <message>
+        <location filename="../settings_sync.py"/>
         <source>Teleport chạy ở khay hệ thống khi bạn đăng nhập Windows, sẵn sàng nhận file.</source>
         <translation>Teleport runs in the system tray when you sign in to Windows, ready to receive files.</translation>
     </message>
@@ -3509,6 +3666,11 @@
         <location filename="../settings_sync.py"/>
         <source>Tốc độ gửi tối đa (MB/s)</source>
         <translation>Maximum send speed (MB/s)</translation>
+    </message>
+    <message>
+        <location filename="../settings_sync.py"/>
+        <source>TỰ ĐỘNG HÓA</source>
+        <translation>AUTOMATION</translation>
     </message>
     <message>
         <location filename="../settings_rules.py"/>
@@ -4646,6 +4808,11 @@
     </message>
     <message>
         <location filename="../wait_pairing.py"/>
+        <source>Mở ZCL Teleport trên điện thoại và quét mã này để ghép đôi nhanh.</source>
+        <translation>Open ZCL Teleport on your phone and scan this code to pair quickly.</translation>
+    </message>
+    <message>
+        <location filename="../wait_pairing.py"/>
         <source>Thông tin của máy này</source>
         <translation>About this device</translation>
     </message>
@@ -4942,6 +5109,13 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Quét mã QR hoặc mở địa chỉ bên phải,
+sau đó thả file hoặc nhập tin nhắn bên dưới</source>
+        <translation>Scan the QR code or open the address on the right,
+then drop files or type a message below</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Sao chép</source>
         <translation>Copy</translation>
     </message>
@@ -4982,11 +5156,6 @@
         <location filename="../web_guest_page.py"/>
         <source>Thư mục nhận:</source>
         <translation>Receive folder:</translation>
-    </message>
-    <message>
-        <location filename="../web_guest_page.py"/>
-        <source>Thả file hoặc nhập tin nhắn bên dưới</source>
-        <translation>Drop files or type a message below</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>

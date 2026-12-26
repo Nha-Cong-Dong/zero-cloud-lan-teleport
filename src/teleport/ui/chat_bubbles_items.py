@@ -16,6 +16,7 @@ from PySide6.QtGui import (
     QFont,
     QImage,
     QPainter,
+    QPainterPath,
     QPaintEvent,
     QPen,
     QPixmap,
@@ -34,7 +35,7 @@ from PySide6.QtWidgets import (
 from teleport.app.transfers import Direction, TransferKey, TransferResult
 from teleport.core.history import HistoryEntry
 from teleport.core.messages import ClipKind
-from teleport.ui import chat_motion, shell, texts, theme
+from teleport.ui import chat_motion, icons, shell, texts, theme
 from teleport.ui.buttons import CopiedFeedback
 from teleport.ui.chat_bubbles_base import (
     _ICON,
@@ -44,12 +45,14 @@ from teleport.ui.chat_bubbles_base import (
     _button,
     _ElidedLabel,
     _format_file_list,
+    _icon_action,
     _IconLabel,
     _label,
     can_open_saved,
     clock_text,
     file_icon,
     files_text,
+    full_timestamp_text,
     set_tone,
 )
 from teleport.ui.chat_motion import ThreadMotion, clipboard_glow_alpha
@@ -100,39 +103,38 @@ class HistoryBubble(_Bubble):
         self.files_list_label = _label(wrap=True, caption=True, tone="muted")
         self.files_list_label.setObjectName("bubbleFilesList")
         self.files_list_label.setVisible(False)
-        self.open_file_button = _button(self)
+        self.open_file_button = _icon_action("document", self)
         self.open_file_button.setObjectName("openFileBubbleButton")
         self.open_file_button.clicked.connect(self.open_file_clicked)
         self.open_file_button.setVisible(False)
-        self.open_button = _button(self)
+        self.open_button = _icon_action("folder_open", self)
         self.open_button.clicked.connect(self.open_clicked)
-        self.resend_button = _button(self)
+        self.resend_button = _button(self, accent=True)
         self.resend_button.setObjectName("resendHistoryBubbleButton")
         self.resend_button.clicked.connect(self._on_resend)
         self.resend_button.setVisible(False)
-        self.files_toggle_button = _button(self)
+        self.files_toggle_button = _icon_action("more_horizontal", self)
         self.files_toggle_button.setObjectName("toggleFilesBubbleButton")
         self.files_toggle_button.clicked.connect(self._toggle_file_list)
         self.files_toggle_button.setVisible(False)
-        self.receipt_button = _button(self)
+        self.receipt_button = _icon_action("document_pdf", self)
         self.receipt_button.setObjectName("exportReceiptBubbleButton")
         self.receipt_button.clicked.connect(self.export_receipt_clicked)
         self.receipt_button.setVisible(False)
         self._actions_bar = QWidget(self)
         self._actions_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         buttons = QHBoxLayout(self._actions_bar)
-        buttons.setContentsMargins(0, 2, 0, 0)
-        buttons.setSpacing(theme.SPACING[1])
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.setSpacing(6)
         buttons.addWidget(self.open_file_button)
         buttons.addWidget(self.open_button)
         buttons.addWidget(self.resend_button)
         buttons.addWidget(self.files_toggle_button)
         buttons.addWidget(self.receipt_button)
-        buttons.addStretch(1)
         self.body().addWidget(self._status_bar)
         self.body().addWidget(self.detail_label)
         self.body().addWidget(self.files_list_label)
-        self.body().addWidget(self._actions_bar)
+        self.set_side_actions(self._actions_bar)
         self.set_emphasis(BubbleEmphasis.DANGER if self.kind is Kind.ERROR else BubbleEmphasis.NONE)
         self.set_receive_dir(receive_dir)
         self._render()
@@ -253,6 +255,18 @@ class HistoryBubble(_Bubble):
             p for p in (self.title_label.full_text(), *self.entry.names, self.status_label.text()) if p
         ).casefold()
 
+    def _populate_context_menu(self, menu: object) -> None:
+        from PySide6.QtWidgets import QMenu
+
+        if not isinstance(menu, QMenu):
+            return
+        if not self.open_file_button.isHidden():
+            menu.addAction(self.open_file_button.text(), self.open_file_clicked.emit)
+        if not self.open_button.isHidden():
+            menu.addAction(self.open_button.text(), self.open_clicked.emit)
+        if not self.files_toggle_button.isHidden():
+            menu.addAction(self.files_toggle_button.text(), self._toggle_file_list)
+
     def _render(self) -> None:
         if not hasattr(self, "entry"):
             return
@@ -265,7 +279,10 @@ class HistoryBubble(_Bubble):
         self.title_label.set_full_text(title)
         when = clock_text(self.at)
         size = texts.format_size(max(0, entry.total_bytes))
-        self.size_label.setText(f"{size} · {when}" if when else size)
+        self.size_label.setText(size)
+        hover_ts = full_timestamp_text(self.at)
+        tip_parts = [p for p in (size if self._has_thumb else "", hover_ts) if p]
+        self.setToolTip(" · ".join(tip_parts))
         self.icon_label.set_icon(file_icon(entry.names, entry.file_count))
         result = _result_of(entry.result)
         if result is TransferResult.DONE:
@@ -300,6 +317,8 @@ class HistoryBubble(_Bubble):
         self._update_resend()
         self._update_file_list()
         self._update_receipt()
+        self._sync_thumb_header()
+        self._sync_warm_mono_palette()
         peer = self._peer if self._peer is not None else texts.peer_label(entry.device_name, entry.device_id)
         if self.key.direction is Direction.SEND:
             who = texts.fill(t("Chat", "Gửi tới {name}"), name=peer)
@@ -645,13 +664,14 @@ def _strip_url_trailing(url: str) -> tuple[str, str]:
     return core, tail
 
 
-def _linkify_text(text: str) -> str | None:
+def _linkify_text(text: str, *, link_color: str | None = None) -> str | None:
     """Chuyển URL `http(s)://` thành thẻ `<a>` an toàn (escape HTML); không có URL → None."""
     if not _URL_RE.search(text):
         return None
     parts: list[str] = []
     pos = 0
     found = False
+    style_attr = f' style="color:{link_color};"' if link_color else ""
     for match in _URL_RE.finditer(text):
         start, end = match.span()
         if start > pos:
@@ -659,7 +679,7 @@ def _linkify_text(text: str) -> str | None:
         core, tail = _strip_url_trailing(match.group(0))
         if core.lower().startswith(("http://", "https://")) and len(core) > 8:
             esc = html.escape(core, quote=True)
-            parts.append(f'<a href="{esc}">{html.escape(core)}</a>')
+            parts.append(f'<a href="{esc}"{style_attr}>{html.escape(core)}</a>')
             found = True
         else:
             parts.append(html.escape(core))
@@ -707,10 +727,12 @@ class TextBubble(_Bubble):
         self.icon_label.setVisible(False)
         self.title_label.setVisible(False)
         self.size_label.setVisible(False)
+        self.setMinimumWidth(0)
         if self.body().count() > 0:
             self.body().takeAt(0)
 
-        self.body().setSpacing(theme.SPACING[1])
+        self.body().setContentsMargins(15, 9, 15, 9)
+        self.body().setSpacing(2)
 
         self.message_label = WrapAnywhereLabel(parent=self)
         self.message_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -718,6 +740,7 @@ class TextBubble(_Bubble):
         self.message_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         self.message_label.setObjectName("textBubbleBody")
         rich = _linkify_text(text)
+        self._has_links = rich is not None
         if rich is not None:
             self.message_label.setTextFormat(Qt.TextFormat.RichText)
             self.message_label.setOpenExternalLinks(True)
@@ -726,59 +749,81 @@ class TextBubble(_Bubble):
         else:
             self.message_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.message_label.setText(text)
+        self.message_label.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.body().addWidget(self.message_label)
 
-        footer = QHBoxLayout()
-        footer.setContentsMargins(0, 0, 0, 0)
-        footer.setSpacing(theme.SPACING[1])
+        self._meta_bar = QWidget(self)
+        self._meta_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        meta = QHBoxLayout(self._meta_bar)
+        meta.setContentsMargins(0, 2, 0, 0)
+        meta.setSpacing(theme.SPACING[1])
         self.time_label = _label(caption=True, tone="muted")
         self.time_label.setObjectName("textBubbleTime")
         self.time_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        footer.addWidget(self.time_label, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        self.copy_button = IconButton(
-            "copy",
-            QCoreApplication.translate("Chat", "Sao chép"),
-            self,
-            show_text=False,
-        )
-        self.copy_button.setObjectName("textBubbleCopyButton")
-        self.copy_button.setFixedSize(24, 24)
-        self.copy_button.setIconSize(QSize(16, 16))
-        self.copy_button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self._copy_feedback = CopiedFeedback(self.copy_button)
-        self._copy_feedback.active_changed.connect(self._on_copy_feedback)
-        self.copy_button.clicked.connect(self._on_copy_clicked)
-        footer.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        self.delete_button = IconButton(
-            "delete",
-            QCoreApplication.translate("Chat", "Xóa tin nhắn"),
-            self,
-            show_text=False,
-        )
-        self.delete_button.setObjectName("textBubbleDeleteButton")
-        self.delete_button.setFixedSize(24, 24)
-        self.delete_button.setIconSize(QSize(16, 16))
-        self.delete_button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self.delete_button.clicked.connect(self.delete_clicked)
-        footer.addWidget(self.delete_button, 0, Qt.AlignmentFlag.AlignVCenter)
-
+        self.time_label.setVisible(False)
+        meta.addWidget(self.time_label, 0, Qt.AlignmentFlag.AlignVCenter)
         self.status_label = _label(caption=True, tone="muted")
         self.status_label.setObjectName("textBubbleStatus")
         self.status_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.status_label.setVisible(False)
-        footer.addWidget(self.status_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        meta.addWidget(self.status_label, 0, Qt.AlignmentFlag.AlignVCenter)
         self.retry_button = _button(self)
         self.retry_button.setText(QCoreApplication.translate("Chat", "Thử lại"))
         self.retry_button.setObjectName("textBubbleRetryButton")
         self.retry_button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.retry_button.clicked.connect(self.retry_clicked)
         self.retry_button.setVisible(False)
-        footer.addWidget(self.retry_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        footer.addStretch(1)
-        self.body().addLayout(footer)
+        meta.addWidget(self.retry_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        meta.addStretch(1)
+        self._meta_bar.setVisible(False)
+        self.body().addWidget(self._meta_bar)
+
+        self._actions_bar = QWidget(self)
+        self._actions_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        side_row = QHBoxLayout(self._actions_bar)
+        side_row.setContentsMargins(0, 0, 0, 0)
+        side_row.setSpacing(6)
+        self.copy_button = IconButton(
+            "copy",
+            QCoreApplication.translate("Chat", "Sao chép"),
+            self._actions_bar,
+            show_text=False,
+        )
+        self.copy_button.setObjectName("textBubbleCopyButton")
+        self.copy_button.setProperty("sideCircleAction", "true")
+        self.copy_button.setFixedSize(28, 28)
+        self.copy_button.setIconSize(QSize(15, 15))
+        self.copy_button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self._copy_feedback = CopiedFeedback(self.copy_button)
+        self._copy_feedback.active_changed.connect(self._on_copy_feedback)
+        self.copy_button.clicked.connect(self._on_copy_clicked)
+        side_row.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.delete_button = IconButton(
+            "delete",
+            QCoreApplication.translate("Chat", "Xóa tin nhắn"),
+            self._actions_bar,
+            show_text=False,
+        )
+        self.delete_button.setObjectName("textBubbleDeleteButton")
+        self.delete_button.setProperty("sideCircleAction", "true")
+        self.delete_button.setFixedSize(28, 28)
+        self.delete_button.setIconSize(QSize(15, 15))
+        self.delete_button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.delete_button.clicked.connect(self.delete_clicked)
+        side_row.addWidget(self.delete_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._actions_bar.setVisible(False)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.set_side_actions(self._actions_bar)
         self._render()
+
+    def enterEvent(self, event: object) -> None:
+        self._actions_bar.setVisible(True)
+        super().enterEvent(event)  # type: ignore[arg-type]
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self._actions_bar.setVisible(False)
+        super().leaveEvent(event)
 
     @property
     def text(self) -> str:
@@ -826,24 +871,28 @@ class TextBubble(_Bubble):
         self._render_copy_button(active)
 
     def extend_text_context_menu(self, menu: QMenu) -> None:
-        """Gắn mục “Xóa tin nhắn” vào menu chuột phải của `message_label`."""
+        """Gắn mục “Xóa tin nhắn” (icon đỏ đồng bộ Android) vào menu chuột phải của `message_label`."""
         t = QCoreApplication.translate
+        tok = theme.tokens_for(self)
         menu.addSeparator()
-        act = QAction(t("Chat", "Xóa tin nhắn"), menu)
+        act = QAction(icons.icon("delete", 20, tok.danger, tok.text_muted), t("Chat", "Xóa tin nhắn"), menu)
         act.triggered.connect(self.delete_clicked)
         menu.addAction(act)
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         t = QCoreApplication.translate
+        tok = theme.tokens_for(self)
         menu = QMenu(self)
         menu.setObjectName("textBubbleContextMenu")
         theme.style_menu(menu)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        copy_act = QAction(t("Chat", "Sao chép"), menu)
+        copy_act = QAction(icons.icon("copy", 20, tok.text, tok.text_muted), t("Chat", "Sao chép"), menu)
         copy_act.triggered.connect(self._on_copy_clicked)
         menu.addAction(copy_act)
         menu.addSeparator()
-        del_act = QAction(t("Chat", "Xóa tin nhắn"), menu)
+        del_act = QAction(
+            icons.icon("delete", 20, tok.danger, tok.text_muted), t("Chat", "Xóa tin nhắn"), menu
+        )
         del_act.triggered.connect(self.delete_clicked)
         menu.addAction(del_act)
         menu.popup(event.globalPos())
@@ -854,13 +903,97 @@ class TextBubble(_Bubble):
         self.copy_button.set_icon_name("checkmark" if copied else "copy")
         self.copy_button.set_label(t("Chat", "Đã chép") if copied else t("Chat", "Sao chép"))
 
+    def _is_warm_mono_out(self) -> bool:
+        return (
+            self.outgoing
+            and theme.is_dark_palette(QApplication.palette())
+            and theme.current_accent() == "graphite"
+        )
+
+    def _sync_text_palette(self) -> None:
+        if not hasattr(self, "message_label"):
+            return
+        t = theme.tokens_for(self)
+        warm = self._is_warm_mono_out()
+        if warm:
+            self.message_label.setProperty("onLightOut", "true")
+            self.time_label.setProperty(theme.TONE_PROPERTY, None)
+            self.time_label.setProperty("onLightOut", "muted")
+            status_tone = self.status_label.property(theme.TONE_PROPERTY)
+            self.status_label.setProperty("onLightOut", "danger" if status_tone == "danger" else "muted")
+            if self._has_links:
+                rich = _linkify_text(self._text, link_color=t.surface.name())
+                if rich is not None:
+                    self.message_label.setText(rich)
+        else:
+            self.message_label.setProperty("onLightOut", None)
+            self.time_label.setProperty("onLightOut", None)
+            self.time_label.setProperty(theme.TONE_PROPERTY, "muted")
+            self.status_label.setProperty("onLightOut", None)
+            if self._has_links:
+                rich = _linkify_text(self._text, link_color=t.accent_text.name())
+                if rich is not None:
+                    self.message_label.setText(rich)
+        self.copy_button.set_icon_color(None)
+        self.delete_button.set_icon_color(None)
+        for lbl in (self.message_label, self.time_label, self.status_label):
+            style = lbl.style()
+            style.unpolish(lbl)
+            style.polish(lbl)
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.PaletteChange,
+            QEvent.Type.ApplicationPaletteChange,
+            QEvent.Type.StyleChange,
+        ):
+            self._sync_text_palette()
+            self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        t = theme.tokens_for(self)
+        dark = theme.is_dark_palette(QApplication.palette())
+        base_rect = self.bubble_rect()
+        rect = base_rect.adjusted(0.5, 0.5, -0.5, -0.5)
+        radius = min(18.0, rect.height() / 2.0)
+        path = QPainterPath()
+        path.addRoundedRect(rect, radius, radius)
+        if self._is_warm_mono_out():
+            fill = t.text
+            pen_color: QColor | None = None
+        elif self.outgoing:
+            fill = t.bubble_out
+            pen_color = None
+        else:
+            fill = t.bubble_in
+            pen_color = None if dark else t.border
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setBrush(fill)
+            painter.setPen(QPen(pen_color, 1.0) if pen_color is not None else Qt.PenStyle.NoPen)
+            painter.drawPath(path)
+            if theme.shows_focus_ring(self):
+                inset = 3.0
+                focus_rect = base_rect.adjusted(inset, inset, -inset, -inset)
+                focus_path = QPainterPath()
+                focus_path.addRoundedRect(focus_rect, max(4.0, radius - inset), max(4.0, radius - inset))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(theme.focus_ring_color(dark), 2))
+                painter.drawPath(focus_path)
+        finally:
+            painter.end()
+
     def _render(self) -> None:
         if not hasattr(self, "message_label"):
             return
+        self._sync_text_palette()
         t = QCoreApplication.translate
         when = clock_text(self.at)
         self.time_label.setText(when)
-        self.time_label.setVisible(bool(when))
+        self.time_label.setVisible(False)
+        self.setToolTip(full_timestamp_text(self.at))
         status_note = ""
         if self.outgoing and self._status == "queued":
             status_note = t("Chat", "Đang chờ gửi khi kết nối lại")
@@ -868,10 +1001,13 @@ class TextBubble(_Bubble):
         elif self.outgoing and self._status == "failed":
             status_note = t("Chat", "Gửi thất bại")
             set_tone(self.status_label, "danger")
+        self._sync_text_palette()
         self.status_label.setText(status_note)
         self.status_label.setVisible(bool(status_note))
         self.retry_button.setText(t("Chat", "Thử lại"))
-        self.retry_button.setVisible(self.outgoing and self._status == "failed")
+        show_retry = self.outgoing and self._status == "failed"
+        self.retry_button.setVisible(show_retry)
+        self._meta_bar.setVisible(bool(status_note) or show_retry)
         self.delete_button.set_label(t("Chat", "Xóa tin nhắn"))
         self._render_copy_button(self._copy_feedback.active)
         peer = texts.peer_label(self._peer, self.device_id)

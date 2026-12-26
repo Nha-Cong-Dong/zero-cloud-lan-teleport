@@ -493,6 +493,7 @@ class ChatView(QWidget):
         self._drop_overlay = DropOverlay(self._main_pane)
 
         self.info_panel = DeviceInfoPanel(self)
+        self.info_panel.set_thumbnail_loader(self._thumbs)
         self.info_panel.setVisible(False)
         self.info_panel.search_requested.connect(self.open_search)
         self.info_panel.connect_ip_requested.connect(self._on_header_connect_ip)
@@ -505,6 +506,9 @@ class ChatView(QWidget):
         self.info_panel.floating_bubble_toggled.connect(self._on_header_floating_bubble_toggled)
         self.info_panel.device_receive_dir_requested.connect(self._on_header_receive_dir_requested)
         self.info_panel.device_receive_dir_reset_requested.connect(self._on_header_receive_dir_reset)
+        self.info_panel.shared_photo_clicked.connect(self._open_thumb_preview)
+        self.info_panel.shared_file_clicked.connect(self._on_shared_file_clicked)
+        self.info_panel.shared_link_clicked.connect(self._on_shared_link_clicked)
 
         self.scroll_bottom_button = IconButton(
             "arrow_down",
@@ -709,7 +713,11 @@ class ChatView(QWidget):
         elif bubble.file_count > 1:
             img_paths = [p for p in paths if is_thumbnailable(p)]
             if len(img_paths) >= 2:
-                self._request_bubble_grid_thumbs(bubble, img_paths)
+                self._request_bubble_grid_thumbs(
+                    bubble,
+                    img_paths,
+                    total_hint=bubble.file_count if len(img_paths) == len(paths) else None,
+                )
 
     def stage_paths(self, device_id: str, paths: Sequence[Path]) -> int:
         """Xếp chờ danh sách đường dẫn vào khay đính kèm của `device_id` để gửi gộp 1 lượt."""
@@ -1047,6 +1055,9 @@ class ChatView(QWidget):
     _request_bubble_grid_thumbs = _chat_actions._request_bubble_grid_thumbs
     _open_thumb_preview = _chat_actions._open_thumb_preview
     _clear_preview = _chat_actions._clear_preview
+    _refresh_shared_media = _chat_actions._refresh_shared_media
+    _on_shared_file_clicked = _chat_actions._on_shared_file_clicked
+    _on_shared_link_clicked = _chat_actions._on_shared_link_clicked
     _on_header_clipboard_toggled = _chat_actions._on_header_clipboard_toggled
     _on_header_auto_accept_toggled = _chat_actions._on_header_auto_accept_toggled
     _on_header_search_toggled = _chat_actions._on_header_search_toggled

@@ -249,9 +249,9 @@ def test_system_after_forced_returns_to_os(qapp, fake_os):
 
     fake_os.scheme = Qt.ColorScheme.Dark
     theme.set_preference(qapp, theme.Mode.LIGHT, None)
-    assert _applied(qapp, False, "mint")
+    assert _applied(qapp, False, theme.DEFAULT_ACCENT)
     theme.set_preference(qapp, theme.Mode.SYSTEM, None)
-    assert _applied(qapp, True, "mint"), "bỏ ép phải về ngay chế độ của HĐH (tối)"
+    assert _applied(qapp, True, theme.DEFAULT_ACCENT), "bỏ ép phải về ngay chế độ của HĐH (tối)"
 
 
 @pytest.mark.parametrize("forced", ["LIGHT", "DARK"])

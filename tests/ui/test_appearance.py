@@ -27,6 +27,8 @@ from PySide6.QtCore import QCoreApplication, QPoint, Qt, QTranslator
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel, QRadioButton, QWidget
 
+from teleport.ui import theme
+
 # ---- Câu chữ (spec D6 mục 3) ---------------------------------------------------------------------
 MODE_LABEL = "Chế độ màu"
 MODE_OPTIONS = ("Theo hệ thống", "Sáng", "Tối")
@@ -213,7 +215,7 @@ def test_texts_match_spec_section_3(sec):
     ):
         assert want in text, f"thiếu câu {want!r} trong:\n{text}"
     assert sec.w.accent_current.isHidden()
-    assert sec.w.accent_current.text() == CURRENT.format(name="Bạc hà")
+    assert sec.w.accent_current.text() == CURRENT.format(name=theme.accent_name(theme.DEFAULT_ACCENT))
     assert [plain(b.text()) for b in mode_buttons(sec.w)] == list(MODE_OPTIONS)
     assert sec.w.language_combo.itemText(0) == LANGUAGE_SYSTEM
     assert sec.w.language_combo.accessibleName() == LANGUAGE_LABEL
@@ -324,11 +326,11 @@ def test_swatch_color_contrast_3_to_1_with_background(sec, ui_theme, dark):
 def test_clicking_mint_emits_none_other_emits_id(sec):
     w = sec.w
     w.set_accent("ocean")
-    swatch(w, "mint").click()
+    swatch(w, theme.DEFAULT_ACCENT).click()
     swatch(w, "violet").click()
-    swatch(w, "graphite").click()
-    assert sec.spy.of("accent_selected") == [None, "violet", "graphite"]
-    assert checked_accent(w) == "graphite"
+    swatch(w, "mint").click()
+    assert sec.spy.of("accent_selected") == [None, "violet", "mint"]
+    assert checked_accent(w) == "mint"
 
 
 def test_accent_arrow_keys_move_and_select(sec):
@@ -343,7 +345,8 @@ def test_accent_arrow_keys_move_and_select(sec):
     QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Left)
     QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Left)
     assert checked_accent(w) == "mint"
-    assert sec.spy.of("accent_selected") == ["ocean", "violet", "ocean", None]
+    expected_mint = None if theme.DEFAULT_ACCENT == "mint" else "mint"
+    assert sec.spy.of("accent_selected") == ["ocean", "violet", "ocean", expected_mint]
 
 
 @pytest.mark.parametrize(
@@ -356,8 +359,8 @@ def test_unknown_accent_shows_default(sec, value):
     w.set_accent("rose")
     w.set_accent(value)
     settle(sec.qtbot)
-    assert checked_accent(w) == "mint"
-    assert w.accent_current.text() == CURRENT.format(name="Bạc hà")
+    assert checked_accent(w) == theme.DEFAULT_ACCENT
+    assert w.accent_current.text() == CURRENT.format(name=theme.accent_name(theme.DEFAULT_ACCENT))
     assert not w.accent_current.isVisibleTo(w)
     assert sec.spy.log == []
 
@@ -378,7 +381,7 @@ def test_set_accent_checks_swatch_without_signal(sec):
         sec.w.set_accent(accent)
         assert checked_accent(sec.w) == accent
     sec.w.set_accent(None)
-    assert checked_accent(sec.w) == "mint"
+    assert checked_accent(sec.w) == theme.DEFAULT_ACCENT
     assert sec.spy.log == []
 
 
@@ -459,7 +462,7 @@ def test_unknown_saved_accent_then_mint_click_emits_none(qtbot) -> None:
     section.set_accent("teal")
     emitted: list[object] = []
     section.accent_selected.connect(emitted.append)
-    section.accent_picker.swatch("mint").click()
+    section.accent_picker.swatch(theme.DEFAULT_ACCENT).click()
     assert emitted == [None]
-    section.accent_picker.swatch("mint").click()
+    section.accent_picker.swatch(theme.DEFAULT_ACCENT).click()
     assert emitted == [None]

@@ -894,8 +894,21 @@ class TransfersController(QObject):
     def _update_summary(self) -> None:
         """Báo cửa sổ chính luồng chat có gì không và số lượt chưa kết thúc (huy hiệu, màn rỗng), và
         số lượt đó cho khay (dấu và tooltip “Đang truyền n lượt”)."""
+        from teleport.ui.home import ActiveTransferSummary
+
         active = self.view.active_count()
         self._window.set_transfer_summary(self.view.has_content(), active)
+        summaries: list[ActiveTransferSummary] = []
+        for row in self.view.rows():
+            if getattr(row, "active", False):
+                did = row.key.device_id
+                peer = texts.peer_label(self._names.get(did), did)
+                pct = int(getattr(row, "percent", 0) or 0)
+                title = row.title_label.full_text() if hasattr(row, "title_label") else ""
+                summaries.append(
+                    ActiveTransferSummary(device_id=did, peer_name=peer, label=title, progress_pct=pct)
+                )
+        self._window.machine_card.set_active_transfers(summaries)
         self._tray.set_activity(active)
         self._update_progress()
 

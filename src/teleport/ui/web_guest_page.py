@@ -711,10 +711,20 @@ class WebGuestPage(QWidget):
         chat_body_layout.setSpacing(theme.SPACING[2])
         chat_body_layout.addStretch(1)
 
-        self.chat_empty_label = _plain_label("", chat_body, object_name="webGuestChatEmpty")
+        self.chat_empty_container = QWidget(chat_body)
+        self.chat_empty_container.setObjectName("webGuestChatEmptyContainer")
+        empty_box = QVBoxLayout(self.chat_empty_container)
+        empty_box.setContentsMargins(theme.SPACING[3], theme.SPACING[4], theme.SPACING[3], theme.SPACING[4])
+        empty_box.setSpacing(theme.SPACING[2])
+        empty_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.chat_empty_illustration = Illustration(Scene.WEB_GUEST, self.chat_empty_container)
+        self.chat_empty_illustration.setObjectName("webGuestChatEmptyIllustration")
+        empty_box.addWidget(self.chat_empty_illustration, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.chat_empty_label = _plain_label("", self.chat_empty_container, object_name="webGuestChatEmpty")
         self.chat_empty_label.setProperty(theme.TONE_PROPERTY, "muted")
         self.chat_empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        chat_body_layout.addWidget(self.chat_empty_label)
+        empty_box.addWidget(self.chat_empty_label, 0, Qt.AlignmentFlag.AlignHCenter)
+        chat_body_layout.addWidget(self.chat_empty_container)
 
         self.chat_list_widget = QWidget(chat_body)
         self.chat_list_widget.setObjectName("webGuestChatList")
@@ -723,6 +733,7 @@ class WebGuestPage(QWidget):
         self.chat_items_layout.setContentsMargins(0, 0, 0, 0)
         self.chat_items_layout.setSpacing(theme.SPACING[2])
         chat_body_layout.addWidget(self.chat_list_widget)
+        chat_body_layout.addStretch(1)
         self.chat_scroll.setWidget(chat_body)
         chat_col.addWidget(self.chat_scroll, 1)
 
@@ -812,7 +823,7 @@ class WebGuestPage(QWidget):
         # ---- Cột phải: Bảng kết nối QR / mã PIN & tùy chọn phiên -----------------------------
         self.right_panel = QFrame(body)
         self.right_panel.setObjectName("webGuestRightPanel")
-        self.right_panel.setFixedWidth(284)
+        self.right_panel.setFixedWidth(324)
         right_vbox = QVBoxLayout(self.right_panel)
         right_vbox.setContentsMargins(0, 0, 0, 0)
         right_vbox.setSpacing(0)
@@ -829,7 +840,7 @@ class WebGuestPage(QWidget):
         content = QWidget()
         content.setObjectName("webGuestBody")
         content.setAutoFillBackground(False)
-        content.setMaximumWidth(266)
+        content.setMaximumWidth(306)
         self._right_content = content
         col = QVBoxLayout(content)
         col.setContentsMargins(theme.SPACING[2], theme.SPACING[2], theme.SPACING[2], theme.SPACING[2])
@@ -883,6 +894,7 @@ class WebGuestPage(QWidget):
         short_row = QHBoxLayout()
         short_row.setSpacing(theme.SPACING[1])
         self.short_url_label = _plain_label("", self.short_access_box, object_name="webGuestShortUrlLabel")
+        self.short_url_label.setWordWrap(False)
         self.short_url_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.short_url_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.short_url_label.setFont(url_font)
@@ -1560,7 +1572,7 @@ class WebGuestPage(QWidget):
         w = self.width()
         compact = w < 900
         left_w = 168 if compact else (340 if w >= 1120 else 200)
-        right_w = 228 if compact else 268
+        right_w = 248 if compact else 320
         qr_size = 132 if compact else 160
 
         left_changed = self.left_panel.maximumWidth() != left_w
@@ -3292,9 +3304,11 @@ class WebGuestPage(QWidget):
             bucket = self._selected_peer_id or ""
             items = self._peer_timelines.get(bucket, [])
             if not items:
+                self.chat_empty_container.setVisible(True)
                 self.chat_empty_label.setVisible(True)
                 self.chat_list_widget.setVisible(False)
                 return
+            self.chat_empty_container.setVisible(False)
             self.chat_empty_label.setVisible(False)
             self.chat_list_widget.setVisible(True)
             tok = theme.tokens_for(self)
@@ -3452,7 +3466,9 @@ class WebGuestPage(QWidget):
         self.add_folder_btn.set_label(t("WebGuest", "Chọn thư mục chia sẻ qua trình duyệt"))
         self.paste_clip_btn.set_label(t("WebGuest", "Dán hoặc chọn từ clipboard"))
         self.peers_empty_label.setText(t("WebGuest", "Chưa có thiết bị"))
-        self.chat_empty_label.setText(t("WebGuest", "Thả file hoặc nhập tin nhắn bên dưới"))
+        self.chat_empty_label.setText(
+            t("WebGuest", "Quét mã QR hoặc mở địa chỉ bên phải,\nsau đó thả file hoặc nhập tin nhắn bên dưới")
+        )
         self.text_input.setAccessibleName(t("WebGuest", "Văn bản gửi sang trình duyệt"))
         self.text_input.setPlaceholderText(t("WebGuest", "Nhập tin nhắn…"))
         self.send_text_btn.setText(t("WebGuest", "Gửi"))

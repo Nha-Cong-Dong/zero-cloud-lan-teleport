@@ -37,7 +37,7 @@ class AppModuleTest {
     @Test
     fun accentMatchesDesktopSetAndMigratesLegacyValues() {
         assertEquals(listOf("mint", "ocean", "violet", "rose", "amber", "graphite"), AppSettings.ACCENTS)
-        assertEquals(AppSettings.ACCENT_MINT, AppSettings().accentColor)
+        assertEquals(AppSettings.ACCENT_GRAPHITE, AppSettings().accentColor)
         val expected =
             mapOf(
                 "forest" to "mint",
@@ -46,7 +46,7 @@ class AppModuleTest {
                 "slate" to "graphite",
                 "ocean" to "ocean",
                 "amber" to "amber",
-                "khong-ro" to "mint",
+                "khong-ro" to "graphite",
             )
         for ((stored, migrated) in expected) {
             val dir = tempFolder.newFolder("accent_$stored")
@@ -54,6 +54,21 @@ class AppModuleTest {
             assertEquals(migrated, AppSettingsStore.load(dir).accentColor)
         }
         assertEquals(AppSettings.DEFAULT_ACCENT, AppSettings.accentFromSetting(null))
+    }
+
+    @Test
+    fun deleteSingleChatMessageRemovesOnlyTargetAndPersists() {
+        val dir = tempFolder.newFolder("chat_del")
+        val executor = DiskExecutor()
+        val mgr = NodeHistoryManager(dir, executor)
+        mgr.appendChat("m1", "peer1", outgoing = true, text = "Tin 1")
+        mgr.appendChat("m2", "peer1", outgoing = false, text = "Tin 2")
+        assertTrue(mgr.removeChatMessage("m1"))
+        assertFalse(mgr.removeChatMessage("missing-id"))
+        assertEquals(listOf("m2"), mgr.chatMessages.value.map { it.msgId })
+        kotlinx.coroutines.runBlocking { executor.settle() }
+        val reloaded = HistoryStore.load(dir)
+        assertEquals(listOf("m2"), reloaded.chats.map { it.msgId })
     }
 
     @Test

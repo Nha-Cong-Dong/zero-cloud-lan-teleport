@@ -147,7 +147,13 @@ internal suspend fun applyIncomingTransferResume(
     }
     transfer.stateMutex.withLock {
         val st = transfer.state
-        if (st.peerDeviceId != peerDeviceId || st.status != TransferStatus.PAUSED) {
+        if (st.peerDeviceId != peerDeviceId) {
+            return
+        }
+        // Nếu TransferPause trước đó bị lỡ khi bên nhận chưa vào TRANSFERRING,
+        // bên gửi vẫn có thể đã bỏ qua Resume cũ; đồng bộ lại ngay khi nhận TransferResume.
+        val shouldResyncRecv = st.direction == Direction.RECEIVE && st.status == TransferStatus.TRANSFERRING
+        if (st.status != TransferStatus.PAUSED && !shouldResyncRecv) {
             return
         }
         resumeActiveTransferLocked(transfer, receiver, setNote, publish)

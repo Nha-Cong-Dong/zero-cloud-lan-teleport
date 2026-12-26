@@ -1,0 +1,4 @@
+ZCL Teleport 2.4.0 for Android:
+- Warm charcoal dark theme (Graphite default), modern rounded Material 3 UI, and 17x smoother chat scrolling (1.94% jank on real devices).
+- Single-message deletion via long-press menu, shared media gallery grouped by month, selective file receive, Android Web Guest, QR pairing, and zstd-v1 compression.
+- Fixed millisecond mtime on outgoing files, early pause/resume resync deadlock, and removed duplicate browser button.

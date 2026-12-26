@@ -118,8 +118,8 @@ def test_accent_sets_match_desktop_in_order() -> None:
 def test_default_accent_and_order_match_desktop() -> None:
     literals = _theme_literals()
     settings = SETTINGS_KT.read_text(encoding="utf-8")
-    assert "DEFAULT_ACCENT: String = ACCENT_MINT" in settings
-    assert literals["DEFAULT_ACCENT"] == "mint"
+    assert "DEFAULT_ACCENT: String = ACCENT_GRAPHITE" in settings
+    assert literals["DEFAULT_ACCENT"] == "graphite"
     ids = _accent_ids_kotlin()
     listed = re.search(r"val ACCENTS: List<String> =\s*listOf\((.*?)\)", settings, re.S)
     assert listed is not None

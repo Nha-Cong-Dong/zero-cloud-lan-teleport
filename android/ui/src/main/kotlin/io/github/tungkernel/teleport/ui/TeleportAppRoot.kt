@@ -141,7 +141,7 @@ private fun StyledSnackbarHost(
     val t = Teleport.tokens
     SnackbarHost(hostState = hostState, modifier = modifier) { data ->
         Surface(
-            shape = RoundedCornerShape(TeleportDimens.RadiusCard),
+            shape = RoundedCornerShape(TeleportDimens.MobileRadiusCard),
             color = t.surfaceRaised,
             contentColor = t.text,
             border = BorderStroke(TeleportDimens.Hairline, t.borderStrong),
@@ -546,11 +546,13 @@ private fun ChatPane(
     val chatMessages by host.chatMessages.collectAsState()
     val transfers by host.transfers.collectAsState()
     val sentImageUris by host.sentImageUris.collectAsState()
+    val peerMessages = remember(chatMessages, peer.deviceId) { filterMessagesForPeer(chatMessages, peer.deviceId) }
+    val peerTransfers = remember(transfers, peer.deviceId) { filterTransfersForPeer(transfers, peer.deviceId) }
     ChatScreen(
         peer = peer,
         os = os,
-        messages = filterMessagesForPeer(chatMessages, peer.deviceId),
-        transfers = filterTransfersForPeer(transfers, peer.deviceId),
+        messages = peerMessages,
+        transfers = peerTransfers,
         sentImageUris = sentImageUris,
         settings = settings,
         copy = copy,
@@ -561,6 +563,7 @@ private fun ChatPane(
         onBack = if (showBack) ({ host.selectPeer(null) }) else null,
         onOpenInfo = { onPush(Page.INFO) },
         onSendChat = { host.sendChat(peer.deviceId, it) },
+        onDeleteChat = { host.deleteChatMessage(it) },
         onSendUris = { host.sendUris(peer.deviceId, it) },
         onSendTreeUri = { host.sendTreeUri(peer.deviceId, it) },
         onCreateCameraTarget = { host.createCameraPhotoTarget() },
@@ -599,6 +602,16 @@ private fun InfoPane(
     onJumpToChatSearch: () -> Unit,
 ) {
     val settings by host.settings.collectAsState()
+    val allTransfers by host.transfers.collectAsState()
+    val allMessages by host.chatMessages.collectAsState()
+    val peerTransfers =
+        remember(allTransfers, peer.deviceId) {
+            allTransfers.filter { it.peerDeviceId == peer.deviceId }
+        }
+    val peerMessages =
+        remember(allMessages, peer.deviceId) {
+            allMessages.filter { it.peerDeviceId == peer.deviceId }
+        }
     DeviceInfoScreen(
         peer = peer,
         os = os,
@@ -607,6 +620,8 @@ private fun InfoPane(
         nickname = settings.peerNicknames[peer.deviceId].orEmpty(),
         clipboardSyncEnabled = peer.deviceId in settings.clipboardPeerIds,
         peerReceiveTreeUri = settings.peerReceiveTreeUris[peer.deviceId],
+        peerTransfers = peerTransfers,
+        peerMessages = peerMessages,
         copy = copy,
         modifier = modifier,
         onBack = onBack,
@@ -616,6 +631,7 @@ private fun InfoPane(
         onSaveNickname = { name -> host.setPeerNickname(peer.deviceId, name, copy) },
         onToggleClipboardSync = { on -> host.setPeerClipboardSync(peer.deviceId, on) },
         onSelectPeerFolder = { uri -> host.setPeerReceiveTreeUri(peer.deviceId, uri, copy) },
+        onOpenExportedFile = { exp -> host.openExportedFile(exp, copy) },
         onReconnect = { host.reconnectPeer(peer, copy) },
         onConnectByIp = { ip, port -> host.connectPeer(peer.deviceId, listOf(ip), port) },
         onInvalidAddress = { host.showNotice(copy.invalidAddressError) },

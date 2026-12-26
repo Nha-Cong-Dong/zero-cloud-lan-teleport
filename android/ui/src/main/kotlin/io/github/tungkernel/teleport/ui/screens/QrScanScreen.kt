@@ -191,7 +191,7 @@ private fun QrViewfinderOverlay(
             modifier =
                 Modifier
                     .size(VIEWFINDER_DP.dp)
-                    .border(2.dp, Teleport.tokens.accentStrong, RoundedCornerShape(TeleportDimens.RadiusBlock)),
+                    .border(2.dp, Teleport.tokens.accentStrong, RoundedCornerShape(TeleportDimens.MobileRadiusBlock)),
         )
         Spacer(Modifier.height(16.dp))
         Text(

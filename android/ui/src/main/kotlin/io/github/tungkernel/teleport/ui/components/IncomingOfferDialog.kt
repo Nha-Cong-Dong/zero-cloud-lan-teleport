@@ -76,7 +76,7 @@ fun IncomingOfferDialog(
         properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false),
     ) {
         Surface(
-            shape = RoundedCornerShape(TeleportDimens.RadiusBlock),
+            shape = RoundedCornerShape(TeleportDimens.MobileRadiusDialog),
             color = t.surfaceRaised,
             contentColor = t.text,
             modifier = Modifier.padding(16.dp).widthIn(max = 460.dp).fillMaxWidth(),

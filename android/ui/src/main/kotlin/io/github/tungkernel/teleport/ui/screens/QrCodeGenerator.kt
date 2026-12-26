@@ -22,7 +22,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 private const val QR_BITMAP_SIZE_PX = 512
 private const val QR_MARGIN_MODULES = 2
 private const val QR_DISPLAY_DP = 196
-private const val QR_CORNER_DP = 14
+private const val QR_CORNER_DP = 20
 private const val QR_PADDING_DP = 10
 
 /** Dựng chuỗi URI ghép đôi chuẩn `teleport://<endpoint>` để máy khác quét QR kết nối trực tiếp. */

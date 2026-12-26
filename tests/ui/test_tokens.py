@@ -493,7 +493,7 @@ def test_accent_ids_and_order_match_spec():
 
     assert tuple(theme.ACCENTS) == ACCENT_IDS
 
-    assert theme.DEFAULT_ACCENT == "mint"
+    assert theme.DEFAULT_ACCENT == "graphite"
 
     assert tuple(theme.ACCENT_TOKENS) == ACCENT_TOKEN_FIELDS
 
@@ -502,28 +502,24 @@ def test_accent_ids_and_order_match_spec():
 
 @MODES
 def test_default_tokens_equal_mint(dark):
-    """Không truyền màu nhấn (trạng thái mặc định sau fixture autouse) = `mint` = `DEFAULT_ACCENT`."""
+    """Không truyền màu nhấn (trạng thái mặc định sau fixture autouse) = `DEFAULT_ACCENT` (`graphite`)."""
 
     from teleport.ui import theme
 
-    assert theme.current_accent() == "mint"
+    assert theme.current_accent() == theme.DEFAULT_ACCENT
 
     default = theme.tokens(dark)
-
-    mint = theme.tokens(dark, "mint")
 
     by_default_id = theme.tokens(dark, theme.DEFAULT_ACCENT)
 
     for name in TOKEN_FIELDS:
-        assert _hex(getattr(default, name)) == _hex(getattr(mint, name)), name
-
         assert _hex(getattr(default, name)) == _hex(getattr(by_default_id, name)), name
 
     assert _hex(theme.palette(dark).color(Role.Highlight)) == _hex(
-        theme.palette(dark, "mint").color(Role.Highlight)
+        theme.palette(dark, theme.DEFAULT_ACCENT).color(Role.Highlight)
     )
 
-    assert theme.stylesheet(dark, 30) == theme.stylesheet(dark, 30, accent="mint")
+    assert theme.stylesheet(dark, 30) == theme.stylesheet(dark, 30, accent=theme.DEFAULT_ACCENT)
 
 
 def test_accents_override_only_accent_tokens():

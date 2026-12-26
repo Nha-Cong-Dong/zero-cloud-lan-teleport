@@ -791,7 +791,8 @@ def test_paint_avatar_plain_has_border_emphasis_has_none(dark):
     from teleport.ui import theme
     from teleport.ui.widgets import Presence
 
-    tok = theme.tokens(dark)
+    # Dùng màu nhấn có sắc độ rõ (`mint`) để tránh pixel khử răng cưa của `graphite` trùng `border`.
+    tok = theme.tokens(dark, "mint")
     top = QRect(28, 0, 8, 2)  # mép trên của hình tròn
     assert _region_has(_avatar_image(tok, presence=Presence.NONE), top, tok.border, 24)
     assert not _region_has(_avatar_image(tok, presence=Presence.NONE, emphasis=True), top, tok.border, 3)

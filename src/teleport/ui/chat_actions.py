@@ -45,7 +45,6 @@ from teleport.ui.radar import can_receive_files, drop_hint_text
 from teleport.ui.send import printable
 from teleport.ui.shortcuts import Shortcut
 from teleport.ui.thumbnails import (
-    THUMB_DEFAULT_SIZE,
     QuickPreviewDialog,
     is_thumbnailable,
 )
@@ -288,19 +287,27 @@ def _request_bubble_thumb(self: ChatView, bubble: TransferBubble | HistoryBubble
     self._thumbs.request(
         path,
         on_ready,
-        size=THUMB_DEFAULT_SIZE,
+        size=200,
         dpr=dpr,
     )
 
 
 def _request_bubble_grid_thumbs(
-    self: ChatView, bubble: TransferBubble | HistoryBubble, paths: Sequence[Path]
+    self: ChatView,
+    bubble: TransferBubble | HistoryBubble,
+    paths: Sequence[Path],
+    *,
+    total_hint: int | None = None,
 ) -> None:
     imgs = [p for p in paths if p.is_absolute() and is_thumbnailable(p)]
     if len(imgs) < 2:
         return
     dpr = float(self.devicePixelRatioF() or 1.0)
-    total = len(imgs)
+    total = (
+        total_hint
+        if total_hint is not None and total_hint > len(imgs) and len(imgs) == len(paths)
+        else len(imgs)
+    )
     bubble.thumb_grid.set_total(total)
     for img_path in imgs[:4]:
         if bubble.thumb_grid.has_path(img_path):
@@ -310,7 +317,7 @@ def _request_bubble_grid_thumbs(
             if isValid(bubble):
                 bubble.add_grid_thumbnail(pix, p, tot)
 
-        self._thumbs.request(img_path, _on_tile, size=72, dpr=dpr)
+        self._thumbs.request(img_path, _on_tile, size=112, dpr=dpr)
 
 
 def _collect_preview_gallery(self: ChatView) -> list[Path]:
@@ -396,6 +403,72 @@ def _on_panel_unpair(self: ChatView) -> None:
         self.unpair_requested.emit(self._device_id)
 
 
+def _refresh_shared_media(self: ChatView) -> None:
+    """Thu thập ảnh, file và liên kết trong cuộc trò chuyện hiện tại để hiển thị ở `DeviceInfoPanel`."""
+    import re
+
+    from teleport.ui.chat_bubbles import HistoryBubble, TextBubble, TransferBubble
+
+    if self._device_id is None:
+        self.info_panel.set_shared_items(photos=(), files=(), links=())
+        return
+    thread = self._threads.get(self._device_id)
+    if thread is None:
+        self.info_panel.set_shared_items(photos=(), files=(), links=())
+        return
+    photos: list[tuple[Path, float]] = []
+    files: list[tuple[str, Path | None]] = []
+    links: list[str] = []
+    seen_photos: set[str] = set()
+    seen_links: set[str] = set()
+    url_re = re.compile(r"https?://[^\s<>\"']+")
+    for b in reversed(thread.bubbles()):
+        if isinstance(b, TextBubble):
+            for match in url_re.findall(b.searchable_text()):
+                if match not in seen_links:
+                    seen_links.add(match)
+                    links.append(match)
+        elif isinstance(b, HistoryBubble):
+            if b.entry.saved_paths:
+                cands = [Path(p) for p in b.entry.saved_paths]
+            elif b.entry.saved_path:
+                cands = [Path(b.entry.saved_path)]
+            elif b.entry.source_paths:
+                cands = [Path(p) for p in b.entry.source_paths]
+            else:
+                cands = []
+            for p in cands:
+                if is_thumbnailable(p) and p.is_file():
+                    key = str(p).casefold()
+                    if key not in seen_photos:
+                        seen_photos.add(key)
+                        photos.append((p, b.at))
+                else:
+                    files.append((p.name, p if p.exists() else None))
+        elif isinstance(b, TransferBubble):
+            cands = list(b.saved_paths) if b.saved_paths else ([b.last_path] if b.last_path else [])
+            for p in cands:
+                if is_thumbnailable(p) and p.is_file():
+                    key = str(p).casefold()
+                    if key not in seen_photos:
+                        seen_photos.add(key)
+                        photos.append((p, b.at))
+                else:
+                    files.append((p.name, p if p.exists() else None))
+    self.info_panel.set_shared_items(photos=photos, files=files, links=links)
+
+
+def _on_shared_file_clicked(self: ChatView, path: Path) -> None:
+    self._reveal((path,), self._receive_dir)
+
+
+def _on_shared_link_clicked(self: ChatView, url: str) -> None:
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+
+    QDesktopServices.openUrl(QUrl(url))
+
+
 def _sync_info_panel(self: ChatView) -> None:
     narrow = self.width() < self._MANUAL_PANEL_MIN_WIDTH
     if not (self._quick_actions_available and self._device_id is not None):
@@ -407,6 +480,8 @@ def _sync_info_panel(self: ChatView) -> None:
         shown = False
     if self.info_panel.isHidden() == shown:
         self.info_panel.setVisible(shown)
+    if shown:
+        _refresh_shared_media(self)
     self.header.set_narrow_more_visible(narrow)
     self.header.set_info_active(shown)
 

@@ -520,6 +520,9 @@ class SettingsPage(QWidget):
     notice_action = Signal()
 
     if TYPE_CHECKING:
+        adv_transfer_heading: QLabel
+        adv_automation_heading: QLabel
+        adv_diag_heading: QLabel
         name_row: SettingsRow
         name_edit: _NameField
         name_error: QLabel

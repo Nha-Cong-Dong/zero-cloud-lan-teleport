@@ -6,11 +6,13 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,16 +28,19 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,8 +61,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -93,20 +100,22 @@ import io.github.tungkernel.teleport.ui.clockText
 import io.github.tungkernel.teleport.ui.components.AttachPickerSheet
 import io.github.tungkernel.teleport.ui.components.AttachmentStagingTray
 import io.github.tungkernel.teleport.ui.components.BubbleActionChip
+import io.github.tungkernel.teleport.ui.components.BubbleIconAction
+import io.github.tungkernel.teleport.ui.components.CleanPhotoBubble
 import io.github.tungkernel.teleport.ui.components.CompactImageThumb
 import io.github.tungkernel.teleport.ui.components.ConnectByIpDialog
 import io.github.tungkernel.teleport.ui.components.DeviceAvatar
 import io.github.tungkernel.teleport.ui.components.IconAction
+import io.github.tungkernel.teleport.ui.components.ImageMediaGrid
 import io.github.tungkernel.teleport.ui.components.ImagePreviewDialog
-import io.github.tungkernel.teleport.ui.components.ImageThumbStrip
 import io.github.tungkernel.teleport.ui.components.NoticeBanner
-import io.github.tungkernel.teleport.ui.components.PageTopBar
 import io.github.tungkernel.teleport.ui.components.PreviewImageItem
 import io.github.tungkernel.teleport.ui.components.PrimaryButton
 import io.github.tungkernel.teleport.ui.components.QuietButton
 import io.github.tungkernel.teleport.ui.components.SecondaryButton
 import io.github.tungkernel.teleport.ui.components.StagedAttachment
 import io.github.tungkernel.teleport.ui.components.TakePictureWithGrantContract
+import io.github.tungkernel.teleport.ui.components.ThumbnailCache
 import io.github.tungkernel.teleport.ui.components.Tone
 import io.github.tungkernel.teleport.ui.components.ToneText
 import io.github.tungkernel.teleport.ui.components.TransferFilesSheet
@@ -130,6 +139,7 @@ import io.github.tungkernel.teleport.ui.transferStatusLine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Calendar
 import java.util.Locale
 
 internal fun collectChatImageGallery(
@@ -191,6 +201,7 @@ fun ChatScreen(
     onBack: (() -> Unit)?,
     onOpenInfo: () -> Unit,
     onSendChat: (String) -> Unit,
+    onDeleteChat: (String) -> Unit = {},
     onSendUris: (List<Uri>) -> Unit,
     onSendTreeUri: (Uri) -> Unit,
     onCreateCameraTarget: () -> Pair<File, Uri>? = { null },
@@ -258,7 +269,7 @@ fun ChatScreen(
         onChangeFolder = { folderLauncher.launch(null) },
         onReconnect,
         onOpenConnectIp = { showConnectIp = true },
-        onOpenInfo, onCopiedText, onClipboardEmpty,
+        onOpenInfo, onDeleteChat, onCopiedText, onClipboardEmpty,
     )
     ChatOverlays(
         peer, transfers, sentImageUris, filesSheetSnapshot, previewImage, showConnectIp, settings.language, copy,
@@ -351,6 +362,7 @@ private fun ChatScreenScaffold(
     onReconnect: () -> Unit,
     onOpenConnectIp: () -> Unit,
     onOpenInfo: () -> Unit,
+    onDeleteChat: (String) -> Unit,
     onCopiedText: () -> Unit,
     onClipboardEmpty: () -> Unit,
 ) {
@@ -360,6 +372,7 @@ private fun ChatScreenScaffold(
             ChatSearchBar(searchQuery, copy.searchChatHint, copy.closeLabel, onSearchQueryChange, onCloseSearch)
         }
         ChatTimeline(
+            peerOs = os,
             messages = messages,
             transfers = transfers,
             sentImageUris = sentImageUris,
@@ -379,6 +392,7 @@ private fun ChatScreenScaffold(
             onViewAllFiles = onViewAllFiles,
             onPreviewImage = onPreviewImage,
             onChangeFolder = onChangeFolder,
+            onDeleteChat = onDeleteChat,
             onCopiedText = onCopiedText,
         )
         if (!peer.online) {
@@ -387,6 +401,7 @@ private fun ChatScreenScaffold(
         ChatComposer(
             text = inputText,
             stagedAttachments = stagedAttachments,
+            accentColor = settings.accentColor,
             copy = copy,
             enabled = true,
             onTextChange = onInputChange,
@@ -413,17 +428,41 @@ private fun ChatScreenTopBar(
     onToggleSearch: () -> Unit,
     onOpenInfo: () -> Unit,
 ) {
-    PageTopBar(
-        title = displayName,
-        subtitle = presenceLine(peer.online, os, null, copy),
-        onBack = onBack,
-        backLabel = copy.backLabel,
-        leading = { DeviceAvatar(os = os, online = peer.online) },
-        actions = {
-            IconAction(icon = R.drawable.ic_search, contentDescription = copy.searchChatHint, onClick = onToggleSearch)
-            IconAction(icon = R.drawable.ic_info, contentDescription = copy.deviceInfoLabel, onClick = onOpenInfo)
-        },
-    )
+    val t = Teleport.tokens
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .background(t.surface)
+                .statusBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack != null) {
+            IconAction(icon = R.drawable.ic_chevron_left, contentDescription = copy.backLabel, onClick = onBack)
+        }
+        DeviceAvatar(os = os, online = peer.online, size = 34.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = displayName,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = t.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = presenceLine(peer.online, os, null, copy),
+                style = MaterialTheme.typography.labelSmall,
+                color = t.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconAction(icon = R.drawable.ic_search, contentDescription = copy.searchChatHint, onClick = onToggleSearch)
+        IconAction(icon = R.drawable.ic_info, contentDescription = copy.deviceInfoLabel, onClick = onOpenInfo)
+    }
 }
 
 @Composable
@@ -509,7 +548,7 @@ private fun ChatSearchBar(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val shape = RoundedCornerShape(TeleportDimens.RadiusControl)
+            val shape = RoundedCornerShape(TeleportDimens.MobileRadiusPill)
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
@@ -565,8 +604,47 @@ private fun OfflineNoticeBanner(
     )
 }
 
+private const val DAY_BUCKET_MS = 86_400_000L
+
+private data class TimelineDisplayRow(
+    val item: ChatTimelineItem,
+    val separator: String?,
+)
+
+private fun buildTimelineDisplayRows(
+    timeline: List<ChatTimelineItem>,
+    nowMs: Long,
+    copy: UiCopy,
+): List<TimelineDisplayRow> {
+    var prevTs: Long? = null
+    return timeline.map { item ->
+        val ts = item.timestampMs
+        val sep =
+            if (ts > 0L && needsSeparator(prevTs, ts)) {
+                separatorText(ts, nowMs, copy)
+            } else {
+                null
+            }
+        if (ts > 0L) prevTs = ts
+        TimelineDisplayRow(item = item, separator = sep)
+    }
+}
+
+private const val CONTENT_TYPE_TEXT_IN = 0
+private const val CONTENT_TYPE_TEXT_OUT = 1
+private const val CONTENT_TYPE_TRANSFER_IN = 2
+private const val CONTENT_TYPE_TRANSFER_OUT = 3
+
+private fun timelineContentType(item: ChatTimelineItem): Int =
+    when (item) {
+        is ChatTimelineItem.Message -> if (item.entry.outgoing) CONTENT_TYPE_TEXT_OUT else CONTENT_TYPE_TEXT_IN
+        is ChatTimelineItem.Transfer ->
+            if (item.snapshot.direction == Direction.SEND) CONTENT_TYPE_TRANSFER_OUT else CONTENT_TYPE_TRANSFER_IN
+    }
+
 @Composable
 private fun ChatTimeline(
+    peerOs: String?,
     messages: List<ChatEntry>,
     transfers: List<TransferSnapshot>,
     sentImageUris: Map<String, List<String>>,
@@ -586,8 +664,17 @@ private fun ChatTimeline(
     onViewAllFiles: (TransferSnapshot) -> Unit,
     onPreviewImage: (PreviewImageItem) -> Unit,
     onChangeFolder: () -> Unit,
+    onDeleteChat: (String) -> Unit,
     onCopiedText: () -> Unit,
 ) {
+    val context = LocalContext.current
+    var thumbIndexReady by remember { mutableStateOf(ThumbnailCache.isIndexLoaded) }
+    LaunchedEffect(Unit) {
+        if (!ThumbnailCache.isIndexLoaded) {
+            ThumbnailCache.preloadTransferIndex(context)
+            thumbIndexReady = true
+        }
+    }
     val fullTimeline = remember(messages, transfers) { mergeChatTimeline(messages, transfers) }
     val timeline = remember(fullTimeline, searchQuery) { filterChatTimeline(fullTimeline, searchQuery) }
     if (timeline.isEmpty()) {
@@ -599,7 +686,51 @@ private fun ChatTimeline(
     }
     val estimator = remember { TransferRateEstimator() }
     val nowMs = rememberTransferTick(transfers, estimator)
+    val dayBucket = nowMs / DAY_BUCKET_MS
+    val displayRows = remember(timeline, dayBucket, copy) { buildTimelineDisplayRows(timeline, nowMs, copy) }
     val listState = rememberLazyListState()
+    Box(modifier = modifier.fillMaxSize()) {
+        ChatTimelineList(
+            peerOs = peerOs,
+            rows = displayRows,
+            listState = listState,
+            nowMs = nowMs,
+            estimator = estimator,
+            sentImageUris = sentImageUris,
+            thumbIndexReady = thumbIndexReady,
+            settings = settings,
+            copy = copy,
+            onAccept = onAccept,
+            onReject = onReject,
+            onCancel = onCancel,
+            onPause = onPause,
+            onResume = onResume,
+            onResend = onResend,
+            canResend = canResend,
+            onOpenFile = onOpenFile,
+            onShareFile = onShareFile,
+            onViewAllFiles = onViewAllFiles,
+            onPreviewImage = onPreviewImage,
+            onChangeFolder = onChangeFolder,
+            onDeleteChat = onDeleteChat,
+            onCopiedText = onCopiedText,
+        )
+        ChatScrollOverlay(
+            timeline = timeline,
+            listState = listState,
+            label = copy.scrollToBottomLabel,
+            modifier = Modifier.align(Alignment.BottomEnd),
+        )
+    }
+}
+
+@Composable
+private fun ChatScrollOverlay(
+    timeline: List<ChatTimelineItem>,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
     val coroutineScope = rememberCoroutineScope()
     val isNearBottom by remember(timeline.size) {
         derivedStateOf {
@@ -608,50 +739,30 @@ private fun ChatTimeline(
         }
     }
     val unseenBelow = rememberAutoScrollState(timeline, listState, isNearBottom)
-    ChatTimelineList(
-        timeline = timeline,
-        listState = listState,
-        isNearBottom = isNearBottom,
-        unseenCount = unseenBelow.intValue,
-        nowMs = nowMs,
-        estimator = estimator,
-        sentImageUris = sentImageUris,
-        settings = settings,
-        copy = copy,
-        modifier = modifier,
-        onScrollBottom = {
-            unseenBelow.intValue = 0
-            coroutineScope.launch { listState.animateScrollToItem(timeline.lastIndex) }
-        },
-        onAccept = onAccept,
-        onReject = onReject,
-        onCancel = onCancel,
-        onPause = onPause,
-        onResume = onResume,
-        onResend = onResend,
-        canResend = canResend,
-        onOpenFile = onOpenFile,
-        onShareFile = onShareFile,
-        onViewAllFiles = onViewAllFiles,
-        onPreviewImage = onPreviewImage,
-        onChangeFolder = onChangeFolder,
-        onCopiedText = onCopiedText,
-    )
+    if (!isNearBottom && timeline.size > 3) {
+        ScrollToBottomPill(
+            unseenCount = unseenBelow.intValue,
+            label = label,
+            modifier = modifier.padding(16.dp),
+            onClick = {
+                unseenBelow.intValue = 0
+                coroutineScope.launch { listState.animateScrollToItem(timeline.lastIndex) }
+            },
+        )
+    }
 }
 
 @Composable
 private fun ChatTimelineList(
-    timeline: List<ChatTimelineItem>,
+    peerOs: String?,
+    rows: List<TimelineDisplayRow>,
     listState: androidx.compose.foundation.lazy.LazyListState,
-    isNearBottom: Boolean,
-    unseenCount: Int,
     nowMs: Long,
     estimator: TransferRateEstimator,
     sentImageUris: Map<String, List<String>>,
+    thumbIndexReady: Boolean,
     settings: AppSettings,
     copy: UiCopy,
-    modifier: Modifier,
-    onScrollBottom: () -> Unit,
     onAccept: (String, Boolean) -> Unit,
     onReject: (String) -> Unit,
     onCancel: (String) -> Unit,
@@ -664,31 +775,28 @@ private fun ChatTimelineList(
     onViewAllFiles: (TransferSnapshot) -> Unit,
     onPreviewImage: (PreviewImageItem) -> Unit,
     onChangeFolder: () -> Unit,
+    onDeleteChat: (String) -> Unit,
     onCopiedText: () -> Unit,
 ) {
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val bubbleMax = maxWidth * BUBBLE_WIDTH_RATIO
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            itemsIndexed(timeline, key = { _, item -> item.key }) { index, item ->
+            items(
+                items = rows,
+                key = { row -> row.item.key },
+                contentType = { row -> timelineContentType(row.item) },
+            ) { row ->
                 TimelineRow(
-                    item, timeline.getOrNull(index - 1)?.timestampMs, nowMs, estimator, sentImageUris,
+                    peerOs, row, nowMs, estimator, sentImageUris, thumbIndexReady,
                     settings, copy, bubbleMax, onAccept, onReject, onCancel, onPause, onResume, onResend, canResend,
-                    onOpenFile, onShareFile, onViewAllFiles, onPreviewImage, onChangeFolder, onCopiedText,
+                    onOpenFile, onShareFile, onViewAllFiles, onPreviewImage, onChangeFolder, onDeleteChat, onCopiedText,
                 )
             }
-        }
-        if (!isNearBottom && timeline.size > 3) {
-            ScrollToBottomPill(
-                unseenCount = unseenCount,
-                label = copy.scrollToBottomLabel,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-                onClick = onScrollBottom,
-            )
         }
     }
 }
@@ -724,7 +832,10 @@ private fun rememberAutoScrollState(
     LaunchedEffect(timeline.lastOrNull()?.key, timeline.size) {
         val lastItem = timeline.lastOrNull()
         val isOwn = isOutgoingTimelineItem(lastItem)
-        if (prevSize == 0 || isNearBottom || isOwn) {
+        if (prevSize == 0) {
+            listState.scrollToItem(timeline.lastIndex)
+            unseenBelow.intValue = 0
+        } else if (isNearBottom || isOwn) {
             listState.animateScrollToItem(timeline.lastIndex)
             unseenBelow.intValue = 0
         } else if (timeline.size > prevSize) {
@@ -785,11 +896,12 @@ private fun ScrollToBottomPill(
 
 @Composable
 private fun TimelineRow(
-    item: ChatTimelineItem,
-    prevMs: Long?,
+    peerOs: String?,
+    row: TimelineDisplayRow,
     nowMs: Long,
     estimator: TransferRateEstimator,
     sentImageUris: Map<String, List<String>>,
+    thumbIndexReady: Boolean,
     settings: AppSettings,
     copy: UiCopy,
     maxWidth: Dp,
@@ -805,12 +917,14 @@ private fun TimelineRow(
     onViewAllFiles: (TransferSnapshot) -> Unit,
     onPreviewImage: (PreviewImageItem) -> Unit,
     onChangeFolder: () -> Unit,
+    onDeleteChat: (String) -> Unit,
     onCopiedText: () -> Unit,
 ) {
+    val item = row.item
     Column {
-        if (item.timestampMs > 0L && needsSeparator(prevMs?.takeIf { it > 0L }, item.timestampMs)) {
+        if (row.separator != null) {
             Text(
-                text = separatorText(item.timestampMs, nowMs, copy),
+                text = row.separator,
                 style = MaterialTheme.typography.bodySmall,
                 color = Teleport.tokens.textMuted,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -818,7 +932,16 @@ private fun TimelineRow(
             )
         }
         when (item) {
-            is ChatTimelineItem.Message -> TextBubble(item.entry, maxWidth, copy, onCopiedText)
+            is ChatTimelineItem.Message ->
+                TextBubble(
+                    entry = item.entry,
+                    peerOs = peerOs,
+                    accentColor = settings.accentColor,
+                    maxWidth = maxWidth,
+                    copy = copy,
+                    onDelete = { onDeleteChat(item.entry.msgId) },
+                    onCopied = onCopiedText,
+                )
             is ChatTimelineItem.Transfer -> {
                 val s = item.snapshot
                 val active = s.status == TransferStatus.TRANSFERRING
@@ -827,6 +950,7 @@ private fun TimelineRow(
                 TransferBubble(
                     snapshot = s,
                     sentImageUris = sentImageUris[s.transferId].orEmpty(),
+                    thumbIndexReady = thumbIndexReady,
                     rate = rate,
                     eta = eta,
                     settings = settings,
@@ -854,10 +978,10 @@ private const val TICK_MS = 1000L
 private const val BUBBLE_WIDTH_RATIO = 0.84f
 private val URL_REGEX = Regex("""https?://[^\s<>()]+""")
 
-/** Hình bong bóng: bo `RADIUS_BUBBLE`, góc đuôi `RADIUS_BUBBLE_TAIL` (dưới phải tin gửi, dưới trái tin nhận). */
+/** Hình bong bóng truyền file bo mềm hiện đại (20 dp, đuôi 8 dp), đồng bộ với bong bóng tin nhắn dạng viên thuốc. */
 private fun bubbleShape(outgoing: Boolean): RoundedCornerShape {
-    val r = TeleportDimens.RadiusBubble
-    val tail = TeleportDimens.RadiusBubbleTail
+    val r = TeleportDimens.MobileRadiusBubble
+    val tail = TeleportDimens.MobileRadiusBubbleTail
     return if (outgoing) {
         RoundedCornerShape(topStart = r, topEnd = r, bottomEnd = tail, bottomStart = r)
     } else {
@@ -866,63 +990,214 @@ private fun bubbleShape(outgoing: Boolean): RoundedCornerShape {
 }
 
 private const val MAX_COLLAPSED_MESSAGE_LINES = 12
+private val PILL_BUBBLE_SHAPE = RoundedCornerShape(20.dp)
+
+private data class TextBubblePalette(
+    val bg: Color,
+    val text: Color,
+    val link: Color,
+    val showBorder: Boolean,
+)
+
+@Composable
+private fun resolveTextBubblePalette(
+    outgoing: Boolean,
+    accentColor: String,
+): TextBubblePalette {
+    val t = Teleport.tokens
+    val warmMonoOut = outgoing && t.isDark && accentColor == AppSettings.ACCENT_GRAPHITE
+    return TextBubblePalette(
+        bg =
+            when {
+                warmMonoOut -> t.text
+                outgoing -> t.bubbleOut
+                else -> t.bubbleIn
+            },
+        text = if (warmMonoOut) t.surface else t.text,
+        link = if (warmMonoOut) t.surface.copy(alpha = 0.78f) else t.accentText,
+        showBorder = !outgoing && !t.isDark,
+    )
+}
+
+private fun fullTimestampLabel(
+    timestampMs: Long,
+    isEn: Boolean,
+): String {
+    if (timestampMs <= 0L) return ""
+    val cal = Calendar.getInstance().apply { timeInMillis = timestampMs }
+    val clock = clockText(timestampMs)
+    val day = cal.get(Calendar.DAY_OF_MONTH)
+    val month = cal.get(Calendar.MONTH) + 1
+    val year = cal.get(Calendar.YEAR)
+    return if (isEn) "$clock · $day/$month/$year" else "$clock · $day Tháng $month, $year"
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TextBubble(
     entry: ChatEntry,
+    peerOs: String?,
+    accentColor: String,
     maxWidth: Dp,
     copy: UiCopy,
+    onDelete: () -> Unit,
     onCopied: () -> Unit,
 ) {
-    val t = Teleport.tokens
     val clipboard = LocalClipboardManager.current
-    val shape = bubbleShape(entry.outgoing)
-    var expanded by remember(entry.msgId) { mutableStateOf(false) }
-    var hasOverflow by remember(entry.msgId) { mutableStateOf(false) }
+    val palette = resolveTextBubblePalette(entry.outgoing, accentColor)
+    var showMeta by remember(entry.msgId) { mutableStateOf(false) }
+    var showMenu by remember(entry.msgId) { mutableStateOf(false) }
     val copyAction = {
         clipboard.setText(AnnotatedString(entry.text))
         onCopied()
     }
-    Box(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        contentAlignment = if (entry.outgoing) Alignment.CenterEnd else Alignment.CenterStart,
+        horizontalAlignment = if (entry.outgoing) Alignment.End else Alignment.Start,
     ) {
-        Column(
-            modifier =
-                Modifier
-                    .widthIn(max = maxWidth)
-                    .clip(shape)
-                    .background(if (entry.outgoing) t.bubbleOut else t.bubbleIn)
-                    .then(if (entry.outgoing) Modifier else Modifier.border(TeleportDimens.Hairline, t.border, shape))
-                    .combinedClickable(onClickLabel = copy.copyLabel, onLongClick = copyAction, onClick = {})
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            LinkableMessageText(
-                text = entry.text,
-                maxLines = if (expanded) Int.MAX_VALUE else MAX_COLLAPSED_MESSAGE_LINES,
-                onOverflowDetected = { hasOverflow = true },
-            )
-            if (hasOverflow || expanded) {
-                Text(
-                    text = if (expanded) copy.showLessLabel else copy.showMoreLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = t.accentText,
-                    modifier =
-                        Modifier
-                            .padding(top = 6.dp)
-                            .clip(RoundedCornerShape(TeleportDimens.RadiusControl))
-                            .clickable(role = Role.Button) { expanded = !expanded }
-                            .padding(vertical = 2.dp),
-                )
+            if (!entry.outgoing) {
+                DeviceAvatar(os = peerOs, online = null, size = 28.dp)
             }
-            Spacer(Modifier.height(4.dp))
-            TextBubbleFooter(
-                timestampMs = entry.timestampMs,
-                queuedLabel = if (entry.status == ChatEntry.STATUS_QUEUED) copy.msgQueuedLabel else null,
-                copyLabel = copy.copyLabel,
-                onCopy = copyAction,
+            Box {
+                TextBubbleBody(
+                    entry = entry,
+                    palette = palette,
+                    maxWidth = if (entry.outgoing) maxWidth else maxWidth - 36.dp,
+                    copy = copy,
+                    onTap = { showMeta = !showMeta },
+                    onLongPress = { showMenu = true },
+                )
+                if (showMenu) {
+                    MessageContextMenu(
+                        expanded = true,
+                        copy = copy,
+                        onDismiss = { showMenu = false },
+                        onCopy = {
+                            showMenu = false
+                            copyAction()
+                        },
+                        onDelete = {
+                            showMenu = false
+                            onDelete()
+                        },
+                    )
+                }
+            }
+        }
+        val queuedLabel = if (entry.status == ChatEntry.STATUS_QUEUED) copy.msgQueuedLabel else null
+        if (showMeta || !queuedLabel.isNullOrBlank()) {
+            TextBubbleMetaRow(
+                outgoing = entry.outgoing,
+                timestampText = fullTimestampLabel(entry.timestampMs, copy.settingsTitle == "Settings"),
+                queuedLabel = queuedLabel,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MessageContextMenu(
+    expanded: Boolean,
+    copy: UiCopy,
+    onDismiss: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val t = Teleport.tokens
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(TeleportDimens.MobileRadiusInner),
+        containerColor = t.surfaceRaised,
+        border = BorderStroke(TeleportDimens.Hairline, t.border),
+        shadowElevation = 6.dp,
+    ) {
+        DropdownMenuItem(
+            text = { Text(text = copy.copyLabel, style = MaterialTheme.typography.bodyMedium, color = t.text) },
+            leadingIcon = {
+                Icon(
+                    painter = painterResource(R.drawable.ic_copy),
+                    contentDescription = null,
+                    tint = t.text,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            onClick = onCopy,
+        )
+        HorizontalDivider(color = t.border, modifier = Modifier.padding(horizontal = 12.dp))
+        DropdownMenuItem(
+            text = {
+                Text(text = copy.deleteMessageLabel, style = MaterialTheme.typography.bodyMedium, color = t.danger)
+            },
+            leadingIcon = {
+                Icon(
+                    painter = painterResource(R.drawable.ic_delete),
+                    contentDescription = null,
+                    tint = t.danger,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            onClick = onDelete,
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TextBubbleBody(
+    entry: ChatEntry,
+    palette: TextBubblePalette,
+    maxWidth: Dp,
+    copy: UiCopy,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val t = Teleport.tokens
+    var expanded by remember(entry.msgId) { mutableStateOf(false) }
+    var hasOverflow by remember(entry.msgId) { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier =
+            Modifier
+                .widthIn(max = maxWidth)
+                .background(palette.bg, PILL_BUBBLE_SHAPE)
+                .then(
+                    if (palette.showBorder) {
+                        Modifier.border(TeleportDimens.Hairline, t.border, PILL_BUBBLE_SHAPE)
+                    } else {
+                        Modifier
+                    },
+                )
+                .combinedClickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    onClickLabel = copy.copyLabel,
+                    onLongClick = onLongPress,
+                    onClick = onTap,
+                )
+                .padding(horizontal = 15.dp, vertical = 9.dp),
+    ) {
+        LinkableMessageText(
+            text = entry.text,
+            textColor = palette.text,
+            linkColor = palette.link,
+            maxLines = if (expanded) Int.MAX_VALUE else MAX_COLLAPSED_MESSAGE_LINES,
+            onOverflowDetected = { hasOverflow = true },
+        )
+        if (hasOverflow || expanded) {
+            Text(
+                text = if (expanded) copy.showLessLabel else copy.showMoreLabel,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.link,
+                modifier =
+                    Modifier
+                        .padding(top = 4.dp)
+                        .clickable(role = Role.Button) { expanded = !expanded },
             )
         }
     }
@@ -931,15 +1206,33 @@ private fun TextBubble(
 @Composable
 private fun LinkableMessageText(
     text: String,
+    textColor: Color = Teleport.tokens.text,
+    linkColor: Color = Teleport.tokens.accentText,
     maxLines: Int = Int.MAX_VALUE,
     onOverflowDetected: () -> Unit = {},
 ) {
-    val t = Teleport.tokens
-    val annotated = remember(text, t.accentText) { buildLinkAnnotatedString(text, t.accentText) }
+    val hasUrl =
+        remember(text) {
+            text.contains("http://", ignoreCase = true) || text.contains("https://", ignoreCase = true)
+        }
+    if (!hasUrl) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyLarge,
+            color = textColor,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { layout ->
+                if (layout.hasVisualOverflow) onOverflowDetected()
+            },
+        )
+        return
+    }
+    val annotated = remember(text, linkColor) { buildLinkAnnotatedString(text, linkColor) }
     Text(
         text = annotated,
         style = MaterialTheme.typography.bodyLarge,
-        color = t.text,
+        color = textColor,
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
         onTextLayout = { layout ->
@@ -950,7 +1243,7 @@ private fun LinkableMessageText(
 
 private fun buildLinkAnnotatedString(
     text: String,
-    linkColor: androidx.compose.ui.graphics.Color,
+    linkColor: Color,
 ): AnnotatedString =
     buildAnnotatedString {
         append(text)
@@ -968,34 +1261,22 @@ private fun buildLinkAnnotatedString(
     }
 
 @Composable
-private fun TextBubbleFooter(
-    timestampMs: Long,
+private fun TextBubbleMetaRow(
+    outgoing: Boolean,
+    timestampText: String,
     queuedLabel: String?,
-    copyLabel: String,
-    onCopy: () -> Unit,
 ) {
     val t = Teleport.tokens
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (timestampMs > 0L) {
-            Text(text = clockText(timestampMs), style = MaterialTheme.typography.labelSmall, color = t.textMuted)
+    Row(
+        modifier = Modifier.padding(start = if (outgoing) 0.dp else 36.dp, top = 3.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (timestampText.isNotBlank()) {
+            Text(text = timestampText, style = MaterialTheme.typography.labelSmall, color = t.textMuted)
         }
         if (!queuedLabel.isNullOrBlank()) {
-            ToneText(text = "· $queuedLabel", tone = Tone.WARNING, style = MaterialTheme.typography.labelSmall)
-        }
-        Box(
-            modifier =
-                Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onCopy),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_copy),
-                contentDescription = copyLabel,
-                tint = t.textMuted,
-                modifier = Modifier.size(16.dp),
-            )
+            ToneText(text = queuedLabel, tone = Tone.WARNING, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -1008,6 +1289,7 @@ private fun TextBubbleFooter(
 private fun TransferBubble(
     snapshot: TransferSnapshot,
     sentImageUris: List<String>,
+    thumbIndexReady: Boolean,
     rate: Double,
     eta: Long?,
     settings: AppSettings,
@@ -1026,66 +1308,300 @@ private fun TransferBubble(
     onPreviewImage: (PreviewImageItem) -> Unit,
     onChangeFolder: () -> Unit,
 ) {
-    val t = Teleport.tokens
     val outgoing = snapshot.direction == Direction.SEND
-    val offer = !outgoing && snapshot.status == TransferStatus.WAITING
-    val shape = bubbleShape(outgoing)
-    val bg = if (outgoing) t.bubbleOut else t.bubbleIn
-    val borderColor =
-        when {
-            offer -> t.accentStrong
-            outgoing -> bg
-            else -> t.border
+    val cachedUris =
+        remember(snapshot.transferId, sentImageUris, thumbIndexReady) {
+            sentImageUris.ifEmpty { ThumbnailCache.getCachedTransferThumbnailsSync(snapshot.transferId) }
         }
-    val borderWidth = if (offer) TeleportDimens.PrimaryBorder else TeleportDimens.Hairline
-    val tone = statusTone(snapshot.status)
-    val singleImagePreview = resolveSingleImagePreview(snapshot, sentImageUris)
-    val multiImagePreviews = resolveMultiImagePreviews(snapshot, sentImageUris)
-
+    val singleImagePreview =
+        remember(snapshot.transferId, snapshot.totalFiles, snapshot.exportedFiles, cachedUris) {
+            resolveSingleImagePreview(snapshot, cachedUris)
+        }
     val isDone = snapshot.status == TransferStatus.COMPLETED
 
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = if (outgoing) Alignment.CenterEnd else Alignment.CenterStart,
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .widthIn(min = 216.dp, max = maxWidth)
-                    .clip(shape)
-                    .background(bg)
-                    .border(borderWidth, borderColor, shape)
-                    .padding(10.dp),
+    // Ảnh đơn đã hoàn tất hiển thị thẻ ảnh tối giản (không bày tên file dài; giữ lâu để xem thời gian)
+    if (isDone && singleImagePreview != null) {
+        val timestampLabel =
+            remember(snapshot.timestampMs, copy.settingsTitle) {
+                fullTimestampLabel(snapshot.timestampMs, copy.settingsTitle == "Settings")
+            }
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = if (outgoing) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
-            TransferBubbleHeader(
-                snapshot, settings.language, offer, copy, singleImagePreview,
-                onPreviewImage, onPause, onResume, onCancel,
+            CleanPhotoBubble(
+                uriString = singleImagePreview.uriString,
+                timestampLabel = timestampLabel,
+                onClick = { onPreviewImage(singleImagePreview) },
             )
-            if (multiImagePreviews.size >= 2) {
-                Spacer(Modifier.height(7.dp))
-                ImageThumbStrip(
-                    uriStrings = multiImagePreviews.map { it.uriString },
-                    onClickIndex = { idx -> multiImagePreviews.getOrNull(idx)?.let(onPreviewImage) },
+        }
+        return
+    }
+
+    val multiImagePreviews =
+        remember(snapshot.transferId, snapshot.totalFiles, snapshot.exportedFiles, cachedUris) {
+            resolveMultiImagePreviews(snapshot, cachedUris)
+        }
+    TransferBubbleCard(
+        snapshot, outgoing, singleImagePreview, multiImagePreviews,
+        rate, eta, settings, copy, maxWidth, canResend,
+        onAccept, onReject, onCancel, onPause, onResume, onResend,
+        onOpenFile, onShareFile, onViewAllFiles, onPreviewImage, onChangeFolder,
+    )
+}
+
+private data class SideActionState(
+    val showMulti: Boolean,
+    val firstFile: ExportedFile?,
+) {
+    val visible: Boolean get() = showMulti || firstFile != null
+}
+
+private fun resolveSideActionState(
+    snapshot: TransferSnapshot,
+    outgoing: Boolean,
+    offer: Boolean,
+    isDone: Boolean,
+): SideActionState {
+    if (offer) return SideActionState(false, null)
+    val openable = snapshot.exportedFiles.filter { it.location.startsWith(CONTENT_URI_PREFIX) }
+    val multi = snapshot.totalFiles > 1 && (snapshot.files.isNotEmpty() || openable.isNotEmpty())
+    val singleFile = if (!multi && !outgoing && isDone) openable.firstOrNull() else null
+    return SideActionState(multi, singleFile)
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TransferBubbleCard(
+    snapshot: TransferSnapshot,
+    outgoing: Boolean,
+    singleImagePreview: PreviewImageItem?,
+    multiImagePreviews: List<PreviewImageItem>,
+    rate: Double,
+    eta: Long?,
+    settings: AppSettings,
+    copy: UiCopy,
+    maxWidth: Dp,
+    canResend: Boolean,
+    onAccept: (alwaysAcceptFromPeer: Boolean) -> Unit,
+    onReject: () -> Unit,
+    onCancel: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onResend: () -> Unit,
+    onOpenFile: (ExportedFile) -> Unit,
+    onShareFile: (ExportedFile) -> Unit,
+    onViewAllFiles: () -> Unit,
+    onPreviewImage: (PreviewImageItem) -> Unit,
+    onChangeFolder: () -> Unit,
+) {
+    val offer = !outgoing && snapshot.status == TransferStatus.WAITING
+    val style =
+        resolveBubbleVisuals(outgoing, offer, snapshot.status in ERROR_TRANSFER_STATUSES, settings.accentColor)
+    val tone = statusTone(snapshot.status)
+    val isDone = snapshot.status == TransferStatus.COMPLETED
+    val hasGrid = multiImagePreviews.size >= 2
+    val side = resolveSideActionState(snapshot, outgoing, offer, isDone)
+    var showTimestamp by remember(snapshot.transferId) { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (outgoing && side.visible) {
+                TransferSideIcons(
+                    snapshot.totalFiles,
+                    side.firstFile,
+                    side.showMulti,
+                    copy,
+                    onOpenFile,
+                    onShareFile,
+                    onViewAllFiles,
                 )
             }
-            if (showsProgressBar(snapshot.status)) {
-                Spacer(Modifier.height(7.dp))
-                TransferBubbleProgress(snapshot, tone)
+            TransferBubbleSurface(
+                snapshot, outgoing, offer, isDone, hasGrid, style, tone, singleImagePreview, multiImagePreviews,
+                rate, eta, settings, copy, if (side.visible) maxWidth - 44.dp else maxWidth, canResend,
+                onLongPress = { showTimestamp = !showTimestamp },
+                onAccept, onReject, onCancel, onPause, onResume, onResend, onPreviewImage, onChangeFolder,
+            )
+            if (!outgoing && side.visible) {
+                TransferSideIcons(
+                    snapshot.totalFiles,
+                    side.firstFile,
+                    side.showMulti,
+                    copy,
+                    onOpenFile,
+                    onShareFile,
+                    onViewAllFiles,
+                )
             }
-            if (!isDone) {
-                Spacer(Modifier.height(5.dp))
-                TransferBubbleStatus(snapshot, tone, rate, eta, settings, copy)
-            }
-            if (snapshot.totalFiles > 1 && multiImagePreviews.size < 2) {
-                MultiFileSummaryLine(snapshot, copy)
-            }
+        }
+        if (showTimestamp) TransferBubbleTimestamp(snapshot.timestampMs, copy.settingsTitle == "Settings")
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TransferBubbleSurface(
+    snapshot: TransferSnapshot,
+    outgoing: Boolean,
+    offer: Boolean,
+    isDone: Boolean,
+    hasGrid: Boolean,
+    style: BubbleVisuals,
+    tone: Tone,
+    singleImagePreview: PreviewImageItem?,
+    multiImagePreviews: List<PreviewImageItem>,
+    rate: Double,
+    eta: Long?,
+    settings: AppSettings,
+    copy: UiCopy,
+    maxWidth: Dp,
+    canResend: Boolean,
+    onLongPress: () -> Unit,
+    onAccept: (Boolean) -> Unit,
+    onReject: () -> Unit,
+    onCancel: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onResend: () -> Unit,
+    onPreviewImage: (PreviewImageItem) -> Unit,
+    onChangeFolder: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier =
+            Modifier
+                .widthIn(min = if (isDone) 0.dp else 200.dp, max = maxWidth)
+                .background(style.bg, style.shape)
+                .border(style.borderWidth, style.borderColor, style.shape)
+                .combinedClickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    onClick = {},
+                    onLongClick = onLongPress,
+                )
+                .padding(if (hasGrid) 8.dp else 10.dp),
+    ) {
+        val inlineSize = hasGrid || (isDone && snapshot.totalFiles > 1)
+        TransferBubbleHeader(
+            snapshot, settings.language, offer, inlineSize, style.invertedText, copy, singleImagePreview,
+            onPreviewImage, onPause, onResume, onCancel,
+        )
+        if (hasGrid) {
+            Spacer(Modifier.height(6.dp))
+            val gridUris = remember(multiImagePreviews) { multiImagePreviews.map { it.uriString } }
+            ImageMediaGrid(
+                uriStrings = gridUris,
+                totalPhotoCount = snapshot.totalFiles,
+                onClickIndex = { idx -> multiImagePreviews.getOrNull(idx)?.let(onPreviewImage) },
+            )
+        }
+        if (showsProgressBar(snapshot.status)) {
+            Spacer(Modifier.height(7.dp))
+            TransferBubbleProgress(snapshot, tone)
+        }
+        if (!isDone) {
+            Spacer(Modifier.height(5.dp))
+            TransferBubbleStatus(snapshot, tone, rate, eta, settings, copy)
+        }
+        if (offer && snapshot.totalFiles > 1 && !hasGrid) MultiFileSummaryLine(snapshot, copy)
+        if (!isDone || offer || canResend) {
             TransferBubbleActions(
                 snapshot, outgoing, offer, canResend, settings, copy,
-                onAccept, onReject, onResend, onOpenFile, onShareFile, onViewAllFiles, onChangeFolder,
+                onAccept, onReject, onResend, onChangeFolder,
             )
         }
     }
 }
+
+@Composable
+private fun TransferSideIcons(
+    totalFiles: Int,
+    firstFile: ExportedFile?,
+    multi: Boolean,
+    copy: UiCopy,
+    onOpenFile: (ExportedFile) -> Unit,
+    onShareFile: (ExportedFile) -> Unit,
+    onViewAllFiles: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (multi) {
+            BubbleIconAction(
+                icon = R.drawable.ic_more_horizontal,
+                contentDescription = String.format(Locale.US, copy.viewAllFilesTemplate, totalFiles),
+                onClick = onViewAllFiles,
+            )
+        } else if (firstFile != null) {
+            BubbleIconAction(
+                icon = R.drawable.ic_folder_open,
+                contentDescription = copy.openFileLabel,
+                onClick = { onOpenFile(firstFile) },
+            )
+            BubbleIconAction(
+                icon = R.drawable.ic_share_android,
+                contentDescription = copy.shareLabel,
+                onClick = { onShareFile(firstFile) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransferBubbleTimestamp(
+    timestampMs: Long,
+    isEn: Boolean,
+) {
+    val ts = fullTimestampLabel(timestampMs, isEn)
+    if (ts.isNotBlank()) {
+        ToneText(
+            text = ts,
+            tone = Tone.MUTED,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(top = 3.dp, start = 6.dp, end = 6.dp),
+        )
+    }
+}
+
+private data class BubbleVisuals(
+    val shape: RoundedCornerShape,
+    val bg: Color,
+    val borderColor: Color,
+    val borderWidth: Dp,
+    val invertedText: Boolean = false,
+)
+
+@Composable
+private fun resolveBubbleVisuals(
+    outgoing: Boolean,
+    offer: Boolean,
+    isError: Boolean,
+    accentColor: String,
+): BubbleVisuals {
+    val t = Teleport.tokens
+    val warmMonoOut = outgoing && !isError && t.isDark && accentColor == AppSettings.ACCENT_GRAPHITE
+    val bg =
+        when {
+            isError -> t.dangerBg
+            warmMonoOut -> t.text
+            outgoing -> t.bubbleOut
+            else -> t.bubbleIn
+        }
+    val borderColor =
+        when {
+            offer -> t.accentStrong
+            isError -> t.danger
+            outgoing -> bg
+            else -> t.border
+        }
+    val borderWidth = if (offer || isError) TeleportDimens.PrimaryBorder else TeleportDimens.Hairline
+    return BubbleVisuals(bubbleShape(outgoing), bg, borderColor, borderWidth, invertedText = warmMonoOut)
+}
+
+private val ERROR_TRANSFER_STATUSES =
+    setOf(TransferStatus.FAILED, TransferStatus.CANCELLED, TransferStatus.REJECTED)
 
 @Composable
 private fun MultiFileSummaryLine(
@@ -1125,12 +1641,14 @@ private fun resolveSingleImagePreview(
     if (exported != null) {
         return PreviewImageItem(exported.location, exported.displayName, exported, snapshot.transferId)
     }
-    val sentUri = sentImageUris.firstOrNull { it.startsWith(CONTENT_URI_PREFIX) }
+    val sentUri = sentImageUris.firstOrNull { isPreviewableUri(it) }
     if (sentUri != null) {
         return PreviewImageItem(sentUri, snapshot.currentFileName, null, snapshot.transferId)
     }
     return null
 }
+
+private fun isPreviewableUri(uri: String): Boolean = uri.startsWith(CONTENT_URI_PREFIX) || uri.startsWith("file://")
 
 private fun resolveMultiImagePreviews(
     snapshot: TransferSnapshot,
@@ -1142,7 +1660,7 @@ private fun resolveMultiImagePreviews(
     val exportedImages =
         snapshot.exportedFiles
             .filter {
-                it.location.startsWith(CONTENT_URI_PREFIX) && fileKindFor(it.displayName, 1) == FileKind.IMAGE
+                isPreviewableUri(it.location) && fileKindFor(it.displayName, 1) == FileKind.IMAGE
             }
             .map { PreviewImageItem(it.location, it.displayName, it, snapshot.transferId) }
     if (exportedImages.size >= 2) {
@@ -1151,7 +1669,7 @@ private fun resolveMultiImagePreviews(
     val sentImages =
         sentImageUris.mapIndexedNotNull { idx, uri ->
             val name = snapshot.files.getOrNull(idx)?.name ?: snapshot.currentFileName
-            val isImg = uri.startsWith(CONTENT_URI_PREFIX) && fileKindFor(name, 1) == FileKind.IMAGE
+            val isImg = isPreviewableUri(uri) && fileKindFor(name, 1) == FileKind.IMAGE
             if (isImg) PreviewImageItem(uri, name, null, snapshot.transferId) else null
         }
     return if (sentImages.size >= 2) sentImages else emptyList()
@@ -1162,6 +1680,8 @@ private fun TransferBubbleHeader(
     snapshot: TransferSnapshot,
     language: String,
     offer: Boolean,
+    inlineSize: Boolean,
+    invertedText: Boolean,
     copy: UiCopy,
     singleImagePreview: PreviewImageItem?,
     onPreviewImage: (PreviewImageItem) -> Unit,
@@ -1170,33 +1690,48 @@ private fun TransferBubbleHeader(
     onCancel: () -> Unit,
 ) {
     val t = Teleport.tokens
-    val kind = fileKindFor(snapshot.currentFileName, snapshot.totalFiles)
+    val fg = if (invertedText) t.surface else t.text
+    val muted = if (invertedText) t.surface.copy(alpha = 0.68f) else t.textMuted
+    val kind =
+        remember(
+            snapshot.currentFileName,
+            snapshot.totalFiles,
+        ) { fileKindFor(snapshot.currentFileName, snapshot.totalFiles) }
     val title =
-        if (snapshot.totalFiles > 1) {
-            formatFileCount(copy, snapshot.totalFiles)
-        } else {
-            shortenMiddle(snapshot.currentFileName)
+        remember(snapshot.currentFileName, snapshot.totalFiles, copy) {
+            if (snapshot.totalFiles > 1) {
+                formatFileCount(copy, snapshot.totalFiles)
+            } else {
+                shortenMiddle(snapshot.currentFileName)
+            }
         }
-    val sizeText = formatByteSize(snapshot.totalBytes, language)
-    val subtitleText =
-        if (snapshot.timestampMs > 0L) "$sizeText · ${clockText(snapshot.timestampMs)}" else sizeText
+    val sizeText = remember(snapshot.totalBytes, language) { formatByteSize(snapshot.totalBytes, language) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TransferHeaderLeading(kind, singleImagePreview, onPreviewImage)
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f, fill = false)) {
+        TransferHeaderLeading(kind, singleImagePreview, fg, onPreviewImage)
+        Spacer(Modifier.width(8.dp))
+        if (inlineSize) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = t.text,
+                color = fg,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            ToneText(
-                text = subtitleText,
-                tone = Tone.MUTED,
-                style = MaterialTheme.typography.bodySmall,
-            )
+            Spacer(Modifier.width(8.dp))
+            Text(text = sizeText, style = MaterialTheme.typography.bodySmall, color = muted)
+        } else {
+            Column(modifier = Modifier.weight(1f, fill = false)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(text = sizeText, style = MaterialTheme.typography.bodySmall, color = muted)
+            }
         }
         if (snapshot.status == TransferStatus.TRANSFERRING && !offer) {
             IconAction(R.drawable.ic_pause, copy.pauseLabel, onClick = onPause)
@@ -1213,6 +1748,7 @@ private fun TransferBubbleHeader(
 private fun TransferHeaderLeading(
     kind: FileKind,
     singleImagePreview: PreviewImageItem?,
+    iconTint: Color,
     onPreviewImage: (PreviewImageItem) -> Unit,
 ) {
     if (singleImagePreview != null) {
@@ -1225,7 +1761,7 @@ private fun TransferHeaderLeading(
         Icon(
             painter = painterResource(kind.icon),
             contentDescription = null,
-            tint = Teleport.tokens.text,
+            tint = iconTint,
             modifier = Modifier.size(20.dp),
         )
     }
@@ -1288,28 +1824,14 @@ private fun TransferBubbleActions(
     onAccept: (Boolean) -> Unit,
     onReject: () -> Unit,
     onResend: () -> Unit,
-    onOpenFile: (ExportedFile) -> Unit,
-    onShareFile: (ExportedFile) -> Unit,
-    onViewAllFiles: () -> Unit,
     onChangeFolder: () -> Unit,
 ) {
     if (offer) {
         OfferBubbleControls(snapshot.transferId, settings, copy, onChangeFolder, onReject, onAccept)
         return
     }
-    val openableFiles = snapshot.exportedFiles.filter { it.location.startsWith(CONTENT_URI_PREFIX) }
-    val showMulti = snapshot.totalFiles > 1 && (snapshot.files.isNotEmpty() || openableFiles.isNotEmpty())
     val showResend = outgoing && canResend && isResendableStatus(snapshot.status)
     when {
-        showMulti -> {
-            MultiFilesActionButton(snapshot.totalFiles, copy, onViewAllFiles)
-            if (showResend) {
-                Spacer(Modifier.height(6.dp))
-                BubbleActionChip(text = copy.resendLabel, icon = R.drawable.ic_arrow_clockwise, onClick = onResend)
-            }
-        }
-        !outgoing && snapshot.status == TransferStatus.COMPLETED && openableFiles.isNotEmpty() ->
-            SingleFileDoneButtons(openableFiles.first(), copy, onOpenFile, onShareFile)
         !outgoing && snapshot.statusNoteKey == TransferNoteKey.DISK_FULL -> {
             Spacer(Modifier.height(7.dp))
             BubbleActionChip(text = copy.chooseFolderLabel, icon = R.drawable.ic_folder, onClick = onChangeFolder)
@@ -1390,42 +1912,6 @@ private fun OfferBubbleControls(
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         SecondaryButton(text = copy.rejectLabel, onClick = onReject, modifier = Modifier.weight(1f))
         PrimaryButton(text = copy.acceptLabel, onClick = { onAccept(alwaysAccept) }, modifier = Modifier.weight(1f))
-    }
-}
-
-@Composable
-private fun MultiFilesActionButton(
-    totalFiles: Int,
-    copy: UiCopy,
-    onViewAllFiles: () -> Unit,
-) {
-    Spacer(Modifier.height(7.dp))
-    BubbleActionChip(
-        text = String.format(Locale.US, copy.viewAllFilesTemplate, totalFiles),
-        icon = R.drawable.ic_folder_open,
-        onClick = onViewAllFiles,
-    )
-}
-
-@Composable
-private fun SingleFileDoneButtons(
-    file: ExportedFile,
-    copy: UiCopy,
-    onOpenFile: (ExportedFile) -> Unit,
-    onShareFile: (ExportedFile) -> Unit,
-) {
-    Spacer(Modifier.height(7.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        BubbleActionChip(
-            text = copy.openFileLabel,
-            icon = R.drawable.ic_folder_open,
-            onClick = { onOpenFile(file) },
-        )
-        BubbleActionChip(
-            text = copy.shareLabel,
-            icon = R.drawable.ic_share_android,
-            onClick = { onShareFile(file) },
-        )
     }
 }
 
@@ -1519,6 +2005,7 @@ private fun rememberChatAttachLaunchers(
 private fun ChatComposer(
     text: String,
     stagedAttachments: List<StagedAttachment>,
+    accentColor: String,
     copy: UiCopy,
     enabled: Boolean,
     onTextChange: (String) -> Unit,
@@ -1552,7 +2039,6 @@ private fun ChatComposer(
         }
     }
     Column(modifier = Modifier.fillMaxWidth().background(t.surface).navigationBarsPadding()) {
-        HorizontalDivider(color = t.border)
         AttachmentStagingTray(
             items = stagedAttachments,
             copy = copy,
@@ -1562,6 +2048,7 @@ private fun ChatComposer(
         ComposerBarRow(
             text = text,
             hasStaged = stagedAttachments.isNotEmpty(),
+            accentColor = accentColor,
             copy = copy,
             enabled = enabled,
             onOpenAttach = { showAttachSheet = true },
@@ -1583,38 +2070,108 @@ private fun ChatComposer(
     }
 }
 
+private val COMPOSER_PILL_SHAPE = RoundedCornerShape(26.dp)
+
 @Composable
 private fun ComposerBarRow(
     text: String,
     hasStaged: Boolean,
+    accentColor: String,
     copy: UiCopy,
     enabled: Boolean,
     onOpenAttach: () -> Unit,
     onTextChange: (String) -> Unit,
     onSend: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.Bottom,
+    val t = Teleport.tokens
+    val canSend = enabled && (text.isNotBlank() || hasStaged)
+    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(COMPOSER_PILL_SHAPE)
+                    .background(t.surfaceRaised)
+                    .border(TeleportDimens.Hairline, t.border, COMPOSER_PILL_SHAPE)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ComposerAttachButton(copy.attachLabel, enabled, onOpenAttach)
+            ComposerTextField(
+                text = text,
+                hint = copy.messageHint,
+                enabled = enabled,
+                onTextChange = onTextChange,
+                modifier = Modifier.weight(1f),
+            )
+            ComposerSendCircleButton(copy.sendLabel, canSend, accentColor, onSend)
+        }
+    }
+}
+
+@Composable
+private fun ComposerAttachButton(
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val t = Teleport.tokens
+    Box(
+        modifier =
+            Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        IconAction(
-            icon = R.drawable.ic_add,
-            contentDescription = copy.attachLabel,
-            onClick = onOpenAttach,
-            enabled = enabled,
+        Icon(
+            painter = painterResource(R.drawable.ic_add),
+            contentDescription = contentDescription,
+            tint = t.textMuted,
+            modifier = Modifier.size(20.dp),
         )
-        ComposerTextField(
-            text = text,
-            hint = copy.messageHint,
-            enabled = enabled,
-            onTextChange = onTextChange,
-            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-        )
-        PrimaryButton(
-            text = copy.sendLabel,
-            onClick = onSend,
-            enabled = enabled && (text.isNotBlank() || hasStaged),
-            modifier = Modifier.padding(start = 4.dp, end = 4.dp),
+    }
+}
+
+@Composable
+private fun ComposerSendCircleButton(
+    contentDescription: String,
+    canSend: Boolean,
+    accentColor: String,
+    onSend: () -> Unit,
+) {
+    val t = Teleport.tokens
+    val warmMono = t.isDark && accentColor == AppSettings.ACCENT_GRAPHITE
+    val sendBg =
+        if (!canSend) {
+            t.selected
+        } else if (warmMono) {
+            t.text
+        } else {
+            t.accentStrong
+        }
+    val sendTint =
+        if (!canSend) {
+            t.textMuted
+        } else if (warmMono) {
+            t.surface
+        } else {
+            t.surfaceRaised
+        }
+    Box(
+        modifier =
+            Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(sendBg)
+                .clickable(enabled = canSend, role = Role.Button, onClick = onSend),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_arrow_down),
+            contentDescription = contentDescription,
+            tint = sendTint,
+            modifier = Modifier.size(18.dp).rotate(180f),
         )
     }
 }
@@ -1628,7 +2185,6 @@ private fun ComposerTextField(
     modifier: Modifier = Modifier,
 ) {
     val t = Teleport.tokens
-    val shape = RoundedCornerShape(TeleportDimens.RadiusControl)
     BasicTextField(
         value = text,
         onValueChange = onTextChange,
@@ -1636,15 +2192,9 @@ private fun ComposerTextField(
         maxLines = 5,
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = t.text),
         cursorBrush = SolidColor(t.accentStrong),
-        modifier =
-            modifier
-                .heightIn(min = 44.dp)
-                .clip(shape)
-                .background(t.surfaceRaised)
-                .border(TeleportDimens.Hairline, t.borderStrong, shape)
-                .padding(horizontal = 12.dp, vertical = 11.dp),
+        modifier = modifier.heightIn(min = 38.dp).padding(horizontal = 8.dp, vertical = 9.dp),
         decorationBox = { inner ->
-            Box {
+            Box(contentAlignment = Alignment.CenterStart) {
                 if (text.isEmpty()) {
                     Text(text = hint, style = MaterialTheme.typography.bodyLarge, color = t.textMuted)
                 }

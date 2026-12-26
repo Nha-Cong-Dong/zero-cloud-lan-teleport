@@ -60,14 +60,21 @@ fun colorSchemeFor(t: TeleportTokens): ColorScheme {
     )
 }
 
-/** Bo góc M3 theo `RADIUS_*` của bản máy tính. */
+/** Bo góc M3 mềm, hiện đại cho thành phần di động (dialog, bottom sheet, menu...). */
 val TeleportShapes =
     Shapes(
-        extraSmall = RoundedCornerShape(TeleportDimens.RadiusControl),
-        small = RoundedCornerShape(TeleportDimens.RadiusControl),
-        medium = RoundedCornerShape(TeleportDimens.RadiusCard),
-        large = RoundedCornerShape(TeleportDimens.RadiusBlock),
-        extraLarge = RoundedCornerShape(TeleportDimens.RadiusBlock),
+        extraSmall = RoundedCornerShape(TeleportDimens.MobileRadiusThumb),
+        small = RoundedCornerShape(TeleportDimens.MobileRadiusControl),
+        medium = RoundedCornerShape(TeleportDimens.MobileRadiusCard),
+        large = RoundedCornerShape(TeleportDimens.MobileRadiusBlock),
+        extraLarge = RoundedCornerShape(TeleportDimens.MobileRadiusDialog),
+    )
+
+/** Bo góc trên cho các ModalBottomSheet hiện đại. */
+val TeleportSheetShape =
+    RoundedCornerShape(
+        topStart = TeleportDimens.MobileRadiusSheet,
+        topEnd = TeleportDimens.MobileRadiusSheet,
     )
 
 /** Chế độ tối thực tế từ lựa chọn [themeMode] và chế độ hệ thống [systemDark]. */

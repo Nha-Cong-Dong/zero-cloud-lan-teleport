@@ -58,39 +58,52 @@ object ShareIntentParser {
             runCatching {
                 resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }.isSuccess
-        val meta = queryUriNameAndSize(resolver, uri, "file_$index")
-        if (meta.second < 0L) {
-            throw ShareParseException(ShareErrorKind.UNKNOWN_FILE_SIZE, meta.first)
+        val meta = queryUriMeta(resolver, uri, "file_$index")
+        if (meta.size < 0L) {
+            throw ShareParseException(ShareErrorKind.UNKNOWN_FILE_SIZE, meta.name)
         }
-        if (!persisted && meta.second in 1L..MAX_STAGED_SEND_BYTES) {
-            stageNonPersistableUriOrNull(context, uri, meta.first)?.let { return it }
+        if (!persisted && meta.size in 1L..MAX_STAGED_SEND_BYTES) {
+            stageNonPersistableUriOrNull(context, uri, meta.name)?.let { return it }
         }
         return AndroidUriFileSource(
             context = context,
             uri = uri,
-            rawName = meta.first,
-            size = meta.second,
+            rawName = meta.name,
+            size = meta.size,
+            mtimeSec = meta.mtimeMs,
         )
     }
 
-    private fun queryUriNameAndSize(
+    private data class UriMeta(
+        val name: String,
+        val size: Long,
+        val mtimeMs: Long,
+    )
+
+    private fun queryUriMeta(
         resolver: android.content.ContentResolver,
         uri: Uri,
         fallbackName: String,
-    ): Pair<String, Long> {
+    ): UriMeta {
         var displayName = fallbackName
         var fileSize = -1L
+        var mtimeMs = 0L
         try {
             resolver.query(
                 uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                arrayOf(
+                    OpenableColumns.DISPLAY_NAME,
+                    OpenableColumns.SIZE,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                ),
                 null,
                 null,
                 null,
             )?.use { cursor ->
-                val pair = readCursorNameAndSize(cursor, displayName)
-                displayName = pair.first
-                fileSize = pair.second
+                val meta = readCursorMeta(cursor, displayName)
+                displayName = meta.name
+                fileSize = meta.size
+                mtimeMs = meta.mtimeMs
             }
             if (fileSize < 0L) {
                 fileSize = resolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
@@ -98,21 +111,24 @@ object ShareIntentParser {
         } catch (e: SecurityException) {
             throw ShareParseException(ShareErrorKind.PERMISSION_DENIED, displayName, e)
         }
-        return displayName to fileSize
+        val effectiveMtime = if (mtimeMs > 0L) mtimeMs else System.currentTimeMillis()
+        return UriMeta(displayName, fileSize, effectiveMtime)
     }
 
-    private fun readCursorNameAndSize(
+    private fun readCursorMeta(
         cursor: android.database.Cursor,
         fallbackName: String,
-    ): Pair<String, Long> {
+    ): UriMeta {
         if (!cursor.moveToFirst()) {
-            return fallbackName to -1L
+            return UriMeta(fallbackName, -1L, 0L)
         }
         val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
         val name = if (nameIdx >= 0 && !cursor.isNull(nameIdx)) cursor.getString(nameIdx) else fallbackName
         val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
         val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else -1L
-        return name to size
+        val mtimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        val mtimeMs = if (mtimeIdx >= 0 && !cursor.isNull(mtimeIdx)) cursor.getLong(mtimeIdx).coerceAtLeast(0L) else 0L
+        return UriMeta(name, size, mtimeMs)
     }
 
     private fun stageNonPersistableUriOrNull(
@@ -221,7 +237,7 @@ object ShareIntentParser {
                 rawName = rawName,
                 rawRelPath = childRel,
                 size = fileSize,
-                mtimeSec = (lastModMs / MILLIS_PER_SEC).coerceAtLeast(0L),
+                mtimeSec = if (lastModMs > 0L) lastModMs else System.currentTimeMillis(),
                 isDir = false,
             ),
         )
@@ -307,7 +323,6 @@ object ShareIntentParser {
     private const val DEFAULT_CHILD_NAME = "file"
     private const val SEND_STAGING_DIR = "send_staging"
     private const val MAX_STAGED_SEND_BYTES = 32L * 1024L * 1024L
-    private const val MILLIS_PER_SEC = 1_000L
     private val TREE_CHILD_PROJECTION =
         arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,

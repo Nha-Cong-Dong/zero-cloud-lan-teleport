@@ -49,6 +49,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QScrollArea,
     QSlider,
     QToolButton,
@@ -331,11 +332,19 @@ class QuickPreviewDialog(QDialog):
         self.reveal_button.setObjectName("quickPreviewRevealBtn")
         self.reveal_button.clicked.connect(self._handle_reveal)
 
+        self.info_button = IconButton("info", t("Chat", "Thông số ảnh"), self, show_text=False)
+        self.info_button.setObjectName("quickPreviewInfoBtn")
+        self.info_button.setCheckable(True)
+        self.info_button.toggled.connect(self._set_info_visible)
+
+        # Không bày tên file dài lên thanh xem ảnh để giữ trải nghiệm xem ảnh thoáng gọn;
+        # tên file và thông số đầy đủ nằm trong bảng Thông số (nút i hoặc nhấp chuột phải).
         self.name_label = QLabel("", self)
         self.name_label.setObjectName("quickPreviewName")
         self.name_label.setTextFormat(Qt.TextFormat.PlainText)
         self.name_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.name_label.setMinimumWidth(0)
+        self.name_label.setVisible(False)
 
         self.open_button = AnimatedButton(t("Chat", "Mở file"), self, primary=True)
         self.open_button.setObjectName("quickPreviewOpenBtn")
@@ -347,8 +356,33 @@ class QuickPreviewDialog(QDialog):
         top_bar.addWidget(self.rotate_button)
         top_bar.addWidget(self.copy_button)
         top_bar.addWidget(self.reveal_button)
-        top_bar.addWidget(self.name_label, 1)
+        top_bar.addWidget(self.info_button)
+        top_bar.addStretch(1)
+        top_bar.addWidget(self.name_label)
         top_bar.addWidget(self.open_button)
+
+        # ---- Bảng thông số ảnh (ẩn mặc định, bật qua chuột phải hoặc nút i) ----------------------
+        self.info_panel = QFrame(self)
+        self.info_panel.setObjectName("quickPreviewInfoPanel")
+        self.info_panel.setProperty(theme.SURFACE_PROPERTY, "raised")
+        info_lay = QVBoxLayout(self.info_panel)
+        info_lay.setContentsMargins(theme.SPACING[3], theme.SPACING[2], theme.SPACING[3], theme.SPACING[2])
+        info_lay.setSpacing(4)
+        self.info_title_label = QLabel(t("Chat", "Thông số ảnh"), self.info_panel)
+        self.info_title_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.info_title_label.setFont(theme.font_for(theme.TextStyle.SECTION, self.info_title_label.font()))
+        self.info_details_label = QLabel("", self.info_panel)
+        self.info_details_label.setObjectName("quickPreviewInfoDetails")
+        self.info_details_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.info_details_label.setWordWrap(True)
+        self.info_details_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.info_details_label.setProperty(theme.TONE_PROPERTY, "muted")
+        self.info_details_label.setFont(
+            theme.font_for(theme.TextStyle.CAPTION, self.info_details_label.font())
+        )
+        info_lay.addWidget(self.info_title_label)
+        info_lay.addWidget(self.info_details_label)
+        self.info_panel.setVisible(False)
 
         # ---- Vùng ảnh trung tâm + nút Trước / Sau ----------------------------------------------
         self.scroll_area = QScrollArea(self)
@@ -364,6 +398,8 @@ class QuickPreviewDialog(QDialog):
         self.image_label.setProperty(theme.SURFACE_PROPERTY, "raised")
         self.scroll_area.setWidget(self.image_label)
         self.scroll_area.viewport().installEventFilter(self)
+        self.scroll_area.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.scroll_area.customContextMenuRequested.connect(self._open_context_menu)
 
         self.prev_button = QToolButton(self.scroll_area)
         self.prev_button.setObjectName("quickPreviewPrevBtn")
@@ -454,6 +490,7 @@ class QuickPreviewDialog(QDialog):
         root.setSpacing(theme.SPACING[2])
         root.addLayout(top_bar)
         root.addWidget(self.scroll_area, 1)
+        root.addWidget(self.info_panel)
         root.addLayout(bottom_bar)
 
         self._ready = True
@@ -516,9 +553,11 @@ class QuickPreviewDialog(QDialog):
 
     def _sync_current_image(self) -> None:
         t = QCoreApplication.translate
-        title = texts.file_label(self._path.name)
-        self.setWindowTitle(title)
-        self.name_label.setText(title)
+        if len(self._paths) > 1:
+            self.setWindowTitle(f"{t('Chat', 'Xem ảnh')} ({self._index + 1} / {len(self._paths)})")
+        else:
+            self.setWindowTitle(t("Chat", "Xem ảnh"))
+        self.name_label.setText(texts.file_label(self._path.name))
         has_image = not self._source.isNull()
         self.scroll_area.setWidgetResizable(not has_image)
         if has_image:
@@ -552,18 +591,56 @@ class QuickPreviewDialog(QDialog):
         self.set_zoom(self._zoom) if has_image else None
         self._update_pixmap()
 
+    def _set_info_visible(self, visible: bool) -> None:
+        self.info_panel.setVisible(visible)
+        if self.info_button.isChecked() != visible:
+            self.info_button.blockSignals(True)
+            self.info_button.setChecked(visible)
+            self.info_button.blockSignals(False)
+
+    def toggle_info_panel(self) -> None:
+        """Bật/tắt bảng thông số ảnh (tên file, độ phân giải, dung lượng, đường dẫn)."""
+        self._set_info_visible(not self.info_panel.isVisible())
+
+    def _open_context_menu(self, pos: QPoint) -> None:
+        t = QCoreApplication.translate
+        menu = QMenu(self)
+        if not self._source.isNull():
+            menu.addAction(t("Chat", "Sao chép ảnh"), self.copy_image)
+            menu.addAction(t("Chat", "Xoay phải"), self.rotate_clockwise)
+        if self._on_open is not None:
+            menu.addAction(t("Chat", "Mở file"), self._handle_open)
+        if self._on_reveal is not None:
+            menu.addAction(t("Chat", "Hiện trong thư mục"), self._handle_reveal)
+        menu.addSeparator()
+        info_label = (
+            t("Chat", "Ẩn thông số ảnh") if self.info_panel.isVisible() else t("Chat", "Thông số ảnh…")
+        )
+        menu.addAction(info_label, self.toggle_info_panel)
+        menu.exec(self.scroll_area.mapToGlobal(pos))
+
     def _update_meta(self) -> None:
-        parts: list[str] = []
+        t = QCoreApplication.translate
+        # Thanh đáy giữ gọn: chỉ hiện số thứ tự khi xem nhiều ảnh.
+        if len(self._paths) > 1:
+            self.meta_label.setText(f"{self._index + 1} / {len(self._paths)}")
+        else:
+            self.meta_label.setText("")
+
+        # Thông số đầy đủ đặt trong bảng thông số (ẩn mặc định).
+        lines = [f"{t('Chat', 'Tên file')}: {texts.file_label(self._path.name)}"]
+        specs: list[str] = []
         ext = self._path.suffix.lstrip(".").upper()
         if ext:
-            parts.append(ext)
+            specs.append(ext)
         if not self._source.isNull():
-            parts.append(f"{self._source.width()} × {self._source.height()}")
+            specs.append(f"{self._source.width()} × {self._source.height()} px")
         with contextlib.suppress(OSError):
-            parts.append(texts.format_size(self._path.stat().st_size))
-        if len(self._paths) > 1:
-            parts.append(f"{self._index + 1} / {len(self._paths)}")
-        self.meta_label.setText(" · ".join(parts))
+            specs.append(texts.format_size(self._path.stat().st_size))
+        if specs:
+            lines.append(f"{t('Chat', 'Thông số')}: {' · '.join(specs)}")
+        lines.append(f"{t('Chat', 'Đường dẫn')}: {self._path}")
+        self.info_details_label.setText("\n".join(lines))
 
     def _position_nav_buttons(self) -> None:
         if len(self._paths) <= 1:

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import io.github.tungkernel.teleport.app.AndroidDeltaBasisOpener
 import io.github.tungkernel.teleport.app.AndroidTransferWakeGuard
 import io.github.tungkernel.teleport.app.AppSettings
@@ -26,6 +27,7 @@ import io.github.tungkernel.teleport.net.listLocalLanIpv4Addresses
 import io.github.tungkernel.teleport.trust.AndroidKeyStoreWrapper
 import io.github.tungkernel.teleport.trust.IdentityError
 import io.github.tungkernel.teleport.trust.TrustStoreError
+import io.github.tungkernel.teleport.ui.components.ThumbnailCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -328,6 +330,10 @@ class TeleportAppHost private constructor(
         }
     }
 
+    fun deleteChatMessage(msgId: String) {
+        activeNode?.deleteChatMessage(msgId)
+    }
+
     fun sendChat(
         peerDeviceId: String,
         text: String,
@@ -403,6 +409,9 @@ class TeleportAppHost private constructor(
         if (uris.isNotEmpty()) {
             val previewList = uris.take(MAX_TRACKED_PREVIEW_URIS).map { it.toString() }
             _sentImageUris.value = _sentImageUris.value + (transferId to previewList)
+            scope.launch {
+                ThumbnailCache.persistTransferThumbnails(appContext, transferId, uris)
+            }
         }
     }
 
@@ -443,7 +452,16 @@ class TeleportAppHost private constructor(
         activeNode?.setWaitingForPairing(enabled)
     }
 
-    fun suggestedDeviceName(): String = buildDeviceDefaultName()
+    fun suggestedDeviceName(): String {
+        val globalName =
+            runCatching {
+                Settings.Global.getString(appContext.contentResolver, Settings.Global.DEVICE_NAME)?.trim()
+            }.getOrNull()
+        if (!globalName.isNullOrBlank()) {
+            return globalName
+        }
+        return buildDeviceDefaultName()
+    }
 
     fun updateSettings(
         copy: UiCopy? = null,

@@ -487,6 +487,9 @@ class TeleportNode(
         runCatching { updateSettings { stripPeerFromSettings(it, deviceId) } }
     }
 
+    /** Xóa một tin nhắn văn bản cục bộ khỏi lịch sử trò chuyện. */
+    fun deleteChatMessage(msgId: String): Boolean = historyManager.removeChatMessage(msgId)
+
     /** Xóa lịch sử trò chuyện và lượt truyền đã kết thúc của một thiết bị mà vẫn giữ ghép đôi. */
     fun clearHistoryForPeer(deviceId: String) {
         historyManager.removeForPeer(deviceId)

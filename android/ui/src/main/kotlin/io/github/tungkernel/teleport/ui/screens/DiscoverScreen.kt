@@ -96,6 +96,7 @@ import io.github.tungkernel.teleport.ui.osLabel
 import io.github.tungkernel.teleport.ui.parseManualHostPort
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
+import io.github.tungkernel.teleport.ui.theme.TeleportSheetShape
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
@@ -250,7 +251,7 @@ private fun DiscoverQuickActionsRow(
     ) {
         SecondaryButton(
             text = copy.qrScanButtonLabel,
-            icon = R.drawable.ic_search,
+            icon = R.drawable.ic_qr_code,
             onClick = onOpenQrScan,
             modifier = Modifier.weight(1f),
         )
@@ -330,6 +331,7 @@ private fun ManualPairSheet(
     val t = Teleport.tokens
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        shape = TeleportSheetShape,
         containerColor = t.surfaceRaised,
         contentColor = t.text,
     ) {
@@ -360,7 +362,7 @@ private fun ManualPairInputRow(
     onSubmit: () -> Unit,
 ) {
     val t = Teleport.tokens
-    val shape = RoundedCornerShape(TeleportDimens.RadiusControl)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusControl)
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         BasicTextField(
             value = value,
@@ -670,7 +672,7 @@ private fun DeviceCard(
     modifier: Modifier = Modifier,
 ) {
     val t = Teleport.tokens
-    val shape = RoundedCornerShape(TeleportDimens.RadiusBlock)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusBlock)
     val contentTint = if (paired) t.textMuted else t.text
     val contentAlpha = if (paired) PAIRED_CARD_CONTENT_ALPHA else 1f
     // Giữ nền thẻ đục để đường vòng tròn Radar không đâm xuyên qua chữ.
@@ -754,7 +756,7 @@ private fun DiscoveredListRow(
     onClick: () -> Unit,
 ) {
     val t = Teleport.tokens
-    val shape = RoundedCornerShape(TeleportDimens.RadiusCard)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusCard)
     Row(
         modifier =
             Modifier

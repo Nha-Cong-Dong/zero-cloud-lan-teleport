@@ -69,7 +69,7 @@ fun RaisedCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val t = Teleport.tokens
-    val shape = RoundedCornerShape(TeleportDimens.RadiusCard)
+    val shape = RoundedCornerShape(TeleportDimens.MobileRadiusCard)
     val border = BorderStroke(borderWidth, if (borderColor == Color.Unspecified) t.border else borderColor)
     val color = if (containerColor == Color.Unspecified) t.surfaceRaised else containerColor
     if (onClick != null) {
@@ -172,15 +172,15 @@ fun <T> SegmentedControl(
     modifier: Modifier = Modifier,
 ) {
     val t = Teleport.tokens
-    val outer = RoundedCornerShape(TeleportDimens.RadiusControl)
-    val gapDp = 3.dp
+    val outer = RoundedCornerShape(TeleportDimens.MobileRadiusCard)
+    val gapDp = 4.dp
     Layout(
         modifier =
             modifier
                 .clip(outer)
                 .border(TeleportDimens.Hairline, t.borderStrong, outer)
                 .background(t.surfaceRaised)
-                .padding(3.dp)
+                .padding(4.dp)
                 .selectableGroup(),
         content = {
             for ((value, label) in options) {
@@ -200,7 +200,7 @@ private fun SegmentChip(
 ) {
     val t = Teleport.tokens
     val bg by animateColorAsState(if (isSelected) t.accent else Color.Transparent, label = "segment")
-    val inner = RoundedCornerShape(TeleportDimens.RadiusControl - 2.dp)
+    val inner = RoundedCornerShape(TeleportDimens.MobileRadiusInner)
     Box(
         modifier =
             Modifier
@@ -396,8 +396,7 @@ fun DeviceAvatar(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .clip(CircleShape)
-                    .background(if (highlighted) t.accent else t.surfaceRaised)
+                    .background(if (highlighted) t.accent else t.surfaceRaised, CircleShape)
                     .border(TeleportDimens.Hairline, if (highlighted) t.accent else t.border, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
@@ -474,7 +473,7 @@ fun NoticeBanner(
         modifier =
             modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(TeleportDimens.RadiusCard))
+                .clip(RoundedCornerShape(TeleportDimens.MobileRadiusCard))
                 .background(bg)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -616,7 +615,7 @@ fun ActionRow(
         modifier =
             modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(TeleportDimens.RadiusControl))
+                .clip(RoundedCornerShape(TeleportDimens.MobileRadiusControl))
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .heightIn(min = TeleportDimens.TouchTarget)
                 .padding(horizontal = 8.dp),
