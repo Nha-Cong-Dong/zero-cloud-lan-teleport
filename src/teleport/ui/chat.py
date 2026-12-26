@@ -371,6 +371,8 @@ class ChatView(QWidget):
     send_text_requested = Signal(str, str)  # gửi tin nhắn văn bản: device_id, text
     retry_text_requested = Signal(str, str)  # thử gửi lại tin nhắn lỗi: device_id, msg_id
     delete_text_requested = Signal(str, str, bool)  # xóa từng tin nhắn: device_id, msg_id, outgoing
+    delete_transfer_requested = Signal(str, str, str)  # xóa ảnh/file: device_id, direction, transfer_id
+    delete_transfer_item_requested = Signal(str, str, str, str, int)  # device_id, dir, tid, path, index
     send_files_requested = Signal(str, list)  # thả hay dán vào luồng: device_id, list[Path]
     drop_hint_requested = Signal(str)  # thả hay dán khi chưa chọn máy
     clipboard_settings_requested = Signal(str)  # “Mở Cài đặt” của gợi ý khi dán không phải file
@@ -509,6 +511,8 @@ class ChatView(QWidget):
         self.info_panel.shared_photo_clicked.connect(self._open_thumb_preview)
         self.info_panel.shared_file_clicked.connect(self._on_shared_file_clicked)
         self.info_panel.shared_link_clicked.connect(self._on_shared_link_clicked)
+        self.info_panel.delete_shared_photo_requested.connect(self._on_delete_shared_photo)
+        self.info_panel.delete_shared_file_requested.connect(self._on_delete_shared_file)
 
         self.scroll_bottom_button = IconButton(
             "arrow_down",
@@ -702,12 +706,14 @@ class ChatView(QWidget):
     def request_thumbnail_for(self, key: TransferKey, path: Path) -> None:
         bubble = self._bubbles.get(key)
         if bubble is not None and bubble.file_count == 1 and is_thumbnailable(path):
+            bubble.source_paths = (path,)
             self._request_bubble_thumb(bubble, path)
 
     def request_thumbnails_for(self, key: TransferKey, paths: Sequence[Path]) -> None:
         bubble = self._bubbles.get(key)
         if bubble is None or not paths:
             return
+        bubble.source_paths = tuple(paths)
         if bubble.file_count == 1 and len(paths) == 1 and is_thumbnailable(paths[0]):
             self._request_bubble_thumb(bubble, paths[0])
         elif bubble.file_count > 1:
@@ -1008,6 +1014,9 @@ class ChatView(QWidget):
     update_text_status = _chat_oh.update_text_status
     remove_text_message = _chat_oh.remove_text_message
     _delete_text_bubble = _chat_oh._delete_text_bubble
+    remove_transfer_bubble = _chat_oh.remove_transfer_bubble
+    _delete_transfer_bubble = _chat_oh._delete_transfer_bubble
+    _delete_transfer_item = _chat_oh._delete_transfer_item
     load_history = _chat_oh.load_history
     history_failed = _chat_oh.history_failed
     invalidate_history = _chat_oh.invalidate_history
@@ -1058,6 +1067,8 @@ class ChatView(QWidget):
     _refresh_shared_media = _chat_actions._refresh_shared_media
     _on_shared_file_clicked = _chat_actions._on_shared_file_clicked
     _on_shared_link_clicked = _chat_actions._on_shared_link_clicked
+    _on_delete_shared_photo = _chat_actions._on_delete_shared_photo
+    _on_delete_shared_file = _chat_actions._on_delete_shared_file
     _on_header_clipboard_toggled = _chat_actions._on_header_clipboard_toggled
     _on_header_auto_accept_toggled = _chat_actions._on_header_auto_accept_toggled
     _on_header_search_toggled = _chat_actions._on_header_search_toggled

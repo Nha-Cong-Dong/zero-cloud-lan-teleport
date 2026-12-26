@@ -1,0 +1,4 @@
+ZCL Teleport Android 2.4.2:
+- Đồng bộ khung lưới ảnh không viền, thêm chế độ xem lưới "Tất cả ảnh" cho các lô nhiều ảnh và sửa lỗi mở ảnh bị đen.
+- Hỗ trợ xóa từng ảnh, từng file và từng mục trong lô gửi ngay trong lịch sử trò chuyện (chỉ xóa hiển thị cục bộ, không xóa file gốc trên máy).
+- Đồng bộ hệ bo tròn hiện đại trên các thẻ, bong bóng trò chuyện và nút thao tác.

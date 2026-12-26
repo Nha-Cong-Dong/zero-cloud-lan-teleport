@@ -5,6 +5,29 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [android-v2.4.2] - 2026-12-27
+
+### Added
+- **Chế độ lưới "Tất cả ảnh" & xóa từng ảnh/file trong lịch sử (`ChatMediaComponents.kt`, `ChatScreen.kt`, `TransferSheets.kt`, `NodeHistoryManager.kt`, `TeleportNode.kt`):** chạm ô `+N` trên lô ảnh để mở hộp thoại lưới `PhotoBatchAlbumDialog` duyệt toàn bộ ảnh trong lô; hỗ trợ xóa cục bộ từng ảnh, từng file hoặc từng mục trong lô gửi mà không xóa file gốc trên bộ nhớ máy.
+
+### Changed
+- **Khung lưới ảnh không viền & đồng bộ bo tròn (`ChatMediaComponents.kt`, `TeleportDimens.kt`):** đồng bộ kiểu lưới nhiều ảnh không viền với bản máy tính và cập nhật thang bo tròn `(10, 12, 16, 18, 6)` xuyên suốt các thẻ và bong bóng.
+
+### Fixed
+- **Vá lỗi màn hình đen khi xem ảnh toàn màn hình (`ThumbnailCache.kt`, `ChatMediaComponents.kt`):** khắc phục triệt để tình huống giải mã/nạp ảnh gốc trả về trống khiến trình xem ảnh bị đen trên Android.
+
+## [1.14.2] - 2026-12-27
+
+### Added
+- **Chế độ lưới "Tất cả ảnh" & xóa từng ảnh/file cục bộ (`ui/thumbnails.py`, `ui/chat*.py`, `core/history.py`, `app/history.py`, `app/transfers.py`, `app/node.py`):** bổ sung chế độ xem lưới toàn bộ ảnh trong lô ngay trên `QuickPreviewDialog` (mở tối đa mặc định), đồng thời cho phép xóa riêng từng ảnh, từng file hoặc từng mục trong lô gửi khỏi lịch sử trò chuyện cục bộ (không ảnh hưởng file gốc trên ổ đĩa).
+
+### Changed
+- **Mở rộng lưới ảnh không viền & đồng bộ bo tròn hiện đại (`ui/theme.py`, `ui/chat_bubbles_*.py`, `net/web_design_tokens.py`, `docs/assets/`, `site/assets/screens/`):** mở rộng lưới ảnh trong khung trò chuyện theo chiều ngang (`THUMB_GRID_MAX_TILES = 8`), ẩn dòng chữ phụ thừa trên bong bóng ảnh hoàn tất để giữ trọn khung ảnh không viền, đưa nút xóa ra mép ngoài hai bên bong bóng, đồng bộ bộ góc bo tròn `(10, 12, 16, 18, 6)` trên Máy tính, Web và Android, và làm mới trọn bộ 8 ảnh giao diện tiếng Việt/tiếng Anh.
+- **Tối ưu độ mượt cuộn lịch sử trò chuyện (`ui/widgets_display.py`, `ui/chat_bubbles_base.py`, `ui/thumbnails.py`):** thêm bộ đệm kích thước cho `WrapAnywhereLabel` và bộ đệm ảnh thu nhỏ bo tròn theo hệ số DPR cho `_ThumbLabel`/`_ThumbTile` giúp cuộn lịch sử nhiều tin nhắn và nhiều ảnh mượt hơn rõ rệt.
+
+### Fixed
+- **Khử giật chớp khi di chuột/chuột phải, bỏ khung focus trắng thừa & sửa nút điều hướng xem ảnh (`ui/theme.py`, `ui/chat_bubbles_base.py`, `ui/chat_bubbles_items.py`, `ui/widgets_display.py`, `ui/thumbnails.py`):** thêm cờ `_menu_open` chống chớp bong bóng khi mở menu ngữ cảnh; bổ sung `_FocusUXFilter` ẩn khung viền focus trắng thừa lúc khởi động, chuyển trang hay sau khi xóa tin nhắn trong khi vẫn giữ trọn điều hướng bàn phím N12; sửa nền hover hình vuông đằng sau `IconButton` tròn; ghim nút `<` / `>` (`42×42`) sát mép trái/phải khung xem ảnh và chặn phím tắt ảnh đơn khi đang ở chế độ lưới.
+
 ## [android-v2.4.1] - 2026-12-26
 
 ### Changed

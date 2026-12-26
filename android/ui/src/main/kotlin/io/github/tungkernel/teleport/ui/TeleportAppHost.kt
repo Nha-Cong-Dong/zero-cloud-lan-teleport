@@ -334,6 +334,44 @@ class TeleportAppHost private constructor(
         activeNode?.deleteChatMessage(msgId)
     }
 
+    fun deleteTransfer(transferId: String) {
+        activeNode?.deleteTransfer(transferId)
+        resendUrisByTransfer.remove(transferId)
+        resendTreeByTransfer.remove(transferId)
+        _sentImageUris.value = _sentImageUris.value - transferId
+        scope.launch { ThumbnailCache.removeTransferThumbnails(appContext, transferId) }
+    }
+
+    fun deleteTransferItem(
+        transferId: String,
+        itemIndex: Int,
+        location: String? = null,
+    ) {
+        activeNode?.deleteTransferItem(transferId, itemIndex, location)
+        val curSent = _sentImageUris.value[transferId]
+        if (curSent != null) {
+            val dropIdx =
+                when {
+                    !location.isNullOrBlank() -> curSent.indexOfFirst { it == location }
+                    itemIndex in curSent.indices -> itemIndex
+                    else -> -1
+                }
+            val nextSent = if (dropIdx >= 0) curSent.filterIndexed { i, _ -> i != dropIdx } else curSent
+            _sentImageUris.value =
+                if (nextSent.isEmpty()) {
+                    _sentImageUris.value - transferId
+                } else {
+                    _sentImageUris.value + (transferId to nextSent)
+                }
+        }
+        scope.launch {
+            val remaining = ThumbnailCache.removeTransferThumbnailAt(appContext, transferId, itemIndex, location)
+            if (curSent == null && remaining.isNotEmpty()) {
+                _sentImageUris.value = _sentImageUris.value + (transferId to remaining)
+            }
+        }
+    }
+
     fun sendChat(
         peerDeviceId: String,
         text: String,

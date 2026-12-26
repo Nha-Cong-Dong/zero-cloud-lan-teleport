@@ -365,6 +365,34 @@ def _on_delete_chat_text(self: GuiApp, device_id: str, msg_id: str, outgoing: bo
     host.call(lambda node: node.delete_chat_message(device_id, msg_id, direction))
 
 
+def _on_delete_transfer(self: GuiApp, device_id: str, direction: str, transfer_id: str) -> None:
+    """Xóa một lượt gửi/nhận ảnh hoặc file khỏi lịch sử cục bộ (không xóa file gốc trên đĩa)."""
+    host = self.host
+    if host is None or self._quitting or not host.running:
+        return
+    host.call(lambda node: node.delete_transfer_history(device_id, direction, transfer_id))
+
+
+def _on_delete_transfer_item(
+    self: GuiApp,
+    device_id: str,
+    direction: str,
+    transfer_id: str,
+    path: str,
+    index: int,
+) -> None:
+    """Xóa một ảnh hoặc file cụ thể trong lượt truyền nhiều mục khỏi lịch sử cục bộ."""
+    host = self.host
+    if host is None or self._quitting or not host.running:
+        return
+    idx = index if index >= 0 else None
+    host.call(
+        lambda node: node.delete_transfer_history_item(
+            device_id, direction, transfer_id, path=path or None, index=idx
+        )
+    )
+
+
 def _send_targets(self: GuiApp) -> list[SendTarget]:
     """Máy cho menu con “Gửi file…” của khay: thứ tự danh sách cuộc trò chuyện (chỉ máy đã ghép đôi)."""
     return [

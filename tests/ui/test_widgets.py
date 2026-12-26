@@ -2055,6 +2055,78 @@ def test_mouse_focus_suppresses_ring_and_empty_space_click_clears_focus(qtbot):
     assert QApplication.focusWidget() is None
 
 
+def test_focus_ring_hidden_on_startup_tab_switch_and_widget_delete(qtbot):
+    """Khởi động, mở/đổi tab hoặc xóa widget đang có tiêu điểm bằng chuột không được hiện viền
+    tiêu điểm; điều hướng bằng phím Tab/mũi tên vẫn hiện vòng tiêu điểm bình thường (N12)."""
+    from teleport.ui import theme, widgets
+
+    theme.apply(QApplication.instance())
+
+    host = QWidget()
+    qtbot.addWidget(host)
+    layout = QVBoxLayout(host)
+    search_btn = widgets.IconButton("search", "Tìm", host, show_text=False)
+    status_lbl = QLabel("Đang khởi động…", host)
+    status_lbl.setTextInteractionFlags(
+        Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
+    )
+    removable_btn = widgets.IconButton("delete", "Xóa", host, show_text=False)
+    layout.addWidget(search_btn)
+    layout.addWidget(status_lbl)
+    layout.addWidget(removable_btn)
+    host.show()
+    qtbot.waitExposed(host)
+    host.activateWindow()
+    host.raise_()
+    qtbot.waitUntil(host.isActiveWindow, timeout=3000)
+
+    # 1. Đưa về chế độ chuột rồi mô phỏng focus tự động khi khởi động (OtherFocusReason / ActiveWindow)
+    QTest.mouseClick(host, Qt.MouseButton.LeftButton)
+    status_lbl.setFocus(Qt.FocusReason.OtherFocusReason)
+    assert status_lbl.property(theme.MOUSE_FOCUS_PROPERTY) == "true"
+    assert not theme.shows_focus_ring(status_lbl)
+
+    # 2. Mở tab / kích hoạt cửa sổ ở chế độ chuột -> nút tìm kiếm nhận focus không hiện viền
+    search_btn.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
+    assert search_btn.property(theme.MOUSE_FOCUS_PROPERTY) == "true"
+    assert not theme.shows_focus_ring(search_btn)
+
+    # 3. Bấm chuột vào nút rồi xóa nút đó -> Qt đẩy focus về search_btn không được hiện viền
+    QTest.mouseClick(removable_btn, Qt.MouseButton.LeftButton)
+    removable_btn.setParent(None)
+    removable_btn.deleteLater()
+    qtbot.wait(20)
+    focused = QApplication.focusWidget()
+    if focused is not None:
+        assert focused.property(theme.MOUSE_FOCUS_PROPERTY) == "true"
+        assert not theme.shows_focus_ring(focused)
+
+    # 3b. Bấm chuột vào nút trong tab rồi ẩn tab (đổi trang/tab) -> focus rơi về search_btn không hiện viền
+    tab_box = QWidget(host)
+    tab_btn = widgets.IconButton("copy", "Sao chép", tab_box, show_text=False)
+    QVBoxLayout(tab_box).addWidget(tab_btn)
+    layout.addWidget(tab_box)
+    tab_box.show()
+    qtbot.wait(10)
+    QTest.mouseClick(tab_btn, Qt.MouseButton.LeftButton)
+    tab_box.hide()
+    qtbot.wait(20)
+    focused = QApplication.focusWidget()
+    if focused is not None:
+        assert focused.property(theme.MOUSE_FOCUS_PROPERTY) == "true"
+        assert not theme.shows_focus_ring(focused)
+
+    # 4. Nhấn Tab (hoặc TabFocusReason) sang widget khác -> bật chế độ bàn phím, hiện vòng tiêu điểm
+    status_lbl.setFocus(Qt.FocusReason.TabFocusReason)
+    assert status_lbl.property(theme.MOUSE_FOCUS_PROPERTY) is None
+    assert theme.shows_focus_ring(status_lbl)
+
+    # 5. Đang ở chế độ bàn phím, chuyển focus bằng OtherFocusReason (như mũi tên roving tabindex) vẫn hiện
+    search_btn.setFocus(Qt.FocusReason.OtherFocusReason)
+    assert search_btn.property(theme.MOUSE_FOCUS_PROPERTY) is None
+    assert theme.shows_focus_ring(search_btn)
+
+
 def test_text_context_menu_uses_themed_localized_menu(qtbot):
     """Chuột phải vào nhãn chọn được và ô nhập chat mở menu mang `MENU_PROPERTY` bằng tiếng Việt."""
     from PySide6.QtCore import QPoint

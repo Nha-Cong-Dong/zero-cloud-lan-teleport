@@ -1105,6 +1105,29 @@ class TransferManager:
             device_id = validate_device_id(device_id)
         self._history.clear(device_id)
 
+    def delete_history_entry(
+        self,
+        device_id: str,
+        direction: Direction | str,
+        transfer_id: str,
+    ) -> bool:
+        """Xóa một lượt truyền đã kết thúc khỏi lịch sử cục bộ (không xóa file trên đĩa)."""
+        device_id = validate_device_id(device_id)
+        return self._history.remove_entry(direction, device_id, transfer_id)
+
+    def delete_history_item(
+        self,
+        device_id: str,
+        direction: Direction | str,
+        transfer_id: str,
+        *,
+        path: str | None = None,
+        index: int | None = None,
+    ) -> bool:
+        """Xóa một ảnh/file bên trong lượt truyền khỏi lịch sử cục bộ (không xóa file trên đĩa)."""
+        device_id = validate_device_id(device_id)
+        return self._history.remove_entry_item(direction, device_id, transfer_id, path=path, index=index)
+
     def control_up(self, device_id: str, control_id: int, conn: Connection, *, client: bool) -> None:
         """Kết nối điều khiển hiện tại của thiết bị là `conn` (`LinkUp` hoặc `LinkSwitched`)."""
         old = self._controls.pop(device_id, None)

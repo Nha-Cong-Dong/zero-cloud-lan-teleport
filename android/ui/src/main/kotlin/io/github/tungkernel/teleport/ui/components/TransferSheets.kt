@@ -1,9 +1,12 @@
 package io.github.tungkernel.teleport.ui.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -12,8 +15,10 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +30,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -35,6 +42,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -92,6 +102,7 @@ import io.github.tungkernel.teleport.ui.shortenMiddle
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
 import io.github.tungkernel.teleport.ui.theme.TeleportSheetShape
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 
 /** Khung ảnh thu nhỏ gọn trong bong bóng truyền file; chạm để xem phóng to. */
 @Composable
@@ -128,7 +139,214 @@ data class PreviewImageItem(
     val displayName: String,
     val exported: ExportedFile? = null,
     val transferId: String = "",
+    val indexInTransfer: Int = 0,
+    val openAsAlbum: Boolean = false,
 )
+
+/**
+ * Tab xem toàn bộ ảnh trong một lượt gửi/nhận nhiều ảnh: lưới 2–3 cột thoáng đẹp,
+ * chạm vào bất kỳ ảnh nào để phóng to toàn màn hình và vuốt qua lại giữa các ảnh trong lô.
+ */
+@Composable
+fun PhotoBatchAlbumDialog(
+    items: List<PreviewImageItem>,
+    subtitle: String,
+    copy: UiCopy,
+    onDismiss: () -> Unit,
+    onOpenExternal: (PreviewImageItem) -> Unit,
+    onShare: (PreviewImageItem) -> Unit,
+    onDeleteItem: ((PreviewImageItem) -> Unit)? = null,
+) {
+    if (items.isEmpty()) return
+    var zoomedIndex by remember(items.size) { mutableStateOf<Int?>(null) }
+    val isEn = copy.settingsTitle == "Settings"
+    val title = if (isEn) "${items.size} photos" else "${items.size} ảnh"
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        PhotoBatchAlbumBody(
+            items = items,
+            title = title,
+            subtitle = subtitle,
+            copy = copy,
+            onDismiss = onDismiss,
+            onClickPhoto = { idx -> zoomedIndex = idx },
+            onDeleteItem = onDeleteItem,
+        )
+    }
+    zoomedIndex?.let { startIdx ->
+        ImagePreviewDialog(
+            items = items,
+            initialIndex = startIdx.coerceIn(0, items.lastIndex),
+            copy = copy,
+            onDismiss = { zoomedIndex = null },
+            onOpenExternal = onOpenExternal,
+            onShare = onShare,
+            onDelete =
+                onDeleteItem?.let { del ->
+                    { item ->
+                        del(item)
+                        if (items.size <= 1) zoomedIndex = null
+                    }
+                },
+        )
+    }
+}
+
+@Composable
+private fun PhotoBatchAlbumBody(
+    items: List<PreviewImageItem>,
+    title: String,
+    subtitle: String,
+    copy: UiCopy,
+    onDismiss: () -> Unit,
+    onClickPhoto: (Int) -> Unit,
+    onDeleteItem: ((PreviewImageItem) -> Unit)?,
+) {
+    val t = Teleport.tokens
+    val columns = if (items.size <= ALBUM_TWO_COL_MAX) ALBUM_COLS_SMALL else ALBUM_COLS_LARGE
+    Column(modifier = Modifier.fillMaxSize().background(t.surface)) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IconAction(icon = R.drawable.ic_dismiss, contentDescription = copy.backLabel, onClick = onDismiss)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = t.text,
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(text = subtitle, style = MaterialTheme.typography.labelSmall, color = t.textMuted)
+                }
+            }
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            gridItemsIndexed(items, key = { idx, item -> "${item.transferId}:$idx:${item.uriString}" }) { idx, item ->
+                AlbumGridTile(
+                    item = item,
+                    copy = copy,
+                    onClick = { onClickPhoto(idx) },
+                    onDelete = onDeleteItem?.let { del -> { del(item) } },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AlbumGridTile(
+    item: PreviewImageItem,
+    copy: UiCopy,
+    onClick: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val t = Teleport.tokens
+    var showMenu by remember(item.uriString, item.indexInTransfer) { mutableStateOf(false) }
+    var bitmap by remember(item.uriString, item.transferId, item.indexInTransfer) {
+        mutableStateOf(ThumbnailCache.getCachedThumbnail(item.uriString))
+    }
+    LaunchedEffect(item.uriString, item.transferId, item.indexInTransfer) {
+        if (bitmap == null) {
+            bitmap =
+                ThumbnailCache.loadThumbnail(context, item.uriString)
+                    ?: ThumbnailCache.loadPreview(
+                        context = context,
+                        uriString = item.uriString,
+                        transferId = item.transferId,
+                        indexInTransfer = item.indexInTransfer,
+                    )
+        }
+    }
+    val shape = RoundedCornerShape(ALBUM_TILE_RADIUS_DP.dp)
+    Box(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(ALBUM_TILE_ASPECT_RATIO)
+                .clip(shape)
+                .background(t.surfaceRaised)
+                .border(TeleportDimens.Hairline, t.border.copy(alpha = ALBUM_TILE_BORDER_ALPHA), shape)
+                .combinedClickable(
+                    role = Role.Image,
+                    onClick = onClick,
+                    onLongClick = if (onDelete != null) ({ showMenu = true }) else null,
+                ),
+        contentAlignment = Alignment.Center,
+    ) {
+        val img = bitmap
+        if (img != null) {
+            Image(img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else {
+            Icon(painterResource(R.drawable.ic_image), null, tint = t.textMuted, modifier = Modifier.size(26.dp))
+        }
+        if (showMenu && onDelete != null) {
+            AlbumTileDeleteMenu(
+                label = copy.deletePhotoLabel,
+                onDismiss = { showMenu = false },
+                onDelete = { showMenu = false.also { onDelete() } },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AlbumTileDeleteMenu(
+    label: String,
+    onDismiss: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val t = Teleport.tokens
+    DropdownMenu(
+        expanded = true,
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(TeleportDimens.MobileRadiusInner),
+        containerColor = t.surfaceRaised,
+        border = BorderStroke(TeleportDimens.Hairline, t.border),
+    ) {
+        DropdownMenuItem(
+            text = {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = t.danger,
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    painter = painterResource(R.drawable.ic_delete),
+                    contentDescription = null,
+                    tint = t.danger,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            onClick = onDelete,
+        )
+    }
+}
+
+private const val ALBUM_TWO_COL_MAX = 6
+private const val ALBUM_COLS_SMALL = 2
+private const val ALBUM_COLS_LARGE = 3
+private const val ALBUM_TILE_RADIUS_DP = 16
+private const val ALBUM_TILE_ASPECT_RATIO = 0.84f
+private const val ALBUM_TILE_BORDER_ALPHA = 0.45f
 
 /** Hộp xem ảnh phóng to toàn màn hình: vuốt trái/phải để chuyển ảnh, chụm hoặc chạm đúp để phóng to. */
 @Composable
@@ -139,6 +357,7 @@ fun ImagePreviewDialog(
     onDismiss: () -> Unit,
     onOpenExternal: (PreviewImageItem) -> Unit,
     onShare: (PreviewImageItem) -> Unit,
+    onDelete: ((PreviewImageItem) -> Unit)? = null,
 ) {
     if (items.isEmpty()) {
         return
@@ -154,6 +373,7 @@ fun ImagePreviewDialog(
             onDismiss = onDismiss,
             onOpenExternal = onOpenExternal,
             onShare = onShare,
+            onDelete = onDelete,
         )
     }
 }
@@ -166,6 +386,7 @@ private fun ImagePreviewPagerBody(
     onDismiss: () -> Unit,
     onOpenExternal: (PreviewImageItem) -> Unit,
     onShare: (PreviewImageItem) -> Unit,
+    onDelete: ((PreviewImageItem) -> Unit)? = null,
 ) {
     val pagerState = rememberPagerState(initialPage = initialIndex, pageCount = { items.size })
     var isCurrentPageZoomed by remember { mutableStateOf(false) }
@@ -205,6 +426,7 @@ private fun ImagePreviewPagerBody(
             onToggleInfo = { showInfoSheet = !showInfoSheet },
             onShare = { onShare(activeItem) },
             onOpenExternal = { onOpenExternal(activeItem) },
+            onDelete = onDelete?.let { del -> { del(activeItem) } },
         )
         ImagePreviewBottomChrome(
             activeItem = activeItem,
@@ -258,11 +480,17 @@ private fun ZoomableGalleryPage(
     onZoomChanged: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
-    var bitmap by remember(item.uriString) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(item.uriString) {
-        val loaded = ThumbnailCache.loadPreview(context, item.uriString)
-        bitmap = loaded
-        onDimensionsLoaded(loaded?.let { it.width to it.height })
+    var bitmap by remember(item.uriString) { mutableStateOf(ThumbnailCache.getCachedThumbnail(item.uriString)) }
+    var loadFinished by remember(item.uriString) { mutableStateOf(false) }
+    LaunchedEffect(item.uriString, item.transferId, item.indexInTransfer) {
+        val loaded = ThumbnailCache.loadPreview(context, item.uriString, item.transferId, item.indexInTransfer)
+        if (loaded != null) {
+            bitmap = loaded
+            onDimensionsLoaded(loaded.width to loaded.height)
+        } else {
+            bitmap?.let { onDimensionsLoaded(it.width to it.height) }
+        }
+        loadFinished = true
     }
     var scale by remember(item.uriString) { mutableFloatStateOf(1f) }
     var offset by remember(item.uriString) { mutableStateOf(Offset.Zero) }
@@ -290,21 +518,59 @@ private fun ZoomableGalleryPage(
                 },
         contentAlignment = Alignment.Center,
     ) {
-        bitmap?.let { img ->
-            Image(
-                bitmap = img,
-                contentDescription = item.displayName,
-                contentScale = ContentScale.Fit,
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .padding(vertical = 64.dp, horizontal = 8.dp)
-                        .graphicsLayer(
-                            scaleX = scale,
-                            scaleY = scale,
-                            translationX = offset.x,
-                            translationY = offset.y,
-                        ),
+        GalleryPageContent(
+            bitmap = bitmap,
+            loadFinished = loadFinished,
+            displayName = item.displayName,
+            scale = scale,
+            offset = offset,
+        )
+    }
+}
+
+@Composable
+private fun GalleryPageContent(
+    bitmap: ImageBitmap?,
+    loadFinished: Boolean,
+    displayName: String,
+    scale: Float,
+    offset: Offset,
+) {
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = displayName,
+            contentScale = ContentScale.Fit,
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(vertical = 64.dp, horizontal = 8.dp)
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offset.x,
+                        translationY = offset.y,
+                    ),
+        )
+    } else if (!loadFinished) {
+        CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(32.dp))
+    } else {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_image),
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.65f),
+                modifier = Modifier.size(44.dp),
+            )
+            Text(
+                text = displayName,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.72f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -374,6 +640,7 @@ private fun PreviewTopBar(
     onToggleInfo: () -> Unit,
     onShare: () -> Unit,
     onOpenExternal: () -> Unit,
+    onDelete: (() -> Unit)? = null,
 ) {
     Row(
         modifier =
@@ -419,6 +686,14 @@ private fun PreviewTopBar(
             tint = Color.White,
             onClick = onOpenExternal,
         )
+        if (onDelete != null) {
+            IconAction(
+                icon = R.drawable.ic_delete,
+                contentDescription = copy.deletePhotoLabel,
+                tint = Teleport.tokens.danger,
+                onClick = onDelete,
+            )
+        }
     }
 }
 
@@ -511,6 +786,7 @@ fun TransferFilesSheet(
     onOpenFile: (ExportedFile) -> Unit,
     onShareFile: (ExportedFile) -> Unit,
     onPreviewImage: ((PreviewImageItem) -> Unit)? = null,
+    onDeleteFile: ((Int, String?) -> Unit)? = null,
 ) {
     val t = Teleport.tokens
     val exportedByRel = remember(snapshot.exportedFiles) { snapshot.exportedFiles.associateBy { it.relPath } }
@@ -533,7 +809,16 @@ fun TransferFilesSheet(
             )
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = t.border)
-            TransferFilesList(snapshot, exportedByRel, language, copy, onOpenFile, onShareFile, onPreviewImage)
+            TransferFilesList(
+                snapshot,
+                exportedByRel,
+                language,
+                copy,
+                onOpenFile,
+                onShareFile,
+                onPreviewImage,
+                onDeleteFile,
+            )
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -548,13 +833,14 @@ private fun TransferFilesList(
     onOpenFile: (ExportedFile) -> Unit,
     onShareFile: (ExportedFile) -> Unit,
     onPreviewImage: ((PreviewImageItem) -> Unit)?,
+    onDeleteFile: ((Int, String?) -> Unit)?,
 ) {
     val openOrPreview = { title: String, isDir: Boolean, openable: ExportedFile? ->
         openOrPreviewFileRow(snapshot.transferId, title, isDir, openable, onOpenFile, onPreviewImage)
     }
     LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
         if (snapshot.files.isNotEmpty()) {
-            itemsIndexed(snapshot.files, key = { idx, entry -> "$idx:${entry.relPath}" }) { _, entry ->
+            itemsIndexed(snapshot.files, key = { idx, entry -> "$idx:${entry.relPath}" }) { idx, entry ->
                 val openable = exportedByRel[entry.relPath]?.takeIf { it.location.startsWith(CONTENT_URI_PREFIX) }
                 val title = entry.relPath.ifBlank { entry.name }
                 FileListRow(
@@ -566,13 +852,14 @@ private fun TransferFilesList(
                     onRowClick = { openOrPreview(title, entry.isDir, openable) },
                     onOpen = { openable?.let(onOpenFile) },
                     onShare = { openable?.let(onShareFile) },
+                    onDelete = onDeleteFile?.let { del -> { del(idx, openable?.location) } },
                 )
             }
         } else {
             itemsIndexed(
                 snapshot.exportedFiles,
                 key = { idx, exp -> "$idx:${exp.location}:${exp.relPath}" },
-            ) { _, exp ->
+            ) { idx, exp ->
                 val openable = exp.takeIf { it.location.startsWith(CONTENT_URI_PREFIX) }
                 val title = exp.displayName.ifBlank { exp.relPath }
                 FileListRow(
@@ -584,6 +871,7 @@ private fun TransferFilesList(
                     onRowClick = { openOrPreview(title, false, openable) },
                     onOpen = { openable?.let(onOpenFile) },
                     onShare = { openable?.let(onShareFile) },
+                    onDelete = onDeleteFile?.let { del -> { del(idx, exp.location) } },
                 )
             }
         }
@@ -618,6 +906,7 @@ private fun FileListRow(
     onRowClick: () -> Unit,
     onOpen: () -> Unit,
     onShare: () -> Unit,
+    onDelete: (() -> Unit)? = null,
 ) {
     val t = Teleport.tokens
     val icon = if (isDir) R.drawable.ic_folder else fileKindFor(title, 1).icon
@@ -652,6 +941,14 @@ private fun FileListRow(
         if (openable != null) {
             IconAction(icon = R.drawable.ic_share_android, contentDescription = copy.shareLabel, onClick = onShare)
             IconAction(icon = R.drawable.ic_folder_open, contentDescription = copy.openFileLabel, onClick = onOpen)
+        }
+        if (onDelete != null) {
+            IconAction(
+                icon = R.drawable.ic_delete,
+                contentDescription = copy.deleteFileLabel,
+                tint = t.danger,
+                onClick = onDelete,
+            )
         }
     }
 }

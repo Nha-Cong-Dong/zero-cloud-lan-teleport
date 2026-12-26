@@ -159,7 +159,12 @@ class IconButton(QToolButton):
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing)
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(color)
-                painter.drawRoundedRect(QRectF(self.rect()), theme.RADIUS_CONTROL, theme.RADIUS_CONTROL)
+                radius = (
+                    min(self.width(), self.height()) / 2.0
+                    if self.property("sideCircleAction") == "true"
+                    else float(theme.RADIUS_CONTROL)
+                )
+                painter.drawRoundedRect(QRectF(self.rect()), radius, radius)
                 painter.restore()
             self.style().drawComplexControl(QStyle.ComplexControl.CC_ToolButton, opt, painter, self)
         finally:
@@ -764,18 +769,71 @@ class ChatBubble(QFrame):
         else:
             self._outer.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
 
-    def side_actions_extra_width(self) -> int:
-        """Bề ngang phần nút nổi bên cạnh (0 nếu không có hay đang ẩn) để `BubbleRow` không bóp thẻ chính."""
-        if self._side_widget is None or self._side_widget.isHidden():
+    def set_card_max_width(self, card_cap: int) -> None:
+        """Khóa bề ngang tối đa của `_card` theo `card_cap` để ẩn/hiện nút bên cạnh không làm nhảy dòng."""
+        cap = max(1, int(card_cap))
+        if self._card.maximumWidth() != cap:
+            self._card.setMaximumWidth(cap)
+
+    def _side_content_width(self, *, extra_widgets: tuple[QWidget, ...] = ()) -> int:
+        if self._side_widget is None:
             return 0
-        return self._side_widget.sizeHint().width() + self._outer.spacing()
+        lay = self._side_widget.layout()
+        if lay is None:
+            return max(0, self._side_widget.sizeHint().width())
+        extra_set = set(extra_widgets)
+        widths: list[int] = []
+        for i in range(lay.count()):
+            item = lay.itemAt(i)
+            w = item.widget() if item is not None else None
+            if w is not None and (not w.isHidden() or w in extra_set):
+                clamped = max(w.minimumWidth(), min(w.maximumWidth(), w.sizeHint().width()))
+                widths.append(max(0, clamped))
+        if not widths:
+            return 0
+        m = lay.contentsMargins()
+        return m.left() + m.right() + sum(widths) + max(0, lay.spacing()) * (len(widths) - 1)
+
+    def side_actions_extra_width(
+        self,
+        *,
+        assume_visible: bool = False,
+        extra_widgets: tuple[QWidget, ...] = (),
+    ) -> int:
+        """Bề ngang phần nút nổi bên cạnh (0 nếu không có hay đang ẩn) để `BubbleRow` không bóp thẻ chính."""
+        if self._side_widget is None or (self._side_widget.isHidden() and not assume_visible):
+            return 0
+        width = self._side_content_width(extra_widgets=extra_widgets)
+        return (width + self._outer.spacing()) if width > 0 else 0
+
+    def notify_side_actions_changed(
+        self,
+        *,
+        assume_visible: bool = False,
+        extra_widgets: tuple[QWidget, ...] = (),
+    ) -> None:
+        """Đồng bộ ngay `maximumWidth` với `BubbleRow` khi ẩn/hiện cụm nút bên cạnh để tránh giật chớp."""
+        parent = self.parentWidget()
+        sync = getattr(parent, "sync_bubble_width", None)
+        if callable(sync):
+            sync(assume_visible=assume_visible, extra_widgets=extra_widgets)
+
+    def set_side_actions_visible(self, visible: bool) -> None:
+        """Ẩn/hiện cụm nút bên cạnh theo đúng thứ tự với `maximumWidth` để không nhảy khung hình."""
+        if self._side_widget is None or (not self._side_widget.isHidden()) == visible:
+            return
+        if visible:
+            self.notify_side_actions_changed(assume_visible=True)
+            self._side_widget.setVisible(True)
+        else:
+            self._side_widget.setVisible(False)
+            self.notify_side_actions_changed()
 
     def bubble_rect(self) -> QRectF:
-        """Vùng vẽ nền và viền bong bóng (chỉ ôm phần thẻ nội dung, không ôm cụm nút nổi bên cạnh)."""
-        if self._side_widget is not None and not self._side_widget.isHidden():
-            geo = self._card.geometry()
-            if geo.width() > 0 and geo.height() > 0:
-                return QRectF(geo)
+        """Vùng vẽ nền/viền bong bóng: luôn ôm đúng `_card`, không loang sang vùng nút bên cạnh."""
+        geo = self._card.geometry()
+        if geo.width() > 0 and geo.height() > 0:
+            return QRectF(geo)
         return QRectF(self.rect())
 
     def set_summary(self, text: str) -> None:
@@ -800,8 +858,25 @@ class ChatBubble(QFrame):
             return t.bubble_out
         return t.bubble_in
 
+    def _draws_card_frame(self) -> bool:
+        """Lớp con trả False cho bong bóng ảnh thuần không khung nền/viền bên ngoài."""
+        return True
+
     def paintEvent(self, event: QPaintEvent) -> None:
         t = theme.tokens_for(self)
+        base_rect = self.bubble_rect()
+        tint, extra = self.motion_paint()
+        if not self._draws_card_frame():
+            if tint is not None:
+                clip = QPainterPath()
+                clip.addRoundedRect(base_rect.adjusted(0.5, 0.5, -0.5, -0.5), 12.0, 12.0)
+                painter = QPainter(self)
+                try:
+                    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                    painter.fillPath(clip, tint)
+                finally:
+                    painter.end()
+            return
         pen_color: QColor | None
         if self._emphasis is BubbleEmphasis.ATTENTION:
             pen_color, width = t.accent_strong, 2
@@ -812,9 +887,7 @@ class ChatBubble(QFrame):
         else:
             pen_color, width = None, 0
         inset = width / 2 if width else 0.5
-        base_rect = self.bubble_rect()
         path = bubble_path(base_rect.adjusted(inset, inset, -inset, -inset), self._direction)
-        tint, extra = self.motion_paint()
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -869,17 +942,39 @@ class BubbleRow(QWidget):
     def heightForWidth(self, width: int) -> int:
         if not self._bubble.hasHeightForWidth():
             return super().heightForWidth(width)
-        max_w = max(1, round(width * BUBBLE_MAX_RATIO))
+        card_cap = max(1, round(width * BUBBLE_MAX_RATIO))
+        extra = self._bubble.side_actions_extra_width()
+        max_w = min(width, card_cap + extra) if extra > 0 else card_cap
         hint_w = max(self._bubble.minimumSizeHint().width(), self._bubble.sizeHint().width())
         target_w = max(1, min(max_w, hint_w) if hint_w > 0 else max_w)
         return self._bubble.heightForWidth(target_w)
 
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        row_w = event.size().width()
-        card_cap = max(1, round(row_w * BUBBLE_MAX_RATIO))
-        extra = self._bubble.side_actions_extra_width()
-        max_w = min(row_w, card_cap + extra) if extra > 0 else card_cap
+    def sync_bubble_width(
+        self,
+        row_w: int | None = None,
+        *,
+        assume_visible: bool = False,
+        extra_widgets: tuple[QWidget, ...] = (),
+    ) -> None:
+        """Cập nhật bề ngang tối đa của bong bóng và thẻ nội dung đồng bộ với nút bên cạnh."""
+        width = self.width() if row_w is None else row_w
+        if width <= 0:
+            return
+        card_cap = max(1, round(width * BUBBLE_MAX_RATIO))
+        self._bubble.set_card_max_width(card_cap)
+        extra = self._bubble.side_actions_extra_width(
+            assume_visible=assume_visible, extra_widgets=extra_widgets
+        )
+        max_w = min(width, card_cap + extra) if extra > 0 else card_cap
         if self._bubble.maximumWidth() != max_w:
             self._bubble.setMaximumWidth(max_w)
-            self.updateGeometry()
+            lay = self.layout()
+            if lay is not None:
+                lay.activate()
+        sync_card = getattr(self._bubble, "set_available_card_width", None)
+        if callable(sync_card):
+            sync_card(card_cap)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        self.sync_bubble_width(event.size().width())
         super().resizeEvent(event)

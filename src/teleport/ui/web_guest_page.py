@@ -3288,7 +3288,7 @@ class WebGuestPage(QWidget):
         )
         self._preview_dialog = dlg
         dlg.destroyed.connect(lambda _obj=None, target=dlg: self._clear_preview(target))
-        dlg.show()
+        dlg.showMaximized()
         dlg.raise_()
         dlg.activateWindow()
 

@@ -342,6 +342,107 @@ def remove_device(entries: Iterable[HistoryEntry], device_id: str) -> tuple[Hist
     return tuple(e for e in _check_entries(entries) if e.device_id != device_id)
 
 
+def _validate_entry_key(direction: Direction | str, device_id: str, transfer_id: str) -> tuple[str, str, str]:
+    if not isinstance(direction, str) or direction not in _DIRECTIONS:
+        raise HistoryError("direction phải là send hoặc receive")
+    dir_val = Direction(str.__str__(direction)).value
+    try:
+        dev = str.__str__(validate_device_id(device_id))
+    except MessageError:
+        raise HistoryError("device_id phải là đúng 32 ký tự hex thường") from None
+    try:
+        tid = str.__str__(validate_transfer_id(transfer_id))
+    except MessageError:
+        raise HistoryError("transfer_id phải là đúng 32 ký tự hex thường") from None
+    return (dir_val, dev, tid)
+
+
+def remove_entry(
+    entries: Iterable[HistoryEntry],
+    direction: Direction | str,
+    device_id: str,
+    transfer_id: str,
+) -> tuple[HistoryEntry, ...]:
+    """Bỏ một mục khớp khóa `(direction, device_id, transfer_id)`, giữ nguyên thứ tự các mục còn lại."""
+    key = _validate_entry_key(direction, device_id, transfer_id)
+    return tuple(e for e in _check_entries(entries) if _key(e) != key)
+
+
+def _match_item_index(entry: HistoryEntry, path: str | None, index: int | None) -> int | None:
+    paths = entry.saved_paths if entry.direction is Direction.RECEIVE else entry.source_paths
+    if path is not None:
+        for i, candidate in enumerate(paths):
+            if candidate == path:
+                return i
+        folded = path.casefold()
+        for i, candidate in enumerate(paths):
+            if candidate.casefold() == folded:
+                return i
+        base = path.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+        for i, name in enumerate(entry.names):
+            if name.replace("\\", "/").rsplit("/", 1)[-1].casefold() == base:
+                return i
+    if index is not None and type(index) is int and 0 <= index < entry.file_count:
+        return index
+    return None
+
+
+def remove_entry_item(
+    entries: Iterable[HistoryEntry],
+    direction: Direction | str,
+    device_id: str,
+    transfer_id: str,
+    *,
+    path: str | None = None,
+    index: int | None = None,
+) -> tuple[HistoryEntry, ...]:
+    """Bỏ một ảnh/file cụ thể bên trong mục lịch sử nhiều file; nếu là file cuối thì bỏ cả mục."""
+    key = _validate_entry_key(direction, device_id, transfer_id)
+    items = _check_entries(entries)
+    out: list[HistoryEntry] = []
+    for entry in items:
+        if _key(entry) != key:
+            out.append(entry)
+            continue
+        if entry.file_count <= 1:
+            continue
+        idx = _match_item_index(entry, path, index)
+        if idx is None:
+            out.append(entry)
+            continue
+        paths = entry.saved_paths if entry.direction is Direction.RECEIVE else entry.source_paths
+        removed_path = paths[idx] if 0 <= idx < len(paths) else path
+        new_paths = tuple(p for i, p in enumerate(paths) if i != idx)
+        new_names = tuple(n for i, n in enumerate(entry.names) if i != idx)
+        new_file_count = entry.file_count - 1
+        new_saved_path = entry.saved_path
+        if (
+            entry.direction is Direction.RECEIVE
+            and new_saved_path is not None
+            and removed_path is not None
+            and (new_saved_path == removed_path or new_saved_path.casefold() == removed_path.casefold())
+        ):
+            new_saved_path = new_paths[0] if new_paths else None
+        out.append(
+            HistoryEntry(
+                direction=entry.direction,
+                device_id=entry.device_id,
+                device_name=entry.device_name,
+                transfer_id=entry.transfer_id,
+                file_count=new_file_count,
+                total_bytes=entry.total_bytes,
+                done_bytes=entry.done_bytes,
+                names=new_names,
+                result=entry.result,
+                finished_at=entry.finished_at,
+                saved_path=new_saved_path,
+                saved_paths=new_paths if entry.direction is Direction.RECEIVE else (),
+                source_paths=new_paths if entry.direction is Direction.SEND else (),
+            )
+        )
+    return tuple(out)
+
+
 def encode_history(entries: Iterable[HistoryEntry]) -> bytes:
     """Nội dung `history.json`: UTF-8, giữ nguyên ký tự Unicode, mỗi mục một dòng, giữ thứ tự.
 

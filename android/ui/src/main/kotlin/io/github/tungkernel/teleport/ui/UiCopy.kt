@@ -39,6 +39,9 @@ class UiCopy internal constructor(
     val saveLabel: String = base.saveLabel
     val copyLabel: String = base.copyLabel
     val deleteMessageLabel: String = base.deleteMessageLabel
+    val deletePhotoLabel: String = base.deletePhotoLabel
+    val deletePhotoBatchLabel: String = base.deletePhotoBatchLabel
+    val deleteFileLabel: String = base.deleteFileLabel
     val copiedMessageNotice: String = base.copiedMessageNotice
     val shareLabel: String = base.shareLabel
     val switchOn: String = base.switchOn
@@ -320,6 +323,9 @@ internal data class UiCopyBase(
     val saveLabel: String,
     val copyLabel: String,
     val deleteMessageLabel: String,
+    val deletePhotoLabel: String,
+    val deletePhotoBatchLabel: String,
+    val deleteFileLabel: String,
     val copiedMessageNotice: String,
     val shareLabel: String,
     val switchOn: String,
@@ -607,6 +613,9 @@ private val VietnameseCopy =
                 saveLabel = "Lưu",
                 copyLabel = "Sao chép",
                 deleteMessageLabel = "Xóa tin nhắn",
+                deletePhotoLabel = "Xóa ảnh",
+                deletePhotoBatchLabel = "Xóa nhóm ảnh",
+                deleteFileLabel = "Xóa file",
                 copiedMessageNotice = "Đã sao chép.",
                 shareLabel = "Chia sẻ",
                 switchOn = "Bật",
@@ -920,6 +929,9 @@ private val EnglishCopy =
                 saveLabel = "Save",
                 copyLabel = "Copy",
                 deleteMessageLabel = "Delete message",
+                deletePhotoLabel = "Delete photo",
+                deletePhotoBatchLabel = "Delete photos",
+                deleteFileLabel = "Delete file",
                 copiedMessageNotice = "Copied.",
                 shareLabel = "Share",
                 switchOn = "On",

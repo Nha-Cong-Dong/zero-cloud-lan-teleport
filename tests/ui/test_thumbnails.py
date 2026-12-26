@@ -326,3 +326,46 @@ def test_quick_preview_opens_with_theme_applied(qapp, qtbot, tmp_path):
 
     assert dlg.isVisible()
     assert not dlg.image_label.pixmap().isNull()
+
+
+def test_quick_preview_nav_buttons_stay_pinned_to_viewport_edges(qapp, qtbot, tmp_path):
+    """Nút < / > luôn căn giữa theo chiều dọc ở hai mép trái/phải khung ảnh kể cả khi mở từ lưới
+    hay bật bảng thông số hoặc đổi kích thước cửa sổ."""
+    from teleport.ui.thumbnails import QuickPreviewDialog
+
+    p1 = tmp_path / "p1.png"
+    p2 = tmp_path / "p2.png"
+    p3 = tmp_path / "p3.png"
+    for p in (p1, p2, p3):
+        _make_png(p, 400, 300)
+
+    dlg = QuickPreviewDialog(p2, paths=[p1, p2, p3], start_in_grid=True)
+    qtbot.addWidget(dlg)
+    dlg.resize(1000, 720)
+    dlg.show()
+    qtbot.wait(30)
+
+    # Chuyển từ tab "Tất cả ảnh" sang xem ảnh đơn -> nút < / > phải căn đúng 2 mép trái/phải
+    dlg._open_from_grid(1)
+    qtbot.wait(30)
+    vp = dlg.scroll_area.viewport().geometry()
+    assert dlg.prev_button.isVisible()
+    assert dlg.next_button.isVisible()
+    assert dlg.prev_button.x() == vp.left() + 14
+    assert dlg.next_button.x() == vp.left() + vp.width() - dlg.next_button.width() - 14
+    assert abs(dlg.prev_button.y() - (vp.top() + (vp.height() - dlg.prev_button.height()) // 2)) <= 2
+
+    # Mở bảng thông số làm thu hẹp chiều cao khung ảnh -> nút < / > tự căn giữa dọc lại
+    dlg.toggle_info_panel()
+    qtbot.wait(30)
+    vp2 = dlg.scroll_area.viewport().geometry()
+    assert vp2.height() < vp.height()
+    assert abs(dlg.prev_button.y() - (vp2.top() + (vp2.height() - dlg.prev_button.height()) // 2)) <= 2
+    assert dlg.next_button.x() == vp2.left() + vp2.width() - dlg.next_button.width() - 14
+
+    # Phóng to cửa sổ -> nút > bám đúng mép phải mới
+    dlg.resize(1280, 800)
+    qtbot.wait(30)
+    vp3 = dlg.scroll_area.viewport().geometry()
+    assert vp3.width() > vp2.width()
+    assert dlg.next_button.x() == vp3.left() + vp3.width() - dlg.next_button.width() - 14

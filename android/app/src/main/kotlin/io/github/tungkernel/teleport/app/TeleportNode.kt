@@ -490,6 +490,31 @@ class TeleportNode(
     /** Xóa một tin nhắn văn bản cục bộ khỏi lịch sử trò chuyện. */
     fun deleteChatMessage(msgId: String): Boolean = historyManager.removeChatMessage(msgId)
 
+    /** Xóa một lượt gửi/nhận ảnh hoặc tệp đã kết thúc khỏi lịch sử cục bộ (không xóa tệp gốc). */
+    fun deleteTransfer(transferId: String): Boolean {
+        val removedDisk = historyManager.removeTransfer(transferId)
+        val removedEngine = transferEngine.removeHistoryTransfer(transferId)
+        return removedDisk || removedEngine
+    }
+
+    /** Xóa một ảnh hoặc tệp cụ thể bên trong lượt truyền nhiều mục khỏi lịch sử cục bộ. */
+    fun deleteTransferItem(
+        transferId: String,
+        itemIndex: Int,
+        location: String? = null,
+    ): Boolean {
+        val (changed, updated) = historyManager.removeTransferItem(transferId, itemIndex, location)
+        if (!changed) {
+            return transferEngine.removeHistoryTransfer(transferId)
+        }
+        if (updated == null) {
+            transferEngine.removeHistoryTransfer(transferId)
+        } else {
+            transferEngine.updateHistoryTransfer(updated)
+        }
+        return true
+    }
+
     /** Xóa lịch sử trò chuyện và lượt truyền đã kết thúc của một thiết bị mà vẫn giữ ghép đôi. */
     fun clearHistoryForPeer(deviceId: String) {
         historyManager.removeForPeer(deviceId)

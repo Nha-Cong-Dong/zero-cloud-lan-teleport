@@ -15,7 +15,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QEvent, QRectF, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import (
+    QAction,
     QColor,
+    QContextMenuEvent,
     QFont,
     QFontMetrics,
     QHideEvent,
@@ -33,6 +35,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -486,6 +489,7 @@ class _SharedPhotoTile(QAbstractButton):
     """Ô ảnh thu nhỏ vuông bo góc (`48×48`) không hiện tên file cho thư viện ảnh đã chia sẻ."""
 
     TILE_SIZE = 48
+    delete_requested = Signal()
 
     def __init__(self, path: Path, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -515,6 +519,25 @@ class _SharedPhotoTile(QAbstractButton):
         self._hovered = False
         self.update()
         super().leaveEvent(event)
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        t = QCoreApplication.translate
+        tok = theme.tokens_for(self)
+        menu = QMenu(self)
+        menu.setObjectName("sharedPhotoContextMenu")
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        theme.style_menu(menu)
+        menu.addAction(t("Chat", "Xem ảnh"), self.click)
+        menu.addSeparator()
+        del_act = QAction(
+            icons.icon("delete", 20, tok.danger, tok.text_muted),
+            t("Chat", "Xóa ảnh"),
+            menu,
+        )
+        del_act.triggered.connect(self.delete_requested)
+        menu.addAction(del_act)
+        menu.popup(event.globalPos())
+        event.accept()
 
     def paintEvent(self, _event: QPaintEvent) -> None:
         t = theme.tokens_for(self)
@@ -549,6 +572,8 @@ class DeviceInfoPanel(QFrame):
     shared_photo_clicked = Signal(Path)
     shared_file_clicked = Signal(Path)
     shared_link_clicked = Signal(str)
+    delete_shared_photo_requested = Signal(Path)
+    delete_shared_file_requested = Signal(str, object)  # name, Path | None
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -890,9 +915,46 @@ class DeviceInfoPanel(QFrame):
                 for name, path in self._shared_files[:12]:
                     row = _PanelActionRow("document", "sharedFileRow", self.media_list_host)
                     row.set_label(texts.file_label(name))
-                    row.setEnabled(path is not None)
                     if path is not None:
                         row.clicked.connect(lambda _c=False, fp=path: self.shared_file_clicked.emit(fp))
+                    row.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+
+                    def _show_file_menu(
+                        pos: object,
+                        btn: _PanelActionRow = row,
+                        fname: str = name,
+                        fpath: Path | None = path,
+                    ) -> None:
+                        from PySide6.QtCore import QPoint
+
+                        if not isinstance(pos, QPoint):
+                            return
+                        tok = theme.tokens_for(btn)
+                        menu = QMenu(btn)
+                        menu.setObjectName("sharedFileContextMenu")
+                        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+                        theme.style_menu(menu)
+                        if fpath is not None:
+
+                            def _open_file(_c: bool = False, p: Path = fpath) -> None:
+                                self.shared_file_clicked.emit(p)
+
+                            menu.addAction(t("Chat", "Hiện trong thư mục"), _open_file)
+                            menu.addSeparator()
+                        del_act = QAction(
+                            icons.icon("delete", 20, tok.danger, tok.text_muted),
+                            t("Chat", "Xóa file"),
+                            menu,
+                        )
+
+                        def _emit_del(_c: bool = False, n: str = fname, p: Path | None = fpath) -> None:
+                            self.delete_shared_file_requested.emit(n, p)
+
+                        del_act.triggered.connect(_emit_del)
+                        menu.addAction(del_act)
+                        menu.popup(btn.mapToGlobal(pos))
+
+                    row.customContextMenuRequested.connect(_show_file_menu)
                     self.media_list_layout.addWidget(row)
         else:
             if not self._shared_links:
@@ -961,6 +1023,7 @@ class DeviceInfoPanel(QFrame):
             for idx, p in enumerate(paths):
                 tile = _SharedPhotoTile(p, grid_w)
                 tile.clicked.connect(lambda _c=False, path=p: self.shared_photo_clicked.emit(path))
+                tile.delete_requested.connect(lambda path=p: self.delete_shared_photo_requested.emit(path))
                 grid.addWidget(tile, idx // 4, idx % 4)
                 if self._thumbs is not None:
 

@@ -1264,6 +1264,31 @@ class Node:
             return False
         return self._chat_history.remove(device_id, msg_id, direction)
 
+    def delete_transfer_history(
+        self,
+        device_id: str,
+        direction: Direction | str,
+        transfer_id: str,
+    ) -> bool:
+        """Xóa một lượt gửi/nhận ảnh hoặc file đã kết thúc khỏi lịch sử cục bộ."""
+        if self._transfers is None:
+            return False
+        return self._transfers.delete_history_entry(device_id, direction, transfer_id)
+
+    def delete_transfer_history_item(
+        self,
+        device_id: str,
+        direction: Direction | str,
+        transfer_id: str,
+        *,
+        path: str | None = None,
+        index: int | None = None,
+    ) -> bool:
+        """Xóa một ảnh hoặc file cụ thể trong lượt truyền nhiều mục khỏi lịch sử cục bộ."""
+        if self._transfers is None:
+            return False
+        return self._transfers.delete_history_item(device_id, direction, transfer_id, path=path, index=index)
+
     set_name = _settings.set_name
     set_receive_dir = _settings.set_receive_dir
     start_guest_session = _settings.start_guest_session

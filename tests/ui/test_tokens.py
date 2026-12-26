@@ -397,7 +397,7 @@ def test_public_constants_match_spec():
         theme.RADIUS_BLOCK,
         theme.RADIUS_BUBBLE,
         theme.RADIUS_BUBBLE_TAIL,
-    ) == (6, 8, 12, 14, 4)
+    ) == (10, 12, 16, 18, 6)
 
     assert theme.TONE_PROPERTY == "tone"
 

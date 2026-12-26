@@ -301,6 +301,7 @@
     <message>
         <location filename="../chat_bubbles_items.py"/>
         <location filename="../chat_bubbles_transfer.py"/>
+        <location filename="../device_panel.py"/>
         <location filename="../thumbnails.py"/>
         <source>Hiện trong thư mục</source>
         <translation>Show in folder</translation>
@@ -567,6 +568,11 @@
         <translation>Pause</translation>
     </message>
     <message>
+        <location filename="../thumbnails.py"/>
+        <source>Tất cả ảnh</source>
+        <translation>All photos</translation>
+    </message>
+    <message>
         <location filename="../chat_bubbles_items.py"/>
         <source>Văn bản · {size}</source>
         <translation>Text · {size}</translation>
@@ -587,6 +593,7 @@
     </message>
     <message>
         <location filename="../chat_bubbles_base.py"/>
+        <location filename="../device_panel.py"/>
         <location filename="../thumbnails.py"/>
         <source>Xem ảnh</source>
         <translation>View photo</translation>
@@ -608,14 +615,37 @@
         <translation>Jump to bottom</translation>
     </message>
     <message>
+        <location filename="../chat_bubbles_base.py"/>
+        <location filename="../device_panel.py"/>
+        <source>Xóa file</source>
+        <translation>Delete file</translation>
+    </message>
+    <message>
         <location filename="../chat_chrome.py"/>
         <source>Xóa lịch sử với máy này…</source>
         <translation>Clear history with this device…</translation>
     </message>
     <message>
+        <location filename="../chat_bubbles_base.py"/>
+        <source>Xóa nhóm ảnh</source>
+        <translation>Delete photos</translation>
+    </message>
+    <message>
         <location filename="../chat_bubbles_items.py"/>
         <source>Xóa tin nhắn</source>
         <translation>Delete message</translation>
+    </message>
+    <message>
+        <location filename="../chat_bubbles_base.py"/>
+        <location filename="../device_panel.py"/>
+        <location filename="../thumbnails.py"/>
+        <source>Xóa ảnh</source>
+        <translation>Delete photo</translation>
+    </message>
+    <message>
+        <location filename="../chat_bubbles_base.py"/>
+        <source>Xóa ảnh này</source>
+        <translation>Delete this photo</translation>
     </message>
     <message>
         <location filename="../chat_bubbles_base.py"/>
