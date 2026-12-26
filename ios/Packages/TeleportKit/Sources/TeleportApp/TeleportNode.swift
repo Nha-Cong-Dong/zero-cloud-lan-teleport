@@ -780,8 +780,9 @@ public actor TeleportNode {
         controlConn: TeleportConnection
     ) {
         activeSendTasks[transferId]?.cancel()
-        let task = Task { [weak self] in
-            await self?.runOutgoingTransfer(transferId: transferId, to: deviceId, controlConn: controlConn)
+        let task: Task<Void, Never> = Task { [weak self] in
+            guard let self else { return }
+            await self.runOutgoingTransfer(transferId: transferId, to: deviceId, controlConn: controlConn)
         }
         activeSendTasks[transferId] = task
     }
