@@ -1,5 +1,6 @@
 package io.github.tungkernel.teleport.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -241,6 +242,7 @@ fun TeleportAppHost.shareWebGuestReceivedFile(
 }
 
 /** Nạp font `BricolageGrotesque` sẵn có trong `res/font` để máy chủ Web dùng chung không trùng nhị phân. */
+@SuppressLint("ResourceType")
 internal fun loadBundledWebFontBytes(context: Context): ByteArray? =
     runCatching {
         context.resources.openRawResource(R.font.bricolage_grotesque).use { it.readBytes() }

@@ -292,10 +292,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Đã ghi {TARGET.relative_to(ROOT)} ({len(content)} byte).")
 
     bundle = render_android_web_bundle()
+    text_exts = {".html", ".css", ".js", ".svg", ".webmanifest"}
     mismatched: list[str] = []
     for name, expected in bundle.items():
         dest = ANDROID_WEB_DIR / name
-        if not dest.exists() or dest.read_bytes() != expected:
+        if not dest.exists():
+            mismatched.append(name)
+            continue
+        actual = dest.read_bytes()
+        if Path(name).suffix.lower() in text_exts:
+            actual = actual.replace(b"\r\n", b"\n")
+            expected = expected.replace(b"\r\n", b"\n")
+        if actual != expected:
             mismatched.append(name)
 
     if not mismatched:

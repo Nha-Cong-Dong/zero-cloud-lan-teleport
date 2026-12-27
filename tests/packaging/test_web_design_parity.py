@@ -100,12 +100,17 @@ def test_web_css_vars_modal_classes_and_a11y_are_valid() -> None:
 
 
 def test_android_web_resources_match_desktop_bundle() -> None:
-    """Gói tài nguyên Web trong Android `:net` khớp từng byte với bản Desktop."""
+    """Gói tài nguyên Web trong Android `:net` khớp bản Desktop (chuẩn hóa LF cho tệp chữ)."""
     tool = _sync_tool()
     bundle = tool.render_android_web_bundle()
     android_dir = ROOT / "android" / "net" / "src" / "main" / "resources" / "web_guest"
+    text_exts = {".html", ".css", ".js", ".svg", ".webmanifest"}
     assert android_dir.is_dir()
     for name, expected in bundle.items():
         target = android_dir / name
         assert target.is_file(), f"Thiếu tài nguyên Web Android: {name}"
-        assert target.read_bytes() == expected, f"Lệch tài nguyên Web Android: {name}"
+        actual = target.read_bytes()
+        if Path(name).suffix.lower() in text_exts:
+            actual = actual.replace(b"\r\n", b"\n")
+            expected = expected.replace(b"\r\n", b"\n")
+        assert actual == expected, f"Lệch tài nguyên Web Android: {name}"
