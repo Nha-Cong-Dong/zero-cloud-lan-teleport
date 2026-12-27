@@ -717,3 +717,53 @@ def test_web_hub_pair_toast_dismisses_on_completion() -> None:
     assert "bar.dataset.requestId = p.request_id" in WEB_HUB_JS
     assert "dismissPairToast(p.peer_id || '', p.request_id || '');" in WEB_HUB_JS
     assert "syncPairToastWithPeers();" in WEB_HUB_JS
+
+
+def test_web_hub_album_grid_and_batch_id_assets() -> None:
+    from teleport.net.web_hub_assets import WEB_HUB_CSS, WEB_HUB_JS
+
+    assert ".hub-gal-grid{" in WEB_HUB_CSS
+    assert ".hub-gal-tile{" in WEB_HUB_CSS
+    assert ".hub-modal-row{" in WEB_HUB_CSS
+    assert ".hub-video-play-badge{" in WEB_HUB_CSS
+    assert ".hub-doc-modal{" in WEB_HUB_CSS
+    assert "startInGrid: true" in WEB_HUB_JS
+    assert "allPhotosCount" in WEB_HUB_JS
+    assert "cur.item.batch_id" in WEB_HUB_JS
+    assert "function openBatchFilesModal(" in WEB_HUB_JS
+    assert "function openDocPreviewModal(" in WEB_HUB_JS
+    assert "_docBadgeSvg('W')" in WEB_HUB_JS
+    assert "_docBadgeSvg('X')" in WEB_HUB_JS
+    assert "entry.kind === 'file_group'" in WEB_HUB_JS
+
+
+@pytest.mark.asyncio
+async def test_web_guest_preview_endpoint_and_file_meta(tmp_path) -> None:
+    import json
+    import urllib.request
+
+    from teleport.net.web_guest import WebGuestHttpServer
+
+    csv_file = tmp_path / "doanh_thu.csv"
+    csv_file.write_text("Mặt hàng,Giá\nCà phê,35000\n", encoding="utf-8")
+    mp4_file = tmp_path / "clip.mp4"
+    mp4_file.write_bytes(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom")
+
+    srv = WebGuestHttpServer(token="tok-prev", upload_dir=tmp_path)
+    port = await srv.start(host="127.0.0.1", port=0)
+    try:
+        csv_id = srv.add_shared_file(csv_file, batch_id="b1")
+        srv.add_shared_file(mp4_file, batch_id="b1")
+        meta = {item["name"]: item for item in srv._get_files_meta()}
+        assert meta["doanh_thu.csv"]["is_doc_preview"] is True
+        assert meta["doanh_thu.csv"]["file_kind"] == "excel"
+        assert meta["clip.mp4"]["is_video"] is True
+        assert meta["clip.mp4"]["file_kind"] == "video"
+
+        url = f"http://127.0.0.1:{port}/api/preview/{csv_id}?token=tok-prev"
+        body = await asyncio.to_thread(lambda: urllib.request.urlopen(url, timeout=3).read())
+        data = json.loads(body.decode("utf-8"))
+        assert data["kind"] == "table"
+        assert data["sheets"][0]["rows"] == [["Mặt hàng", "Giá"], ["Cà phê", "35000"]]
+    finally:
+        await srv.stop()

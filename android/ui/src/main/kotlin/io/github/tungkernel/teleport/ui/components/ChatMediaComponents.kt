@@ -57,10 +57,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.tungkernel.teleport.ui.FileKind
 import io.github.tungkernel.teleport.ui.R
 import io.github.tungkernel.teleport.ui.UiCopy
 import io.github.tungkernel.teleport.ui.fileKindFor
+import io.github.tungkernel.teleport.ui.fileTypeBadgeCode
 import io.github.tungkernel.teleport.ui.formatSafTreeLabel
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
@@ -147,7 +149,82 @@ fun resolveStagedAttachment(
     return StagedAttachment(uri = uri, displayName = name, isImage = isImage)
 }
 
-/** Một ô ảnh thu nhỏ vuông bo góc cắt giữa (`52.dp`), hỗ trợ lớp phủ `+N` khi vượt quá 4 ảnh. */
+private val VIDEO_POSTER_BG = Color(0xFF22211E)
+
+/** Nút phát video tròn mờ viền trắng đặt giữa khung hình thu nhỏ, đồng bộ với Desktop và Web. */
+@Composable
+fun VideoPlayBadge(
+    compact: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val circleSize = if (compact) 24.dp else 44.dp
+    val iconSize = if (compact) 12.dp else 20.dp
+    Box(
+        modifier =
+            modifier
+                .size(circleSize)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.58f))
+                .border(1.5.dp, Color.White.copy(alpha = 0.88f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_play),
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/** Biểu tượng loại tệp nét đơn có chữ phân biệt (W, X, P, PDF, TXT, </>) đồng bộ với Desktop và Web. */
+@Composable
+fun FileTypeBadgeIcon(
+    fileName: String,
+    isDir: Boolean,
+    tint: Color,
+    size: Dp = 24.dp,
+    modifier: Modifier = Modifier,
+) {
+    val code = if (isDir) null else fileTypeBadgeCode(fileName)
+    if (code == null) {
+        val iconRes = if (isDir) R.drawable.ic_folder else fileKindFor(fileName, 1).icon
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = tint,
+            modifier = modifier.size(size),
+        )
+        return
+    }
+    val shape = RoundedCornerShape(6.dp)
+    val fontSize =
+        when {
+            size >= 30.dp && code.length == 1 -> 13.sp
+            size >= 30.dp -> 8.5.sp
+            code.length == 1 -> 10.sp
+            else -> 7.sp
+        }
+    Box(
+        modifier =
+            modifier
+                .size(size)
+                .clip(shape)
+                .border(1.6.dp, tint, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = code,
+            color = tint,
+            fontSize = fontSize,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+/** Một ô ảnh/video thu nhỏ vuông bo góc cắt giữa (`52.dp`), hỗ trợ lớp phủ `+N` và nút phát video. */
 @Composable
 fun CompactImageThumb(
     uriString: String,
@@ -155,12 +232,15 @@ fun CompactImageThumb(
     modifier: Modifier = Modifier,
     size: Dp = 52.dp,
     extraCount: Int = 0,
+    isVideo: Boolean = false,
 ) {
     val context = LocalContext.current
     val t = Teleport.tokens
-    var bitmap by remember(uriString) { mutableStateOf(ThumbnailCache.getCachedThumbnail(uriString)) }
+    var bitmap by remember(uriString) {
+        mutableStateOf(if (uriString.isNotBlank()) ThumbnailCache.getCachedThumbnail(uriString) else null)
+    }
     LaunchedEffect(uriString) {
-        if (bitmap == null) {
+        if (bitmap == null && uriString.isNotBlank()) {
             bitmap = ThumbnailCache.loadThumbnail(context, uriString)
         }
     }
@@ -170,7 +250,7 @@ fun CompactImageThumb(
             modifier
                 .size(size)
                 .clip(shape)
-                .background(t.surface)
+                .background(if (isVideo) VIDEO_POSTER_BG else t.surface)
                 .border(TeleportDimens.Hairline, t.border, shape)
                 .clickable(role = Role.Image, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -183,7 +263,7 @@ fun CompactImageThumb(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-        } else {
+        } else if (!isVideo) {
             Icon(
                 painter = painterResource(R.drawable.ic_image),
                 contentDescription = null,
@@ -203,6 +283,8 @@ fun CompactImageThumb(
                     color = t.surfaceRaised,
                 )
             }
+        } else if (isVideo) {
+            VideoPlayBadge(compact = true)
         }
     }
 }
@@ -231,13 +313,16 @@ fun CleanPhotoBubble(
     modifier: Modifier = Modifier,
     progressOverlay: PhotoTransferOverlay? = null,
     onLongClick: (() -> Unit)? = null,
+    isVideo: Boolean = false,
 ) {
     val context = LocalContext.current
     val t = Teleport.tokens
-    var bitmap by remember(uriString) { mutableStateOf(ThumbnailCache.getCachedThumbnail(uriString)) }
+    var bitmap by remember(uriString) {
+        mutableStateOf(if (uriString.isNotBlank()) ThumbnailCache.getCachedThumbnail(uriString) else null)
+    }
     var showTimestamp by remember(uriString) { mutableStateOf(false) }
     LaunchedEffect(uriString) {
-        if (bitmap == null) {
+        if (bitmap == null && uriString.isNotBlank()) {
             bitmap = ThumbnailCache.loadThumbnail(context, uriString)
         }
     }
@@ -247,47 +332,44 @@ fun CleanPhotoBubble(
             modifier
                 .size(width = CLEAN_PHOTO_WIDTH, height = CLEAN_PHOTO_HEIGHT)
                 .clip(shape)
-                .background(t.surfaceRaised)
+                .background(if (isVideo) VIDEO_POSTER_BG else t.surfaceRaised)
                 .combinedClickable(
                     onClick = onClick,
-                    onLongClick = {
-                        if (onLongClick != null) {
-                            onLongClick()
-                        } else {
-                            showTimestamp = !showTimestamp
-                        }
-                    },
+                    onLongClick = { onLongClick?.invoke() ?: run { showTimestamp = !showTimestamp } },
                 ),
         contentAlignment = Alignment.Center,
     ) {
-        val img = bitmap
-        if (img != null) {
-            Image(
-                bitmap = img,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Icon(
-                painter = painterResource(R.drawable.ic_image),
-                contentDescription = null,
-                tint = t.textMuted,
-                modifier = Modifier.size(28.dp),
-            )
-        }
+        CleanMediaBoxContent(bitmap = bitmap, isVideo = isVideo)
         if (progressOverlay != null) {
-            PhotoProgressOverlayBar(
-                overlay = progressOverlay,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+            PhotoProgressOverlayBar(overlay = progressOverlay, modifier = Modifier.align(Alignment.BottomCenter))
         } else if (showTimestamp && timestampLabel.isNotBlank()) {
-            PhotoTimestampPill(
-                label = timestampLabel,
-                modifier = Modifier.align(Alignment.BottomEnd),
-            )
+            PhotoTimestampPill(label = timestampLabel, modifier = Modifier.align(Alignment.BottomEnd))
         }
     }
+}
+
+@Composable
+private fun CleanMediaBoxContent(
+    bitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    isVideo: Boolean,
+) {
+    val t = Teleport.tokens
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+    } else if (!isVideo) {
+        Icon(
+            painter = painterResource(R.drawable.ic_image),
+            contentDescription = null,
+            tint = t.textMuted,
+            modifier = Modifier.size(28.dp),
+        )
+    }
+    if (isVideo) VideoPlayBadge(compact = false)
 }
 
 /**

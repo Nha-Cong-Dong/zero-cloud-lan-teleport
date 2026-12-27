@@ -319,6 +319,10 @@ class ChatThread(QWidget):
             if hide:
                 container.show()
                 self._apply_search_filter()
+            if self._pinned:
+                self._layout.activate()
+                QCoreApplication.sendPostedEvents(container, QEvent.Type.LayoutRequest)
+                bar.setValue(bar.maximum())
             container.setUpdatesEnabled(True)
         if anchor is not None:
             # Chạy ngay bố cục đang chờ (chỉ LayoutRequest, không DeferredDelete) để đọc vị trí mới của

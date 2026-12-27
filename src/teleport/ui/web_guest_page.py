@@ -31,6 +31,7 @@ from PySide6.QtGui import (
     QImage,
     QKeyEvent,
     QKeySequence,
+    QMouseEvent,
     QPainter,
     QPainterPath,
     QPaintEvent,
@@ -46,7 +47,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -61,6 +61,7 @@ from shiboken6 import isValid
 
 from teleport.app.web_guest import GuestSessionInfo, WebGuestManager
 from teleport.core.display import format_size
+from teleport.core.doc_preview import is_readable_document
 from teleport.core.qr import encode_wifi_qr
 from teleport.net.web_guest import GuestScope
 from teleport.paths import default_receive_dir
@@ -69,8 +70,16 @@ from teleport.ui.buttons import AnimatedButton, CopiedFeedback
 from teleport.ui.chat import save_clipboard_image
 from teleport.ui.chat_bubbles import BubbleBar
 from teleport.ui.chat_bubbles_base import (
+    THUMB_GRID_MAX_TILES,
+    THUMB_GRID_SIZE,
+    THUMB_SINGLE_HEIGHT,
+    THUMB_SINGLE_WIDTH,
     TimeSeparator,
     WrapAnywhereLabel,
+    _BubbleIconAction,
+    _ThumbGrid,
+    _ThumbLabel,
+    _ThumbTile,
     full_timestamp_text,
     needs_separator,
     separator_text,
@@ -78,14 +87,29 @@ from teleport.ui.chat_bubbles_base import (
 from teleport.ui.chat_bubbles_items import _linkify_text
 from teleport.ui.chat_chrome import AttachmentStagingTray
 from teleport.ui.drop_overlay import DropOverlay
+from teleport.ui.file_preview import (
+    DocumentPreviewDialog,
+    GroupFileItem,
+    GroupFilesDialog,
+    file_type_pixmap,
+)
 from teleport.ui.illustrations import Illustration, Scene
 from teleport.ui.sounds import SoundCue
-from teleport.ui.thumbnails import QuickPreviewDialog, ThumbnailLoader, is_thumbnailable
+from teleport.ui.thumbnails import (
+    QuickPreviewDialog,
+    ThumbnailLoader,
+    is_video_thumbnailable,
+    is_visual_media,
+)
 from teleport.ui.widgets import (
     AvatarKind,
     BadgeTone,
+    BubbleEmphasis,
+    BubbleRow,
+    ChatBubble,
     ChatInputEdit,
     DeviceAvatar,
+    Direction,
     IconButton,
     InfoBar,
     InfoLevel,
@@ -156,9 +180,6 @@ _RECEIVED_GROUP_WINDOW = 30.0
 _SHARED_GROUP_WINDOW = 5.0
 _GROUP_MIN_ITEMS = 2
 _DONE_SOUND_INTERVAL = 1.5
-_THUMB_CELL_SIZE = 56
-_THUMB_SINGLE_SIZE = 48
-_THUMB_MAX_PREVIEW = 4
 
 
 class _HoverActionRow(QWidget):
@@ -222,10 +243,12 @@ class _ElidedLabel(QLabel):
         *,
         max_hint_width: int = 280,
         muted: bool = False,
+        inverted: bool = False,
     ) -> None:
         super().__init__(text, parent)
         self._max_hint_width = max(80, int(max_hint_width))
         self._muted = bool(muted)
+        self._inverted = bool(inverted)
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setWordWrap(False)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
@@ -243,7 +266,13 @@ class _ElidedLabel(QLabel):
         painter = QPainter(self)
         try:
             painter.setFont(self.font())
-            painter.setPen(tok.text_muted if self._muted else tok.text)
+            if self._inverted:
+                pen_col = QColor(tok.surface)
+                if self._muted:
+                    pen_col.setAlpha(186)
+            else:
+                pen_col = tok.text_muted if self._muted else tok.text
+            painter.setPen(pen_col)
             text = self.fontMetrics().elidedText(
                 self.text(), Qt.TextElideMode.ElideMiddle, max(0, self.width())
             )
@@ -256,74 +285,92 @@ class _ElidedLabel(QLabel):
             painter.end()
 
 
-class _ThumbTile(QPushButton):
-    """Ô ảnh thu nhỏ bấm để xem nhanh, hỗ trợ lớp phủ `+N` khi nhiều hơn 6 ảnh."""
+class _WebGuestCardBubble(ChatBubble):
+    """Bong bóng chat Web Guest dùng chung hình dáng, ảnh không viền và nút tròn bên ngoài của Peer Chat."""
+
+    clicked = Signal()
 
     def __init__(
         self,
-        size: int,
-        tooltip: str,
+        direction: Direction,
         parent: QWidget | None = None,
         *,
-        extra_count: int = 0,
+        borderless: bool = False,
+        emphasis: BubbleEmphasis = BubbleEmphasis.NONE,
     ) -> None:
-        super().__init__("", parent)
-        self._tile_size = size
-        self._pixmap: QPixmap | None = None
-        self._extra_count = max(0, int(extra_count))
-        self.setFixedSize(size, size)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(safe_tooltip(tooltip))
-        self.setAccessibleName(tooltip)
+        super().__init__(direction, parent, emphasis=emphasis)
+        self._borderless = bool(borderless)
+        self._clickable = False
+        self._photo_label: _ThumbLabel | None = None
+        self._photo_grid: _ThumbGrid | None = None
+        if self._borderless:
+            self.body().setContentsMargins(0, 0, 0, 0)
+            self.body().setSpacing(0)
 
-    def set_pixmap(self, pixmap: QPixmap | None) -> None:
-        self._pixmap = pixmap
-        self.update()
+    def set_clickable(self, enabled: bool) -> None:
+        self._clickable = bool(enabled)
+        self.setCursor(Qt.CursorShape.PointingHandCursor if self._clickable else Qt.CursorShape.ArrowCursor)
 
-    def paintEvent(self, _event: QPaintEvent) -> None:
-        tok = theme.tokens_for(self)
-        painter = QPainter(self)
-        try:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-            rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-            clip = QPainterPath()
-            clip.addRoundedRect(rect, 8.0, 8.0)
-            painter.fillPath(clip, tok.surface)
-            if self._pixmap is not None and not self._pixmap.isNull():
-                painter.save()
-                painter.setClipPath(clip)
-                pw = float(self._pixmap.width()) / max(1.0, self._pixmap.devicePixelRatioF())
-                ph = float(self._pixmap.height()) / max(1.0, self._pixmap.devicePixelRatioF())
-                if pw > 0 and ph > 0:
-                    scale = max(rect.width() / pw, rect.height() / ph)
-                    dw, dh = pw * scale, ph * scale
-                    dx = rect.x() + (rect.width() - dw) / 2.0
-                    dy = rect.y() + (rect.height() - dh) / 2.0
-                    painter.drawPixmap(QRectF(dx, dy, dw, dh), self._pixmap, QRectF(self._pixmap.rect()))
-                painter.restore()
-            else:
-                ico_sz = 20
-                ico_pix = icons.pixmap("document", ico_sz, tok.text_muted)
-                ix = (self.width() - ico_sz) / 2.0
-                iy = (self.height() - ico_sz) / 2.0
-                painter.drawPixmap(int(ix), int(iy), ico_pix)
-            if self._extra_count > 0:
-                painter.save()
-                painter.setClipPath(clip)
-                scrim = QColor(tok.surface_raised)
-                scrim.setAlpha(210)
-                painter.fillRect(rect, scrim)
-                font = theme.font_for(theme.TextStyle.SECTION, self.font())
-                font.setBold(True)
-                painter.setFont(font)
-                painter.setPen(tok.text)
-                painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, f"+{self._extra_count}")
-                painter.restore()
-            painter.setPen(QPen(tok.border, 1.0))
-            painter.drawPath(clip)
-        finally:
-            painter.end()
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if (
+            self._clickable
+            and event.button() == Qt.MouseButton.LeftButton
+            and self.rect().contains(event.position().toPoint())
+        ):
+            self.clicked.emit()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def _draws_card_frame(self) -> bool:
+        return not self._borderless
+
+    def is_warm_mono_out(self) -> bool:
+        return (
+            self.direction is Direction.OUT
+            and self.emphasis is not BubbleEmphasis.DANGER
+            and theme.is_dark_palette(QGuiApplication.palette())
+            and theme.current_accent() == "graphite"
+        )
+
+    def _bubble_fill(self, t: theme.Tokens) -> QColor:
+        if self.is_warm_mono_out():
+            return t.text
+        return super()._bubble_fill(t)
+
+    def bind_media(
+        self,
+        *,
+        photo_label: _ThumbLabel | None = None,
+        photo_grid: _ThumbGrid | None = None,
+    ) -> None:
+        self._photo_label = photo_label
+        self._photo_grid = photo_grid
+
+    def set_available_card_width(self, card_width: int) -> None:
+        margins = self.body().contentsMargins()
+        inner_w = max(180, int(card_width) - margins.left() - margins.right())
+        if self._photo_grid is not None:
+            self._photo_grid.set_max_width(inner_w)
+        if self._photo_label is not None:
+            w = min(THUMB_SINGLE_WIDTH, inner_w)
+            h = max(100, round(w * THUMB_SINGLE_HEIGHT / THUMB_SINGLE_WIDTH))
+            if self._photo_label.width() != w or self._photo_label.height() != h:
+                self._photo_label.setFixedSize(w, h)
+
+    def set_side_buttons(self, buttons: Sequence[QWidget]) -> None:
+        if not buttons:
+            return
+        bar = QWidget(self)
+        bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        for btn in buttons:
+            btn.setParent(bar)
+            btn.setVisible(True)
+            lay.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.set_side_actions(bar)
 
 
 def _plain_label(text: str = "", parent: QWidget | None = None, *, object_name: str = "") -> QLabel:
@@ -592,9 +639,10 @@ class WebGuestPage(QWidget):
         self._session_seq = 0
         self._session_active = False
         self._connected_clients = 0
-        self._shared_paths: list[Path] = []
-        self._shared_ids: dict[Path, str] = {}
-        self._shared_path_targets: dict[Path, str | None] = {}
+        self._shared_seq = 0
+        self._shared_batch_seq = 0
+        self._shared_entries: dict[str, tuple[Path, str | None]] = {}
+        self._shared_entry_fids: dict[str, str] = {}
         self._staged_by_peer: dict[str, list[Path]] = {}
         self._received_entries: list[tuple[str, int, Path]] = []
         self._text_entries: list[tuple[bool, str]] = []
@@ -607,11 +655,11 @@ class WebGuestPage(QWidget):
         self._pending_uploads: dict[str, dict[str, Any]] = {}
         self._dialogs: list[QFileDialog] = []
         self._qr_zoom_dialog: QDialog | None = None
+        self._group_list_dialog: QDialog | None = None
         self._active_uploads: dict[str, tuple[int, int]] = {}
         self._upload_started_at: dict[str, tuple[float, int]] = {}
         self._active_downloads: dict[str, tuple[str, int, int]] = {}
-        self._download_counts: dict[Path, int] = {}
-        self._expanded_groups: set[str] = set()
+        self._download_counts: dict[str, int] = {}
         self._last_done_sound_at: float = 0.0
         self._last_text_sound_at: float = 0.0
         self._peer_flash_until: dict[str, float] = {}
@@ -620,10 +668,10 @@ class WebGuestPage(QWidget):
         self._peer_flash_timer.timeout.connect(self._tick_peer_flash)
         self._thumbs = ThumbnailLoader(self)
         self._preview_dialog: QuickPreviewDialog | None = None
+        self._doc_preview_dialog: DocumentPreviewDialog | None = None
         self._progress_display = 0.0
         self._last_progress_percent = -1
         self._raw_qr_pixmap: QPixmap | None = None
-        self._last_thumb_cell: int = _THUMB_CELL_SIZE
         self._last_bubble_max_w: int = 0
         self._compact_layout: bool | None = None
         self._right_panel_user_hidden: bool = False
@@ -1278,7 +1326,7 @@ class WebGuestPage(QWidget):
 
     @property
     def shared_paths(self) -> tuple[Path, ...]:
-        return tuple(self._shared_paths)
+        return tuple(p for p, _ in self._shared_entries.values())
 
     @property
     def received_entries(self) -> tuple[tuple[str, int, Path], ...]:
@@ -1297,8 +1345,9 @@ class WebGuestPage(QWidget):
         self._session_active = False
         self._session_info = None
         self._connected_clients = 0
-        self._shared_ids.clear()
-        self._shared_path_targets.clear()
+        self._shared_entries.clear()
+        self._shared_entry_fids.clear()
+        self._download_counts.clear()
         self._staged_by_peer.clear()
         self._sync_staging_tray()
         self._peers.clear()
@@ -1314,7 +1363,6 @@ class WebGuestPage(QWidget):
         self._peer_receive_dirs.clear()
         self._pending_uploads.clear()
         self._active_uploads.clear()
-        self._expanded_groups.clear()
         self._thumbs.clear_cache()
         self._raw_qr_pixmap = None
         self.qr_label.setPixmap(QPixmap())
@@ -1350,23 +1398,25 @@ class WebGuestPage(QWidget):
         target_pid = self._selected_peer_id
         bucket = target_pid or ""
         batch_ts = time.monotonic()
-        added: list[Path] = []
+        wall_ts = time.time()
+        self._shared_batch_seq += 1
+        batch_id = f"b:{self._shared_batch_seq}"
+        added: list[tuple[str, Path]] = []
         for raw in paths:
             p = Path(raw)
-            existing_target = self._shared_path_targets.get(p)
-            if p in self._shared_paths and existing_target == target_pid:
-                continue
             try:
                 ok = p.is_file() or p.is_dir()
             except OSError:
                 ok = False
             if not ok:
                 continue
-            if p not in self._shared_paths:
-                self._shared_paths.append(p)
-            self._shared_path_targets[p] = target_pid
-            self._peer_timelines.setdefault(bucket, []).append(("shared", (p, batch_ts, time.time())))
-            added.append(p)
+            self._shared_seq += 1
+            share_key = f"sh:{self._shared_seq}"
+            self._shared_entries[share_key] = (p, target_pid)
+            self._peer_timelines.setdefault(bucket, []).append(
+                ("shared", (p, batch_ts, wall_ts, share_key, batch_id))
+            )
+            added.append((share_key, p))
             if p.is_dir():
                 self._scan_folder_async(p)
         if not added:
@@ -1375,46 +1425,42 @@ class WebGuestPage(QWidget):
         if self._session_active and self._host is not None:
             host = self._host
             seq = self._session_seq
-            for p in added:
+            for share_key, p in added:
 
                 def _add(
                     node: Node,
                     file_path: Path = p,
                     peer_target: str | None = target_pid,
+                    bid: str = batch_id,
                 ) -> str | None:
                     if node._guest_manager is None:
                         return None
-                    return node._guest_manager.add_file_to_share(file_path, peer_id=peer_target)
+                    return node._guest_manager.add_file_to_share(file_path, peer_id=peer_target, batch_id=bid)
 
                 host.call(
                     _add,
-                    functools.partial(self._on_remote_file_added, host, seq, p),
+                    functools.partial(self._on_remote_file_added, host, seq, share_key),
                 )
         return len(added)
 
-    def remove_shared_path(self, path: Path) -> None:
-        """Gỡ một tệp/thư mục khỏi danh sách chia sẻ (cả máy chủ lẫn UI)."""
-        self.remove_shared_paths([path])
-
-    def remove_shared_paths(self, paths: Sequence[Path]) -> None:
-        """Gỡ nhiều tệp/thư mục khỏi danh sách chia sẻ trong một lần cập nhật giao diện."""
-        targets = [p for p in paths if p in self._shared_paths]
+    def remove_shared_keys(self, keys: Sequence[str]) -> bool:
+        """Gỡ đúng các lượt chia sẻ theo mã `share_key` (không ảnh hưởng lượt gửi trùng đường dẫn khác)."""
+        targets = [k for k in keys if k in self._shared_entries]
         if not targets:
-            return
+            return False
         target_set = set(targets)
         fids: list[str] = []
-        for path in targets:
-            with contextlib.suppress(ValueError):
-                self._shared_paths.remove(path)
-            self._shared_path_targets.pop(path, None)
-            fid = self._shared_ids.pop(path, None)
+        for key in targets:
+            self._shared_entries.pop(key, None)
+            self._download_counts.pop(key, None)
+            fid = self._shared_entry_fids.pop(key, None)
             if fid:
                 fids.append(fid)
         for pid, items in list(self._peer_timelines.items()):
             self._peer_timelines[pid] = [
                 entry
                 for entry in items
-                if not (entry[0] == "shared" and self._unwrap_shared(entry[1])[0] in target_set)
+                if not (entry[0] == "shared" and self._shared_key(entry[1]) in target_set)
             ]
         if fids and self._host is not None and self._session_active:
 
@@ -1425,6 +1471,18 @@ class WebGuestPage(QWidget):
 
             self._host.call(_remove)
         self._rebuild_chat_list()
+        return True
+
+    def remove_shared_path(self, path: Path) -> None:
+        """Gỡ một tệp/thư mục khỏi danh sách chia sẻ (cả máy chủ lẫn UI)."""
+        self.remove_shared_paths([path])
+
+    def remove_shared_paths(self, paths: Sequence[Path]) -> None:
+        """Gỡ nhiều tệp/thư mục khỏi danh sách chia sẻ trong một lần cập nhật giao diện."""
+        path_set = set(paths)
+        keys = [k for k, (p, _) in self._shared_entries.items() if p in path_set]
+        if keys:
+            self.remove_shared_keys(keys)
 
     def _open_receive_dir(self) -> None:
         """Mở thư mục nhận của phiên hiện tại mà không cần dừng phiên."""
@@ -1448,7 +1506,7 @@ class WebGuestPage(QWidget):
         self._session_active = False
         self._session_info = None
         self._connected_clients = 0
-        self._shared_ids.clear()
+        self._shared_entry_fids.clear()
         self._active_uploads.clear()
         self._upload_started_at.clear()
         self._active_downloads.clear()
@@ -1693,11 +1751,7 @@ class WebGuestPage(QWidget):
         vp_w = self.chat_scroll.viewport().width()
         if vp_w <= 120:
             vp_w = max(360, self.width() - self.left_panel.maximumWidth() - self.right_panel.maximumWidth())
-        return min(480, max(260, vp_w - 2 * theme.SPACING[3] - 12))
-
-    def _thumb_cell_size(self) -> int:
-        avail = max(180, self._chat_bubble_max_width() - 28)
-        return min(_THUMB_CELL_SIZE, max(48, (avail - 18) // 4))
+        return min(580, max(260, round((vp_w - 2 * theme.SPACING[3]) * 0.62)))
 
     def _apply_qr_pixmap(self) -> None:
         if self._raw_qr_pixmap is None or self._raw_qr_pixmap.isNull():
@@ -1749,12 +1803,10 @@ class WebGuestPage(QWidget):
                 self._composer_layout.setSpacing(10)
                 self._chat_header_layout.setContentsMargins(20, 14, 20, 14)
 
-        new_cell = self._thumb_cell_size()
         new_max_w = self._chat_bubble_max_width()
         if left_changed:
             self._rebuild_peers_list()
-        if new_cell != self._last_thumb_cell or new_max_w != self._last_bubble_max_w or right_changed:
-            self._last_thumb_cell = new_cell
+        if new_max_w != self._last_bubble_max_w or right_changed:
             self._last_bubble_max_w = new_max_w
             self._rebuild_chat_list()
 
@@ -1941,7 +1993,7 @@ class WebGuestPage(QWidget):
         p = Path(path_str)
         self._folder_scanning.discard(p)
         self._folder_stats[p] = (count, total)
-        if p in self._shared_paths:
+        if any(ep == p for ep, _ in self._shared_entries.values()):
             self._rebuild_chat_list()
 
     def _on_options_changed(self) -> None:
@@ -1982,7 +2034,7 @@ class WebGuestPage(QWidget):
         one_shot = self.one_shot_check.isChecked()
         auto_accept = self.auto_accept_check.isChecked()
         preferred_ip = self._preferred_ip
-        shared_snapshot = [(p, self._shared_path_targets.get(p)) for p in self._shared_paths]
+        shared_snapshot = [(p, target) for p, target in self._shared_entries.values()]
         peer_dirs_snapshot = dict(self._peer_receive_dirs)
 
         def on_prog(name: str, cur: int, tot: int) -> None:
@@ -2106,24 +2158,29 @@ class WebGuestPage(QWidget):
             sounds.play(SoundCue.GUEST_CONNECTED)
         self._sync_session_controls()
 
-    def _on_remote_file_added(self, host: NodeHost, seq: int, path: Path, result: object) -> None:
+    def _on_remote_file_added(self, host: NodeHost, seq: int, share_key: str, result: object) -> None:
         if not isValid(self) or seq != self._session_seq or host is not self._host:
             return
-        if isinstance(result, str) and result:
-            self._shared_ids[path] = result
+        if isinstance(result, str) and result and share_key in self._shared_entries:
+            self._shared_entry_fids[share_key] = result
 
     def _on_session_started(self, info_obj: object, mapped_obj: object) -> None:
         if not isinstance(info_obj, GuestSessionInfo):
             return
         self._session_active = True
         self._session_info = info_obj
-        self._shared_ids.clear()
+        self._shared_entry_fids.clear()
+        pending_by_path: dict[Path, list[str]] = {}
+        for key, (ep, _) in self._shared_entries.items():
+            pending_by_path.setdefault(ep, []).append(key)
         if isinstance(mapped_obj, list):
             for entry in mapped_obj:
                 if isinstance(entry, tuple) and len(entry) >= 2:
                     fid, p = entry[0], entry[1]
                     if isinstance(fid, str) and isinstance(p, Path):
-                        self._shared_ids[p] = fid
+                        bucket = pending_by_path.get(p)
+                        if bucket:
+                            self._shared_entry_fids[bucket.pop(0)] = fid
         raw_qr = qr_matrix_to_pixmap(info_obj.qr_matrix, module_size=5, border=2)
         self._raw_qr_pixmap = raw_qr
         self._apply_qr_pixmap()
@@ -2380,9 +2437,9 @@ class WebGuestPage(QWidget):
     def _on_download_completed(self, file_id: str, _filename: str, peer_id: str, _sent: int) -> None:
         self._touch_countdown()
         self._active_downloads.pop(f"{peer_id}:{file_id}", None)
-        for path, fid in self._shared_ids.items():
+        for share_key, fid in self._shared_entry_fids.items():
             if fid == file_id:
-                self._download_counts[path] = self._download_counts.get(path, 0) + 1
+                self._download_counts[share_key] = self._download_counts.get(share_key, 0) + 1
                 self._rebuild_chat_list()
                 break
         self._render_progress()
@@ -2671,8 +2728,11 @@ class WebGuestPage(QWidget):
         staged = list(self.staged_paths())
         text = self.text_input.text().strip()
         if staged:
-            self.clear_staged()
-            self.add_shared_paths(staged)
+            if self._selected_scope() in (GuestScope.RECEIVE_ONLY, GuestScope.DROP_ONLY):
+                self.add_shared_paths(staged)
+            else:
+                self.clear_staged()
+                self.add_shared_paths(staged)
         if not text or self._host is None or not self._session_active:
             return
         if len(text.encode("utf-8")) > 64 * 1024:
@@ -2801,68 +2861,86 @@ class WebGuestPage(QWidget):
         *,
         outgoing: bool,
         obj_name: str,
-        tok: theme.Tokens,
-    ) -> tuple[QWidget, QFrame, QVBoxLayout]:
-        row = QWidget(self.chat_list_widget)
-        outer = QHBoxLayout(row)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        bubble = QFrame(row)
-        bubble.setObjectName(obj_name)
-        bg = tok.bubble_out.name() if outgoing else tok.bubble_in.name()
-        bubble.setStyleSheet(
-            f"QFrame#{obj_name} {{"
-            f" background-color: {bg};"
-            f" border: 1px solid {tok.border.name()};"
-            f" border-radius: 12px;"
-            f"}}"
+        borderless: bool = False,
+        emphasis: BubbleEmphasis = BubbleEmphasis.NONE,
+    ) -> tuple[BubbleRow, _WebGuestCardBubble, QVBoxLayout]:
+        bubble = _WebGuestCardBubble(
+            Direction.OUT if outgoing else Direction.IN,
+            self.chat_list_widget,
+            borderless=borderless,
+            emphasis=emphasis,
         )
-        bubble.setMinimumWidth(0)
-        bubble.setMaximumWidth(self._chat_bubble_max_width())
-        bubble.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
-        inner = QVBoxLayout(bubble)
-        inner.setContentsMargins(theme.SPACING[2], theme.SPACING[2], theme.SPACING[2], theme.SPACING[2])
-        inner.setSpacing(theme.SPACING[1])
-        if outgoing:
-            outer.addStretch(1)
-            outer.addWidget(bubble)
-        else:
-            outer.addWidget(bubble)
-            outer.addStretch(1)
-        return row, bubble, inner
+        bubble.setObjectName(obj_name)
+        row = BubbleRow(bubble, self.chat_list_widget)
+        return row, bubble, bubble.body()
 
-    def _build_shared_bubble(self, p: Path, tok: theme.Tokens) -> QWidget:
-        t = QCoreApplication.translate
-        row, bubble, inner = self._make_bubble_row(outgoing=True, obj_name="webGuestSharedRow", tok=tok)
-        inner.setContentsMargins(10, 8, 10, 8)
-        top = QHBoxLayout()
-        top.setSpacing(theme.SPACING[2])
-        is_dir = p.is_dir()
-        if not is_dir and is_thumbnailable(p):
-            tile = _ThumbTile(_THUMB_SINGLE_SIZE, p.name, bubble)
-            tile.clicked.connect(functools.partial(self._open_thumb_preview, p))
-            top.addWidget(tile, 0, Qt.AlignmentFlag.AlignVCenter)
-            req_path = p if p.is_absolute() else p.resolve()
+    @staticmethod
+    def _make_side_btn(
+        icon_name: str,
+        label: str,
+        parent: QWidget,
+        *,
+        obj_name: str = "",
+        accessible_name: str = "",
+        danger: bool = False,
+    ) -> _BubbleIconAction:
+        btn = _BubbleIconAction(icon_name, parent, danger=danger)
+        if obj_name:
+            btn.setObjectName(obj_name)
+        btn.setText(label)
+        btn.setAccessibleName(accessible_name or label)
+        return btn
+
+    @staticmethod
+    def _apply_thumb_pixmap(widget: _ThumbLabel | _ThumbTile, pix: QPixmap | None) -> None:
+        if isValid(widget) and pix is not None and not pix.isNull():
+            widget.setPixmap(pix)
+
+    def _populate_thumb_grid(
+        self,
+        grid: _ThumbGrid,
+        image_paths: Sequence[Path],
+        total_count: int,
+    ) -> None:
+        grid.set_total(total_count)
+        grid.set_max_width(self._chat_bubble_max_width())
+        show_n = min(THUMB_GRID_MAX_TILES, len(image_paths))
+        dpr = self.devicePixelRatioF()
+        for idx in range(show_n):
+            img_path = image_paths[idx]
+            tile = grid.add_placeholder_tile(img_path, slot=idx)
+            if tile is None:
+                continue
+            tile.setToolTip(safe_tooltip(img_path.name))
+            req_path = img_path if img_path.is_absolute() else img_path.resolve()
             self._thumbs.request(
                 req_path,
-                functools.partial(self._apply_tile_pixmap, tile),
-                size=_THUMB_SINGLE_SIZE,
-                dpr=self.devicePixelRatioF(),
+                functools.partial(self._apply_thumb_pixmap, tile),
+                size=THUMB_GRID_SIZE,
+                dpr=dpr,
             )
-        else:
-            ico = QLabel(bubble)
-            ico.setPixmap(icons.pixmap("folder" if is_dir else "document", 20, tok.text_muted))
-            ico.setAlignment(Qt.AlignmentFlag.AlignVCenter)
-            top.addWidget(ico, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        max_name_w = max(120, self._chat_bubble_max_width() - 150)
-        info_col = QVBoxLayout()
-        info_col.setSpacing(2)
-        name_lbl = _ElidedLabel(p.name, bubble, max_hint_width=max_name_w)
-        name_font = theme.font_for(theme.TextStyle.BODY, name_lbl.font())
-        name_font.setBold(True)
-        name_lbl.setFont(name_font)
-        name_lbl.setToolTip(safe_tooltip(str(p)))
+    def _make_shared_delete_callback(self, entries: Sequence[tuple[Path, str]]) -> Callable[[Path], bool]:
+        key_queues: dict[str, list[str]] = {}
+        for p, k in entries:
+            if k:
+                key_queues.setdefault(os.path.normcase(os.fspath(p)), []).append(k)
+
+        def _delete(target: Path) -> bool:
+            q = key_queues.get(os.path.normcase(os.fspath(target)))
+            if not q:
+                return False
+            return self.remove_shared_keys([q.pop(0)])
+
+        return _delete
+
+    def _build_shared_bubble(self, entry: tuple[Path, str], tok: theme.Tokens) -> QWidget:
+        p, share_key = entry
+        t = QCoreApplication.translate
+        is_dir = p.is_dir()
+        is_media = not is_dir and is_visual_media(p)
+        is_video = not is_dir and is_video_thumbnailable(p)
+
         if is_dir:
             stats = self._folder_stats.get(p)
             if stats is not None:
@@ -2874,81 +2952,213 @@ class WebGuestPage(QWidget):
                 meta = t("WebGuest", "Thư mục")
         else:
             meta = format_size(_safe_path_size(p))
-        dl_cnt = self._download_counts.get(p, 0)
+        dl_cnt = self._download_counts.get(share_key, 0) if share_key else 0
         if dl_cnt > 0:
             meta = f"{meta} · {t('WebGuest', 'Đã tải %n lượt', None, dl_cnt)}"
+
+        row, bubble, inner = self._make_bubble_row(
+            outgoing=True, obj_name="webGuestSharedRow", borderless=is_media
+        )
+        rm_btn = self._make_side_btn(
+            "dismiss",
+            t("WebGuest", "Bỏ"),
+            bubble,
+            obj_name="webGuestRemoveSharedBtn",
+            accessible_name=texts.fill(t("WebGuest", "Bỏ {name} khỏi danh sách chia sẻ"), name=p.name),
+            danger=True,
+        )
+        if share_key:
+            rm_btn.clicked.connect(functools.partial(self.remove_shared_keys, [share_key]))
+        else:
+            rm_btn.clicked.connect(functools.partial(self.remove_shared_path, p))
+        side_btns: list[QWidget] = [rm_btn]
+        if not is_dir and not is_media and is_readable_document(p.name) and p.is_file():
+            read_btn = self._make_side_btn(
+                "document",
+                t("WebGuest", "Đọc tệp"),
+                bubble,
+                obj_name="webGuestReadSharedBtn",
+            )
+            read_btn.clicked.connect(functools.partial(self._open_document_preview, p))
+            side_btns.append(read_btn)
+        more_btn = self._make_side_btn(
+            "more_horizontal",
+            t("WebGuest", "Xem chi tiết tệp"),
+            bubble,
+            obj_name="webGuestSingleMoreBtn",
+        )
+        more_btn.clicked.connect(functools.partial(self._open_shared_group_dialog, [(p, share_key)]))
+        side_btns.append(more_btn)
+        bubble.set_side_buttons(side_btns)
+
+        if is_media:
+            thumb = _ThumbLabel(bubble)
+            thumb.setObjectName("webGuestSinglePhoto")
+            thumb.set_video(is_video)
+            thumb.setCursor(Qt.CursorShape.PointingHandCursor)
+            thumb.setToolTip(safe_tooltip(f"{p.name} · {meta}"))
+            thumb.setAccessibleName(p.name)
+            del_cb = self._make_shared_delete_callback([(p, share_key)]) if share_key else None
+            if is_video and shell.is_safe_to_open(p):
+                thumb.clicked.connect(functools.partial(self._open_received, p))
+            else:
+                thumb.clicked.connect(functools.partial(self._open_thumb_preview, p, on_delete=del_cb))
+            inner.addWidget(thumb, 0, Qt.AlignmentFlag.AlignLeft)
+            bubble.bind_media(photo_label=thumb)
+            bubble.set_available_card_width(self._chat_bubble_max_width())
+            req_path = p if p.is_absolute() else p.resolve()
+            self._thumbs.request(
+                req_path,
+                functools.partial(self._apply_thumb_pixmap, thumb),
+                size=THUMB_SINGLE_WIDTH,
+                dpr=self.devicePixelRatioF(),
+            )
+            return row
+
+        warm_mono = bubble.is_warm_mono_out()
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(theme.SPACING[1])
+        ico = QLabel(bubble)
+        ico.setPixmap(
+            file_type_pixmap(
+                p.name,
+                is_dir=is_dir,
+                size=24,
+                tokens=tok,
+                dpr=float(self.devicePixelRatioF() or 1.0),
+                inverted=warm_mono,
+            )
+        )
+        ico.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        top.addWidget(ico, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        max_name_w = max(140, self._chat_bubble_max_width() - 60)
+        info_col = QVBoxLayout()
+        info_col.setContentsMargins(0, 0, 0, 0)
+        info_col.setSpacing(1)
+        name_lbl = _ElidedLabel(p.name, bubble, max_hint_width=max_name_w, inverted=warm_mono)
+        name_font = theme.font_for(theme.TextStyle.BODY, name_lbl.font())
+        name_font.setWeight(QFont.Weight.DemiBold)
+        name_lbl.setFont(name_font)
+        name_lbl.setToolTip(safe_tooltip(str(p)))
+        meta_lbl = _ElidedLabel(meta, bubble, max_hint_width=max_name_w, muted=True, inverted=warm_mono)
+        meta_lbl.setFont(theme.font_for(theme.TextStyle.CAPTION, meta_lbl.font()))
+        info_col.addWidget(name_lbl)
+        info_col.addWidget(meta_lbl)
+        top.addLayout(info_col, 1)
+        inner.addLayout(top)
+        bubble.set_clickable(True)
+        if not is_dir and is_readable_document(p.name) and p.is_file():
+            bubble.clicked.connect(functools.partial(self._open_document_preview, p))
+        else:
+            bubble.clicked.connect(functools.partial(self._open_shared_group_dialog, [(p, share_key)]))
+        return row
+
+    def _build_received_bubble(self, name: str, size: int, path: Path, tok: theme.Tokens) -> QWidget:
+        t = QCoreApplication.translate
+        is_media = is_visual_media(path)
+        is_video = is_video_thumbnailable(path)
+        meta = format_size(size)
+        row, bubble, inner = self._make_bubble_row(
+            outgoing=False, obj_name="webGuestReceivedRow", borderless=is_media
+        )
+
+        side_btns: list[QWidget] = []
+        if is_readable_document(name) and path.is_file():
+            read_btn = self._make_side_btn(
+                "document",
+                t("WebGuest", "Đọc tệp"),
+                bubble,
+                obj_name="webGuestOpenReceivedBtn",
+            )
+            read_btn.clicked.connect(functools.partial(self._open_document_preview, path))
+            side_btns.append(read_btn)
+        elif shell.is_safe_to_open(path):
+            open_btn = self._make_side_btn(
+                "play" if is_video else "document",
+                t("WebGuest", "Phát video") if is_video else t("WebGuest", "Mở file"),
+                bubble,
+                obj_name="webGuestOpenReceivedBtn",
+            )
+            open_btn.clicked.connect(functools.partial(self._open_received, path))
+            side_btns.append(open_btn)
+        reveal_btn = self._make_side_btn(
+            "folder_open",
+            t("WebGuest", "Hiện trong thư mục"),
+            bubble,
+            obj_name="webGuestRevealReceivedBtn",
+        )
+        reveal_btn.clicked.connect(functools.partial(self._reveal_received, path))
+        side_btns.append(reveal_btn)
+        more_btn = self._make_side_btn(
+            "more_horizontal",
+            t("WebGuest", "Xem chi tiết tệp"),
+            bubble,
+            obj_name="webGuestSingleMoreBtn",
+        )
+        more_btn.clicked.connect(functools.partial(self._open_received_group_dialog, [(name, size, path)]))
+        side_btns.append(more_btn)
+        bubble.set_side_buttons(side_btns)
+
+        if is_media:
+            thumb = _ThumbLabel(bubble)
+            thumb.setObjectName("webGuestSinglePhoto")
+            thumb.set_video(is_video)
+            thumb.setCursor(Qt.CursorShape.PointingHandCursor)
+            thumb.setToolTip(safe_tooltip(f"{name} · {meta}"))
+            thumb.setAccessibleName(name)
+            if is_video and shell.is_safe_to_open(path):
+                thumb.clicked.connect(functools.partial(self._open_received, path))
+            else:
+                thumb.clicked.connect(functools.partial(self._open_thumb_preview, path))
+            inner.addWidget(thumb, 0, Qt.AlignmentFlag.AlignLeft)
+            bubble.bind_media(photo_label=thumb)
+            bubble.set_available_card_width(self._chat_bubble_max_width())
+            req_path = path if path.is_absolute() else path.resolve()
+            self._thumbs.request(
+                req_path,
+                functools.partial(self._apply_thumb_pixmap, thumb),
+                size=THUMB_SINGLE_WIDTH,
+                dpr=self.devicePixelRatioF(),
+            )
+            return row
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(theme.SPACING[1])
+        ico = QLabel(bubble)
+        ico.setPixmap(
+            file_type_pixmap(
+                name,
+                size=24,
+                tokens=tok,
+                dpr=float(self.devicePixelRatioF() or 1.0),
+            )
+        )
+        ico.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        top.addWidget(ico, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        max_name_w = max(140, self._chat_bubble_max_width() - 60)
+        info_col = QVBoxLayout()
+        info_col.setContentsMargins(0, 0, 0, 0)
+        info_col.setSpacing(1)
+        name_lbl = _ElidedLabel(name, bubble, max_hint_width=max_name_w)
+        name_font = theme.font_for(theme.TextStyle.BODY, name_lbl.font())
+        name_font.setWeight(QFont.Weight.DemiBold)
+        name_lbl.setFont(name_font)
+        name_lbl.setToolTip(safe_tooltip(str(path)))
         meta_lbl = _ElidedLabel(meta, bubble, max_hint_width=max_name_w, muted=True)
         meta_lbl.setFont(theme.font_for(theme.TextStyle.CAPTION, meta_lbl.font()))
         info_col.addWidget(name_lbl)
         info_col.addWidget(meta_lbl)
         top.addLayout(info_col, 1)
-
-        rm_btn = QPushButton(t("WebGuest", "Bỏ"), bubble)
-        rm_btn.setObjectName("webGuestRemoveSharedBtn")
-        rm_btn.setProperty("bubbleAction", "true")
-        rm_btn.setAccessibleName(texts.fill(t("WebGuest", "Bỏ {name} khỏi danh sách chia sẻ"), name=p.name))
-        rm_btn.clicked.connect(functools.partial(self.remove_shared_path, p))
-        top.addWidget(rm_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         inner.addLayout(top)
-        return row
-
-    @staticmethod
-    def _apply_tile_pixmap(widget: _ThumbTile, pix: QPixmap | None) -> None:
-        if isValid(widget):
-            widget.set_pixmap(pix)
-
-    def _build_received_bubble(self, name: str, size: int, path: Path, tok: theme.Tokens) -> QWidget:
-        t = QCoreApplication.translate
-        row, bubble, inner = self._make_bubble_row(outgoing=False, obj_name="webGuestReceivedRow", tok=tok)
-        top = QHBoxLayout()
-        top.setSpacing(theme.SPACING[2])
-        if is_thumbnailable(path):
-            tile = _ThumbTile(_THUMB_SINGLE_SIZE, name, bubble)
-            tile.clicked.connect(functools.partial(self._open_thumb_preview, path))
-            top.addWidget(tile, 0, Qt.AlignmentFlag.AlignTop)
-            req_path = path if path.is_absolute() else path.resolve()
-            self._thumbs.request(
-                req_path,
-                functools.partial(self._apply_tile_pixmap, tile),
-                size=_THUMB_SINGLE_SIZE,
-                dpr=self.devicePixelRatioF(),
-            )
+        bubble.set_clickable(True)
+        if is_readable_document(name) and path.is_file():
+            bubble.clicked.connect(functools.partial(self._open_document_preview, path))
         else:
-            ico = QLabel(bubble)
-            ico.setPixmap(icons.pixmap("document", 20, tok.text_muted))
-            ico.setAlignment(Qt.AlignmentFlag.AlignTop)
-            top.addWidget(ico)
-
-        max_name_w = max(140, self._chat_bubble_max_width() - 96)
-        info_col = QVBoxLayout()
-        info_col.setSpacing(2)
-        name_lbl = _ElidedLabel(name, bubble, max_hint_width=max_name_w)
-        name_font = theme.font_for(theme.TextStyle.BODY, name_lbl.font())
-        name_font.setBold(True)
-        name_lbl.setFont(name_font)
-        name_lbl.setToolTip(safe_tooltip(str(path)))
-        meta_lbl = _ElidedLabel(format_size(size), bubble, max_hint_width=max_name_w, muted=True)
-        meta_lbl.setFont(theme.font_for(theme.TextStyle.CAPTION, meta_lbl.font()))
-        info_col.addWidget(name_lbl)
-        info_col.addWidget(meta_lbl)
-        top.addLayout(info_col, 1)
-        inner.addLayout(top)
-
-        actions = QHBoxLayout()
-        actions.setSpacing(theme.SPACING[1])
-        if shell.is_safe_to_open(path):
-            open_btn = QPushButton(t("WebGuest", "Mở file"), bubble)
-            open_btn.setObjectName("webGuestOpenReceivedBtn")
-            open_btn.setProperty("bubbleAction", "true")
-            open_btn.clicked.connect(functools.partial(self._open_received, path))
-            actions.addWidget(open_btn)
-        reveal_btn = QPushButton(t("WebGuest", "Hiện trong thư mục"), bubble)
-        reveal_btn.setObjectName("webGuestRevealReceivedBtn")
-        reveal_btn.setProperty("bubbleAction", "true")
-        reveal_btn.clicked.connect(functools.partial(self._reveal_received, path))
-        actions.addWidget(reveal_btn)
-        actions.addStretch(1)
-        inner.addLayout(actions)
+            bubble.clicked.connect(functools.partial(self._open_received_group_dialog, [(name, size, path)]))
         return row
 
     def _build_received_group_bubble(
@@ -2957,24 +3167,60 @@ class WebGuestPage(QWidget):
         entries: Sequence[tuple[str, int, Path]],
         tok: theme.Tokens,
     ) -> QWidget:
+        del group_key
         t = QCoreApplication.translate
-        row, bubble, inner = self._make_bubble_row(
-            outgoing=False, obj_name="webGuestReceivedGroupRow", tok=tok
-        )
         count = len(entries)
         total_size = sum(max(0, sz) for _, sz, _ in entries)
-        all_images = all(is_thumbnailable(p) for _, _, p in entries)
-        expanded = group_key in self._expanded_groups
+        all_images = all(is_visual_media(p) for _, _, p in entries)
+        clean_photo_grid = all_images
+
+        row, bubble, inner = self._make_bubble_row(
+            outgoing=False,
+            obj_name="webGuestReceivedGroupRow",
+            borderless=clean_photo_grid,
+        )
+
+        reveal_btn = self._make_side_btn(
+            "folder_open",
+            t("WebGuest", "Hiện trong thư mục"),
+            bubble,
+            obj_name="webGuestRevealGroupBtn",
+        )
+        reveal_btn.clicked.connect(functools.partial(self._reveal_received_group, [p for _, _, p in entries]))
+        list_lbl = t("WebGuest", "Xem danh sách (%n)", None, count)
+        list_btn = self._make_side_btn(
+            "more_horizontal",
+            list_lbl,
+            bubble,
+            obj_name="webGuestToggleGroupBtn",
+        )
+        list_btn.clicked.connect(functools.partial(self._open_received_group_dialog, list(entries)))
+        bubble.set_side_buttons((reveal_btn, list_btn))
+
+        image_paths = [p for _, _, p in entries if is_visual_media(p)]
+        if clean_photo_grid:
+            grid = _ThumbGrid(bubble)
+            grid.tile_clicked.connect(functools.partial(self._open_thumb_preview, batch=image_paths))
+            self._populate_thumb_grid(grid, image_paths, len(image_paths))
+            inner.addWidget(grid, 0, Qt.AlignmentFlag.AlignLeft)
+            bubble.bind_media(photo_grid=grid)
+            bubble.set_available_card_width(self._chat_bubble_max_width())
+            bubble.setToolTip(
+                safe_tooltip(f"{t('WebGuest', 'Đã nhận %n ảnh', None, count)} · {format_size(total_size)}")
+            )
+            return row
 
         top = QHBoxLayout()
-        top.setSpacing(theme.SPACING[2])
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(theme.SPACING[1])
         ico = QLabel(bubble)
-        ico.setPixmap(icons.pixmap("document", 20, tok.text_muted))
-        ico.setAlignment(Qt.AlignmentFlag.AlignTop)
-        top.addWidget(ico)
+        ico.setPixmap(icons.pixmap("image" if all_images else "document", 20, tok.text_muted))
+        ico.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        top.addWidget(ico, 0, Qt.AlignmentFlag.AlignVCenter)
 
         info_col = QVBoxLayout()
-        info_col.setSpacing(2)
+        info_col.setContentsMargins(0, 0, 0, 0)
+        info_col.setSpacing(1)
         title_text = (
             t("WebGuest", "Đã nhận %n ảnh", None, count)
             if all_images
@@ -2982,42 +3228,24 @@ class WebGuestPage(QWidget):
         )
         title_lbl = _plain_label(title_text, bubble)
         title_font = theme.font_for(theme.TextStyle.BODY, title_lbl.font())
-        title_font.setBold(True)
+        title_font.setWeight(QFont.Weight.DemiBold)
         title_lbl.setFont(title_font)
         meta_lbl = _plain_label(format_size(total_size), bubble)
         meta_lbl.setProperty(theme.TONE_PROPERTY, "muted")
+        meta_lbl.setFont(theme.font_for(theme.TextStyle.CAPTION, meta_lbl.font()))
         info_col.addWidget(title_lbl)
         info_col.addWidget(meta_lbl)
         top.addLayout(info_col, 1)
         inner.addLayout(top)
 
-        image_entries = [(n, s, p) for n, s, p in entries if is_thumbnailable(p)]
-        if image_entries:
-            grid_wrap = QWidget(bubble)
-            grid = QGridLayout(grid_wrap)
-            grid.setContentsMargins(0, 2, 0, 2)
-            grid.setSpacing(6)
-            show_n = min(_THUMB_MAX_PREVIEW, len(image_entries))
-            cell = self._thumb_cell_size()
-            for idx in range(show_n):
-                img_name, _img_size, img_path = image_entries[idx]
-                extra = (
-                    len(image_entries) - _THUMB_MAX_PREVIEW
-                    if idx == (_THUMB_MAX_PREVIEW - 1) and len(image_entries) > _THUMB_MAX_PREVIEW
-                    else 0
-                )
-                tile = _ThumbTile(cell, img_name, grid_wrap, extra_count=extra)
-                tile.clicked.connect(functools.partial(self._open_thumb_preview, img_path))
-                grid.addWidget(tile, idx // 4, idx % 4)
-                req_path = img_path if img_path.is_absolute() else img_path.resolve()
-                self._thumbs.request(
-                    req_path,
-                    functools.partial(self._apply_tile_pixmap, tile),
-                    size=cell,
-                    dpr=self.devicePixelRatioF(),
-                )
-            inner.addWidget(grid_wrap, 0, Qt.AlignmentFlag.AlignLeft)
-        elif not expanded:
+        if len(image_paths) >= 2:
+            grid = _ThumbGrid(bubble)
+            grid.tile_clicked.connect(functools.partial(self._open_thumb_preview, batch=image_paths))
+            self._populate_thumb_grid(grid, image_paths, len(image_paths))
+            inner.addWidget(grid, 0, Qt.AlignmentFlag.AlignLeft)
+            bubble.bind_media(photo_grid=grid)
+            bubble.set_available_card_width(self._chat_bubble_max_width())
+        else:
             preview_names = ", ".join(n for n, _, _ in entries[:3])
             if count > 3:
                 preview_names += ", " + t("WebGuest", "và %n file khác", None, count - 3)
@@ -3029,128 +3257,117 @@ class WebGuestPage(QWidget):
             )
             summary_lbl.setFont(theme.font_for(theme.TextStyle.CAPTION, summary_lbl.font()))
             inner.addWidget(summary_lbl)
-
-        if expanded:
-            scroll = _InnerScrollArea(bubble)
-            scroll.setMaximumHeight(220)
-            list_body = QWidget(scroll)
-            list_body.setStyleSheet("background: transparent;")
-            list_lay = QVBoxLayout(list_body)
-            list_lay.setContentsMargins(0, 4, 4, 0)
-            list_lay.setSpacing(6)
-            for item_name, item_size, item_path in entries:
-                item_row = QWidget(list_body)
-                item_lay = QHBoxLayout(item_row)
-                item_lay.setContentsMargins(0, 0, 0, 0)
-                item_lay.setSpacing(theme.SPACING[1])
-                item_info = QVBoxLayout()
-                item_info.setSpacing(1)
-                in_lbl = _ElidedLabel(item_name, item_row)
-                in_lbl.setToolTip(safe_tooltip(str(item_path)))
-                im_lbl = _plain_label(format_size(item_size), item_row)
-                im_lbl.setProperty(theme.TONE_PROPERTY, "muted")
-                item_info.addWidget(in_lbl)
-                item_info.addWidget(im_lbl)
-                item_lay.addLayout(item_info, 1)
-                if shell.is_safe_to_open(item_path):
-                    o_btn = QPushButton(t("WebGuest", "Mở file"), item_row)
-                    o_btn.setProperty("bubbleAction", "true")
-                    o_btn.clicked.connect(functools.partial(self._open_received, item_path))
-                    item_lay.addWidget(o_btn, 0)
-                r_btn = QPushButton(t("WebGuest", "Hiện trong thư mục"), item_row)
-                r_btn.setProperty("bubbleAction", "true")
-                r_btn.clicked.connect(functools.partial(self._reveal_received, item_path))
-                item_lay.addWidget(r_btn, 0)
-                list_lay.addWidget(item_row)
-            list_lay.addStretch(1)
-            scroll.setWidget(list_body)
-            inner.addWidget(scroll)
-
-        actions = QHBoxLayout()
-        actions.setSpacing(theme.SPACING[1])
-        reveal_btn = QPushButton(t("WebGuest", "Hiện trong thư mục"), bubble)
-        reveal_btn.setObjectName("webGuestRevealGroupBtn")
-        reveal_btn.setProperty("bubbleAction", "true")
-        reveal_btn.clicked.connect(functools.partial(self._reveal_received_group, [p for _, _, p in entries]))
-        actions.addWidget(reveal_btn)
-        toggle_lbl = (
-            t("WebGuest", "Thu gọn") if expanded else t("WebGuest", "Xem danh sách (%n)", None, count)
-        )
-        toggle_btn = QPushButton(toggle_lbl, bubble)
-        toggle_btn.setObjectName("webGuestToggleGroupBtn")
-        toggle_btn.setProperty("bubbleAction", "true")
-        toggle_btn.clicked.connect(functools.partial(self._toggle_group_expanded, group_key))
-        actions.addWidget(toggle_btn)
-        actions.addStretch(1)
-        inner.addLayout(actions)
         return row
 
     def _build_shared_group_bubble(
         self,
         group_key: str,
-        paths: Sequence[Path],
+        entries: Sequence[tuple[Path, str]],
         tok: theme.Tokens,
     ) -> QWidget:
+        del group_key
         t = QCoreApplication.translate
-        row, bubble, inner = self._make_bubble_row(outgoing=True, obj_name="webGuestSharedGroupRow", tok=tok)
+        paths = [p for p, _ in entries]
+        keys = [k for _, k in entries if k]
         count = len(paths)
         total_size = sum(_safe_path_size(p) for p in paths if not p.is_dir())
-        all_images = all(not p.is_dir() and is_thumbnailable(p) for p in paths)
-        expanded = group_key in self._expanded_groups
+        all_images = all(not p.is_dir() and is_visual_media(p) for p in paths)
+        clean_photo_grid = all_images
 
+        row, bubble, inner = self._make_bubble_row(
+            outgoing=True,
+            obj_name="webGuestSharedGroupRow",
+            borderless=clean_photo_grid,
+        )
+
+        rm_all_btn = self._make_side_btn(
+            "dismiss",
+            t("WebGuest", "Bỏ tất cả"),
+            bubble,
+            obj_name="webGuestRemoveSharedGroupBtn",
+            danger=True,
+        )
+        if keys:
+            rm_all_btn.clicked.connect(functools.partial(self.remove_shared_keys, keys))
+        else:
+            rm_all_btn.clicked.connect(functools.partial(self.remove_shared_paths, list(paths)))
+        list_lbl = t("WebGuest", "Xem danh sách (%n)", None, count)
+        list_btn = self._make_side_btn(
+            "more_horizontal",
+            list_lbl,
+            bubble,
+            obj_name="webGuestToggleSharedGroupBtn",
+        )
+        list_btn.clicked.connect(functools.partial(self._open_shared_group_dialog, list(entries)))
+        bubble.set_side_buttons((rm_all_btn, list_btn))
+
+        image_entries = [(p, k) for p, k in entries if not p.is_dir() and is_visual_media(p)]
+        image_paths = [p for p, _ in image_entries]
+        del_cb = self._make_shared_delete_callback(image_entries) if image_entries else None
+        if clean_photo_grid:
+            grid = _ThumbGrid(bubble)
+            grid.tile_clicked.connect(
+                functools.partial(self._open_thumb_preview, batch=image_paths, on_delete=del_cb)
+            )
+            self._populate_thumb_grid(grid, image_paths, len(image_paths))
+            inner.addWidget(grid, 0, Qt.AlignmentFlag.AlignLeft)
+            bubble.bind_media(photo_grid=grid)
+            bubble.set_available_card_width(self._chat_bubble_max_width())
+            meta_tip = format_size(total_size) if total_size > 0 else t("WebGuest", "%n mục", None, count)
+            bubble.setToolTip(safe_tooltip(f"{t('WebGuest', 'Đã chia sẻ %n ảnh', None, count)} · {meta_tip}"))
+            return row
+
+        warm_mono = bubble.is_warm_mono_out()
         top = QHBoxLayout()
-        top.setSpacing(theme.SPACING[2])
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(theme.SPACING[1])
         ico = QLabel(bubble)
-        ico.setPixmap(icons.pixmap("document", 20, tok.text_muted))
-        ico.setAlignment(Qt.AlignmentFlag.AlignTop)
-        top.addWidget(ico)
+        ico_col = tok.surface if warm_mono else tok.text_muted
+        ico.setPixmap(icons.pixmap("image" if all_images else "document", 20, ico_col))
+        ico.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        top.addWidget(ico, 0, Qt.AlignmentFlag.AlignVCenter)
 
         info_col = QVBoxLayout()
-        info_col.setSpacing(2)
+        info_col.setContentsMargins(0, 0, 0, 0)
+        info_col.setSpacing(1)
         title_text = (
             t("WebGuest", "Đã chia sẻ %n ảnh", None, count)
             if all_images
             else t("WebGuest", "Đã chia sẻ %n file", None, count)
         )
-        title_lbl = _plain_label(title_text, bubble)
+        title_lbl = _ElidedLabel(
+            title_text,
+            bubble,
+            max_hint_width=self._chat_bubble_max_width() - 60,
+            inverted=warm_mono,
+        )
         title_font = theme.font_for(theme.TextStyle.BODY, title_lbl.font())
-        title_font.setBold(True)
+        title_font.setWeight(QFont.Weight.DemiBold)
         title_lbl.setFont(title_font)
         meta_text = format_size(total_size) if total_size > 0 else t("WebGuest", "%n mục", None, count)
-        meta_lbl = _plain_label(meta_text, bubble)
-        meta_lbl.setProperty(theme.TONE_PROPERTY, "muted")
+        meta_lbl = _ElidedLabel(
+            meta_text,
+            bubble,
+            max_hint_width=self._chat_bubble_max_width() - 60,
+            muted=True,
+            inverted=warm_mono,
+        )
+        meta_lbl.setFont(theme.font_for(theme.TextStyle.CAPTION, meta_lbl.font()))
         info_col.addWidget(title_lbl)
         info_col.addWidget(meta_lbl)
         top.addLayout(info_col, 1)
         inner.addLayout(top)
 
-        image_paths = [p for p in paths if not p.is_dir() and is_thumbnailable(p)]
-        if image_paths:
-            grid_wrap = QWidget(bubble)
-            grid = QGridLayout(grid_wrap)
-            grid.setContentsMargins(0, 2, 0, 2)
-            grid.setSpacing(6)
-            show_n = min(_THUMB_MAX_PREVIEW, len(image_paths))
-            cell = self._thumb_cell_size()
-            for idx in range(show_n):
-                img_path = image_paths[idx]
-                extra = (
-                    len(image_paths) - _THUMB_MAX_PREVIEW
-                    if idx == (_THUMB_MAX_PREVIEW - 1) and len(image_paths) > _THUMB_MAX_PREVIEW
-                    else 0
-                )
-                tile = _ThumbTile(cell, img_path.name, grid_wrap, extra_count=extra)
-                tile.clicked.connect(functools.partial(self._open_thumb_preview, img_path))
-                grid.addWidget(tile, idx // 4, idx % 4)
-                req_path = img_path if img_path.is_absolute() else img_path.resolve()
-                self._thumbs.request(
-                    req_path,
-                    functools.partial(self._apply_tile_pixmap, tile),
-                    size=cell,
-                    dpr=self.devicePixelRatioF(),
-                )
-            inner.addWidget(grid_wrap, 0, Qt.AlignmentFlag.AlignLeft)
-        elif not expanded:
+        if len(image_paths) >= 2:
+            grid = _ThumbGrid(bubble)
+            grid.tile_clicked.connect(
+                functools.partial(self._open_thumb_preview, batch=image_paths, on_delete=del_cb)
+            )
+            self._populate_thumb_grid(grid, image_paths, len(image_paths))
+            inner.addWidget(grid, 0, Qt.AlignmentFlag.AlignLeft)
+            bubble.bind_media(photo_grid=grid)
+            bubble.set_available_card_width(self._chat_bubble_max_width())
+        else:
             preview_names = ", ".join(p.name for p in paths[:3])
             if count > 3:
                 preview_names += ", " + t("WebGuest", "và %n mục khác", None, count - 3)
@@ -3159,59 +3376,10 @@ class WebGuestPage(QWidget):
                 bubble,
                 max_hint_width=max(160, self._chat_bubble_max_width() - 36),
                 muted=True,
+                inverted=warm_mono,
             )
             summary_lbl.setFont(theme.font_for(theme.TextStyle.CAPTION, summary_lbl.font()))
             inner.addWidget(summary_lbl)
-
-        if expanded:
-            scroll = _InnerScrollArea(bubble)
-            scroll.setMaximumHeight(220)
-            list_body = QWidget(scroll)
-            list_body.setStyleSheet("background: transparent;")
-            list_lay = QVBoxLayout(list_body)
-            list_lay.setContentsMargins(0, 4, 4, 0)
-            list_lay.setSpacing(6)
-            for p in paths:
-                item_row = QWidget(list_body)
-                item_lay = QHBoxLayout(item_row)
-                item_lay.setContentsMargins(0, 0, 0, 0)
-                item_lay.setSpacing(theme.SPACING[1])
-                item_info = QVBoxLayout()
-                item_info.setSpacing(1)
-                pn_lbl = _ElidedLabel(p.name, item_row)
-                pn_lbl.setToolTip(safe_tooltip(str(p)))
-                pm_text = t("WebGuest", "Thư mục") if p.is_dir() else format_size(_safe_path_size(p))
-                pm_lbl = _plain_label(pm_text, item_row)
-                pm_lbl.setProperty(theme.TONE_PROPERTY, "muted")
-                item_info.addWidget(pn_lbl)
-                item_info.addWidget(pm_lbl)
-                item_lay.addLayout(item_info, 1)
-                rm_one = QPushButton(t("WebGuest", "Bỏ"), item_row)
-                rm_one.setProperty("bubbleAction", "true")
-                rm_one.clicked.connect(functools.partial(self.remove_shared_path, p))
-                item_lay.addWidget(rm_one, 0)
-                list_lay.addWidget(item_row)
-            list_lay.addStretch(1)
-            scroll.setWidget(list_body)
-            inner.addWidget(scroll)
-
-        actions = QHBoxLayout()
-        actions.setSpacing(theme.SPACING[1])
-        actions.addStretch(1)
-        toggle_lbl = (
-            t("WebGuest", "Thu gọn") if expanded else t("WebGuest", "Xem danh sách (%n)", None, count)
-        )
-        toggle_btn = QPushButton(toggle_lbl, bubble)
-        toggle_btn.setObjectName("webGuestToggleSharedGroupBtn")
-        toggle_btn.setProperty("bubbleAction", "true")
-        toggle_btn.clicked.connect(functools.partial(self._toggle_group_expanded, group_key))
-        actions.addWidget(toggle_btn)
-        rm_all_btn = QPushButton(t("WebGuest", "Bỏ tất cả"), bubble)
-        rm_all_btn.setObjectName("webGuestRemoveSharedGroupBtn")
-        rm_all_btn.setProperty("bubbleAction", "true")
-        rm_all_btn.clicked.connect(functools.partial(self.remove_shared_paths, list(paths)))
-        actions.addWidget(rm_all_btn)
-        inner.addLayout(actions)
         return row
 
     def _build_pending_upload_bubble(self, upload_id: str, tok: theme.Tokens) -> QWidget:
@@ -3222,21 +3390,25 @@ class WebGuestPage(QWidget):
         status = str(rec.get("status") or "pending")
 
         row, bubble, inner = self._make_bubble_row(
-            outgoing=False, obj_name="webGuestPendingUploadRow", tok=tok
+            outgoing=False,
+            obj_name="webGuestPendingUploadRow",
+            emphasis=BubbleEmphasis.ATTENTION if status == "pending" else BubbleEmphasis.NONE,
         )
         top = QHBoxLayout()
-        top.setSpacing(theme.SPACING[2])
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(theme.SPACING[1])
         ico = QLabel(bubble)
-        ico.setPixmap(icons.pixmap("document", 20, tok.text_muted))
-        ico.setAlignment(Qt.AlignmentFlag.AlignTop)
-        top.addWidget(ico)
+        ico.setPixmap(file_type_pixmap(name, size=24, tokens=tok, dpr=float(self.devicePixelRatioF() or 1.0)))
+        ico.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        top.addWidget(ico, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        max_name_w = max(140, self._chat_bubble_max_width() - 96)
+        max_name_w = max(140, self._chat_bubble_max_width() - 60)
         info_col = QVBoxLayout()
-        info_col.setSpacing(2)
+        info_col.setContentsMargins(0, 0, 0, 0)
+        info_col.setSpacing(1)
         name_lbl = _ElidedLabel(name, bubble, max_hint_width=max_name_w)
         name_font = theme.font_for(theme.TextStyle.BODY, name_lbl.font())
-        name_font.setBold(True)
+        name_font.setWeight(QFont.Weight.DemiBold)
         name_lbl.setFont(name_font)
         name_lbl.setToolTip(safe_tooltip(name))
 
@@ -3251,6 +3423,7 @@ class WebGuestPage(QWidget):
         meta_text = f"{format_size(size)} · {status_lbl}" if size > 0 else status_lbl
         meta_lbl = _plain_label(meta_text, bubble)
         meta_lbl.setProperty(theme.TONE_PROPERTY, "muted")
+        meta_lbl.setFont(theme.font_for(theme.TextStyle.CAPTION, meta_lbl.font()))
         info_col.addWidget(name_lbl)
         info_col.addWidget(meta_lbl)
         top.addLayout(info_col, 1)
@@ -3259,16 +3432,15 @@ class WebGuestPage(QWidget):
         if status == "pending":
             actions = QHBoxLayout()
             actions.setSpacing(theme.SPACING[1])
+            actions.addStretch(1)
+            reject_btn = AnimatedButton(t("WebGuest", "Từ chối"), bubble)
+            reject_btn.setObjectName("webGuestRejectUploadBtn")
+            reject_btn.clicked.connect(functools.partial(self._respond_upload_request, upload_id, False))
+            actions.addWidget(reject_btn)
             accept_btn = AnimatedButton(t("WebGuest", "Chấp nhận"), bubble, primary=True)
             accept_btn.setObjectName("webGuestAcceptUploadBtn")
             accept_btn.clicked.connect(functools.partial(self._respond_upload_request, upload_id, True))
             actions.addWidget(accept_btn)
-            reject_btn = QPushButton(t("WebGuest", "Từ chối"), bubble)
-            reject_btn.setObjectName("webGuestRejectUploadBtn")
-            reject_btn.setProperty("bubbleAction", "true")
-            reject_btn.clicked.connect(functools.partial(self._respond_upload_request, upload_id, False))
-            actions.addWidget(reject_btn)
-            actions.addStretch(1)
             inner.addLayout(actions)
         return row
 
@@ -3536,6 +3708,14 @@ class WebGuestPage(QWidget):
     def _shared_wall_ts(payload: Any) -> float:
         return float(payload[2]) if isinstance(payload, tuple) and len(payload) >= 3 else 0.0
 
+    @staticmethod
+    def _shared_key(payload: Any) -> str:
+        return str(payload[3]) if isinstance(payload, tuple) and len(payload) >= 4 else ""
+
+    @staticmethod
+    def _shared_batch(payload: Any) -> str:
+        return str(payload[4]) if isinstance(payload, tuple) and len(payload) >= 5 else ""
+
     def _group_timeline_items(
         self, bucket: str, items: Sequence[tuple[str, Any]]
     ) -> list[tuple[str, Any, float]]:
@@ -3558,7 +3738,7 @@ class WebGuestPage(QWidget):
                     prev_ts = tsj
                     j += 1
                 if len(run) >= _GROUP_MIN_ITEMS:
-                    grouped.append(("received_group", (f"rg:{bucket}:{path0}", run), wall0))
+                    grouped.append(("received_group", (f"rg:{bucket}:{idx}:{path0}", run), wall0))
                 else:
                     for item in run:
                         grouped.append(("received", item, wall0))
@@ -3566,21 +3746,28 @@ class WebGuestPage(QWidget):
             elif kind == "shared":
                 p0, ts0 = self._unwrap_shared(payload)
                 wall0 = self._shared_wall_ts(payload)
-                srun: list[Path] = [p0]
+                k0 = self._shared_key(payload)
+                b0 = self._shared_batch(payload)
+                srun: list[tuple[Path, str]] = [(p0, k0)]
                 prev_ts = ts0
                 j = idx + 1
                 while j < n and items[j][0] == "shared":
                     pj, tsj = self._unwrap_shared(items[j][1])
-                    if not self._within_group_window(prev_ts, tsj, _SHARED_GROUP_WINDOW):
+                    bj = self._shared_batch(items[j][1])
+                    if b0 or bj:
+                        if b0 != bj:
+                            break
+                    elif not self._within_group_window(prev_ts, tsj, _SHARED_GROUP_WINDOW):
                         break
-                    srun.append(pj)
+                    srun.append((pj, self._shared_key(items[j][1])))
                     prev_ts = tsj
                     j += 1
                 if len(srun) >= _GROUP_MIN_ITEMS:
-                    grouped.append(("shared_group", (f"sg:{bucket}:{p0}", srun), wall0))
+                    gkey = f"sg:{bucket}:{k0}" if k0 else f"sg:{bucket}:{idx}:{p0}"
+                    grouped.append(("shared_group", (gkey, srun), wall0))
                 else:
-                    for p_item in srun:
-                        grouped.append(("shared", p_item, wall0))
+                    for item_s in srun:
+                        grouped.append(("shared", item_s, wall0))
                 idx = j
             elif kind == "pending_upload":
                 rec = self._pending_uploads.get(str(payload))
@@ -3593,12 +3780,146 @@ class WebGuestPage(QWidget):
                 idx += 1
         return grouped
 
-    def _toggle_group_expanded(self, group_key: str) -> None:
-        if group_key in self._expanded_groups:
-            self._expanded_groups.discard(group_key)
-        else:
-            self._expanded_groups.add(group_key)
-        self._rebuild_chat_list()
+    def _close_group_list_dialog(self) -> None:
+        old = self._group_list_dialog
+        if old is not None and isValid(old):
+            old.close()
+        self._group_list_dialog = None
+
+    def _clear_group_list_dialog(self, dlg: QDialog) -> None:
+        if self._group_list_dialog is dlg:
+            self._group_list_dialog = None
+
+    def _apply_list_thumb(self, label: QLabel, pix: QPixmap | None) -> None:
+        if not isValid(label) or pix is None or pix.isNull():
+            return
+        size = 36
+        scaled = pix.scaled(
+            size,
+            size,
+            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        out = QPixmap(size, size)
+        out.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(out)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(0, 0, size, size), 8.0, 8.0)
+        painter.setClipPath(clip)
+        sx = max(0, (scaled.width() - size) // 2)
+        sy = max(0, (scaled.height() - size) // 2)
+        painter.drawPixmap(0, 0, scaled, sx, sy, size, size)
+        painter.end()
+        label.setPixmap(out)
+
+    def _open_shared_group_dialog(self, entries: list[tuple[Path, str]]) -> None:
+        t = QCoreApplication.translate
+        self._open_group_files_dialog(
+            entries=[
+                (
+                    p.name,
+                    t("WebGuest", "Thư mục") if p.is_dir() else format_size(_safe_path_size(p)),
+                    p,
+                    k,
+                    0 if p.is_dir() else _safe_path_size(p),
+                )
+                for p, k in entries
+            ],
+            shared_mode=True,
+        )
+
+    def _open_received_group_dialog(self, entries: list[tuple[str, int, Path]]) -> None:
+        self._open_group_files_dialog(
+            entries=[(name, format_size(size), path, "", max(0, size)) for name, size, path in entries],
+            shared_mode=False,
+        )
+
+    def _open_group_files_dialog(
+        self,
+        *,
+        entries: list[tuple[str, str, Path, str, int]],
+        shared_mode: bool,
+    ) -> None:
+        """Hộp thoại danh sách tệp thống nhất (dùng chung `GroupFilesDialog` với Peer Chat)."""
+        self._close_group_list_dialog()
+        t = QCoreApplication.translate
+        items = [
+            GroupFileItem(
+                name=item_name,
+                meta=item_meta,
+                path=item_path,
+                size_bytes=max(0, item_bytes),
+                is_dir=item_path.is_dir(),
+                key=share_key,
+                can_open=not item_path.is_dir() and shell.is_safe_to_open(item_path),
+                can_reveal=item_path.exists(),
+                can_delete=shared_mode,
+            )
+            for item_name, item_meta, item_path, share_key, item_bytes in entries
+        ]
+
+        def _title(n: int) -> str:
+            if n == 1:
+                return (
+                    t("WebGuest", "Chi tiết tệp chia sẻ")
+                    if shared_mode
+                    else t("WebGuest", "Chi tiết tệp đã nhận")
+                )
+            return (
+                t("WebGuest", "Danh sách tệp chia sẻ (%n)", None, n)
+                if shared_mode
+                else t("WebGuest", "Danh sách tệp đã nhận (%n)", None, n)
+            )
+
+        def _on_del(it: GroupFileItem) -> bool:
+            if it.key:
+                return self.remove_shared_keys([it.key])
+            if it.path is not None:
+                self.remove_shared_path(it.path)
+                return True
+            return False
+
+        def _on_footer(cur_items: list[GroupFileItem]) -> None:
+            if shared_mode:
+                rem_keys = [it.key for it in cur_items if it.key]
+                if rem_keys:
+                    self.remove_shared_keys(rem_keys)
+                else:
+                    self.remove_shared_paths([it.path for it in cur_items if it.path is not None])
+                self._close_group_list_dialog()
+            else:
+                self._reveal_received_group([it.path for it in cur_items if it.path is not None])
+
+        dlg = GroupFilesDialog(
+            items=items,
+            title_builder=_title,
+            thumbs=self._thumbs,
+            parent=self.window(),
+            on_preview_media=lambda p, batch: self._open_thumb_preview(
+                p,
+                batch=batch if len(batch) >= 2 else None,
+                start_in_grid=False,
+            ),
+            on_preview_doc=self._open_document_preview,
+            on_open_file=self._open_received,
+            on_reveal_file=self._reveal_received,
+            on_delete_item=_on_del if shared_mode else None,
+            footer_action_label=(
+                (t("WebGuest", "Bỏ tệp") if len(items) == 1 else t("WebGuest", "Bỏ tất cả"))
+                if shared_mode
+                else t("WebGuest", "Hiện trong thư mục")
+            ),
+            footer_action_danger=shared_mode,
+            on_footer_action=_on_footer,
+            object_name="webGuestGroupFilesDialog",
+        )
+        self._group_list_dialog = dlg
+        dlg.destroyed.connect(lambda _obj=None, target=dlg: self._clear_group_list_dialog(target))
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
 
     def _collect_preview_gallery(self) -> list[Path]:
         bucket = self._selected_peer_id or ""
@@ -3610,20 +3931,35 @@ class WebGuestPage(QWidget):
                 p = self._unwrap_shared(payload)[0]
             else:
                 continue
-            if isinstance(p, Path) and is_thumbnailable(p) and p.is_file():
+            if isinstance(p, Path) and is_visual_media(p) and p.is_file():
                 gallery.append(p)
         return gallery
 
-    def _open_thumb_preview(self, path: Path) -> None:
+    def _open_thumb_preview(
+        self,
+        path: Path,
+        *,
+        batch: Sequence[Path] | None = None,
+        on_delete: Callable[[Path], bool] | None = None,
+        start_in_grid: bool | None = None,
+    ) -> None:
+        batch_list = [p for p in (batch or ()) if is_visual_media(p) and p.is_file()]
+        if is_video_thumbnailable(path) and len(batch_list) < 2 and shell.is_safe_to_open(path):
+            self._open_received(path)
+            return
         old = self._preview_dialog
         if old is not None and isValid(old):
             old.close()
+        open_grid = (len(batch_list) >= 2) if start_in_grid is None else bool(start_in_grid)
+        gallery = batch_list if len(batch_list) >= 2 else self._collect_preview_gallery()
         dlg = QuickPreviewDialog(
             path,
             self,
-            paths=self._collect_preview_gallery(),
+            paths=gallery,
             on_open=self._open_received,
             on_reveal=self._reveal_received,
+            on_delete=on_delete,
+            start_in_grid=open_grid,
         )
         self._preview_dialog = dlg
         dlg.destroyed.connect(lambda _obj=None, target=dlg: self._clear_preview(target))
@@ -3634,6 +3970,26 @@ class WebGuestPage(QWidget):
     def _clear_preview(self, dlg: QuickPreviewDialog) -> None:
         if self._preview_dialog is dlg:
             self._preview_dialog = None
+
+    def _open_document_preview(self, path: Path) -> None:
+        old = self._doc_preview_dialog
+        if old is not None and isValid(old):
+            old.close()
+        dlg = DocumentPreviewDialog(
+            path,
+            self.window(),
+            on_open=self._open_received,
+            on_reveal=self._reveal_received,
+        )
+        self._doc_preview_dialog = dlg
+        dlg.destroyed.connect(lambda _obj=None, target=dlg: self._clear_doc_preview(target))
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def _clear_doc_preview(self, dlg: DocumentPreviewDialog) -> None:
+        if self._doc_preview_dialog is dlg:
+            self._doc_preview_dialog = None
 
     def _rebuild_chat_list(self, *, scroll_to_bottom: bool = False) -> None:
         self.chat_scroll.setUpdatesEnabled(False)
@@ -3684,10 +4040,17 @@ class WebGuestPage(QWidget):
                     sent_at = float(rest[0]) if rest else 0.0
                     widget = self._build_text_bubble(is_host, text, tok, sent_at=sent_at)
                 self.chat_items_layout.addWidget(widget)
+            if scroll_to_bottom:
+                self.chat_items_layout.activate()
+                QCoreApplication.sendPostedEvents(self.chat_list_widget, QEvent.Type.LayoutRequest)
+                bar = self.chat_scroll.verticalScrollBar()
+                if bar is not None:
+                    bar.setValue(bar.maximum())
         finally:
             self.chat_list_widget.setUpdatesEnabled(True)
             self.chat_scroll.setUpdatesEnabled(True)
         if scroll_to_bottom:
+            self._scroll_chat_to_bottom()
             QTimer.singleShot(0, self._scroll_chat_to_bottom)
 
     @staticmethod

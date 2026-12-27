@@ -25,6 +25,7 @@ from teleport.app.devices import DeviceView
 from teleport.app.transfers import (
     Direction,
 )
+from teleport.core.doc_preview import is_readable_document
 from teleport.ui import i18n, send, shell, shortcuts, texts
 from teleport.ui.chat_bubbles import (
     HistoryBubble,
@@ -42,12 +43,14 @@ from teleport.ui.chat_thread import (
     HistoryState,
 )
 from teleport.ui.conversations import failure_text
+from teleport.ui.file_preview import DocumentPreviewDialog, GroupFileItem, GroupFilesDialog
 from teleport.ui.radar import can_receive_files, drop_hint_text
 from teleport.ui.send import printable
 from teleport.ui.shortcuts import Shortcut
 from teleport.ui.thumbnails import (
     QuickPreviewDialog,
-    is_thumbnailable,
+    is_video_thumbnailable,
+    is_visual_media,
 )
 from teleport.ui.widgets import (
     InfoLevel,
@@ -249,10 +252,17 @@ def _open_transfer(self: ChatView, bubble: TransferBubble) -> None:
 
 
 def _open_transfer_file(self: ChatView, bubble: TransferBubble) -> None:
-    if bubble.last_path is None:
+    if bubble.key.direction is Direction.SEND:
+        target = bubble.source_paths[0] if bubble.source_paths else None
+    else:
+        target = bubble.last_path
+    if target is None:
+        return
+    if is_readable_document(target.name) and target.is_file():
+        self._open_document_preview(target)
         return
     root = bubble.finished_receive_dir if bubble.key.direction is Direction.RECEIVE else None
-    self._open_single_file(bubble.last_path, root)
+    self._open_single_file(target, root)
 
 
 def _open_history(self: ChatView, bubble: HistoryBubble) -> None:
@@ -263,11 +273,20 @@ def _open_history(self: ChatView, bubble: HistoryBubble) -> None:
 
 
 def _open_history_file(self: ChatView, bubble: HistoryBubble) -> None:
-    saved = bubble.entry.saved_path
-    if not saved or bubble.open_file_button.isHidden():
+    if bubble.open_file_button.isHidden():
+        return
+    if bubble.key.direction is Direction.SEND:
+        raw = bubble.entry.source_paths[0] if bubble.entry.source_paths else ""
+    else:
+        raw = bubble.entry.saved_path or ""
+    if not raw:
+        return
+    p = Path(raw)
+    if is_readable_document(p.name) and p.is_file():
+        self._open_document_preview(p)
         return
     root = self._receive_dir if bubble.key.direction is Direction.RECEIVE else None
-    self._open_single_file(Path(saved), root)
+    self._open_single_file(p, root)
 
 
 def _open_single_file(self: ChatView, path: Path, root: Path | None) -> None:
@@ -280,6 +299,8 @@ def _open_single_file(self: ChatView, path: Path, root: Path | None) -> None:
 
 def _request_bubble_thumb(self: ChatView, bubble: TransferBubble | HistoryBubble, path: Path) -> None:
     dpr = float(self.devicePixelRatioF() or 1.0)
+    if self._thumbs.cached(path, size=280, dpr=dpr) is None and path.is_file():
+        bubble.reserve_thumbnail(path)
 
     def on_ready(pix: QPixmap | None) -> None:
         if isValid(bubble):
@@ -300,7 +321,7 @@ def _request_bubble_grid_thumbs(
     *,
     total_hint: int | None = None,
 ) -> None:
-    imgs = [p for p in paths if p.is_absolute() and is_thumbnailable(p)]
+    imgs = [p for p in paths if p.is_absolute() and is_visual_media(p)]
     if len(imgs) < 2:
         return
     dpr = float(self.devicePixelRatioF() or 1.0)
@@ -309,10 +330,8 @@ def _request_bubble_grid_thumbs(
         if total_hint is not None and total_hint > len(imgs) and len(imgs) == len(paths)
         else len(imgs)
     )
-    bubble.thumb_grid.set_total(total)
+    bubble.reserve_grid_thumbnails(imgs, total)
     for idx, img_path in enumerate(imgs[:THUMB_GRID_MAX_TILES]):
-        if bubble.thumb_grid.has_slot(idx):
-            continue
 
         def _on_tile(pix: QPixmap | None, p: Path = img_path, tot: int = total, s: int = idx) -> None:
             if isValid(bubble):
@@ -322,7 +341,7 @@ def _request_bubble_grid_thumbs(
 
 
 def _collect_preview_gallery(self: ChatView) -> list[Path]:
-    """Thu thập danh sách ảnh hiện có trong luồng đang mở (theo thứ tự cũ → mới)."""
+    """Thu thập danh sách ảnh/video hiện có trong luồng đang mở (theo thứ tự cũ → mới)."""
     thread = self._threads.get(self._device_id) if self._device_id is not None else None
     source_bubbles = thread.bubbles() if thread is not None else self.rows()
     gallery: list[Path] = []
@@ -342,22 +361,22 @@ def _collect_preview_gallery(self: ChatView) -> list[Path]:
         else:
             continue
         for p in cands:
-            if is_thumbnailable(p) and p.is_file():
+            if is_visual_media(p) and p.is_file():
                 gallery.append(p)
     return gallery
 
 
 def _find_batch_images(self: ChatView, path: Path) -> list[Path]:
-    """Nếu `path` thuộc một bong bóng nhiều ảnh, trả danh sách toàn bộ ảnh của lô đó."""
+    """Nếu `path` thuộc một bong bóng nhiều ảnh/video, trả danh sách toàn bộ mục của lô đó."""
     thread = self._threads.get(self._device_id) if self._device_id is not None else None
     source_bubbles = thread.bubbles() if thread is not None else self.rows()
     for b in source_bubbles:
         if isinstance(b, HistoryBubble):
             raw = b.entry.saved_paths or b.entry.source_paths
-            cands = [Path(s) for s in raw if is_thumbnailable(Path(s)) and Path(s).is_file()]
+            cands = [Path(s) for s in raw if is_visual_media(Path(s)) and Path(s).is_file()]
         elif isinstance(b, TransferBubble):
             raw_t = b.saved_paths or b.source_paths or b.thumb_grid.paths()
-            cands = [p for p in raw_t if is_thumbnailable(p) and p.is_file()]
+            cands = [p for p in raw_t if is_visual_media(p) and p.is_file()]
         else:
             continue
         if len(cands) >= 2 and path in cands:
@@ -410,12 +429,18 @@ def _delete_preview_path(self: ChatView, path: Path) -> bool:
     return self._delete_transfer_item(bubble, matched_path, idx)
 
 
-def _open_thumb_preview(self: ChatView, path: Path) -> None:
+def _open_thumb_preview(
+    self: ChatView, path: Path, *, batch_override: list[Path] | None = None, start_in_grid: bool | None = None
+) -> None:
+    batch = batch_override if batch_override is not None else _find_batch_images(self, path)
+    if is_video_thumbnailable(path) and not batch and shell.is_safe_to_open(path) and path.is_file():
+        self._open_single_file(path, None)
+        return
     old = self._preview_dialog
     if old is not None and isValid(old):
         old.close()
-    batch = _find_batch_images(self, path)
     gallery = batch if batch else _collect_preview_gallery(self)
+    open_grid = bool(batch) if start_in_grid is None else bool(start_in_grid)
     dlg = QuickPreviewDialog(
         path,
         self,
@@ -423,7 +448,7 @@ def _open_thumb_preview(self: ChatView, path: Path) -> None:
         on_open=lambda p: self._open_single_file(p, None),
         on_reveal=lambda p: self._reveal((p,), self._receive_dir),
         on_delete=lambda p: _delete_preview_path(self, p),
-        start_in_grid=bool(batch),
+        start_in_grid=open_grid,
     )
     self._preview_dialog = dlg
     dlg.destroyed.connect(lambda _obj=None, target=dlg: self._clear_preview(target))
@@ -435,6 +460,169 @@ def _open_thumb_preview(self: ChatView, path: Path) -> None:
 def _clear_preview(self: ChatView, dlg: QuickPreviewDialog) -> None:
     if self._preview_dialog is dlg:
         self._preview_dialog = None
+
+
+def _open_document_preview(self: ChatView, path: Path) -> None:
+    old = self._doc_preview_dialog
+    if old is not None and isValid(old):
+        old.close()
+    dlg = DocumentPreviewDialog(
+        path,
+        self.window(),
+        on_open=lambda p: self._open_single_file(p, None),
+        on_reveal=lambda p: self._reveal((p,), self._receive_dir),
+    )
+    self._doc_preview_dialog = dlg
+    dlg.destroyed.connect(lambda _obj=None, target=dlg: self._clear_doc_preview(target))
+    dlg.show()
+    dlg.raise_()
+    dlg.activateWindow()
+
+
+def _clear_doc_preview(self: ChatView, dlg: DocumentPreviewDialog) -> None:
+    if self._doc_preview_dialog is dlg:
+        self._doc_preview_dialog = None
+
+
+def _clear_group_files_dialog(self: ChatView, dlg: GroupFilesDialog) -> None:
+    if self._group_files_dialog is dlg:
+        self._group_files_dialog = None
+
+
+def _open_bubble_files_dialog(self: ChatView, bubble: HistoryBubble | TransferBubble) -> None:
+    """Mở hộp thoại danh sách tệp đồng nhất (giống Web & Web khách) thay vì xổ chữ ngay trong bong bóng."""
+    old = self._group_files_dialog
+    if old is not None and isValid(old):
+        old.close()
+
+    t = QCoreApplication.translate
+    outgoing = bubble.key.direction is Direction.SEND
+    paths: list[Path] = []
+    names: list[str] = []
+    if isinstance(bubble, HistoryBubble):
+        raw_p = (
+            bubble.entry.source_paths
+            if outgoing
+            else (bubble.entry.saved_paths or ([bubble.entry.saved_path] if bubble.entry.saved_path else ()))
+        )
+        paths = [Path(s) for s in raw_p]
+        names = list(bubble.entry.names)
+        if not paths and not outgoing and bubble.entry.saved_path and names:
+            parent = Path(bubble.entry.saved_path).parent
+            paths = [parent / n for n in names]
+    else:
+        raw_t = (
+            bubble.source_paths
+            if outgoing
+            else (bubble.saved_paths or ((bubble.last_path,) if bubble.last_path is not None else ()))
+        )
+        paths = list(raw_t)
+        names = list(
+            bubble.info.names if bubble.info is not None and bubble.info.names else bubble.offer_names
+        )
+
+    total_items = max(len(paths), len(names))
+    items: list[GroupFileItem] = []
+    for idx in range(total_items):
+        p = paths[idx] if idx < len(paths) else None
+        raw_name = names[idx] if idx < len(names) else (p.name if p is not None else "")
+        disp_name = texts.file_label(raw_name)
+        sz = 0
+        is_dir = False
+        meta = ""
+        if p is not None and p.exists():
+            is_dir = p.is_dir()
+            if not is_dir:
+                try:
+                    sz = max(0, p.stat().st_size)
+                    meta = texts.format_size(sz)
+                except OSError:
+                    meta = ""
+            else:
+                meta = t("Chat", "Thư mục")
+        items.append(
+            GroupFileItem(
+                name=disp_name,
+                meta=meta,
+                path=p,
+                size_bytes=sz,
+                is_dir=is_dir,
+                key=str(idx),
+                can_open=p is not None and not is_dir and shell.is_safe_to_open(p),
+                can_reveal=p is not None and p.exists(),
+                can_delete=isinstance(bubble, HistoryBubble) or bubble.finished,
+            )
+        )
+    if not items:
+        return
+
+    existing_paths = [it.path for it in items if it.path is not None and it.path.exists()]
+
+    def _title(n: int) -> str:
+        if n == 1:
+            return t("Chat", "Chi tiết tệp đã gửi") if outgoing else t("Chat", "Chi tiết tệp đã nhận")
+        return (
+            t("Chat", "Danh sách tệp đã gửi (%n)", None, n)
+            if outgoing
+            else t("Chat", "Danh sách tệp đã nhận (%n)", None, n)
+        )
+
+    def _on_del(it: GroupFileItem) -> bool:
+        if not isValid(bubble):
+            return False
+        if (isinstance(bubble, HistoryBubble) and bubble.entry.file_count <= 1) or (
+            isinstance(bubble, TransferBubble) and bubble.file_count <= 1
+        ):
+            bubble.delete_clicked.emit()
+            return True
+        target = it.path if it.path is not None else Path(it.name)
+        idx_i = int(it.key) if it.key.isdigit() else 0
+        return self._delete_transfer_item(bubble, target, idx_i)
+
+    footer_label = ""
+    footer_cb: Callable[[list[GroupFileItem]], None] | None = None
+    if existing_paths:
+        if outgoing and self._device_id is not None:
+            footer_label = t("Chat", "Gửi lại")
+            dev_id = self._device_id
+
+            def _resend_all(cur_items: list[GroupFileItem]) -> None:
+                rem = [it.path for it in cur_items if it.path is not None and it.path.exists()]
+                if rem:
+                    self._resend_history_clicked(dev_id, rem)
+
+            footer_cb = _resend_all
+        else:
+            footer_label = t("Chat", "Hiện trong thư mục")
+
+            def _reveal_all(cur_items: list[GroupFileItem]) -> None:
+                rem = tuple(it.path for it in cur_items if it.path is not None and it.path.exists())
+                if rem:
+                    self._reveal(rem, self._receive_dir)
+
+            footer_cb = _reveal_all
+
+    dlg = GroupFilesDialog(
+        items=items,
+        title_builder=_title,
+        thumbs=self._thumbs,
+        parent=self.window(),
+        on_preview_media=lambda p, batch: self._open_thumb_preview(
+            p, batch_override=batch, start_in_grid=False
+        ),
+        on_preview_doc=self._open_document_preview,
+        on_open_file=lambda p: self._open_single_file(p, None),
+        on_reveal_file=lambda p: self._reveal((p,), self._receive_dir),
+        on_delete_item=_on_del,
+        footer_action_label=footer_label,
+        on_footer_action=footer_cb,
+        object_name="chatGroupFilesDialog",
+    )
+    self._group_files_dialog = dlg
+    dlg.destroyed.connect(lambda _obj=None, target=dlg: self._clear_group_files_dialog(target))
+    dlg.show()
+    dlg.raise_()
+    dlg.activateWindow()
 
 
 def _on_header_clipboard_toggled(self: ChatView, on: bool) -> None:
@@ -507,7 +695,7 @@ def _refresh_shared_media(self: ChatView) -> None:
             else:
                 cands = []
             for p in cands:
-                if is_thumbnailable(p) and p.is_file():
+                if is_visual_media(p) and p.is_file():
                     key = str(p).casefold()
                     if key not in seen_photos:
                         seen_photos.add(key)
@@ -515,9 +703,13 @@ def _refresh_shared_media(self: ChatView) -> None:
                 else:
                     files.append((p.name, p if p.exists() else None))
         elif isinstance(b, TransferBubble):
-            cands = list(b.saved_paths) if b.saved_paths else ([b.last_path] if b.last_path else [])
+            cands = (
+                list(b.saved_paths)
+                if b.saved_paths
+                else ([b.last_path] if b.last_path else list(b.source_paths))
+            )
             for p in cands:
-                if is_thumbnailable(p) and p.is_file():
+                if is_visual_media(p) and p.is_file():
                     key = str(p).casefold()
                     if key not in seen_photos:
                         seen_photos.add(key)
@@ -528,6 +720,12 @@ def _refresh_shared_media(self: ChatView) -> None:
 
 
 def _on_shared_file_clicked(self: ChatView, path: Path) -> None:
+    if is_readable_document(path.name) and path.is_file():
+        self._open_document_preview(path)
+        return
+    if is_video_thumbnailable(path) and shell.is_safe_to_open(path) and path.is_file():
+        self._open_single_file(path, None)
+        return
     self._reveal((path,), self._receive_dir)
 
 
@@ -550,18 +748,19 @@ def _on_shared_link_clicked(self: ChatView, url: str) -> None:
     QDesktopServices.openUrl(QUrl(url))
 
 
-def _sync_info_panel(self: ChatView) -> None:
+def _sync_info_panel(self: ChatView, *, refresh_media: bool = True) -> None:
     narrow = self.width() < self._MANUAL_PANEL_MIN_WIDTH
     if not (self._quick_actions_available and self._device_id is not None):
         shown = False
     elif self._info_user_pref is not None:
         shown = self._info_user_pref and not narrow
     else:
-        # Mặc định đóng ngăn thông tin để dành trọn không gian cho luồng gửi/nhận chính.
-        shown = False
-    if self.info_panel.isHidden() == shown:
+        # Mặc định mở ngăn thông tin khi cửa sổ đủ rộng để hiện ngay cột chi tiết bên phải.
+        shown = not narrow
+    visibility_changed = self.info_panel.isHidden() == shown
+    if visibility_changed:
         self.info_panel.setVisible(shown)
-    if shown:
+    if shown and (refresh_media or visibility_changed):
         _refresh_shared_media(self)
     self.header.set_narrow_more_visible(narrow)
     self.header.set_info_active(shown)

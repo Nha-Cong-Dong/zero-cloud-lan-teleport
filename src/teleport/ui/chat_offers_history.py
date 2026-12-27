@@ -49,7 +49,7 @@ from teleport.ui.chat_thread import (
 )
 from teleport.ui.offer import OfferBook
 from teleport.ui.thumbnails import (
-    is_thumbnailable,
+    is_visual_media,
 )
 
 if TYPE_CHECKING:
@@ -188,10 +188,10 @@ def _handle(self: ChatView, update: TransferUpdate) -> None:
         existing = self._bubbles.get(update.key)
         if existing is not None:
             existing.apply_file_done(update)
-            if existing.file_count == 1 and update.path is not None and is_thumbnailable(update.path):
+            if existing.file_count == 1 and update.path is not None and is_visual_media(update.path):
                 self._request_bubble_thumb(existing, update.path)
             elif existing.file_count > 1 and existing.saved_paths:
-                img_paths = [p for p in existing.saved_paths if is_thumbnailable(p)]
+                img_paths = [p for p in existing.saved_paths if is_visual_media(p)]
                 if len(img_paths) >= 2:
                     self._request_bubble_grid_thumbs(
                         existing,
@@ -475,12 +475,12 @@ def _delete_transfer_item(
                 raw_single = new_entry.saved_path or (
                     new_entry.source_paths[0] if new_entry.source_paths else None
                 )
-                if raw_single and Path(raw_single).is_absolute() and is_thumbnailable(Path(raw_single)):
+                if raw_single and Path(raw_single).is_absolute() and is_visual_media(Path(raw_single)):
                     self._request_bubble_thumb(bubble, Path(raw_single))
             else:
                 raw_paths = new_entry.saved_paths if new_entry.saved_paths else new_entry.source_paths
                 cand_paths = [Path(s) for s in raw_paths]
-                if len([p for p in cand_paths if p.is_absolute() and is_thumbnailable(p)]) >= 2:
+                if len([p for p in cand_paths if p.is_absolute() and is_visual_media(p)]) >= 2:
                     self._request_bubble_grid_thumbs(bubble, cand_paths, total_hint=new_entry.file_count)
             self._mark_changed()
             if not self.info_panel.isHidden():
@@ -500,9 +500,9 @@ def _delete_transfer_item(
         rem = bubble.saved_paths if key.direction is Direction.RECEIVE else bubble.source_paths
         if bubble.file_count == 1 and rem:
             single = rem[0]
-            if single.is_absolute() and is_thumbnailable(single):
+            if single.is_absolute() and is_visual_media(single):
                 self._request_bubble_thumb(bubble, single)
-        elif len([p for p in rem if p.is_absolute() and is_thumbnailable(p)]) >= 2:
+        elif len([p for p in rem if p.is_absolute() and is_visual_media(p)]) >= 2:
             self._request_bubble_grid_thumbs(bubble, list(rem), total_hint=bubble.file_count)
         self._mark_changed()
         if not self.info_panel.isHidden():
@@ -578,13 +578,14 @@ def load_history(
             bubble.resend_clicked.connect(lambda paths, d=device_id: self._resend_history_clicked(d, paths))
             bubble.export_receipt_clicked.connect(lambda k=bubble.key: self.export_receipt_requested.emit(k))
             bubble.thumbnail_clicked.connect(self._open_thumb_preview)
+            bubble.files_list_requested.connect(lambda b=bubble: self._open_bubble_files_dialog(b))
             bubble.delete_clicked.connect(lambda b=bubble: self._delete_transfer_bubble(b))
             bubble.delete_item_clicked.connect(lambda p, i, b=bubble: self._delete_transfer_item(b, p, i))
             if item.file_count == 1:
                 raw_single = item.saved_path or (item.source_paths[0] if item.source_paths else None)
                 if raw_single:
                     single = Path(raw_single)
-                    if single.is_absolute() and is_thumbnailable(single):
+                    if single.is_absolute() and is_visual_media(single):
                         self._request_bubble_thumb(bubble, single)
             elif item.file_count > 1:
                 raw_paths = item.saved_paths if item.saved_paths else item.source_paths
@@ -595,7 +596,7 @@ def load_history(
                     cand_paths = [parent / name for name in item.names]
                 else:
                     cand_paths = []
-                if len([p for p in cand_paths if p.is_absolute() and is_thumbnailable(p)]) >= 2:
+                if len([p for p in cand_paths if p.is_absolute() and is_visual_media(p)]) >= 2:
                     self._request_bubble_grid_thumbs(bubble, cand_paths, total_hint=item.file_count)
             batch.append((bubble, self._next_seq()))
         if batch:
@@ -604,6 +605,8 @@ def load_history(
         thread.history_state = HistoryState.LOADED
         self._trim(device_id)
         self._update_page()
+        if not self.info_panel.isHidden():
+            self._refresh_shared_media()
 
 
 def history_failed(self: ChatView, device_id: str) -> None:
@@ -675,6 +678,7 @@ def _add_bubble(self: ChatView, key: TransferKey, *, arrive: bool = True) -> Tra
     bubble.offer_change.connect(self.change_receive_dir_requested)
     bubble.change_dir_clicked.connect(self.change_receive_dir_requested)
     bubble.thumbnail_clicked.connect(self._open_thumb_preview)
+    bubble.files_list_requested.connect(lambda b=bubble: self._open_bubble_files_dialog(b))
     bubble.delete_clicked.connect(lambda b=bubble: self._delete_transfer_bubble(b))
     bubble.delete_item_clicked.connect(lambda p, i, b=bubble: self._delete_transfer_item(b, p, i))
     self._bubbles[key] = bubble

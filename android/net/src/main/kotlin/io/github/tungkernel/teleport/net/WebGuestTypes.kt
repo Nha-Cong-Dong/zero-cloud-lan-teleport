@@ -45,6 +45,8 @@ data class WebGuestSharedFile(
     val isDir: Boolean = false,
     val peerId: String? = null,
     val mimeType: String? = null,
+    val previewUri: String? = null,
+    val createdAtMs: Long = System.currentTimeMillis(),
     val treeEntriesProvider: (() -> List<WebGuestTreeEntry>)? = null,
 )
 

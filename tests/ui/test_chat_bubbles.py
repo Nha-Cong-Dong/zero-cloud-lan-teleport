@@ -907,10 +907,13 @@ def test_multifile_expand_toggle_hidden_while_offer_panel_open(view):
     assert "3" in b.files_toggle_button.text()
     assert not b.files_list_label.isVisibleTo(view)
     b.files_toggle_button.click()
-    assert b.files_list_label.isVisibleTo(view)
-    assert "a.txt" in b.files_list_label.text() and "c.txt" in b.files_list_label.text()
-    b.files_toggle_button.click()
+    # Bấm `...` trong ChatView mở hộp thoại danh sách tệp thống nhất (không xổ chữ trong bong bóng).
     assert not b.files_list_label.isVisibleTo(view)
+    dlg = view._group_files_dialog
+    assert dlg is not None and dlg.isVisible()
+    row_texts = " ".join(lbl.text() for lbl in dlg.findChildren(QLabel))
+    assert "a.txt" in row_texts and "c.txt" in row_texts
+    dlg.close()
 
 
 def test_history_bubble_receipt_button_and_safe_open_file(qtbot, tmp_path):

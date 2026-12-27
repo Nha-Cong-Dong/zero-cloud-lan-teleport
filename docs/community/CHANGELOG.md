@@ -5,6 +5,28 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [android-v2.6.0] - 2026-12-27
+
+### Added
+- **Ảnh thu nhỏ video & biểu tượng phân loại tệp nét đơn (`ThumbnailCache.kt`, `ChatFormat.kt`, `ChatMediaComponents.kt`, `ChatScreen.kt`, `TransferSheets.kt`):** giải mã khung hình thu nhỏ cho video ngoài luồng chính qua `MediaMetadataRetriever` (`decodeVideoFrame`) kèm huy hiệu phát (`VideoPlayBadge`), đồng thời hiển thị biểu tượng nét đơn nhận diện loại tài liệu/mã nguồn (`FileTypeBadgeIcon` + `fileTypeBadgeCode`: `W`, `X`, `P`, `PDF`, `TXT`, `</>`) đồng bộ bản Máy tính và Web.
+- **Lưới ảnh/video không viền & trình xem toàn màn hình trên Chia sẻ qua trình duyệt (`WebGuestScreen.kt`, `WebGuestComponents.kt`, `WebGuestController.kt`, `WebGuestHttpHelpers.kt`, `WebGuestTypes.kt`):** tự gom các ảnh/video chia sẻ và nhận liên tiếp thành lưới media không viền kèm nút thao tác tròn nổi và lớp xem trước toàn màn hình (`WebGuestPhotoPreviewOverlay`), bổ sung `previewUri`, `mimeType` và `created_at` trong `/api/info`.
+
+### Changed
+- **Đồng bộ giao diện Web dùng chung (`android/net/src/main/resources/web_guest/hub.css`, `hub.js`):** cập nhật trọn bộ tài nguyên Web từ `tools/web_design_sync.py` với trình đọc nhanh tài liệu trực tiếp trên trình duyệt, biểu tượng loại tệp nét đơn, thẻ video và hộp thoại danh sách tệp thống nhất.
+
+## [1.16.0] - 2026-12-27
+
+### Added
+- **Trình đọc nhanh tài liệu tích hợp sans-IO cho Desktop và trình duyệt (`core/doc_preview.py`, `ui/file_preview.py`, `net/web_guest_files.py`, `net/web_guest.py`, `tests/core/test_doc_preview.py`):**
+  - Trích xuất nội dung thuần bộ nhớ cho Word (`.docx`), Excel (`.xlsx`/`.xlsm`, `.csv`/`.tsv`), PowerPoint (`.pptx`) và văn bản/mã nguồn kèm giới hạn chống zip-bomb (`8 MiB` XML, `15 MiB` OOXML, `512 KiB` văn bản) và chặn thực thể ngoài `<!ENTITY`.
+  - Bổ sung hộp thoại `DocumentPreviewDialog` (giải mã nền qua `QThreadPool`) trên cả Peer Chat và `WebGuestPage`, cùng tuyến `GET /api/preview/<file_id>` (kiểm chặt `scope` và cô lập `peer_id`), hỗ trợ xem trực tiếp PDF/MOV/MKV (`?inline=1`) và bổ sung `created_at`, `can_preview`, `file_kind` vào `/api/info`.
+- **Ảnh thu nhỏ video, biểu tượng loại tệp nét đơn & hộp thoại danh sách tệp thống nhất (`ui/thumbnails.py`, `ui/file_preview.py`, `ui/chat*.py`, `ui/device_panel.py`, `ui/web_guest_page.py`, `tools/web_design_sync.py`):**
+  - Giải mã ảnh thu nhỏ video trên Windows qua Shell thumbnail (`IShellItemImageFactory`, lùi về poster tối giản khi thiếu codec) kèm huy hiệu phát `paint_video_play_badge`, chia cột lưới album linh hoạt theo độ rộng cửa sổ.
+  - Bổ sung `file_type_pixmap` vẽ biểu tượng nét đơn kèm mã nhận diện (`W`, `X`, `P`, `PDF`, `</>`,`TXT`), hộp thoại `GroupFilesDialog` dùng chung khi bấm `...` trên bong bóng nhiều ảnh/video/file ở cả `ChatView` và `WebGuestPage`, và đồng bộ thêm 4 icon Fluent (`delete`, `folder_open`, `pause`, `play`, nâng tổng số lên 30 icon) sang bản Web và Android.
+
+### Changed
+- **Nâng cấp đồng nhất thẻ media/tệp trên `WebGuestPage` và Web Hub (`ui/web_guest_page.py`, `net/web_hub_assets.py`, `net/web_design_tokens.py`, `ui/theme.py`, `docs/assets/`, `site/assets/screens/`):** đưa luồng chia sẻ và nhận tệp của `WebGuestPage` lên `_WebGuestCardBubble` đồng nhất khung lưới ảnh/video không viền và nút tròn nổi với `ChatView`, đồng bộ hiển thị tài liệu/video/nhóm tệp trên Web UI và cập nhật bộ 16 ảnh giao diện Sáng/Tối mới trong `README.md` và `site/`.
+
 ## [android-v2.5.0] - 2026-12-27
 
 ### Added

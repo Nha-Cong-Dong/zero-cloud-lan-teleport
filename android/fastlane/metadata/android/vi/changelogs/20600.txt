@@ -1,0 +1,4 @@
+ZCL Teleport Android 2.6.0:
+- Ảnh thu nhỏ khung hình video kèm biểu tượng phát trong khung trò chuyện và Chia sẻ qua trình duyệt, giải mã nền không chặn giao diện.
+- Biểu tượng nét đơn nhận diện loại tài liệu/mã nguồn (W, X, P, PDF, TXT, </>) đồng bộ với bản Máy tính và trình duyệt.
+- Gom lưới ảnh/video không viền trong Chia sẻ qua trình duyệt kèm trình xem toàn màn hình và đồng bộ giao diện Web UI hỗ trợ xem nhanh tài liệu trực tiếp.

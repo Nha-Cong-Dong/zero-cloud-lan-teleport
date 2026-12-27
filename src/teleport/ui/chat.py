@@ -260,13 +260,14 @@ from teleport.ui.chat_thread import (
 )
 from teleport.ui.device_panel import DeviceInfoPanel
 from teleport.ui.drop_overlay import DropOverlay
+from teleport.ui.file_preview import DocumentPreviewDialog, GroupFilesDialog
 from teleport.ui.offer import OfferBook
 from teleport.ui.radar import DeviceListModel
 from teleport.ui.shortcuts import Shortcut
 from teleport.ui.thumbnails import (
     QuickPreviewDialog,
     ThumbnailLoader,
-    is_thumbnailable,
+    is_visual_media,
 )
 from teleport.ui.widgets import (
     EmptyState,
@@ -436,6 +437,8 @@ class ChatView(QWidget):
         self._floating_bubble_device: str | None = None
         self._thumbs = ThumbnailLoader(self)
         self._preview_dialog: QuickPreviewDialog | None = None
+        self._doc_preview_dialog: DocumentPreviewDialog | None = None
+        self._group_files_dialog: GroupFilesDialog | None = None
         self._device_dir_dialog: QFileDialog | None = None
 
         self._main_pane = QWidget(self)
@@ -607,44 +610,48 @@ class ChatView(QWidget):
 
     def set_device(self, device_id: str | None) -> None:
         """Mở luồng của `device_id` (None: không máy nào); rời luồng cũ thì gỡ lịch sử của nó."""
-        with self._changes():
-            old = self._device_id
-            if old is not None and old != device_id:
-                draft = self.composer.text_input.toPlainText()
-                if draft:
-                    self._drafts[old] = draft
+        self.threads.setUpdatesEnabled(False)
+        try:
+            with self._changes():
+                old = self._device_id
+                if old is not None and old != device_id:
+                    draft = self.composer.text_input.toPlainText()
+                    if draft:
+                        self._drafts[old] = draft
+                    else:
+                        self._drafts.pop(old, None)
+                    thread = self._threads.get(old)
+                    if thread is not None:
+                        thread.motion.finish()  # rời luồng: chuyển động về cuối ngay
+                        if thread.unload_history():
+                            self._mark_changed()
+                self._device_id = device_id
+                if old != device_id:
+                    restored = self._drafts.get(device_id, "") if device_id is not None else ""
+                    if self.composer.text_input.toPlainText() != restored:
+                        self.composer.text_input.setPlainText(restored)
+                    self._sync_staging_tray()
+                self._mark_changed()
+                if not self.search_bar.isHidden():
+                    self.close_search()
+                if device_id is not None:
+                    thread = self._thread(device_id)
+                    thread.scroll_to_bottom()
+                    clip = self._device_clip_enabled.get(device_id, False)
+                    auto = self._device_auto_accept.get(device_id, False)
+                    recv_dir = self._device_receive_dirs.get(device_id)
+                    self.header.set_quick_state(clipboard=clip, auto_accept=auto)
+                    self.info_panel.set_quick_state(clipboard=clip, auto_accept=auto)
+                    self.info_panel.set_receive_dir(recv_dir)
+                    self._schedule_history()
                 else:
-                    self._drafts.pop(old, None)
-                thread = self._threads.get(old)
-                if thread is not None:
-                    thread.motion.finish()  # rời luồng: chuyển động về cuối ngay
-                    if thread.unload_history():
-                        self._mark_changed()
-            self._device_id = device_id
-            if old != device_id:
-                restored = self._drafts.get(device_id, "") if device_id is not None else ""
-                if self.composer.text_input.toPlainText() != restored:
-                    self.composer.text_input.setPlainText(restored)
-                self._sync_staging_tray()
-            self._mark_changed()
-            if not self.search_bar.isHidden():
-                self.close_search()
-            if device_id is not None:
-                thread = self._thread(device_id)
-                thread.scroll_to_bottom()
-                clip = self._device_clip_enabled.get(device_id, False)
-                auto = self._device_auto_accept.get(device_id, False)
-                recv_dir = self._device_receive_dirs.get(device_id)
-                self.header.set_quick_state(clipboard=clip, auto_accept=auto)
-                self.info_panel.set_quick_state(clipboard=clip, auto_accept=auto)
-                self.info_panel.set_receive_dir(recv_dir)
-                self._schedule_history()
-            else:
-                self._history_timer.stop()
-                self.info_panel.set_receive_dir(None)
-            self._update_header()
-            self._update_page()
-            self._sync_info_panel()
+                    self._history_timer.stop()
+                    self.info_panel.set_receive_dir(None)
+                self._update_header()
+                self._update_page()
+                self._sync_info_panel()
+        finally:
+            self.threads.setUpdatesEnabled(True)
 
     def set_quick_actions_available(self, available: bool) -> None:
         self._quick_actions_available = bool(available)
@@ -704,19 +711,21 @@ class ChatView(QWidget):
 
     def request_thumbnail_for(self, key: TransferKey, path: Path) -> None:
         bubble = self._bubbles.get(key)
-        if bubble is not None and bubble.file_count == 1 and is_thumbnailable(path):
-            bubble.source_paths = (path,)
+        if bubble is None:
+            return
+        bubble.set_source_paths((path,))
+        if bubble.file_count == 1 and is_visual_media(path):
             self._request_bubble_thumb(bubble, path)
 
     def request_thumbnails_for(self, key: TransferKey, paths: Sequence[Path]) -> None:
         bubble = self._bubbles.get(key)
         if bubble is None or not paths:
             return
-        bubble.source_paths = tuple(paths)
-        if bubble.file_count == 1 and len(paths) == 1 and is_thumbnailable(paths[0]):
+        bubble.set_source_paths(paths)
+        if bubble.file_count == 1 and len(paths) == 1 and is_visual_media(paths[0]):
             self._request_bubble_thumb(bubble, paths[0])
         elif bubble.file_count > 1:
-            img_paths = [p for p in paths if is_thumbnailable(p)]
+            img_paths = [p for p in paths if is_visual_media(p)]
             if len(img_paths) >= 2:
                 self._request_bubble_grid_thumbs(
                     bubble,
@@ -955,7 +964,7 @@ class ChatView(QWidget):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        self._sync_info_panel()
+        self._sync_info_panel(refresh_media=False)
         self._position_info_bar()
         if not self._drop_overlay.isHidden():
             self._drop_overlay.setGeometry(self.threads.geometry())
@@ -1078,6 +1087,10 @@ class ChatView(QWidget):
     _request_bubble_grid_thumbs = _chat_actions._request_bubble_grid_thumbs
     _open_thumb_preview = _chat_actions._open_thumb_preview
     _clear_preview = _chat_actions._clear_preview
+    _open_document_preview = _chat_actions._open_document_preview
+    _clear_doc_preview = _chat_actions._clear_doc_preview
+    _open_bubble_files_dialog = _chat_actions._open_bubble_files_dialog
+    _clear_group_files_dialog = _chat_actions._clear_group_files_dialog
     _refresh_shared_media = _chat_actions._refresh_shared_media
     _on_shared_file_clicked = _chat_actions._on_shared_file_clicked
     _on_shared_link_clicked = _chat_actions._on_shared_link_clicked

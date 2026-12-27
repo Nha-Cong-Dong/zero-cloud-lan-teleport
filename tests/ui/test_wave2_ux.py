@@ -448,7 +448,8 @@ def test_done_history_bubble_hides_redundant_saved_status(qtbot, tmp_path: Path)
     qtbot.addWidget(b_out)
     assert b_out.status_label.text() == "Đã gửi"
     assert b_out.status_label.isHidden()
-    assert b_out._actions_bar.isHidden()
+    assert not b_out.files_toggle_button.isHidden()
+    assert not b_out._actions_bar.isHidden()
 
 
 def test_text_bubble_long_unbroken_text_has_compact_height_and_footer_copy_button(qtbot) -> None:
@@ -1128,3 +1129,77 @@ def test_received_photo_batch_renamed_hides_detail_and_stays_frameless(qtbot, tm
     finally:
         theme._reset_for_tests()
         theme.apply(app)
+
+
+def test_sending_video_transfer_bubble_shows_video_thumbnail_and_single_file_detail_dialog(
+    qtbot, tmp_path: Path
+) -> None:
+    """Gửi/gửi lại video đơn phải hiện khung ảnh thu nhỏ video ngay cả khi đang truyền;
+    gửi 1 file bất kỳ phải có nút ... mở hộp thoại chi tiết tệp giống nhóm nhiều file."""
+    from PySide6.QtWidgets import QFrame
+
+    from teleport.app.transfers import TransferInfo, TransferStatus, TransferStatusChanged
+    from teleport.core.messages import FileEntry
+    from teleport.ui.chat import ChatView
+    from teleport.ui.radar import DeviceListModel
+
+    video = tmp_path / "video.mp4"
+    video.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    design = tmp_path / "aophong.ai"
+    design.write_bytes(b"%!PS-Adobe-3.0")
+
+    view = ChatView(DeviceListModel())
+    qtbot.addWidget(view)
+    view.set_device(DEV_A)
+    view.show()
+
+    k_vid = TransferKey(DEV_A, Direction.SEND, "1" * 32)
+    view.handle(
+        TransferStatusChanged(
+            TransferInfo(
+                key=k_vid,
+                status=TransferStatus.RECONNECTING,
+                files=(FileEntry("video.mp4", 1_900_000_000, 1_700_000_000_000),),
+                names=("video.mp4",),
+                file_index=0,
+                done_bytes=0,
+                total_bytes=1_900_000_000,
+                unsynced_bytes=0,
+            )
+        )
+    )
+    view.request_thumbnails_for(k_vid, (video,))
+    b_vid = view.row(k_vid)
+    assert b_vid is not None
+    assert b_vid.source_paths == (video,)
+    assert b_vid._has_thumb
+    assert b_vid.thumb_label._is_video
+    assert not b_vid.thumb_label.isHidden()
+
+    k_doc = TransferKey(DEV_A, Direction.SEND, "2" * 32)
+    view.handle(
+        TransferStatusChanged(
+            TransferInfo(
+                key=k_doc,
+                status=TransferStatus.TRANSFERRING,
+                files=(FileEntry("aophong.ai", 1_200_000, 1_700_000_000_000),),
+                names=("aophong.ai",),
+                file_index=0,
+                done_bytes=0,
+                total_bytes=1_200_000,
+                unsynced_bytes=0,
+            )
+        )
+    )
+    view.request_thumbnails_for(k_doc, (design,))
+    b_doc = view.row(k_doc)
+    assert b_doc is not None
+    assert not b_doc.files_toggle_button.isHidden()
+    assert not b_doc.open_file_button.isHidden()
+    b_doc.files_toggle_button.click()
+    dlg = view._group_files_dialog
+    assert dlg is not None and dlg.objectName() == "chatGroupFilesDialog"
+    rows = [w for w in dlg.findChildren(QFrame) if w.objectName() == "groupFileRow"]
+    assert len(rows) == 1
+    assert dlg.title_label.text() == "Chi tiết tệp đã gửi"
+    dlg.close()

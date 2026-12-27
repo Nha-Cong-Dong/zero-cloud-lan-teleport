@@ -29,6 +29,11 @@
   </provides>
 
   <releases>
+    <release version="1.16.0" date="2026-12-27">
+      <description>
+        <p>Bổ sung trình đọc nhanh tài liệu tích hợp trực tiếp trong ứng dụng và trình duyệt (Word .docx, Excel .xlsx/.csv, PowerPoint .pptx, văn bản/mã nguồn, xem PDF trực tiếp) không cần cài phần mềm ngoài, ảnh thu nhỏ video kèm biểu tượng phát, biểu tượng nét đơn phân loại tệp (W, X, P, PDF, &lt;/&gt;, TXT), hộp thoại danh sách tệp thống nhất giữa trò chuyện trực tiếp và Chia sẻ qua trình duyệt, cùng lưới ảnh/video không viền đồng bộ trên WebGuestPage và Android.</p>
+      </description>
+    </release>
     <release version="1.15.0" date="2026-12-27">
       <description>
         <p>Hoàn thiện và đồng bộ toàn diện tính năng, giao diện và trải nghiệm Chia sẻ qua trình duyệt (Web Guest / Web LAN Hub) giữa Máy tính, Web và Android: dùng chung một nguồn Web UI, nâng bảo mật Cookie HttpOnly và giới hạn gia hạn, đồng bộ bong bóng chat tối giản (căn trên, mốc thời gian giữa, nút sao chép ẩn khi di chuột, thanh cuộn hiện đại), chuyển thông báo trong khung chat sang toast nổi gọn ở đáy và sửa lỗi thanh thông báo ghép đôi Web Hub không tự đóng.</p>

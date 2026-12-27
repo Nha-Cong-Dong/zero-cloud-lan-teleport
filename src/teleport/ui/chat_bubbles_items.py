@@ -7,7 +7,7 @@ import re
 from collections.abc import Sequence
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEvent, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QMetaMethod, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -76,6 +76,7 @@ class HistoryBubble(_Bubble):
     open_file_clicked = Signal()
     export_receipt_clicked = Signal()
     resend_clicked = Signal(list)  # list[Path]
+    files_list_requested = Signal()
 
     def __init__(
         self,
@@ -202,13 +203,22 @@ class HistoryBubble(_Bubble):
         can_open = can_open_saved(self.entry.saved_path, receive_dir)
         self.open_button.setVisible(can_open)
         saved = self.entry.saved_path
-        can_open_file = (
-            can_open
-            and self.entry.file_count == 1
-            and saved is not None
-            and bool(saved)
-            and shell.is_safe_to_open(Path(saved))
-        )
+        if self.key.direction is Direction.RECEIVE:
+            can_open_file = (
+                can_open
+                and self.entry.file_count == 1
+                and saved is not None
+                and bool(saved)
+                and shell.is_safe_to_open(Path(saved))
+            )
+        else:
+            src_raw = (
+                self.entry.source_paths[0]
+                if self.entry.file_count == 1 and len(self.entry.source_paths) == 1
+                else ""
+            )
+            src_p = Path(src_raw) if src_raw else None
+            can_open_file = src_p is not None and src_p.is_file() and shell.is_safe_to_open(src_p)
         self.open_file_button.setVisible(can_open_file)
         self._sync_actions_bar()
 
@@ -222,28 +232,40 @@ class HistoryBubble(_Bubble):
         self._sync_actions_bar()
 
     def _toggle_file_list(self) -> None:
+        if self.isSignalConnected(QMetaMethod.fromSignal(self.files_list_requested)):
+            self.files_list_requested.emit()
+            return
         self._files_expanded = not self._files_expanded
         self._update_file_list()
 
     def _update_file_list(self) -> None:
-        can_toggle = self.entry.file_count > 1 and bool(self.entry.names)
+        has_items = (
+            bool(self.entry.names)
+            or bool(self.entry.saved_path)
+            or bool(self.entry.saved_paths)
+            or bool(self.entry.source_paths)
+        )
+        can_toggle = self.entry.file_count >= 1 and has_items
         self.files_toggle_button.setVisible(can_toggle)
         if not can_toggle:
             self.files_list_label.setVisible(False)
             self._sync_actions_bar()
             return
         t = QCoreApplication.translate
-        text = (
-            t("Chat", "Ẩn danh sách")
-            if self._files_expanded
-            else t("Chat", "Xem %n file", None, self.entry.file_count)
-        )
+        if self.entry.file_count == 1:
+            text = t("Chat", "Xem chi tiết tệp")
+        else:
+            text = (
+                t("Chat", "Ẩn danh sách")
+                if self._files_expanded
+                else t("Chat", "Xem %n file", None, self.entry.file_count)
+            )
         self.files_toggle_button.setText(text)
         self.files_toggle_button.setAccessibleName(text)
         self.files_toggle_button.setAccessibleDescription(self.title_label.full_text())
-        if self._files_expanded:
+        if self._files_expanded and self.entry.file_count > 1:
             self.files_list_label.setText(_format_file_list(self.entry.names, self.entry.file_count))
-        self.files_list_label.setVisible(self._files_expanded)
+        self.files_list_label.setVisible(self._files_expanded and self.entry.file_count > 1)
         self._sync_actions_bar()
         self._sync_thumb_header()
 
@@ -258,6 +280,13 @@ class HistoryBubble(_Bubble):
             return (Path(self.entry.saved_path),) if self.entry.saved_path else ()
         return tuple(Path(p) for p in self.entry.source_paths)
 
+    def _has_existing_source(self) -> bool:
+        if self.key.direction is not Direction.SEND or not self.entry.source_paths:
+            return False
+        if _result_of(self.entry.result) is TransferResult.UNPAIRED:
+            return False
+        return any(Path(p).exists() for p in self.entry.source_paths)
+
     def _existing_source_paths(self) -> list[Path]:
         if self.key.direction is not Direction.SEND or not self.entry.source_paths:
             return []
@@ -267,7 +296,7 @@ class HistoryBubble(_Bubble):
         return [Path(p) for p in self.entry.source_paths if Path(p).exists()]
 
     def _update_resend(self) -> None:
-        self.resend_button.setVisible(bool(self._existing_source_paths()))
+        self.resend_button.setVisible(self._has_existing_source())
         self._sync_actions_bar()
 
     def _on_resend(self) -> None:
@@ -323,7 +352,8 @@ class HistoryBubble(_Bubble):
         hover_ts = full_timestamp_text(self.at)
         tip_parts = [p for p in (size if self._has_thumb else "", hover_ts) if p]
         self.setToolTip(" · ".join(tip_parts))
-        self.icon_label.set_icon(file_icon(entry.names, entry.file_count))
+        single_name = entry.names[0] if entry.file_count == 1 and entry.names else None
+        self.icon_label.set_icon(file_icon(entry.names, entry.file_count), file_name=single_name)
         result = _result_of(entry.result)
         if result is TransferResult.DONE:
             status = t("Chat", "Đã lưu") if self.key.direction is Direction.RECEIVE else t("Chat", "Đã gửi")
@@ -397,7 +427,8 @@ class PendingBubble(_Bubble):
         count = len(self.names)
         title = texts.file_label(self.names[0]) if count == 1 else files_text(count)
         self.title_label.set_full_text(title)
-        self.icon_label.set_icon(file_icon(self.names, count))
+        single_name = self.names[0] if count == 1 and self.names else None
+        self.icon_label.set_icon(file_icon(self.names, count), file_name=single_name)
         status = t("Chat", "Đang chuẩn bị…")
         self.status_label.setText(status)
         self.set_summary(f"{title}. {status}")

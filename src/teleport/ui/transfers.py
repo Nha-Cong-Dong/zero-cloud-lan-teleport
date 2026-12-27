@@ -186,7 +186,6 @@ from teleport.ui.notify import ReceivedBatch, batch_reveal, received_batch_text
 from teleport.ui.offer import OfferBook, OfferPhase, OfferPrompts, always_save_error_text
 from teleport.ui.progress import ProgressBatch, ProgressItem, ProgressThrottle
 from teleport.ui.sounds import SoundCue
-from teleport.ui.thumbnails import is_thumbnailable
 from teleport.ui.tray import Tray
 from teleport.ui.widgets import InfoLevel
 
@@ -1090,9 +1089,7 @@ class TransfersController(QObject):
         bubble = self.view.row(key)
         if key in self._dropped or bubble is None:
             return
-        if len(paths) == 1 and is_thumbnailable(paths[0]):
-            self.view.request_thumbnail_for(key, paths[0])
-        elif len(paths) > 1:
+        if paths:
             self.view.request_thumbnails_for(key, paths)
         if bubble.result is not None and bubble.result.result in _NO_RESEND:
             return

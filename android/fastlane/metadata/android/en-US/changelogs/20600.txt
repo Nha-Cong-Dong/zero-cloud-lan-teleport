@@ -1,0 +1,4 @@
+ZCL Teleport Android 2.6.0:
+- Video thumbnails with play badges in chat and Share via browser, decoded off the main thread via MediaMetadataRetriever.
+- Monochrome file-type badges (W, X, P, PDF, TXT, </>) matching Desktop and Web across Direct Chat and Share via browser.
+- Frameless shared/received photo & video grids with full-screen preview overlay and synchronized Web UI (hub.css/hub.js) supporting in-browser document preview and unified batch file lists.

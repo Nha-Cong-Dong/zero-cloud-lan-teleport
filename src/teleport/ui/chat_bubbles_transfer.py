@@ -6,7 +6,7 @@ import math
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEvent, QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QMetaMethod, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QAction, QContextMenuEvent
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QMenu, QPushButton, QVBoxLayout, QWidget
 
@@ -248,6 +248,7 @@ class TransferBubble(_Bubble):
     offer_always = Signal(bool)  # ô “Luôn nhận” trong panel
     offer_change = Signal()  # “Đổi…” trong panel
     change_dir_clicked = Signal()  # “Đổi thư mục nhận” (spec D4 mục 5.2)
+    files_list_requested = Signal()
 
     def __init__(
         self,
@@ -842,7 +843,8 @@ class TransferBubble(_Bubble):
         tip_parts = [p for p in (size if self._has_thumb else "", hover_ts) if p]
         self.setToolTip(" · ".join(tip_parts))
         names = self.info.names if self.info is not None else self.offer_names
-        self.icon_label.set_icon(file_icon(names, self.file_count))
+        single_name = names[0] if self.file_count == 1 and names else None
+        self.icon_label.set_icon(file_icon(names, self.file_count), file_name=single_name)
         self.progress_bar.setAccessibleName(t("Chat", "Tiến độ"))
         self.cancel_button.set_label(t("Chat", "Hủy"))
         self.cancel_button.setAccessibleDescription(title)
@@ -949,16 +951,24 @@ class TransferBubble(_Bubble):
             p for p in (self._title(), *names, self.status_label.text(), self.detail_label.text()) if p
         ).casefold()
 
+    def set_source_paths(self, paths: Sequence[Path]) -> None:
+        self.source_paths = tuple(paths)
+        self._update_open_file()
+        self._update_file_list()
+
     def _update_open_file(self) -> None:
-        can_open = (
-            self.finished
-            and self.result is not None
-            and self.result.result is TransferResult.DONE
-            and self.key.direction is Direction.RECEIVE
-            and self.file_count == 1
-            and self.last_path is not None
-            and shell.is_safe_to_open(self.last_path)
-        )
+        if self.key.direction is Direction.RECEIVE:
+            can_open = (
+                self.finished
+                and self.result is not None
+                and self.result.result is TransferResult.DONE
+                and self.file_count == 1
+                and self.last_path is not None
+                and shell.is_safe_to_open(self.last_path)
+            )
+        else:
+            src = self.source_paths[0] if self.file_count == 1 and len(self.source_paths) == 1 else None
+            can_open = src is not None and src.is_file() and shell.is_safe_to_open(src)
         self.open_file_button.setVisible(can_open)
         self._sync_actions_bar()
 
@@ -973,29 +983,38 @@ class TransferBubble(_Bubble):
         self._sync_actions_bar()
 
     def _toggle_file_list(self) -> None:
+        if self.isSignalConnected(QMetaMethod.fromSignal(self.files_list_requested)):
+            self.files_list_requested.emit()
+            return
         self._files_expanded = not self._files_expanded
         self._update_file_list()
 
     def _update_file_list(self) -> None:
         names = self.info.names if self.info is not None and self.info.names else self.offer_names
-        can_toggle = self.offer_panel is None and self.file_count > 1 and bool(names)
+        has_items = (
+            bool(names) or bool(self.saved_paths) or bool(self.source_paths) or self.last_path is not None
+        )
+        can_toggle = self.offer_panel is None and self.file_count >= 1 and has_items
         self.files_toggle_button.setVisible(can_toggle)
         if not can_toggle:
             self.files_list_label.setVisible(False)
             self._sync_actions_bar()
             return
         t = QCoreApplication.translate
-        text = (
-            t("Chat", "Ẩn danh sách")
-            if self._files_expanded
-            else t("Chat", "Xem %n file", None, self.file_count)
-        )
+        if self.file_count == 1:
+            text = t("Chat", "Xem chi tiết tệp")
+        else:
+            text = (
+                t("Chat", "Ẩn danh sách")
+                if self._files_expanded
+                else t("Chat", "Xem %n file", None, self.file_count)
+            )
         self.files_toggle_button.setText(text)
         self.files_toggle_button.setAccessibleName(text)
         self.files_toggle_button.setAccessibleDescription(self._title())
-        if self._files_expanded:
+        if self._files_expanded and self.file_count > 1:
             self.files_list_label.setText(_format_file_list(names, self.file_count))
-        self.files_list_label.setVisible(self._files_expanded)
+        self.files_list_label.setVisible(self._files_expanded and self.file_count > 1)
         self._sync_actions_bar()
         self._sync_thumb_header()
 

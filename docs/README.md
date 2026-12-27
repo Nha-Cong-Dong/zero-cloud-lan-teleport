@@ -14,7 +14,7 @@ Thư mục này chứa toàn bộ tài liệu hướng dẫn, kế hoạch, đ�
 | [y_tuong.md](product/y_tuong.md) | Mục đích ra đời, trải nghiệm mong muốn, nguyên tắc thiết kế cốt lõi | Khi điều chỉnh định hướng sản phẩm |
 | [mvp.md](product/mvp.md) | Danh sách tính năng, tiêu chí hoàn thành, các giới hạn kỹ thuật | Khi bổ sung tính năng hoặc tiêu chuẩn chất lượng |
 | [ke_hoach.md](product/ke_hoach.md) | Lộ trình từng giai đoạn, tiến độ thực tế, kế hoạch kiểm thử thực tế | Khi hoàn thành giai đoạn hoặc cập nhật thiết kế |
-| [ke_hoach_android.md](product/ke_hoach_android.md) | Kế hoạch kỹ thuật, kiến trúc module Gradle và lộ trình bản Android (`v2.0.0` – `v2.5.0`) | Khi chốt quyết định hoặc cập nhật tiến độ Android |
+| [ke_hoach_android.md](product/ke_hoach_android.md) | Kế hoạch kỹ thuật, kiến trúc module Gradle và lộ trình bản Android (`v2.0.0` – `v2.6.0`) | Khi chốt quyết định hoặc cập nhật tiến độ Android |
 | [ke_hoach_ios.md](product/ke_hoach_ios.md) | Kế hoạch kỹ thuật, kiến trúc SwiftPM và lộ trình bản iOS (`v1.0.0`, unsigned `.ipa`) | Khi chốt quyết định hoặc cập nhật tiến độ iOS |
 | [hieu_du_an.md](product/hieu_du_an.md) | Giải thích cách thức hoạt động qua ví dụ trực quan, dễ hiểu | Khi quy trình kết nối hoặc truyền file thay đổi |
 | [README.vi.md](product/README.vi.md) | Bản tiếng Việt của trang giới thiệu chính (`README.md` ở gốc kho là bản tiếng Anh, mặc định) | Khi `README.md` thay đổi nội dung |
