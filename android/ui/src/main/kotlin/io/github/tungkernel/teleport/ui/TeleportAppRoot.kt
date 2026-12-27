@@ -53,7 +53,7 @@ import io.github.tungkernel.teleport.ui.screens.OnboardingScreen
 import io.github.tungkernel.teleport.ui.screens.QrScanPayload
 import io.github.tungkernel.teleport.ui.screens.QrScanScreen
 import io.github.tungkernel.teleport.ui.screens.SettingsScreen
-import io.github.tungkernel.teleport.ui.screens.WebGuestSheet
+import io.github.tungkernel.teleport.ui.screens.WebGuestScreen
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
 import io.github.tungkernel.teleport.ui.theme.TeleportTheme
@@ -64,12 +64,13 @@ import java.util.Locale
 private object Page {
     const val DISCOVER = "discover"
     const val QR_SCAN = "qr_scan"
+    const val WEB_GUEST = "web_guest"
     const val SETTINGS = "settings"
     const val INFO = "info"
     const val SECTION_PREFIX = "section:"
 
     fun isFullScreen(page: String): Boolean =
-        page == DISCOVER || page == QR_SCAN || page == SETTINGS || page.startsWith(SECTION_PREFIX)
+        page == DISCOVER || page == QR_SCAN || page == WEB_GUEST || page == SETTINGS || page.startsWith(SECTION_PREFIX)
 }
 
 /**
@@ -485,7 +486,6 @@ private fun HomePane(
     val pendingShare by host.pendingShare.collectAsState()
     val selectedPeerId by host.selectedPeerId.collectAsState()
     val webGuestSession by host.webGuestSession.collectAsState()
-    var showWebGuest by rememberSaveable { mutableStateOf(false) }
     HomeScreen(
         peers = peers,
         osById = osById,
@@ -516,18 +516,13 @@ private fun HomePane(
         onPairNew = { onPush(Page.DISCOVER) },
         onOpenSettings = { onPush(Page.SETTINGS) },
         onCopiedAddress = { addr -> host.showNotice(String.format(Locale.US, copy.copiedAddressTemplate, addr)) },
-        onOpenWebGuest = { showWebGuest = true },
+        webGuestRunning = webGuestSession != null,
+        onOpenWebGuest = { onPush(Page.WEB_GUEST) },
+        onShareToWebGuest = {
+            host.sharePendingToWebGuest()
+            onPush(Page.WEB_GUEST)
+        },
     )
-    if (showWebGuest) {
-        WebGuestSheet(
-            session = webGuestSession,
-            language = settings.language,
-            onStart = { host.startWebGuest() },
-            onStop = { host.stopWebGuest() },
-            onCopiedUrl = { url -> host.showNotice(String.format(Locale.US, copy.copiedAddressTemplate, url)) },
-            onDismiss = { showWebGuest = false },
-        )
-    }
 }
 
 @Composable
@@ -727,8 +722,53 @@ private fun FullScreenPage(
                     }
                 },
             )
+        Page.WEB_GUEST -> WebGuestPagePane(host, copy, wide, modifier, onBack)
         else -> SettingsPagePane(page, host, copy, peers, wide, modifier, onBack, onOpenSection, onOpenPeerInfo)
     }
+}
+
+@Composable
+private fun WebGuestPagePane(
+    host: TeleportAppHost,
+    copy: UiCopy,
+    wide: Boolean,
+    modifier: Modifier,
+    onBack: () -> Unit,
+) {
+    val settings by host.settings.collectAsState()
+    val session by host.webGuestSession.collectAsState()
+    WebGuestScreen(
+        session = session,
+        language = settings.language,
+        wide = wide,
+        modifier = modifier,
+        onBack = onBack,
+        onStart = { scope -> host.startWebGuestSession(scope = scope) },
+        onRestartWith = { scope, oneShot ->
+            val current = session
+            host.restartWebGuestSession(
+                scope = scope,
+                oneShot = oneShot,
+                autoAccept = current?.autoAccept ?: true,
+                inactivityTimeoutSec = current?.inactivityTimeoutSec ?: 1800L,
+                preferredIp = current?.localIp,
+            )
+        },
+        onStop = { host.stopWebGuest() },
+        onShareUris = { uris, peerId -> host.shareUrisToWebGuest(uris, peerId) },
+        onShareFolder = { uri, peerId -> host.shareFolderTreeToWebGuest(uri, peerId) },
+        onRemoveShared = { id -> host.removeWebGuestSharedFile(id) },
+        onSendText = { text, peerId -> host.sendWebGuestText(text, peerId) },
+        onResolveApproval = { uid, ok -> host.resolveWebGuestUploadRequest(uid, ok) },
+        onCancelUpload = { uid -> host.cancelWebGuestUpload(uid) },
+        onSelectIp = { ip -> host.updateWebGuestDisplayIp(ip) },
+        onExtend = { host.extendWebGuestSession() },
+        onUpdateAutoAccept = { on -> host.updateWebGuestAutoAccept(on) },
+        onUpdateTimeout = { sec -> host.updateWebGuestTimeout(sec) },
+        onOpenReceived = { item -> host.openWebGuestReceivedFile(item, copy) },
+        onShareReceived = { item -> host.shareWebGuestReceivedFile(item, copy) },
+        onCopiedNotice = { value -> host.showNotice(String.format(Locale.US, copy.copiedTextTemplate, value)) },
+    )
 }
 
 @Composable

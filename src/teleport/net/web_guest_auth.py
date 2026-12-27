@@ -202,7 +202,7 @@ async def _handle_post_auth(
             extra_headers={"Cache-Control": "no-store"},
             set_cookies=[
                 f"teleport_peer={peer_id}; Path=/; HttpOnly; SameSite=Strict",
-                f"teleport_token={self.token}; Path=/; SameSite=Strict",
+                f"teleport_token={self.token}; Path=/; HttpOnly; SameSite=Strict",
             ],
         )
         return
@@ -363,6 +363,13 @@ async def _send_response(
         k.lower() == "connection" and "close" in v.lower() for k, v in extra_headers.items()
     ):
         self._keep_alive_writers.discard(writer)
+    extra_lower = {k.lower() for k in extra_headers} if extra_headers else set()
+    if "x-content-type-options" not in extra_lower:
+        lines.append("X-Content-Type-Options: nosniff")
+    if "referrer-policy" not in extra_lower:
+        lines.append("Referrer-Policy: no-referrer")
+    if content_type.lower().startswith("text/html") and "x-frame-options" not in extra_lower:
+        lines.append("X-Frame-Options: DENY")
     if extra_headers:
         for k, v in extra_headers.items():
             lines.append(f"{k}: {v}")

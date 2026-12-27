@@ -5,77 +5,115 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
-import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
-import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
-import java.security.SecureRandom
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Semaphore
-
-/** Tệp được chủ máy chia sẻ qua phiên Web Guest nhẹ. */
-data class WebGuestSharedFile(
-    val id: String,
-    val name: String,
-    val sizeBytes: Long,
-    val openStream: () -> InputStream,
-)
-
-/** Cấu hình khởi tạo [WebGuestServer]. */
-data class WebGuestServerConfig(
-    val hostAddress: String = "0.0.0.0",
-    val port: Int = 0,
-    val token: String = generateWebGuestToken(),
-    val pin: String = generateWebGuestPin(),
-    val deviceName: String = "ZCL Teleport",
-    val allowUpload: Boolean = true,
-    val sharedFilesProvider: () -> List<WebGuestSharedFile> = { emptyList() },
-    val onUpload: (fileName: String, content: InputStream, contentLength: Long) -> Boolean = { _, _, _ -> false },
-    val maxUploadBytes: Long = DEFAULT_MAX_UPLOAD_BYTES,
-    val expiresAtMs: Long = Long.MAX_VALUE,
-    val clockMs: () -> Long = System::currentTimeMillis,
-) {
-    companion object {
-        const val DEFAULT_MAX_UPLOAD_BYTES: Long = 2L * 1024L * 1024L * 1024L
-        private const val TOKEN_BYTES = 16
-        private const val PIN_BOUND = 1_000_000
-        private const val PIN_DIGITS = 6
-
-        fun generateWebGuestToken(random: SecureRandom = SecureRandom()): String {
-            val bytes = ByteArray(TOKEN_BYTES)
-            random.nextBytes(bytes)
-            return bytes.joinToString("") { "%02x".format(it) }
-        }
-
-        fun generateWebGuestPin(random: SecureRandom = SecureRandom()): String =
-            random.nextInt(PIN_BOUND).toString().padStart(PIN_DIGITS, '0')
-    }
-}
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Máy chủ HTTP/1.1 nội bộ tối giản trên LAN cho tính năng Web Guest của bản Android.
+ * Máy chủ HTTP/1.1 nội bộ đầy đủ cho tính năng Chia sẻ qua web trên Android (`protocol.md §10`).
  *
- * Bảo vệ bằng token 128-bit và mã PIN 6 số, hỗ trợ tải tệp xuống và nhận tệp tải lên
- * theo luồng (streaming) mà không nạp toàn bộ tệp vào RAM.
+ * Phục vụ cùng bộ giao diện Web với Desktop (đồng bộ qua `tools/web_design_sync.py`), hỗ trợ
+ * 4 chế độ quyền, 1 lượt, PIN/Cookie HttpOnly, khóa brute-force, SSE, Range/206, ZIP stream,
+ * nhắn tin 2 chiều, duyệt cây thư mục và upload phân mảnh nối tiếp.
  */
 class WebGuestServer(
-    private val config: WebGuestServerConfig,
+    internal val config: WebGuestServerConfig,
 ) {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val clientSlots = Semaphore(MAX_CONCURRENT_CLIENTS)
+    private val assets = WebGuestAssets()
+    private val authGuard = WebGuestAuthGuard(config.token, config.pin, config.clockMs)
+    private val uploadStagingDir: File =
+        config.stagingDir ?: File(System.getProperty("java.io.tmpdir"), "zcl_wg_${System.nanoTime()}")
+    internal val uploadManager =
+        WebGuestUploadManager(
+            stagingDir = uploadStagingDir,
+            maxUploadBytes = config.maxUploadBytes,
+            hasEnoughSpace = config.hasEnoughSpace,
+            clockMs = config.clockMs,
+        )
+    private val fileHandlers = WebGuestFileHandlers(this)
+    private val uploadHandlers = WebGuestUploadHandlers(this)
+    private val publicHandlers = WebGuestPublicHandlers(this, assets, authGuard, fileHandlers, uploadHandlers)
+
+    internal val sessionId: String = WebGuestServerConfig.generateSessionId()
+    private val closed = AtomicBoolean(false)
+    private val consumed = AtomicBoolean(false)
+    internal val activeTransfers = AtomicInteger(0)
+    private val textSeq = AtomicInteger(0)
+    private val texts = CopyOnWriteArrayList<WebGuestTextItem>()
+    private val peers = ConcurrentHashMap<String, PeerRecord>()
+    private val sseClients = CopyOnWriteArrayList<SseClient>()
+    private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
 
     @Volatile
     private var serverSocket: ServerSocket? = null
+
+    @Volatile
     private var acceptJob: Job? = null
+
+    @Volatile
+    private var watchdogJob: Job? = null
+
+    @Volatile
+    private var currentTheme: String =
+        if (config.theme in WebGuestDefaults.ALLOWED_THEMES) config.theme else "system"
+
+    @Volatile
+    private var currentAccent: String =
+        if (config.accent in WebGuestDefaults.ALLOWED_ACCENTS) config.accent else WebGuestDefaults.DEFAULT_ACCENT
+
+    @Volatile
+    private var currentAutoAccept: Boolean = config.autoAccept
+
+    @Volatile
+    private var currentTimeoutSec: Long = config.inactivityTimeoutSec
+
+    @Volatile
+    private var lastActivityMs: Long = config.clockMs()
+
+    @Volatile
+    private var warningSent: Boolean = false
+
+    @Volatile
+    private var hardExpiresAtMs: Long = config.expiresAtMs
+
+    private data class PeerRecord(
+        val id: String,
+        val name: String,
+        val ip: String,
+        val sseCount: Int,
+    )
+
+    private class SseClient(
+        val peerId: String,
+        val socket: Socket,
+        val output: OutputStream,
+    ) {
+        val writeLock = Any()
+    }
 
     val boundPort: Int
         get() = serverSocket?.localPort ?: 0
@@ -86,447 +124,545 @@ class WebGuestServer(
     val pin: String
         get() = config.pin
 
-    /** Mở cổng lắng nghe TCP và trả về cổng thực tế được hệ điều hành cấp. */
+    val currentScope: WebGuestScope
+        get() = config.effectiveScope
+
+    internal fun isClosed(): Boolean = closed.get()
+
+    internal fun isAutoAcceptEnabled(): Boolean = currentAutoAccept
+
+    internal fun currentThemeValue(): String = currentTheme
+
+    internal fun currentAccentValue(): String = currentAccent
+
+    internal fun currentTimeoutSecValue(): Long = currentTimeoutSec
+
+    internal fun peerDisplayName(peerId: String): String = peers[peerId]?.name ?: "Trình duyệt"
+
+    /** Mở cổng lắng nghe TCP (ưu tiên cổng cấu hình, fallback cổng ngẫu nhiên nếu bận). */
     fun start(): Int {
         check(serverSocket == null) { "WebGuestServer đã khởi động" }
         val bindAddr = InetAddress.getByName(config.hostAddress)
-        val socket = ServerSocket(config.port, LISTEN_BACKLOG, bindAddr)
-        serverSocket = socket
-        acceptJob =
-            scope.launch {
-                acceptLoop(socket)
+        val socket =
+            try {
+                ServerSocket(config.port, LISTEN_BACKLOG, bindAddr)
+            } catch (e: IOException) {
+                if (config.port != 0 && config.fallbackRandomPort) {
+                    ServerSocket(0, LISTEN_BACKLOG, bindAddr)
+                } else {
+                    throw e
+                }
             }
+        serverSocket = socket
+        lastActivityMs = config.clockMs()
+        acceptJob = scope.launch { acceptLoop(socket) }
+        watchdogJob = scope.launch { watchdogLoop() }
         return socket.localPort
     }
 
-    /** Đóng cổng lắng nghe và hủy các tác vụ đang chạy. */
-    fun stop() {
+    /** Đóng cổng lắng nghe, thông báo các trình duyệt và giải phóng tài nguyên. */
+    fun stop(reason: String = "closed") {
+        if (!closed.compareAndSet(false, true)) return
+        broadcastEvent("session_expired", buildJsonObject { put("reason", reason) })
         val sock = serverSocket
         serverSocket = null
-        runCatching { sock?.close() }
         acceptJob?.cancel()
-        acceptJob = null
+        watchdogJob?.cancel()
+        runCatching { sock?.close() }
+        sseClients.forEach { runCatching { it.socket.close() } }
+        sseClients.clear()
+        activeSockets.forEach { runCatching { it.close() } }
+        activeSockets.clear()
+        uploadManager.cleanupAll()
+        if (config.stagingDir == null) runCatching { uploadStagingDir.deleteRecursively() }
         scope.cancel()
     }
 
-    private suspend fun acceptLoop(socket: ServerSocket) {
-        while (scope.isActive && !socket.isClosed) {
-            val client = acceptNextClient(socket) ?: break
-            dispatchClient(client)
+    fun remainingSeconds(): Long? {
+        val now = config.clockMs()
+        val byHard =
+            if (hardExpiresAtMs < Long.MAX_VALUE) {
+                ((hardExpiresAtMs - now) / MS_PER_SEC).coerceAtLeast(0L)
+            } else {
+                null
+            }
+        val byIdle =
+            if (currentTimeoutSec > 0L) {
+                (currentTimeoutSec - (now - lastActivityMs) / MS_PER_SEC).coerceAtLeast(0L)
+            } else {
+                null
+            }
+        return when {
+            byHard != null && byIdle != null -> minOf(byHard, byIdle)
+            byHard != null -> byHard
+            else -> byIdle
         }
     }
 
-    private fun acceptNextClient(socket: ServerSocket): Socket? =
+    fun expiresAtEpochMs(): Long? {
+        val rem = remainingSeconds() ?: return null
+        return config.clockMs() + rem * MS_PER_SEC
+    }
+
+    fun notifyFilesUpdated() {
+        for (client in sseClients) {
+            val payload =
+                buildJsonObject {
+                    put("files", WebGuestHttpHelpers.filesJsonArray(visibleFilesFor(client.peerId)))
+                }
+            sendSseToClient(client, "files_updated", payload)
+        }
+    }
+
+    fun pushText(
+        text: String,
+        peerId: String? = null,
+    ): WebGuestTextItem {
+        val clean = text.trim()
+        require(clean.isNotEmpty()) { "Văn bản không được rỗng" }
+        require(clean.toByteArray(StandardCharsets.UTF_8).size <= WebGuestDefaults.MAX_TEXT_BYTES) {
+            "Văn bản vượt quá giới hạn 64 KiB"
+        }
+        val item =
+            WebGuestTextItem(
+                id = textSeq.incrementAndGet(),
+                sender = "host",
+                text = clean,
+                timestampMs = config.clockMs(),
+                peerId = peerId?.takeIf { it.isNotBlank() },
+            )
+        appendText(item)
+        val payload = buildJsonObject { put("item", WebGuestHttpHelpers.textItemJson(item)) }
+        if (item.peerId == null) {
+            broadcastEvent("text_message", payload)
+        } else {
+            sseClients.filter { it.peerId == item.peerId }.forEach { sendSseToClient(it, "text_message", payload) }
+        }
+        touchActivity()
+        return item
+    }
+
+    fun setAppearance(
+        theme: String,
+        accent: String,
+    ) {
+        val nextTheme = if (theme in WebGuestDefaults.ALLOWED_THEMES) theme else "system"
+        val nextAccent = if (accent in WebGuestDefaults.ALLOWED_ACCENTS) accent else WebGuestDefaults.DEFAULT_ACCENT
+        if (nextTheme == currentTheme && nextAccent == currentAccent) return
+        currentTheme = nextTheme
+        currentAccent = nextAccent
+        broadcastEvent(
+            "appearance",
+            buildJsonObject {
+                put("theme", currentTheme)
+                put("accent", currentAccent)
+            },
+        )
+    }
+
+    fun setAutoAccept(enabled: Boolean) {
+        currentAutoAccept = enabled
+        broadcastEvent("auto_accept", buildJsonObject { put("auto_accept", enabled) })
+    }
+
+    fun setInactivityTimeoutSec(seconds: Long) {
+        currentTimeoutSec = seconds.coerceAtLeast(0L)
+        if (seconds <= 0L) hardExpiresAtMs = Long.MAX_VALUE
+        lastActivityMs = config.clockMs()
+        warningSent = false
+        broadcastSessionExtended()
+    }
+
+    fun extendSessionByHost(extraSec: Long = WebGuestDefaults.EXTEND_EXTRA_SEC): JsonObject {
+        val rem = remainingSeconds() ?: 0L
+        val nextTotal = (rem + extraSec.coerceAtLeast(MIN_EXTEND_SEC)).coerceAtMost(WebGuestDefaults.MAX_TIMEOUT_SEC)
+        lastActivityMs = config.clockMs()
+        if (currentTimeoutSec > 0L) currentTimeoutSec = nextTotal
+        if (hardExpiresAtMs < Long.MAX_VALUE) hardExpiresAtMs = config.clockMs() + nextTotal * MS_PER_SEC
+        warningSent = false
+        return broadcastSessionExtended()
+    }
+
+    fun resolveUploadRequest(
+        uploadId: String,
+        accept: Boolean,
+    ): Boolean = uploadManager.resolveApproval(uploadId, accept)
+
+    fun cancelUpload(uploadId: String): Boolean {
+        val removed = uploadManager.cancelUpload(uploadId) ?: return false
+        config.onUploadAborted?.invoke(removed.uploadId, removed.peerId, removed.relPath)
+        return true
+    }
+
+    fun listPeers(): List<WebGuestPeerInfo> =
+        peers.values.map { WebGuestPeerInfo(it.id, it.name, it.ip, it.sseCount > 0) }
+
+    internal fun visibleFilesFor(peerId: String): List<WebGuestSharedFile> {
+        if (!currentScope.allowsDownload) return emptyList()
+        return config.sharedFilesProvider().filter { it.peerId == null || it.peerId == peerId }
+    }
+
+    internal fun touchActivity() {
+        lastActivityMs = config.clockMs()
+        warningSent = false
+    }
+
+    internal fun consumeOneShotIfNeeded() {
+        if (config.oneShot && consumed.compareAndSet(false, true)) {
+            scope.launch {
+                delay(WebGuestDefaults.ONE_SHOT_CLOSE_DELAY_MS)
+                config.onSessionExpired?.invoke("one_shot")
+                stop(reason = "one_shot")
+            }
+        }
+    }
+
+    private suspend fun acceptLoop(server: ServerSocket) {
+        while (scope.isActive && !closed.get()) {
+            val socket = acceptNextSocket(server) ?: break
+            dispatchAcceptedSocket(socket)
+        }
+    }
+
+    private fun acceptNextSocket(server: ServerSocket): Socket? =
         try {
-            socket.accept()
+            server.accept()
         } catch (_: SocketException) {
             null
         } catch (_: Exception) {
-            null
+            if (closed.get()) null else acceptNextSocket(server)
         }
 
-    private fun dispatchClient(client: Socket) {
+    private fun dispatchAcceptedSocket(socket: Socket) {
         if (!clientSlots.tryAcquire()) {
-            runCatching { client.close() }
+            runCatching { socket.close() }
             return
         }
+        activeSockets.add(socket)
         scope.launch {
             try {
-                handleClient(client)
+                handleConnection(socket)
             } finally {
-                runCatching { client.close() }
+                activeSockets.remove(socket)
+                runCatching { socket.close() }
                 clientSlots.release()
             }
         }
     }
 
-    private fun handleClient(socket: Socket) {
-        socket.soTimeout = SOCKET_TIMEOUT_MS
-        val input = BufferedInputStream(socket.getInputStream())
-        val output = BufferedOutputStream(socket.getOutputStream())
-        val request = parseHttpRequest(input) ?: return
-        if (config.clockMs() > config.expiresAtMs) {
-            writeTextResponse(output, HTTP_GONE, "Session expired")
-            return
+    private suspend fun watchdogLoop() {
+        while (scope.isActive && !closed.get()) {
+            delay(WebGuestDefaults.WATCHDOG_STEP_MS)
+            if (!checkWatchdogTick()) break
         }
-        routeRequest(request, input, output)
     }
 
-    private fun routeRequest(
-        request: HttpRequest,
-        bodyInput: InputStream,
+    private fun checkWatchdogTick(): Boolean {
+        uploadManager.cleanupExpired()
+        if (activeTransfers.get() > 0) {
+            touchActivity()
+            return true
+        }
+        val rem = remainingSeconds() ?: return true
+        if (rem <= 0L) {
+            config.onSessionExpired?.invoke("timeout")
+            stop(reason = "timeout")
+            return false
+        }
+        if (rem <= WebGuestDefaults.SESSION_WARNING_SEC && !warningSent) {
+            warningSent = true
+            broadcastEvent(
+                "session_warning",
+                buildJsonObject {
+                    put("remaining", rem)
+                    expiresAtEpochMs()?.let { put("expires_at", it / SEC_DIVISOR) }
+                },
+            )
+        } else if (rem > WebGuestDefaults.SESSION_WARNING_SEC) {
+            warningSent = false
+        }
+        return true
+    }
+
+    private suspend fun handleConnection(socket: Socket) {
+        if (!WebGuestAuthGuard.isAllowedLanAddress(socket.inetAddress)) {
+            rejectNonLanClient(socket)
+            return
+        }
+        val clientIp = socket.inetAddress?.hostAddress ?: "127.0.0.1"
+        val input = BufferedInputStream(socket.getInputStream(), WebGuestDefaults.STREAM_BUFFER_BYTES)
+        val output = BufferedOutputStream(socket.getOutputStream(), WebGuestDefaults.STREAM_BUFFER_BYTES)
+
+        var reqIdx = 0
+        var active = true
+        while (active && reqIdx < WebGuestDefaults.KEEP_ALIVE_MAX_REQUESTS && !closed.get() && !socket.isClosed) {
+            active = processSingleRequest(socket, clientIp, reqIdx, input, output)
+            reqIdx++
+        }
+    }
+
+    private suspend fun processSingleRequest(
+        socket: Socket,
+        clientIp: String,
+        reqIdx: Int,
+        input: InputStream,
+        output: OutputStream,
+    ): Boolean {
+        socket.soTimeout = if (reqIdx == 0) INITIAL_SOCKET_TIMEOUT_MS else WebGuestDefaults.KEEP_ALIVE_TIMEOUT_MS
+        val req = readNextRequest(input, output) ?: return false
+        touchActivity()
+        val keepAlive = shouldKeepAlive(req, reqIdx)
+        val keepOpenForSse = dispatchRequest(socket, clientIp, req, input, output, keepAlive)
+        return keepAlive && !keepOpenForSse && !consumed.get() && !closed.get()
+    }
+
+    private fun readNextRequest(
+        input: InputStream,
+        output: OutputStream,
+    ): ParsedHttpRequest? =
+        try {
+            WebGuestHttpHelpers.readRequest(input)
+        } catch (_: HeaderLimitExceededException) {
+            WebGuestHttpHelpers.writeResponse(
+                output,
+                HttpStatus.HEADERS_TOO_LARGE,
+                "text/plain",
+                "Too Many Headers\n".toByteArray(StandardCharsets.UTF_8),
+            )
+            null
+        } catch (_: IOException) {
+            null
+        }
+
+    private fun rejectNonLanClient(socket: Socket) {
+        runCatching {
+            val out = BufferedOutputStream(socket.getOutputStream())
+            WebGuestHttpHelpers.writeResponse(
+                out,
+                HttpStatus.FORBIDDEN,
+                "text/plain; charset=utf-8",
+                "Chỉ cho phép kết nối trong mạng nội bộ.\n".toByteArray(StandardCharsets.UTF_8),
+            )
+        }
+    }
+
+    private fun shouldKeepAlive(
+        req: ParsedHttpRequest,
+        reqIdx: Int,
+    ): Boolean {
+        if (config.oneShot || reqIdx + 1 >= WebGuestDefaults.KEEP_ALIVE_MAX_REQUESTS) return false
+        val conn = req.headers["connection"].orEmpty().lowercase(Locale.US)
+        val clientWants =
+            (req.httpVersion == "HTTP/1.1" && !conn.contains("close")) ||
+                (req.httpVersion == "HTTP/1.0" && conn.contains("keep-alive"))
+        return clientWants && req.path != "/api/events" && req.path != "/api/download-zip"
+    }
+
+    private suspend fun dispatchRequest(
+        socket: Socket,
+        clientIp: String,
+        req: ParsedHttpRequest,
+        input: InputStream,
+        output: OutputStream,
+        keepAlive: Boolean,
+    ): Boolean {
+        if (publicHandlers.tryHandlePublicRoute(clientIp, req, input, output, keepAlive)) return false
+        if (!authGuard.isRequestAuthorized(req.headers, req.query)) {
+            WebGuestHttpHelpers.writeResponse(
+                output,
+                HttpStatus.FORBIDDEN,
+                "text/plain; charset=utf-8",
+                "Forbidden\n".toByteArray(StandardCharsets.UTF_8),
+            )
+            return false
+        }
+        val peerId = authGuard.resolvePeerId(req.headers)
+        ensurePeer(peerId, clientIp, req.headers["user-agent"])
+        return dispatchAuthorized(socket, clientIp, peerId, req, input, output, keepAlive)
+    }
+
+    private suspend fun dispatchAuthorized(
+        socket: Socket,
+        clientIp: String,
+        peerId: String,
+        req: ParsedHttpRequest,
+        input: InputStream,
+        output: OutputStream,
+        keepAlive: Boolean,
+    ): Boolean =
+        when (req.method) {
+            "GET" -> publicHandlers.handleAuthorizedGet(socket, clientIp, peerId, req, output, keepAlive)
+            "POST" -> {
+                publicHandlers.handleAuthorizedPost(clientIp, peerId, req, input, output, keepAlive)
+                false
+            }
+            "DELETE" -> {
+                uploadHandlers.handleAuthorizedDelete(peerId, req, output, keepAlive)
+                false
+            }
+            else -> {
+                WebGuestHttpHelpers.writeResponse(
+                    output,
+                    HttpStatus.METHOD_NOT_ALLOWED,
+                    "text/plain",
+                    "Method Not Allowed\n".toByteArray(StandardCharsets.UTF_8),
+                )
+                false
+            }
+        }
+
+    internal fun isSessionExpiredOrConsumed(): Boolean {
+        if (consumed.get()) return true
+        val rem = remainingSeconds()
+        return rem != null && rem <= 0L
+    }
+
+    internal suspend fun handleSseStream(
+        socket: Socket,
+        clientIp: String,
+        peerId: String,
         output: OutputStream,
     ) {
-        val path = request.path
-        if (request.method == "GET" && path == "/g/${config.token}") {
-            writeHtmlResponse(output, buildGuestHtml(config.deviceName, config.token, config.allowUpload))
-            return
-        }
-        if (!isAuthorized(request)) {
-            writeTextResponse(output, HTTP_FORBIDDEN, "Forbidden")
-            return
-        }
-        when {
-            request.method == "GET" && path == "/api/info" -> handleInfo(output)
-            request.method == "GET" && path.startsWith("/api/files/") -> handleDownload(path, output)
-            request.method == "POST" && path == "/api/upload" -> handleUpload(request, bodyInput, output)
-            else -> writeTextResponse(output, HTTP_NOT_FOUND, "Not found")
-        }
-    }
-
-    private fun handleInfo(output: OutputStream) {
-        val filesJson =
-            config.sharedFilesProvider().joinToString(",") { file ->
-                """{"id":"${escapeJson(file.id)}","name":"${escapeJson(file.name)}","size":${file.sizeBytes}}"""
-            }
-        val body =
-            """{"device":"${escapeJson(config.deviceName)}",""" +
-                """"allow_upload":${config.allowUpload},"files":[$filesJson]}"""
-        writeJsonResponse(output, HTTP_OK, body)
-    }
-
-    private fun handleDownload(
-        path: String,
-        output: OutputStream,
-    ) {
-        val fileId = path.removePrefix("/api/files/")
-        val target = config.sharedFilesProvider().firstOrNull { it.id == fileId }
-        if (target == null) {
-            writeTextResponse(output, HTTP_NOT_FOUND, "File not found")
-            return
-        }
-        val safeName = sanitizeFileName(target.name)
-        val headers =
-            buildString {
-                append("HTTP/1.1 200 OK\r\n")
-                append("Content-Type: application/octet-stream\r\n")
-                append("Content-Disposition: attachment; filename=\"$safeName\"\r\n")
-                if (target.sizeBytes >= 0) {
-                    append("Content-Length: ${target.sizeBytes}\r\n")
-                }
-                append("Connection: close\r\n\r\n")
-            }
-        output.write(headers.toByteArray(StandardCharsets.UTF_8))
-        target.openStream().use { stream ->
-            stream.copyTo(output, STREAM_BUFFER_BYTES)
-        }
+        socket.soTimeout = 0
+        val hdr =
+            "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: text/event-stream\r\n" +
+                "Cache-Control: no-cache\r\n" +
+                "Connection: keep-alive\r\n" +
+                "X-Content-Type-Options: nosniff\r\n" +
+                "Referrer-Policy: no-referrer\r\n\r\n"
+        output.write(hdr.toByteArray(StandardCharsets.ISO_8859_1))
+        output.write(
+            "event: init\ndata: ${publicHandlers.buildInfoJson(peerId)}\n\n".toByteArray(StandardCharsets.UTF_8),
+        )
         output.flush()
+
+        val client = SseClient(peerId, socket, output)
+        sseClients.add(client)
+        incrementPeerSse(peerId, clientIp, 1)
+        try {
+            while (scope.isActive && !closed.get() && !socket.isClosed) {
+                delay(WebGuestDefaults.SSE_KEEPALIVE_MS)
+                synchronized(client.writeLock) {
+                    output.write(": keepalive\n\n".toByteArray(StandardCharsets.UTF_8))
+                    output.flush()
+                }
+            }
+        } catch (_: Exception) {
+            // Trình duyệt đã đóng kết nối SSE.
+        } finally {
+            sseClients.remove(client)
+            incrementPeerSse(peerId, clientIp, -1)
+        }
     }
 
-    private fun handleUpload(
-        request: HttpRequest,
-        bodyInput: InputStream,
-        output: OutputStream,
+    internal fun recordGuestText(
+        peerId: String,
+        text: String,
+    ): WebGuestTextItem {
+        val item =
+            WebGuestTextItem(
+                id = textSeq.incrementAndGet(),
+                sender = "guest",
+                text = text,
+                timestampMs = config.clockMs(),
+                peerId = peerId,
+            )
+        appendText(item)
+        val payload = buildJsonObject { put("item", WebGuestHttpHelpers.textItemJson(item)) }
+        sseClients.filter { it.peerId == peerId }.forEach { sendSseToClient(it, "text_message", payload) }
+        config.onTextReceived?.invoke(peerId, peerDisplayName(peerId), text)
+        return item
+    }
+
+    internal fun updatePeerName(
+        peerId: String,
+        ip: String,
+        safeName: String,
     ) {
-        if (!config.allowUpload) {
-            writeTextResponse(output, HTTP_FORBIDDEN, "Upload disabled")
-            return
-        }
-        val contentLength = request.headers["content-length"]?.toLongOrNull() ?: -1L
-        if (contentLength < 0L || contentLength > config.maxUploadBytes) {
-            writeTextResponse(output, HTTP_BAD_REQUEST, "Invalid content length")
-            return
-        }
-        val rawName = request.query["name"] ?: request.headers["x-file-name"] ?: "upload.bin"
-        val safeName = sanitizeFileName(rawName)
-        val bounded = BoundedInputStream(bodyInput, contentLength)
-        val saved =
-            runCatching {
-                config.onUpload(safeName, bounded, contentLength)
-            }.getOrDefault(false)
-        if (saved) {
-            writeJsonResponse(output, HTTP_OK, """{"ok":true,"name":"${escapeJson(safeName)}"}""")
-        } else {
-            writeTextResponse(output, HTTP_INTERNAL_ERROR, "Upload failed")
-        }
+        peers.compute(peerId) { _, prev -> PeerRecord(peerId, safeName, ip, prev?.sseCount ?: 0) }
+        notifyPeersChanged()
     }
 
-    private fun isAuthorized(request: HttpRequest): Boolean {
-        val suppliedToken = request.headers["x-teleport-token"] ?: request.query["token"] ?: ""
-        val suppliedPin = request.headers["x-teleport-pin"] ?: request.query["pin"] ?: ""
-        val tokenMatch = constantTimeEquals(suppliedToken, config.token)
-        val pinMatch = config.pin.isEmpty() || constantTimeEquals(suppliedPin, config.pin)
-        return tokenMatch && pinMatch
+    internal fun visibleTextsFor(peerId: String): List<WebGuestTextItem> =
+        texts.filter { it.peerId == null || it.peerId == peerId }
+
+    private fun appendText(item: WebGuestTextItem) {
+        texts.add(item)
+        while (texts.size > WebGuestDefaults.MAX_TEXT_HISTORY) texts.removeAt(0)
+    }
+
+    internal fun ensurePeer(
+        peerId: String,
+        ip: String,
+        userAgent: String?,
+    ) {
+        val name = WebGuestHttpHelpers.guessDeviceNameFromUserAgent(userAgent)
+        peers.putIfAbsent(peerId, PeerRecord(peerId, name, ip, 0))
+    }
+
+    private fun incrementPeerSse(
+        peerId: String,
+        ip: String,
+        delta: Int,
+    ) {
+        peers.compute(peerId) { _, prev ->
+            PeerRecord(peerId, prev?.name ?: "Trình duyệt", ip, ((prev?.sseCount ?: 0) + delta).coerceAtLeast(0))
+        }
+        notifyPeersChanged()
+    }
+
+    private fun notifyPeersChanged() {
+        config.onPeersChanged?.invoke(listPeers())
+    }
+
+    private fun broadcastSessionExtended(): JsonObject {
+        val rem = remainingSeconds()
+        val expMs = expiresAtEpochMs()
+        val payload =
+            buildJsonObject {
+                put("ok", true)
+                put("inactivity_timeout", currentTimeoutSec)
+                put("expires_at", expMs?.let { JsonPrimitive(it / SEC_DIVISOR) } ?: JsonNull)
+                put("remaining", rem?.let { JsonPrimitive(it) } ?: JsonNull)
+            }
+        broadcastEvent("session_extended", payload)
+        config.onSessionExtended?.invoke(expMs ?: Long.MAX_VALUE, rem)
+        return payload
+    }
+
+    private fun broadcastEvent(
+        event: String,
+        data: JsonObject,
+    ) {
+        sseClients.forEach { sendSseToClient(it, event, data) }
+    }
+
+    private fun sendSseToClient(
+        client: SseClient,
+        event: String,
+        data: JsonObject,
+    ) {
+        val frame = "event: $event\ndata: $data\n\n".toByteArray(StandardCharsets.UTF_8)
+        runCatching {
+            synchronized(client.writeLock) {
+                client.output.write(frame)
+                client.output.flush()
+            }
+        }.onFailure {
+            sseClients.remove(client)
+            runCatching { client.socket.close() }
+        }
     }
 
     companion object {
         private const val LISTEN_BACKLOG = 16
-        private const val MAX_CONCURRENT_CLIENTS = 8
-        private const val SOCKET_TIMEOUT_MS = 30_000
-        private const val MAX_HEADER_BYTES = 16 * 1024
-        private const val STREAM_BUFFER_BYTES = 64 * 1024
-        private const val CRLF_STATE_CR1 = 1
-        private const val CRLF_STATE_LF1 = 2
-        private const val CRLF_STATE_CR2 = 3
-        private const val HTTP_OK = 200
-        private const val HTTP_BAD_REQUEST = 400
-        private const val HTTP_FORBIDDEN = 403
-        private const val HTTP_NOT_FOUND = 404
-        private const val HTTP_GONE = 410
-        private const val HTTP_INTERNAL_ERROR = 500
+        private const val MAX_CONCURRENT_CLIENTS = 16
+        private const val INITIAL_SOCKET_TIMEOUT_MS = 30_000
+        private const val MS_PER_SEC = 1000L
+        private const val SEC_DIVISOR = 1000.0
+        private const val MIN_EXTEND_SEC = 60L
 
-        /** Lọc tên tệp an toàn, ngăn path traversal và ký tự điều khiển. */
-        fun sanitizeFileName(rawName: String): String {
-            val base = rawName.replace('\\', '/').substringAfterLast('/')
-            val cleaned =
-                buildString(base.length) {
-                    for (ch in base) {
-                        if (ch.code >= ' '.code && ch != '"' && ch != '/' && ch != '\\' && ch != '\u007f') {
-                            append(ch)
-                        }
-                    }
-                }.trim()
-            return if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") "upload.bin" else cleaned
-        }
-
-        private fun constantTimeEquals(
-            a: String,
-            b: String,
-        ): Boolean =
-            MessageDigest.isEqual(
-                a.toByteArray(StandardCharsets.UTF_8),
-                b.toByteArray(StandardCharsets.UTF_8),
-            )
-
-        private fun escapeJson(text: String): String =
-            buildString(text.length) {
-                for (ch in text) {
-                    when (ch) {
-                        '\\' -> append("\\\\")
-                        '"' -> append("\\\"")
-                        '\n' -> append("\\n")
-                        '\r' -> append("\\r")
-                        '\t' -> append("\\t")
-                        else -> append(ch)
-                    }
-                }
-            }
-
-        private fun parseHttpRequest(input: InputStream): HttpRequest? {
-            val headerBytes = readHeadersBytes(input) ?: return null
-            val lines = headerBytes.toString(StandardCharsets.ISO_8859_1).split("\r\n")
-            if (lines.isEmpty()) return null
-            val parts = lines[0].split(' ')
-            if (parts.size < 2) return null
-            val method = parts[0].uppercase()
-            val fullTarget = parts[1]
-            val qIdx = fullTarget.indexOf('?')
-            val path = if (qIdx >= 0) fullTarget.substring(0, qIdx) else fullTarget
-            val query = if (qIdx >= 0) parseQuery(fullTarget.substring(qIdx + 1)) else emptyMap()
-            val headers = mutableMapOf<String, String>()
-            for (i in 1 until lines.size) {
-                val line = lines[i]
-                val colon = line.indexOf(':')
-                if (colon > 0) {
-                    headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
-                }
-            }
-            return HttpRequest(method = method, path = path, query = query, headers = headers)
-        }
-
-        private fun readHeadersBytes(input: InputStream): ByteArray? {
-            val out = ByteArrayOutputStream()
-            var state = 0
-            while (out.size() < MAX_HEADER_BYTES) {
-                val b = input.read()
-                if (b < 0) return null
-                out.write(b)
-                state =
-                    when {
-                        state == 0 && b == '\r'.code -> CRLF_STATE_CR1
-                        state == CRLF_STATE_CR1 && b == '\n'.code -> CRLF_STATE_LF1
-                        state == CRLF_STATE_LF1 && b == '\r'.code -> CRLF_STATE_CR2
-                        state == CRLF_STATE_CR2 && b == '\n'.code -> return out.toByteArray()
-                        b == '\r'.code -> CRLF_STATE_CR1
-                        else -> 0
-                    }
-            }
-            return null
-        }
-
-        private fun parseQuery(raw: String): Map<String, String> {
-            val map = mutableMapOf<String, String>()
-            for (pair in raw.split('&')) {
-                if (pair.isEmpty()) continue
-                val eq = pair.indexOf('=')
-                val k = if (eq >= 0) pair.substring(0, eq) else pair
-                val v = if (eq >= 0) pair.substring(eq + 1) else ""
-                runCatching {
-                    map[URLDecoder.decode(k, "UTF-8")] = URLDecoder.decode(v, "UTF-8")
-                }
-            }
-            return map
-        }
-
-        private fun writeTextResponse(
-            output: OutputStream,
-            status: Int,
-            body: String,
-        ) {
-            writeBytesResponse(output, status, "text/plain; charset=utf-8", body.toByteArray(StandardCharsets.UTF_8))
-        }
-
-        private fun writeJsonResponse(
-            output: OutputStream,
-            status: Int,
-            body: String,
-        ) {
-            writeBytesResponse(
-                output,
-                status,
-                "application/json; charset=utf-8",
-                body.toByteArray(StandardCharsets.UTF_8),
-            )
-        }
-
-        private fun writeHtmlResponse(
-            output: OutputStream,
-            html: String,
-        ) {
-            writeBytesResponse(output, HTTP_OK, "text/html; charset=utf-8", html.toByteArray(StandardCharsets.UTF_8))
-        }
-
-        private fun writeBytesResponse(
-            output: OutputStream,
-            status: Int,
-            contentType: String,
-            body: ByteArray,
-        ) {
-            val reason =
-                when (status) {
-                    HTTP_OK -> "OK"
-                    HTTP_BAD_REQUEST -> "Bad Request"
-                    HTTP_FORBIDDEN -> "Forbidden"
-                    HTTP_NOT_FOUND -> "Not Found"
-                    HTTP_GONE -> "Gone"
-                    else -> "Internal Server Error"
-                }
-            val header =
-                "HTTP/1.1 $status $reason\r\n" +
-                    "Content-Type: $contentType\r\n" +
-                    "Content-Length: ${body.size}\r\n" +
-                    "Cache-Control: no-store\r\n" +
-                    "Connection: close\r\n\r\n"
-            output.write(header.toByteArray(StandardCharsets.UTF_8))
-            output.write(body)
-            output.flush()
-        }
-
-        private fun buildGuestHtml(
-            deviceName: String,
-            token: String,
-            allowUpload: Boolean,
-        ): String {
-            val safeDevice =
-                deviceName
-                    .replace("&", "&amp;")
-                    .replace("<", "&lt;")
-                    .replace(">", "&gt;")
-            val uploadBlock = if (allowUpload) buildUploadSection(safeDevice) else ""
-            val scriptBlock = buildGuestScript(token)
-            return """
-                <!doctype html>
-                <html lang="vi">
-                <head>
-                  <meta charset="utf-8" />
-                  <meta name="viewport" content="width=device-width,initial-scale=1" />
-                  <title>ZCL Teleport — $safeDevice</title>
-                  <style>
-                    body{font-family:system-ui,sans-serif;max-width:640px;margin:24px auto;padding:0 16px;color:#111}
-                    .card{border:1px solid #ddd;border-radius:12px;padding:16px;margin:16px 0}
-                    button{padding:8px 14px;border-radius:8px;border:0;background:#0d9488;color:#fff;cursor:pointer}
-                    input[type=text]{padding:8px;border:1px solid #ccc;border-radius:8px;width:140px}
-                    ul{padding-left:18px}
-                  </style>
-                </head>
-                <body>
-                  <h1>ZCL Teleport — $safeDevice</h1>
-                  <section class="card">
-                    <label>PIN: <input id="pinInput" type="text" maxlength="6" placeholder="6 số" /></label>
-                    <button id="loadBtn" type="button">Kết nối</button>
-                  </section>
-                  <section class="card">
-                    <h2>Tệp được chia sẻ</h2>
-                    <ul id="fileList"></ul>
-                  </section>
-                  $uploadBlock
-                  <script>$scriptBlock</script>
-                </body>
-                </html>
-                """.trimIndent()
-        }
-
-        private fun buildUploadSection(safeDevice: String): String =
-            """
-            <section class="card">
-              <h2>Gửi tệp tới $safeDevice</h2>
-              <input id="fileInput" type="file" multiple />
-              <button id="uploadBtn" type="button">Gửi tệp</button>
-              <div id="status"></div>
-            </section>
-            """.trimIndent()
-
-        private fun buildGuestScript(token: String): String =
-            """
-            const TOKEN = "$token";
-            const pinEl = document.getElementById("pinInput");
-            const listEl = document.getElementById("fileList");
-            async function refresh() {
-              const r = await fetch("/api/info", {headers:{"X-Teleport-Token":TOKEN,"X-Teleport-Pin":pinEl.value}});
-              if (!r.ok) { listEl.innerHTML = "<li>Sai mã PIN hoặc phiên đã đóng.</li>"; return; }
-              const d = await r.json();
-              listEl.innerHTML = d.files.map(f =>
-                `<li><a href="/api/files/${'$'}{encodeURIComponent(f.id)}?token=${'$'}{TOKEN}&pin=${'$'}{encodeURIComponent(pinEl.value)}">${'$'}{f.name}</a> (${'$'}{f.size} B)</li>`
-              ).join("") || "<li>Chưa có tệp nào.</li>";
-            }
-            document.getElementById("loadBtn").onclick = refresh;
-            const upBtn = document.getElementById("uploadBtn");
-            if (upBtn) {
-              upBtn.onclick = async () => {
-                const files = document.getElementById("fileInput").files;
-                const st = document.getElementById("status");
-                for (const f of files) {
-                  st.textContent = "Đang gửi " + f.name + "...";
-                  const r = await fetch("/api/upload?name=" + encodeURIComponent(f.name), {
-                    method:"POST",
-                    headers:{"X-Teleport-Token":TOKEN,"X-Teleport-Pin":pinEl.value},
-                    body: f
-                  });
-                  st.textContent = r.ok ? ("Đã gửi " + f.name) : ("Lỗi gửi " + f.name);
-                }
-              };
-            }
-            """.trimIndent()
-    }
-}
-
-private data class HttpRequest(
-    val method: String,
-    val path: String,
-    val query: Map<String, String>,
-    val headers: Map<String, String>,
-)
-
-private class BoundedInputStream(
-    private val delegate: InputStream,
-    private var remaining: Long,
-) : InputStream() {
-    override fun read(): Int {
-        if (remaining <= 0L) return -1
-        val value = delegate.read()
-        if (value >= 0) remaining--
-        return value
-    }
-
-    override fun read(
-        b: ByteArray,
-        off: Int,
-        len: Int,
-    ): Int {
-        if (remaining <= 0L) return -1
-        val toRead = minOf(len.toLong(), remaining).toInt()
-        val count = delegate.read(b, off, toRead)
-        if (count > 0) remaining -= count
-        return count
+        internal fun sanitizeFileName(raw: String): String = WebGuestHttpHelpers.sanitizeFileName(raw)
     }
 }

@@ -84,3 +84,28 @@ def test_web_dark_mode_contrast_and_no_hardcoded_red_pulse() -> None:
     unread = re.search(r"\.hub-pill\.unread\{([^}]*)\}", WEB_HUB_CSS)
     assert unread is not None
     assert "color:var(--danger-bg)" in unread.group(1) or "color: var(--danger-bg)" in unread.group(1)
+
+
+def test_web_css_vars_modal_classes_and_a11y_are_valid() -> None:
+    """Không dùng biến CSS hoặc class modal sai tên; mọi modal đều có role=dialog và reduced-motion."""
+    for blob in (WEB_HUB_CSS, WEB_GUEST_HTML):
+        assert "--surface-raised" not in blob
+        assert "--text-muted" not in blob
+    assert "hub-modal-box" not in WEB_HUB_JS
+    assert "hub-folder-row" not in WEB_HUB_JS
+    assert "hub-folder-name" not in WEB_HUB_JS
+    assert "prefers-reduced-motion" in WEB_HUB_CSS
+    assert WEB_HUB_JS.count("'dialog'") >= 3
+    assert WEB_HUB_JS.count("'aria-modal'") >= 3
+
+
+def test_android_web_resources_match_desktop_bundle() -> None:
+    """Gói tài nguyên Web trong Android `:net` khớp từng byte với bản Desktop."""
+    tool = _sync_tool()
+    bundle = tool.render_android_web_bundle()
+    android_dir = ROOT / "android" / "net" / "src" / "main" / "resources" / "web_guest"
+    assert android_dir.is_dir()
+    for name, expected in bundle.items():
+        target = android_dir / name
+        assert target.is_file(), f"Thiếu tài nguyên Web Android: {name}"
+        assert target.read_bytes() == expected, f"Lệch tài nguyên Web Android: {name}"

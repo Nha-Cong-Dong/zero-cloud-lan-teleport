@@ -1,0 +1,3 @@
+ZCL Teleport Android 2.5.0:
+- Hoàn thiện màn hình Chia sẻ qua trình duyệt (Web Guest) toàn phần đồng bộ giao diện Web dùng chung với bản máy tính: phóng to QR, đổi IP nóng, mã PIN 6 số + Cookie HttpOnly, chat 2 chiều kèm mốc thời gian, duyệt thư mục, tải ZIP theo luồng và tải lên nối tiếp.
+- Hỗ trợ đủ 4 chế độ quyền (Gửi và nhận, Chỉ nhận, Chỉ gửi, Hộp nhận kín), phiên 1 lượt, gia hạn có kiểm soát, mã QR Wi-Fi, duyệt file trước khi nhận và gửi thẳng từ Share Sheet sang trình duyệt.

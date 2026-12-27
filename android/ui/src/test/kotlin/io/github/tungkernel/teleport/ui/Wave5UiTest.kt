@@ -11,6 +11,7 @@ import io.github.tungkernel.teleport.ui.components.PreviewImageItem
 import io.github.tungkernel.teleport.ui.screens.QrScanPayload
 import io.github.tungkernel.teleport.ui.screens.collectChatImageGallery
 import io.github.tungkernel.teleport.ui.screens.findGalleryStartIndex
+import io.github.tungkernel.teleport.ui.screens.formatPinDisplay
 import io.github.tungkernel.teleport.ui.screens.parseTeleportQrPayload
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -115,5 +116,22 @@ class Wave5UiTest {
         assertEquals(listOf("a.png", "b.jpg", "c.png"), gallery.map { it.displayName })
         assertEquals(2, findGalleryStartIndex(gallery, PreviewImageItem("content://media/3", "c.png", null, "tx2")))
         assertEquals(0, findGalleryStartIndex(gallery, PreviewImageItem("content://media/1", "a.png", null, "tx1")))
+    }
+
+    @Test
+    fun webGuestHelpersFormatPinWifiQrAndCopyCleanly() {
+        val vi = webGuestCopyFor(AppSettings.LANG_VI)
+        val en = webGuestCopyFor(AppSettings.LANG_EN)
+        assertTrue(vi.title.isNotBlank())
+        assertTrue(en.title.isNotBlank())
+        assertEquals("123 456", formatPinDisplay("123456"))
+        assertEquals(
+            "WIFI:T:WPA;S:My\\;WiFi;P:pa\\:ss;;",
+            formatWifiQrPayload("My;WiFi", "pa:ss", "WPA", hidden = false),
+        )
+        assertEquals(
+            "WIFI:T:nopass;S:OpenNet;P:;H:true;;",
+            formatWifiQrPayload("OpenNet", "ignored", "nopass", hidden = true),
+        )
     }
 }

@@ -5,6 +5,30 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [android-v2.5.0] - 2026-12-27
+
+### Added
+- **Màn hình Chia sẻ qua trình duyệt toàn phần ngang hàng bản máy tính (`WebGuestScreen.kt`, `WebGuestComponents.kt`, `HostWebGuestActions.kt`, `WebGuestCopy.kt`, `WebGuestController.kt`):** thay hộp thoại rút gọn `WebGuestSheet` bằng màn hình toàn phần thích ứng (1 cột điện thoại / 2 cột máy tính bảng), hỗ trợ phóng to mã QR, đổi IP nóng, duyệt nhận từng tệp, mở/chia sẻ tệp vừa nhận, tạo mã QR Wi-Fi (gồm mạng ẩn và mạng mở), đồng bộ mốc thời gian giữa các tin nhắn trong luồng Web Guest và gửi tệp thẳng từ Android Share Sheet sang trình duyệt.
+- **Tái cấu trúc & hoàn thiện máy chủ Web Guest trên Android (`android/net/.../WebGuest*.kt`, `android/net/src/main/resources/web_guest/`):** dùng chung một nguồn Web UI từ `tools/web_design_sync.py` (`hub_enabled = false`), hỗ trợ mã PIN 6 số + Cookie `HttpOnly`, chống dò mã `429`, SSE thời gian thực, phát media `Range`/206, tải luồng ZIP chọn lọc không tốn ổ tạm, duyệt cây thư mục, upload phân mảnh nối tiếp, 4 chế độ quyền (gồm Hộp nhận kín `drop_only`), phiên 1 lượt và gia hạn có kiểm soát.
+
+### Changed
+- **Đồng bộ tài sản Web & kiểm thử ngang hàng (`tools/web_design_sync.py`, `WebGuestServerTest.kt`, `WebGuestControllerTest.kt`, `Wave5UiTest.kt`):** gắn `WebGuestController` với `ReceiveExporter`, `SpaceChecker`, `TransferWakeGuard` và Foreground Service, đồng thời kiểm tra tự động khớp tài nguyên Web với bản máy tính.
+
+## [1.15.0] - 2026-12-27
+
+### Added
+- **Đồng bộ hoàn thiện Chia sẻ qua trình duyệt (Web Guest / Web LAN Hub) đa nền tảng (`tools/web_design_sync.py`, `net/web_guest*.py`, `net/web_hub_assets.py`, `app/web_guest.py`, `cli/parser.py`, `cli/commands.py`, `ui/web_guest_page.py`):**
+  - Đồng bộ một nguồn Web UI dùng chung cho Máy tính và Android (`android/net/src/main/resources/web_guest/`), tự động kiểm tra qua `tests/packaging/test_web_design_parity.py`.
+  - Bổ sung tiêu đề bảo mật HTTP (`X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`), Cookie xác thực `HttpOnly`, trường `session_id` / `hub_enabled` trong `/api/info`, đánh dấu `truncated` trong `/api/files` và giới hạn gia hạn phiên từ trình duyệt (`remaining <= 300 s`, `1 lần / 60 s` mỗi IP, trả `429` + `Retry-After`).
+  - Bổ sung bộ ảnh giao diện cả tông màu **Tối** và **Sáng** trong `README.md` và `docs/product/README.vi.md`.
+
+### Changed
+- **Thông báo dạng toast nổi gọn ở đáy khung chat (`ui/widgets_feedback.py`, `ui/chat.py`, `ui/web_guest_page.py`):** chuyển `InfoBar` trong khung trò chuyện chính và trang Chia sẻ qua trình duyệt sang chế độ nổi (`floating=True`) nằm gọn phía trên ô nhập tin, không còn đẩy tụt thanh tiêu đề hay che mất đầu danh sách tin nhắn.
+- **Đồng bộ hiển thị tin nhắn & thanh cuộn hiện đại giữa App, Web và `WebGuestPage` (`ui/web_guest_page.py`, `net/web_guest_assets.py`, `net/web_hub_assets.py`, `net/web_design_tokens.py`):** căn luồng tin nhắn từ trên xuống, chèn mốc thời gian ở giữa (`Hôm nay HH:mm`), bỏ giờ thừa bên trong bong bóng chữ (chuyển sang tooltip đầy đủ), đưa nút sao chép `28×28` tròn ra ngoài bong bóng và chỉ hiện khi di chuột, đồng bộ bảng màu bong bóng gửi tối `graphite` (`warmMonoOut`), nâng cấp thanh cuộn ẩn hiện đại và tách 2 hàng nút ở bảng phải `WebGuestPage` chống cắt chữ.
+
+### Fixed
+- **Sửa lỗi thanh thông báo ghép đôi Web LAN Hub không tự đóng sau khi ghép đôi xong (`net/web_hub_assets.py`, `tests/net/test_web_hub.py`):** gắn nhận diện `fromId`/`requestId` cho `#hubPairToast` và tự động đóng ngay khi người dùng chấp nhận/từ chối trong khung peer, chọn sang thiết bị đó, hoặc nhận sự kiện SSE `pair_updated` / `peers` / `pair_cancelled` / `pair_expired`.
+
 ## [android-v2.4.2] - 2026-12-27
 
 ### Added

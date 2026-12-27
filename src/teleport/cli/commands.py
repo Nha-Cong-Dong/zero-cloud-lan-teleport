@@ -442,6 +442,7 @@ async def run_guest(args: argparse.Namespace, stdout: Any = sys.stdout, stderr: 
             GuestScope.BOTH: "Gửi và nhận hai chiều",
             GuestScope.RECEIVE_ONLY: "Chỉ nhận tệp từ trình duyệt",
             GuestScope.SEND_ONLY: "Chỉ gửi tệp sang trình duyệt",
+            GuestScope.DROP_ONLY: "Phòng thu tệp (ẩn khách với nhau)",
         }[info.scope]
         mode_suffix = " · Chỉ dùng 1 lượt" if info.one_shot else ""
         print(f"Quyền phiên: {scope_text}{mode_suffix}", file=stdout)
