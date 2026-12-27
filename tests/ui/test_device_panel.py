@@ -105,23 +105,17 @@ def test_chat_view_right_panel_responsive_sync_and_toggle(qtbot) -> None:
     QApplication.processEvents()
     assert view.info_panel.isHidden()
 
-    # Bật quick_actions: cột phải đóng mặc định, header giữ Tìm kiếm & Thông tin
+    # Bật quick_actions: cột phải mở mặc định khi cửa sổ đủ rộng, header giữ Tìm kiếm & Thông tin
     view.set_quick_actions_available(True)
     QApplication.processEvents()
-    assert view.info_panel.isHidden()
-    assert not view.header.info_button.isChecked()
+    assert not view.info_panel.isHidden()
+    assert view.header.info_button.isChecked()
     assert not view.header.info_button.isHidden()
     assert not view.header.search_button.isHidden()
     assert view.header.clipboard_button.isHidden()
     assert view.header.auto_accept_button.isHidden()
     assert view.header.more_button.isHidden()
     assert view.info_panel.name_label.text() == "Laptop-Minh"
-
-    # Bấm mở ngăn thông tin thủ công
-    view.header.info_button.click()
-    QApplication.processEvents()
-    assert not view.info_panel.isHidden()
-    assert view.header.info_button.isChecked()
 
     # Đồng bộ 2 chiều giữa ChatHeader và DeviceInfoPanel
     clip_events: list[tuple[str, bool]] = []

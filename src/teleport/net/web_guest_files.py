@@ -19,6 +19,11 @@ import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
+from teleport.core.doc_preview import (
+    MAX_PREVIEW_FILE_BYTES,
+    MAX_TEXT_PREVIEW_BYTES,
+    parse_document_preview,
+)
 from teleport.core.filenames import sanitize_filename, sanitize_rel_path
 from teleport.net.web_guest_assets import WEB_GUEST_HTML
 from teleport.net.web_guest_types import (
@@ -124,8 +129,11 @@ log = logging.getLogger("teleport.net.web_guest")
 
 _INLINE_MEDIA_MIMES = frozenset(
     {
+        "application/pdf",
         "video/mp4",
         "video/webm",
+        "video/quicktime",
+        "video/x-matroska",
         "audio/mpeg",
         "audio/ogg",
         "audio/wav",
@@ -136,6 +144,24 @@ _INLINE_MEDIA_MIMES = frozenset(
 )
 _SSE_KEEPALIVE_SEC = 25.0
 _MAX_TREE_ITEMS = 1000
+
+
+def _read_preview_payload(file_path: Path, filename: str) -> dict[str, object]:
+    """(thread) Đọc tối đa dung lượng an toàn của tệp và giải mã sang JSON xem trước."""
+    st = file_path.stat()
+    ext = file_path.suffix.lower()
+    is_ooxml = ext in (".docx", ".xlsx", ".xlsm", ".pptx")
+    if is_ooxml and st.st_size > MAX_PREVIEW_FILE_BYTES:
+        return {
+            "kind": "unsupported",
+            "title": filename,
+            "error": "too_large",
+            "truncated": False,
+        }
+    limit = MAX_PREVIEW_FILE_BYTES if is_ooxml else MAX_TEXT_PREVIEW_BYTES + 1
+    with file_path.open("rb") as fh:
+        raw = fh.read(limit)
+    return parse_document_preview(filename, raw).to_dict()
 
 
 def _is_safe_inline_mime(mime_type: str) -> bool:
@@ -439,6 +465,30 @@ async def _handle_get(
         )
         if not is_inline_media:
             self._consume_one_shot()
+
+    elif path.startswith("/api/preview/"):
+        if self.scope in (GuestScope.RECEIVE_ONLY, GuestScope.DROP_ONLY):
+            await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+            return
+        file_id = path.split("/api/preview/", 1)[1].strip("/")
+        if file_id not in self.shared_files or file_id in self._shared_dirs:
+            await self._send_response(writer, 404, "text/plain", b"Not Found\n")
+            return
+        target_pid = self._shared_targets.get(file_id)
+        cookie_pid = self._cookie_peer_id(headers)
+        if target_pid is not None and cookie_pid != target_pid:
+            await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+            return
+        filename, file_path, _ = self.shared_files[file_id]
+        if not file_path.is_file():
+            await self._send_response(writer, 404, "text/plain", b"File Missing\n")
+            return
+        try:
+            preview_data = await asyncio.to_thread(_read_preview_payload, file_path, filename)
+        except OSError:
+            await self._send_response(writer, 500, "text/plain", b"Preview Error\n")
+            return
+        await self._send_json(writer, 200, preview_data)
 
     elif path.startswith("/api/relay/download/"):
         if self.scope is GuestScope.DROP_ONLY:

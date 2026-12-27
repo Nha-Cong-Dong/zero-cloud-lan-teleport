@@ -58,6 +58,8 @@ sealed interface WebGuestTimelineItem {
         val sizeBytes: Long,
         val isDir: Boolean,
         val downloadCount: Int = 0,
+        val previewUri: String? = null,
+        val mimeType: String? = null,
         override val timestampMs: Long,
     ) : WebGuestTimelineItem
 
@@ -255,7 +257,9 @@ class WebGuestController(
     ): WebGuestSessionState {
         val shortUrl = "http://$advertiseHost:$boundPort"
         val initialShared = buildSharedSummaries()
+        val sharedById = sharedFiles.associateBy { it.id }
         for (item in initialShared) {
+            val raw = sharedById[item.id]
             timelineItems.add(
                 WebGuestTimelineItem.SharedItem(
                     id = nextItemId("sh"),
@@ -264,7 +268,9 @@ class WebGuestController(
                     name = item.name,
                     sizeBytes = item.sizeBytes,
                     isDir = item.isDir,
-                    timestampMs = clockMs(),
+                    previewUri = raw?.previewUri,
+                    mimeType = raw?.mimeType,
+                    timestampMs = raw?.createdAtMs ?: clockMs(),
                 ),
             )
         }
@@ -305,7 +311,9 @@ class WebGuestController(
                         sizeBytes = f.sizeBytes,
                         isDir = f.isDir,
                         downloadCount = downloadCounts[f.id] ?: 0,
-                        timestampMs = clockMs(),
+                        previewUri = f.previewUri,
+                        mimeType = f.mimeType,
+                        timestampMs = f.createdAtMs,
                     ),
                 )
             }
@@ -328,7 +336,9 @@ class WebGuestController(
                         name = f.name,
                         sizeBytes = f.sizeBytes,
                         isDir = f.isDir,
-                        timestampMs = clockMs(),
+                        previewUri = f.previewUri,
+                        mimeType = f.mimeType,
+                        timestampMs = f.createdAtMs,
                     ),
                 )
             }

@@ -325,6 +325,7 @@ internal object WebGuestHttpHelpers {
                         put("id", f.id)
                         put("name", f.name)
                         put("size", f.sizeBytes)
+                        put("created_at", f.createdAtMs / SEC_DIVISOR.toDouble())
                         put("is_dir", f.isDir)
                         put("is_image", isPreviewImage(f.name, f.isDir, f.mimeType))
                         put("is_media", isPreviewMedia(f.name, f.isDir, f.mimeType))

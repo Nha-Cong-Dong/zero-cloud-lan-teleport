@@ -97,6 +97,31 @@ private val IMAGE_EXT =
     setOf("jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "tif", "tiff", "svg", "ico", "raw", "avif")
 private val AUDIO_EXT = setOf("mp3", "m4a", "wav", "flac", "aac", "ogg", "opus", "wma", "aiff")
 private val ARCHIVE_EXT = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "zst", "cab")
+private val WORD_EXT = setOf("doc", "docx", "rtf", "odt")
+private val EXCEL_EXT = setOf("xls", "xlsx", "xlsm", "csv", "ods")
+private val PPT_EXT = setOf("ppt", "pptx", "odp")
+private val TEXT_EXT = setOf("txt", "md", "markdown", "log", "ini", "cfg", "conf", "toml", "yaml", "yml")
+private val CODE_EXT =
+    setOf(
+        "py", "kt", "kts", "js", "ts", "tsx", "jsx", "json", "xml",
+        "html", "htm", "css", "java", "c", "cpp", "h", "rs", "go", "sh", "ps1", "sql",
+    )
+
+/** Nhãn rút gọn biểu tượng loại tài liệu/mã nguồn (W, X, P, PDF, TXT, </>) đồng bộ với Desktop và Web. */
+fun fileTypeBadgeCode(name: String): String? {
+    val dot = name.lastIndexOf('.')
+    if (dot < 0) return null
+    val ext = name.substring(dot + 1).lowercase(Locale.ROOT)
+    return when {
+        ext in WORD_EXT -> "W"
+        ext in EXCEL_EXT -> "X"
+        ext in PPT_EXT -> "P"
+        ext == "pdf" -> "PDF"
+        ext in TEXT_EXT -> "TXT"
+        ext in CODE_EXT -> "</>"
+        else -> null
+    }
+}
 
 /** Nhiều file hay không biết tên → [FileKind.DOCUMENT]. */
 fun fileKindFor(

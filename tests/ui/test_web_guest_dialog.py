@@ -146,11 +146,11 @@ def test_web_guest_page_wave3_controls_links_and_layout(
 def test_web_guest_single_line_elided_filename_and_staging_tray(
     qtbot: pytest.FixtureRequest, tmp_path: object
 ) -> None:
-    """Tên ảnh có dấu cách hiển thị 1 dòng gọn không xuống dòng và khay chờ gom 1 lượt chia sẻ."""
+    """Ảnh đơn/nhóm ảnh hiển thị không viền, file thường tên 1 dòng và nút tròn nằm ngoài bong bóng."""
     from pathlib import Path
 
     from PySide6.QtGui import QImage
-    from PySide6.QtWidgets import QFrame, QLabel
+    from PySide6.QtWidgets import QFrame, QLabel, QPushButton
 
     page = WebGuestPage()
     qtbot.addWidget(page)  # type: ignore[attr-defined]
@@ -158,6 +158,8 @@ def test_web_guest_single_line_elided_filename_and_staging_tray(
     page.show()
 
     base = Path(str(tmp_path))
+    doc = base / "Bao cao 2026-02-09 final.pdf"
+    doc.write_bytes(b"%PDF-1.4\n0")
     f1 = base / "Screenshot 2026-02-09 211420.png"
     f2 = base / "Screenshot 2026-02-11 150044.png"
     for f in (f1, f2):
@@ -165,15 +167,25 @@ def test_web_guest_single_line_elided_filename_and_staging_tray(
         im.fill(0xFF228866)
         assert im.save(str(f))
 
-    # 1 ảnh đơn: tên không wordWrap, nút Bỏ gọn trong bong bóng.
+    # File thường: tên 1 dòng không wordWrap, nút Bỏ tròn nằm bên ngoài thẻ bong bóng.
+    assert page.add_shared_paths([doc]) == 1
+    doc_frame = page.chat_list_widget.findChild(QFrame, "webGuestSharedRow")
+    assert doc_frame is not None
+    name_labels = [lbl for lbl in doc_frame.findChildren(QLabel) if lbl.text() == doc.name]
+    assert len(name_labels) == 1
+    assert not name_labels[0].wordWrap()
+    rm_btn = doc_frame.findChild(QPushButton, "webGuestRemoveSharedBtn")
+    assert rm_btn is not None and rm_btn.width() == 28 and rm_btn.height() == 28
+    page.remove_shared_path(doc)
+
+    # 1 ảnh đơn: hiển thị ảnh không viền đồng bộ Peer Chat, không vẽ khung tên file.
     assert page.add_shared_paths([f1]) == 1
     shared_frame = page.chat_list_widget.findChild(QFrame, "webGuestSharedRow")
     assert shared_frame is not None
-    name_labels = [lbl for lbl in shared_frame.findChildren(QLabel) if lbl.text() == f1.name]
-    assert len(name_labels) == 1
-    assert not name_labels[0].wordWrap()
+    assert shared_frame.findChild(QLabel, "webGuestSinglePhoto") is not None
+    assert shared_frame.findChild(QPushButton, "webGuestRemoveSharedBtn") is not None
 
-    # Xếp chờ 2 ảnh rồi bấm Gửi -> gom chung 1 lượt (nhóm >= 2 ảnh).
+    # Xếp chờ 2 ảnh rồi bấm Gửi -> gom chung 1 lượt (nhóm >= 2 ảnh, lưới ảnh không viền).
     page.remove_shared_path(f1)
     assert page.stage_paths([f1, f2]) == 2
     assert not page.staging_tray.isHidden()
@@ -183,4 +195,157 @@ def test_web_guest_single_line_elided_filename_and_staging_tray(
     assert page.shared_paths == (f1, f2)
     group_frame = page.chat_list_widget.findChild(QFrame, "webGuestSharedGroupRow")
     assert group_frame is not None
+    assert group_frame.findChild(QPushButton, "webGuestRemoveSharedGroupBtn") is not None
+    assert group_frame.findChild(QPushButton, "webGuestToggleSharedGroupBtn") is not None
+    page.close()
+
+
+def test_web_guest_resend_same_photos_and_independent_remove(
+    qtbot: pytest.FixtureRequest, tmp_path: object
+) -> None:
+    """Gửi lại ảnh đã gửi trước đó tạo bong bóng mới độc lập, không bị mất khỏi khay đính kèm."""
+    from pathlib import Path
+
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QFrame, QPushButton
+
+    page = WebGuestPage()
+    qtbot.addWidget(page)  # type: ignore[attr-defined]
+    page.resize(1024, 700)
+    page.show()
+
+    base = Path(str(tmp_path))
+    f1 = base / "pic_a.png"
+    f2 = base / "pic_b.png"
+    for f, color in ((f1, 0xFF2255AA), (f2, 0xFFCC6633)):
+        im = QImage(48, 48, QImage.Format.Format_RGB32)
+        im.fill(color)
+        assert im.save(str(f))
+
+    # Lượt 1: gửi 2 ảnh
+    assert page.stage_paths([f1, f2]) == 2
+    page._send_text()
+    assert page.staging_tray.isHidden()
+    assert page.shared_paths == (f1, f2)
+
+    # Lượt 2: chọn lại chính 2 ảnh đó rồi bấm Gửi -> không bị nuốt hay biến mất
+    assert page.stage_paths([f1, f2]) == 2
+    page._send_text()
+    assert page.staging_tray.isHidden()
+    assert page.shared_paths == (f1, f2, f1, f2)
+    groups = [
+        w for w in page.chat_list_widget.findChildren(QFrame) if w.objectName() == "webGuestSharedGroupRow"
+    ]
+    assert len(groups) == 2
+
+    # Gỡ nhóm thứ 2 -> nhóm thứ 1 vẫn giữ nguyên
+    rm_second = groups[1].findChild(QPushButton, "webGuestRemoveSharedGroupBtn")
+    assert rm_second is not None
+    rm_second.click()
+    assert page.shared_paths == (f1, f2)
+    groups_after = [
+        w for w in page.chat_list_widget.findChildren(QFrame) if w.objectName() == "webGuestSharedGroupRow"
+    ]
+    assert len(groups_after) == 1
+    page.close()
+
+
+def test_web_guest_photo_group_opens_album_grid_and_single_opens_image(
+    qtbot: pytest.FixtureRequest, tmp_path: object
+) -> None:
+    """Bấm nhóm nhiều ảnh mở tab lưới toàn bộ ảnh; bấm ảnh đơn mở thẳng ảnh đó."""
+    from pathlib import Path
+
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QFrame, QLabel
+
+    from teleport.ui.chat_bubbles_base import _ThumbGrid, _ThumbLabel
+
+    page = WebGuestPage()
+    qtbot.addWidget(page)  # type: ignore[attr-defined]
+    page.resize(1100, 720)
+    page.show()
+
+    base = Path(str(tmp_path))
+    imgs: list[Path] = []
+    for i in range(11):
+        p = base / f"img_{i:02d}.png"
+        im = QImage(64, 64, QImage.Format.Format_RGB32)
+        im.fill(0xFF204060 + i * 0x0A0804)
+        assert im.save(str(p))
+        imgs.append(p)
+
+    # 1 ảnh đơn -> bấm vào mở thẳng ảnh (view_stack index 0)
+    assert page.add_shared_paths([imgs[0]]) == 1
+    single_row = page.chat_list_widget.findChild(QFrame, "webGuestSharedRow")
+    assert single_row is not None
+    thumb = single_row.findChild(QLabel, "webGuestSinglePhoto")
+    assert isinstance(thumb, _ThumbLabel)
+    thumb.clicked.emit()
+    dlg_single = page._preview_dialog
+    assert dlg_single is not None
+    assert dlg_single.view_stack.currentIndex() == 0
+    assert dlg_single.current_path == imgs[0]
+    dlg_single.close()
+
+    # Nhóm 10 ảnh (+2 trên lưới 8 ô) -> bấm vào mở tab "Tất cả ảnh" hiển thị đủ 10 ảnh
+    batch = imgs[1:]
+    assert page.add_shared_paths(batch) == 10
+    group_row = page.chat_list_widget.findChild(QFrame, "webGuestSharedGroupRow")
+    assert group_row is not None
+    grid = group_row.findChild(_ThumbGrid)
+    assert grid is not None
+    grid.tile_clicked.emit(batch[0])
+    dlg_album = page._preview_dialog
+    assert dlg_album is not None
+    assert dlg_album.view_stack.currentIndex() == 1
+    assert dlg_album.grid_button.isChecked()
+    assert len(dlg_album._paths) == 10
+
+    # Xóa 1 ảnh ngay trong tab lưới -> còn 9 ảnh trong dialog và 10 ảnh tổng cộng trên trang
+    dlg_album._delete_path(batch[0])
+    assert len(dlg_album._paths) == 9
+    assert len(page.shared_paths) == 10
+    dlg_album.close()
+
+    # Ấn nút ... mở hộp thoại danh sách tệp riêng (không làm bong bóng phình to gây giật khung chat)
+    group_row2 = page.chat_list_widget.findChild(QFrame, "webGuestSharedGroupRow")
+    assert group_row2 is not None
+    from PySide6.QtWidgets import QPushButton
+
+    more_btn = group_row2.findChild(QPushButton, "webGuestToggleSharedGroupBtn")
+    assert more_btn is not None
+    more_btn.click()
+    list_dlg = page._group_list_dialog
+    assert list_dlg is not None and list_dlg.objectName() == "webGuestGroupFilesDialog"
+    rows = [w for w in list_dlg.findChildren(QFrame) if w.objectName() == "groupFileRow"]
+    assert len(rows) == 9
+    list_dlg.close()
+
+    # Chia sẻ 1 file đơn lẻ (ví dụ .ai) cũng có nút ... mở hộp thoại chi tiết tệp đồng bộ
+    ai_file = tmp_path / "aophong.ai"
+    ai_file.write_bytes(b"%!PS-Adobe-3.0")
+    page.add_shared_paths([ai_file])
+    single_row = page.chat_list_widget.findChild(QFrame, "webGuestSharedRow")
+    assert single_row is not None
+    single_more_btn = single_row.findChild(QPushButton, "webGuestSingleMoreBtn")
+    assert single_more_btn is not None
+    single_more_btn.click()
+    single_dlg = page._group_list_dialog
+    assert single_dlg is not None and single_dlg.objectName() == "webGuestGroupFilesDialog"
+    single_rows = [w for w in single_dlg.findChildren(QFrame) if w.objectName() == "groupFileRow"]
+    assert len(single_rows) == 1
+    assert single_dlg.title_label.text() == "Chi tiết tệp chia sẻ"
+    single_dlg.close()
+
+    # Bảng màu và _TeleportStyle vẽ QToolTip rõ màu ở cả Sáng/Tối (tránh nền đen chữ đen trên Windows)
+    from PySide6.QtGui import QPalette
+
+    from teleport.ui import theme
+
+    for dark in (False, True):
+        pal = theme.palette(dark)
+        tok = theme.tokens(dark)
+        assert pal.color(QPalette.ColorRole.ToolTipBase) == tok.surface_raised
+        assert pal.color(QPalette.ColorRole.ToolTipText) == tok.text
     page.close()

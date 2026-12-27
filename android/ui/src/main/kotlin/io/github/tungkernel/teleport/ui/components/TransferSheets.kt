@@ -141,6 +141,7 @@ data class PreviewImageItem(
     val transferId: String = "",
     val indexInTransfer: Int = 0,
     val openAsAlbum: Boolean = false,
+    val isVideo: Boolean = false,
 )
 
 /**
@@ -775,7 +776,7 @@ private fun GalleryDotsIndicator(
     }
 }
 
-/** Bottom Sheet liệt kê toàn bộ tệp trong một lượt truyền nhiều tệp, hỗ trợ Mở và Chia sẻ từng tệp. */
+/** Bottom Sheet liệt kê chi tiết 1 tệp hoặc toàn bộ tệp trong một lượt truyền, kèm thumbnail và biểu tượng loại tệp. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransferFilesSheet(
@@ -787,8 +788,16 @@ fun TransferFilesSheet(
     onShareFile: (ExportedFile) -> Unit,
     onPreviewImage: ((PreviewImageItem) -> Unit)? = null,
     onDeleteFile: ((Int, String?) -> Unit)? = null,
+    sentUris: List<String> = emptyList(),
 ) {
     val t = Teleport.tokens
+    val isEn = copy.settingsTitle == "Settings"
+    val sheetTitle =
+        if (snapshot.totalFiles <= 1) {
+            if (isEn) "File details" else "Chi tiết tệp"
+        } else {
+            "${copy.filesListTitle} (${snapshot.totalFiles})"
+        }
     val exportedByRel = remember(snapshot.exportedFiles) { snapshot.exportedFiles.associateBy { it.relPath } }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -798,7 +807,7 @@ fun TransferFilesSheet(
     ) {
         Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp)) {
             Text(
-                text = "${copy.filesListTitle} (${snapshot.totalFiles})",
+                text = sheetTitle,
                 style = MaterialTheme.typography.titleMedium,
                 color = t.text,
             )
@@ -812,6 +821,7 @@ fun TransferFilesSheet(
             TransferFilesList(
                 snapshot,
                 exportedByRel,
+                sentUris,
                 language,
                 copy,
                 onOpenFile,
@@ -828,6 +838,7 @@ fun TransferFilesSheet(
 private fun TransferFilesList(
     snapshot: TransferSnapshot,
     exportedByRel: Map<String, ExportedFile>,
+    sentUris: List<String>,
     language: String,
     copy: UiCopy,
     onOpenFile: (ExportedFile) -> Unit,
@@ -839,43 +850,69 @@ private fun TransferFilesList(
         openOrPreviewFileRow(snapshot.transferId, title, isDir, openable, onOpenFile, onPreviewImage)
     }
     LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
-        if (snapshot.files.isNotEmpty()) {
-            itemsIndexed(snapshot.files, key = { idx, entry -> "$idx:${entry.relPath}" }) { idx, entry ->
-                val openable = exportedByRel[entry.relPath]?.takeIf { it.location.startsWith(CONTENT_URI_PREFIX) }
-                val title = entry.relPath.ifBlank { entry.name }
-                FileListRow(
-                    title = title,
-                    subtitle = if (entry.isDir) null else formatByteSize(entry.size, language),
-                    isDir = entry.isDir,
-                    openable = openable,
-                    copy = copy,
-                    onRowClick = { openOrPreview(title, entry.isDir, openable) },
-                    onOpen = { openable?.let(onOpenFile) },
-                    onShare = { openable?.let(onShareFile) },
-                    onDelete = onDeleteFile?.let { del -> { del(idx, openable?.location) } },
-                )
-            }
-        } else {
-            itemsIndexed(
-                snapshot.exportedFiles,
-                key = { idx, exp -> "$idx:${exp.location}:${exp.relPath}" },
-            ) { idx, exp ->
-                val openable = exp.takeIf { it.location.startsWith(CONTENT_URI_PREFIX) }
-                val title = exp.displayName.ifBlank { exp.relPath }
-                FileListRow(
-                    title = title,
-                    subtitle = exp.relPath.takeIf { it != exp.displayName },
-                    isDir = false,
-                    openable = openable,
-                    copy = copy,
-                    onRowClick = { openOrPreview(title, false, openable) },
-                    onOpen = { openable?.let(onOpenFile) },
-                    onShare = { openable?.let(onShareFile) },
-                    onDelete = onDeleteFile?.let { del -> { del(idx, exp.location) } },
-                )
-            }
+        when {
+            snapshot.files.isNotEmpty() ->
+                itemsIndexed(snapshot.files, key = { idx, e -> "$idx:${e.relPath}" }) { idx, entry ->
+                    val openable = exportedByRel[entry.relPath]?.takeIf { it.location.startsWith(CONTENT_URI_PREFIX) }
+                    val title = entry.relPath.ifBlank { entry.name }
+                    FileListRow(
+                        title = title,
+                        subtitle = if (entry.isDir) null else formatByteSize(entry.size, language),
+                        isDir = entry.isDir,
+                        openable = openable,
+                        thumbUri = openable?.location ?: sentUris.getOrNull(idx),
+                        copy = copy,
+                        onRowClick = { openOrPreview(title, entry.isDir, openable) },
+                        onOpen = { openable?.let(onOpenFile) },
+                        onShare = { openable?.let(onShareFile) },
+                        onDelete = onDeleteFile?.let { del -> { del(idx, openable?.location) } },
+                    )
+                }
+            snapshot.exportedFiles.isNotEmpty() ->
+                itemsIndexed(snapshot.exportedFiles, key = { idx, e -> "$idx:${e.location}:${e.relPath}" }) { idx, e ->
+                    val openable = e.takeIf { it.location.startsWith(CONTENT_URI_PREFIX) }
+                    val title = e.displayName.ifBlank { e.relPath }
+                    FileListRow(
+                        title = title,
+                        subtitle = e.relPath.takeIf { it != e.displayName },
+                        isDir = false,
+                        openable = openable,
+                        thumbUri = openable?.location ?: sentUris.getOrNull(idx),
+                        copy = copy,
+                        onRowClick = { openOrPreview(title, false, openable) },
+                        onOpen = { openable?.let(onOpenFile) },
+                        onShare = { openable?.let(onShareFile) },
+                        onDelete = onDeleteFile?.let { del -> { del(idx, e.location) } },
+                    )
+                }
+            snapshot.currentFileName.isNotBlank() ->
+                item(key = "single:${snapshot.transferId}") {
+                    SingleFallbackFileRow(snapshot, sentUris.firstOrNull(), language, copy, onDeleteFile)
+                }
         }
     }
+}
+
+@Composable
+private fun SingleFallbackFileRow(
+    snapshot: TransferSnapshot,
+    thumbUri: String?,
+    language: String,
+    copy: UiCopy,
+    onDeleteFile: ((Int, String?) -> Unit)?,
+) {
+    FileListRow(
+        title = snapshot.currentFileName,
+        subtitle = formatByteSize(snapshot.totalBytes, language),
+        isDir = false,
+        openable = null,
+        thumbUri = thumbUri,
+        copy = copy,
+        onRowClick = {},
+        onOpen = {},
+        onShare = {},
+        onDelete = onDeleteFile?.let { del -> { del(0, null) } },
+    )
 }
 
 private fun openOrPreviewFileRow(
@@ -902,6 +939,7 @@ private fun FileListRow(
     subtitle: String?,
     isDir: Boolean,
     openable: ExportedFile?,
+    thumbUri: String?,
     copy: UiCopy,
     onRowClick: () -> Unit,
     onOpen: () -> Unit,
@@ -909,7 +947,8 @@ private fun FileListRow(
     onDelete: (() -> Unit)? = null,
 ) {
     val t = Teleport.tokens
-    val icon = if (isDir) R.drawable.ic_folder else fileKindFor(title, 1).icon
+    val kind = if (isDir) FileKind.DOCUMENT else fileKindFor(title, 1)
+    val showMediaThumb = !isDir && (kind == FileKind.VIDEO || (kind == FileKind.IMAGE && !thumbUri.isNullOrBlank()))
     Row(
         modifier =
             Modifier
@@ -918,12 +957,23 @@ private fun FileListRow(
                 .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            painter = painterResource(icon),
-            contentDescription = null,
-            tint = t.textMuted,
-            modifier = Modifier.size(20.dp),
-        )
+        if (showMediaThumb) {
+            CompactImageThumb(
+                uriString = thumbUri.orEmpty(),
+                size = 40.dp,
+                isVideo = kind == FileKind.VIDEO,
+                onClick = onRowClick,
+            )
+        } else {
+            Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                FileTypeBadgeIcon(
+                    fileName = title,
+                    isDir = isDir,
+                    tint = t.textMuted,
+                    size = 30.dp,
+                )
+            }
+        }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(

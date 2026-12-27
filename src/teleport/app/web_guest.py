@@ -238,17 +238,29 @@ class WebGuestManager:
             await srv.stop()
             log.info("Đã đóng phiên khách")
 
-    def add_file_to_share(self, path: Path, *, peer_id: str | None = None) -> str:
+    def add_file_to_share(
+        self,
+        path: Path,
+        *,
+        peer_id: str | None = None,
+        batch_id: str | None = None,
+    ) -> str:
         """Thêm tệp vào danh sách chia sẻ khi phiên đang chạy."""
         if not self._server:
             raise RuntimeError("Phiên chế độ khách chưa được khởi động")
-        return self._server.add_shared_file(path, peer_id=peer_id)
+        return self._server.add_shared_file(path, peer_id=peer_id, batch_id=batch_id)
 
-    async def add_file_to_share_async(self, path: Path, *, peer_id: str | None = None) -> str:
+    async def add_file_to_share_async(
+        self,
+        path: Path,
+        *,
+        peer_id: str | None = None,
+        batch_id: str | None = None,
+    ) -> str:
         """Thêm tệp/thư mục bất đồng bộ (tính dung lượng thư mục ngoài event loop)."""
         if not self._server:
             raise RuntimeError("Phiên chế độ khách chưa được khởi động")
-        return await self._server.add_shared_file_async(path, peer_id=peer_id)
+        return await self._server.add_shared_file_async(path, peer_id=peer_id, batch_id=batch_id)
 
     def cancel_upload(self, upload_id: str) -> bool:
         """Chủ động hủy một lượt tải lên từ trình duyệt."""

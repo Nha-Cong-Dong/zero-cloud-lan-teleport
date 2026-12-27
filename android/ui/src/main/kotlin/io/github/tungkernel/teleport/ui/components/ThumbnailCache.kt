@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.util.LruCache
 import android.util.Size
@@ -37,6 +39,7 @@ internal object ThumbnailCache {
     private const val MAX_PERSIST_PER_TRANSFER = 12
     private const val MAX_CONCURRENT_DECODES = 2
     private const val DISK_DIR_NAME = "zcl_thumbs"
+    private const val VIDEO_FRAME_TIME_US = 500_000L
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val decodeDispatcher = Dispatchers.IO.limitedParallelism(MAX_CONCURRENT_DECODES)
@@ -276,10 +279,42 @@ internal object ThumbnailCache {
         }
         decodeWithImageDecoder(context, uriString, maxSidePx, preferRgb565)?.let { return it }
         decodeWithBitmapFactory(context, uriString, maxSidePx, preferRgb565)?.let { return it }
+        decodeVideoFrame(context, uriString, maxSidePx)?.let { return it }
         if (!preferRgb565 && uriString.startsWith("content://")) {
             loadContentThumbnail(context, uriString, maxSidePx)?.let { return it }
         }
         return null
+    }
+
+    private fun decodeVideoFrame(
+        context: Context,
+        uriString: String,
+        maxSidePx: Int,
+    ): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            val localFile = resolveLocalFile(uriString)
+            if (localFile != null) {
+                if (!localFile.isFile) return null
+                retriever.setDataSource(localFile.absolutePath)
+            } else {
+                retriever.setDataSource(context.applicationContext, Uri.parse(uriString))
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                retriever.getScaledFrameAtTime(
+                    VIDEO_FRAME_TIME_US,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    maxSidePx,
+                    maxSidePx,
+                )
+            } else {
+                retriever.getFrameAtTime(VIDEO_FRAME_TIME_US, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
     }
 
     private fun loadContentThumbnail(

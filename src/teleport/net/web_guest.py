@@ -28,6 +28,7 @@ import urllib.parse
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from teleport.core.doc_preview import classify_file_kind, is_readable_document, is_video_name
 from teleport.core.filenames import sanitize_filename
 from teleport.net import web_guest_auth as _auth
 from teleport.net import web_guest_files as _files
@@ -220,6 +221,8 @@ class WebGuestHttpServer:
         self.shared_files: dict[str, tuple[str, Path, int]] = {}
         self._shared_dirs: set[str] = set()
         self._shared_targets: dict[str, str | None] = {}
+        self._shared_created_at: dict[str, float] = {}
+        self._shared_batches: dict[str, str | None] = {}
         self._failed_auth: dict[str, tuple[int, float]] = {}
         self._extend_rate: dict[str, float] = {}
         self._active_upload_cancels: set[str] = set()
@@ -476,6 +479,7 @@ class WebGuestHttpServer:
         *,
         peer_id: str | None = None,
         precomputed_size: int | None = None,
+        batch_id: str | None = None,
     ) -> str:
         """Đưa một tệp hoặc thư mục trên máy tính vào danh sách chia sẻ cho điện thoại tải về."""
         if path.is_file():
@@ -496,6 +500,8 @@ class WebGuestHttpServer:
         ).hexdigest()[:12]
         self.shared_files[file_id] = (path.name, path, size)
         self._shared_targets[file_id] = peer_id or None
+        self._shared_created_at[file_id] = time.time()
+        self._shared_batches[file_id] = batch_id or None
         if is_dir:
             self._shared_dirs.add(file_id)
         else:
@@ -503,14 +509,20 @@ class WebGuestHttpServer:
         self._notify_files_updated(self._shared_targets[file_id])
         return file_id
 
-    async def add_shared_file_async(self, path: Path, *, peer_id: str | None = None) -> str:
+    async def add_shared_file_async(
+        self,
+        path: Path,
+        *,
+        peer_id: str | None = None,
+        batch_id: str | None = None,
+    ) -> str:
         """Phiên bản bất đồng bộ: tính tổng dung lượng thư mục ngoài event loop."""
         if path.is_dir():
             size = await asyncio.to_thread(
                 lambda: sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
             )
-            return self.add_shared_file(path, peer_id=peer_id, precomputed_size=size)
-        return self.add_shared_file(path, peer_id=peer_id)
+            return self.add_shared_file(path, peer_id=peer_id, precomputed_size=size, batch_id=batch_id)
+        return self.add_shared_file(path, peer_id=peer_id, batch_id=batch_id)
 
     add_shared_path = add_shared_file
 
@@ -520,40 +532,52 @@ class WebGuestHttpServer:
             target = self._shared_targets.pop(file_id, None)
             del self.shared_files[file_id]
             self._shared_dirs.discard(file_id)
+            self._shared_created_at.pop(file_id, None)
+            self._shared_batches.pop(file_id, None)
             self._notify_files_updated(target)
 
     def _get_files_meta(self, peer_id: str | None = None) -> list[dict[str, Any]]:
         if self.scope in (GuestScope.RECEIVE_ONLY, GuestScope.DROP_ONLY):
             return []
-        return [
-            {
-                "id": fid,
-                "name": name,
-                "size": size,
-                "is_dir": fid in self._shared_dirs,
-                "is_image": bool(
-                    fid not in self._shared_dirs
-                    and (mimetypes.guess_type(name)[0] or "").lower().startswith("image/")
-                    and (mimetypes.guess_type(name)[0] or "").lower() != "image/svg+xml"
-                ),
-                "is_media": bool(
-                    fid not in self._shared_dirs
-                    and (mimetypes.guess_type(name)[0] or "").lower()
-                    in {
-                        "video/mp4",
-                        "video/webm",
-                        "audio/mpeg",
-                        "audio/ogg",
-                        "audio/wav",
-                        "audio/x-wav",
-                        "audio/mp4",
-                        "audio/aac",
-                    }
-                ),
-            }
-            for fid, (name, _, size) in self.shared_files.items()
-            if self._shared_targets.get(fid) in (None, peer_id)
-        ]
+        result: list[dict[str, Any]] = []
+        for fid, (name, _, size) in self.shared_files.items():
+            if self._shared_targets.get(fid) not in (None, peer_id):
+                continue
+            is_dir = fid in self._shared_dirs
+            mime = (mimetypes.guess_type(name)[0] or "").lower()
+            is_img = (not is_dir) and mime.startswith("image/") and mime != "image/svg+xml"
+            is_vid = (not is_dir) and (mime.startswith("video/") or is_video_name(name))
+            is_med = (not is_dir) and (
+                is_vid
+                or mime
+                in {
+                    "video/mp4",
+                    "video/webm",
+                    "audio/mpeg",
+                    "audio/ogg",
+                    "audio/wav",
+                    "audio/x-wav",
+                    "audio/mp4",
+                    "audio/aac",
+                }
+            )
+            result.append(
+                {
+                    "id": fid,
+                    "name": name,
+                    "size": size,
+                    "created_at": self._shared_created_at.get(fid, 0.0),
+                    "batch_id": self._shared_batches.get(fid) or "",
+                    "is_dir": is_dir,
+                    "is_image": is_img,
+                    "is_video": is_vid,
+                    "is_media": is_med,
+                    "is_pdf": (not is_dir) and name.lower().endswith(".pdf"),
+                    "is_doc_preview": (not is_dir) and is_readable_document(name),
+                    "file_kind": classify_file_kind(name, is_dir=is_dir),
+                }
+            )
+        return result
 
     async def start(self, host: str = "0.0.0.0", port: int = 0) -> int:
         """Khởi động máy chủ HTTP trên cổng ngẫu nhiên hoặc chỉ định."""
@@ -866,7 +890,7 @@ class WebGuestHttpServer:
                                     "/api/texts",
                                     "/api/upload/status",
                                 )
-                                or path.startswith(("/api/download/", "/api/shared/"))
+                                or path.startswith(("/api/download/", "/api/shared/", "/api/preview/"))
                             )
                         )
                         or (

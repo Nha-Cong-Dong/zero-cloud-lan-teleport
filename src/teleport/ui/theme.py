@@ -137,7 +137,18 @@ from dataclasses import dataclass
 from enum import Enum, StrEnum
 from typing import cast
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
+    QObject,
+    QPoint,
+    QPointF,
+    QRect,
+    QRectF,
+    QSize,
+    Qt,
+    QTimer,
+)
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -209,6 +220,14 @@ MOUSE_FOCUS_PROPERTY = "mouseFocus"  # tiêu điểm đến từ chuột: ẩn v
 _FOCUS_FILTER_PROPERTY = "teleport_theme_focus_filter"
 MICA_TINT_ALPHA = 178  # ≈ 0,70: alpha lớp màu `sidebar` phủ trên Mica
 MICA_RANGE: dict[bool, tuple[int, int]] = {False: (0xE0, 0xFF), True: (0x10, 0x40)}  # mức xám Mica giả định
+
+# Màu lớp phủ nút phát và nền poster đại diện video (gom tại theme.py theo quy chuẩn A6)
+VIDEO_SURFACE_BG = QColor(34, 33, 30)
+VIDEO_POSTER_TOP = QColor(48, 45, 41)
+VIDEO_POSTER_BOTTOM = QColor(24, 23, 21)
+VIDEO_BADGE_BG = QColor(18, 17, 15, 168)
+VIDEO_BADGE_BORDER = QColor(255, 255, 255, 210)
+VIDEO_BADGE_FG = QColor(255, 255, 255, 245)
 
 _Role = QPalette.ColorRole
 _Group = QPalette.ColorGroup
@@ -577,6 +596,7 @@ class _FocusUXFilter(QObject):
         self._suppress_hide_tab_focus = False
         self._interactive_press: tuple[QPoint, weakref.ref[QWidget]] | None = None
         self._context_menu: QMenu | None = None
+        self._scroll_ctrls: dict[int, _ScrollBarAutoHide] = {}
 
     @staticmethod
     def _is_interactive_widget(widget: QWidget) -> bool:
@@ -742,6 +762,16 @@ class _FocusUXFilter(QObject):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if isinstance(watched, QWidget):
             etype = event.type()
+            if (
+                isinstance(watched, QScrollBar)
+                and etype in (QEvent.Type.Polish, QEvent.Type.Show)
+                and not watched.property("_zclScrollBound")
+            ):
+                watched.setProperty("_zclScrollBound", True)
+                ctrl = _ScrollBarAutoHide(watched)
+                bid = id(watched)
+                self._scroll_ctrls[bid] = ctrl
+                watched.destroyed.connect(lambda _obj=None, k=bid: self._scroll_ctrls.pop(k, None))
             if etype == QEvent.Type.ContextMenu and isinstance(event, QContextMenuEvent):
                 if event.reason() == QContextMenuEvent.Reason.Mouse:
                     self._keyboard_mode = False
@@ -1164,6 +1194,69 @@ def _plain_button_height() -> int:
         probe.deleteLater()
 
 
+class _ScrollBarAutoHide(QObject):
+    """Đồng bộ thanh cuộn với bản Web: ẩn khi đứng yên, hiện nhẹ khi cuộn hoặc di chuột qua."""
+
+    _IDLE_MS = 900
+
+    def __init__(self, bar: QScrollBar) -> None:
+        super().__init__(bar)
+        self._bar = bar
+        self._hovered = False
+        self._pressed = False
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(self._IDLE_MS)
+        self._timer.timeout.connect(self._hide_thumb)
+        bar.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        bar.setProperty("_zclScrollActive", False)
+        bar.valueChanged.connect(self._on_scrolled)
+        bar.sliderPressed.connect(self._on_pressed)
+        bar.sliderReleased.connect(self._on_released)
+        bar.installEventFilter(self)
+
+    def _set_active(self, active: bool) -> None:
+        if bool(self._bar.property("_zclScrollActive")) == active:
+            return
+        self._bar.setProperty("_zclScrollActive", active)
+        self._bar.update()
+
+    def _on_scrolled(self, _value: int) -> None:
+        if not self._bar.isVisible():
+            return
+        self._set_active(True)
+        if not self._hovered and not self._pressed:
+            self._timer.start()
+
+    def _on_pressed(self) -> None:
+        self._pressed = True
+        self._timer.stop()
+        self._set_active(True)
+
+    def _on_released(self) -> None:
+        self._pressed = False
+        if not self._hovered:
+            self._timer.start()
+
+    def _hide_thumb(self) -> None:
+        if not self._hovered and not self._pressed:
+            self._set_active(False)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        bar = getattr(self, "_bar", None)
+        if bar is not None and watched is bar:
+            etype = event.type()
+            if etype in (QEvent.Type.Enter, QEvent.Type.HoverEnter, QEvent.Type.HoverMove):
+                self._hovered = True
+                self._timer.stop()
+                self._set_active(True)
+            elif etype in (QEvent.Type.Leave, QEvent.Type.HoverLeave):
+                self._hovered = False
+                if not self._pressed:
+                    self._timer.start()
+        return super().eventFilter(watched, event)
+
+
 class _TeleportStyle(QProxyStyle):
     """Style phẳng hiện đại kế thừa Fusion cho các control chuẩn Qt."""
 
@@ -1233,7 +1326,7 @@ class _TeleportStyle(QProxyStyle):
         widget: QWidget | None = None,
     ) -> int:
         if metric == QStyle.PixelMetric.PM_ScrollBarExtent:
-            return 10
+            return 8
         if metric in (
             QStyle.PixelMetric.PM_IndicatorWidth,
             QStyle.PixelMetric.PM_IndicatorHeight,
@@ -1377,6 +1470,12 @@ class _TeleportStyle(QProxyStyle):
     ) -> None:
         if element == QStyle.PrimitiveElement.PE_FrameFocusRect and isinstance(widget, QPushButton):
             return
+        if element == QStyle.PrimitiveElement.PE_PanelTipLabel:
+            _, t = self._mode_tokens(option)
+            rect = QRectF(option.rect).adjusted(0.5, 0.5, -0.5, -0.5)
+            border = blend(t.border, t.border_strong, 0.45)
+            self._paint_box(painter, rect, float(RADIUS_CONTROL), t.surface_raised, border, 1.0)
+            return
         if element == QStyle.PrimitiveElement.PE_IndicatorCheckBox:
             dark, t = self._mode_tokens(option)
             enabled = bool(option.state & QStyle.StateFlag.State_Enabled)
@@ -1463,18 +1562,22 @@ class _TeleportStyle(QProxyStyle):
             slider = self.subControlRect(control, option, QStyle.SubControl.SC_ScrollBarSlider, widget)
             if slider.isEmpty():
                 return
-            _, t = self._mode_tokens(option)
+            dark, _t = self._mode_tokens(option)
             on_slider = bool(option.activeSubControls & QStyle.SubControl.SC_ScrollBarSlider)
             sunken = on_slider and bool(option.state & QStyle.StateFlag.State_Sunken)
             hover = on_slider and bool(option.state & QStyle.StateFlag.State_MouseOver)
+            bar_active = bool(widget is not None and widget.property("_zclScrollActive"))
+            if not (bar_active or hover or sunken):
+                return
+            base_rgb = (255, 255, 255) if dark else (28, 25, 23)
             if sunken:
-                color = t.accent_strong
+                alpha = 148
             elif hover:
-                color = t.text_muted
+                alpha = 108
             else:
-                color = QColor(t.border_strong)
-                color.setAlpha(160)
-            inset = 1.0 if (hover or sunken) else 2.0
+                alpha = 62
+            color = QColor(*base_rgb, alpha)
+            inset = 1.0 if (hover or sunken) else 1.5
             if option.orientation == Qt.Orientation.Horizontal:
                 pill = QRectF(slider).adjusted(2.0, inset, -2.0, -inset)
                 radius = pill.height() / 2.0

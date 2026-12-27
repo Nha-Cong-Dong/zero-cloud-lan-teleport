@@ -106,6 +106,7 @@ import io.github.tungkernel.teleport.ui.components.CleanPhotoGridBubble
 import io.github.tungkernel.teleport.ui.components.CompactImageThumb
 import io.github.tungkernel.teleport.ui.components.ConnectByIpDialog
 import io.github.tungkernel.teleport.ui.components.DeviceAvatar
+import io.github.tungkernel.teleport.ui.components.FileTypeBadgeIcon
 import io.github.tungkernel.teleport.ui.components.IconAction
 import io.github.tungkernel.teleport.ui.components.ImageMediaGrid
 import io.github.tungkernel.teleport.ui.components.ImagePreviewDialog
@@ -503,6 +504,10 @@ private fun ChatOverlays(
             LaunchedEffect(snap.transferId) { onDismissFilesSheet() }
         } else {
             val deletable = isTransferDeletable(liveSnap.status)
+            val sheetSentUris =
+                sentImageUris[liveSnap.transferId].orEmpty().ifEmpty {
+                    ThumbnailCache.getCachedTransferThumbnailsSync(liveSnap.transferId)
+                }
             TransferFilesSheet(
                 snapshot = liveSnap,
                 language = language,
@@ -517,6 +522,7 @@ private fun ChatOverlays(
                     } else {
                         null
                     },
+                sentUris = sheetSentUris,
             )
         }
     }
@@ -1471,9 +1477,11 @@ private fun resolveSideActionState(
 ): SideActionState {
     if (offer) return SideActionState(false, null)
     val openable = snapshot.exportedFiles.filter { it.location.startsWith(CONTENT_URI_PREFIX) }
-    val multi = snapshot.totalFiles > 1 && (snapshot.files.isNotEmpty() || openable.isNotEmpty())
-    val singleFile = if (!multi && !outgoing && isDone) openable.firstOrNull() else null
-    return SideActionState(multi, singleFile)
+    val hasDetail =
+        snapshot.totalFiles >= 1 &&
+            (snapshot.files.isNotEmpty() || openable.isNotEmpty() || snapshot.currentFileName.isNotBlank())
+    val singleFile = if (snapshot.totalFiles == 1 && !outgoing && isDone) openable.firstOrNull() else null
+    return SideActionState(hasDetail, singleFile)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1642,14 +1650,15 @@ private fun TransferSideIcons(
     onShareFile: (ExportedFile) -> Unit,
     onViewAllFiles: () -> Unit,
 ) {
+    val isEn = copy.settingsTitle == "Settings"
+    val detailDesc =
+        if (totalFiles <= 1) {
+            if (isEn) "File details" else "Chi tiết tệp"
+        } else {
+            String.format(Locale.US, copy.viewAllFilesTemplate, totalFiles)
+        }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (multi) {
-            BubbleIconAction(
-                icon = R.drawable.ic_more_horizontal,
-                contentDescription = String.format(Locale.US, copy.viewAllFilesTemplate, totalFiles),
-                onClick = onViewAllFiles,
-            )
-        } else if (firstFile != null) {
+        if (firstFile != null && totalFiles <= 1) {
             BubbleIconAction(
                 icon = R.drawable.ic_folder_open,
                 contentDescription = copy.openFileLabel,
@@ -1659,6 +1668,13 @@ private fun TransferSideIcons(
                 icon = R.drawable.ic_share_android,
                 contentDescription = copy.shareLabel,
                 onClick = { onShareFile(firstFile) },
+            )
+        }
+        if (multi) {
+            BubbleIconAction(
+                icon = R.drawable.ic_more_horizontal,
+                contentDescription = detailDesc,
+                onClick = onViewAllFiles,
             )
         }
     }
@@ -1843,12 +1859,17 @@ private fun CleanPhotoTransferRow(
     ) {
         if (singleImagePreview != null) {
             CleanSinglePhotoWithMenu(
-                transferId = snapshot.transferId,
+                snapshot = snapshot,
+                outgoing = outgoing,
+                isDone = isDone,
                 preview = singleImagePreview,
                 timestampLabel = timestampLabel,
                 canDelete = canDelete,
                 progressOverlay = progressOverlay,
-                deleteLabel = copy.deletePhotoLabel,
+                copy = copy,
+                onOpenFile = onOpenFile,
+                onShareFile = onShareFile,
+                onViewAllFiles = onViewAllFiles,
                 onPreviewImage = onPreviewImage,
                 onDeleteTransfer = onDeleteTransfer,
             )
@@ -1874,32 +1895,65 @@ private fun CleanPhotoTransferRow(
 
 @Composable
 private fun CleanSinglePhotoWithMenu(
-    transferId: String,
+    snapshot: TransferSnapshot,
+    outgoing: Boolean,
+    isDone: Boolean,
     preview: PreviewImageItem,
     timestampLabel: String,
     canDelete: Boolean,
     progressOverlay: PhotoTransferOverlay?,
-    deleteLabel: String,
+    copy: UiCopy,
+    onOpenFile: (ExportedFile) -> Unit,
+    onShareFile: (ExportedFile) -> Unit,
+    onViewAllFiles: () -> Unit,
     onPreviewImage: (PreviewImageItem) -> Unit,
     onDeleteTransfer: () -> Unit,
 ) {
-    var showMenu by remember(transferId) { mutableStateOf(false) }
-    Box {
-        CleanPhotoBubble(
-            uriString = preview.uriString,
-            timestampLabel = timestampLabel,
-            onClick = { onPreviewImage(preview) },
-            progressOverlay = progressOverlay,
-            onLongClick = if (canDelete) ({ showMenu = true }) else null,
+    var showMenu by remember(snapshot.transferId) { mutableStateOf(false) }
+    val side = resolveSideActionState(snapshot, outgoing, offer = false, isDone = isDone)
+    val sideIcons: @Composable () -> Unit = {
+        TransferSideIcons(
+            snapshot.totalFiles,
+            side.firstFile,
+            side.showMulti,
+            copy,
+            onOpenFile,
+            onShareFile,
+            onViewAllFiles,
         )
-        if (showMenu && canDelete) {
-            TransferContextMenu(
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (outgoing && side.visible) sideIcons()
+        Box {
+            CleanPhotoBubble(
+                uriString = preview.uriString,
                 timestampLabel = timestampLabel,
-                deleteLabel = deleteLabel,
-                onDismiss = { showMenu = false },
-                onDelete = { showMenu = false.also { onDeleteTransfer() } },
+                isVideo = preview.isVideo,
+                onClick = {
+                    if (preview.isVideo) {
+                        val exp = preview.exported
+                        if (exp != null) {
+                            onOpenFile(exp)
+                        } else {
+                            onViewAllFiles()
+                        }
+                    } else {
+                        onPreviewImage(preview)
+                    }
+                },
+                progressOverlay = progressOverlay,
+                onLongClick = if (canDelete) ({ showMenu = true }) else null,
             )
+            if (showMenu && canDelete) {
+                TransferContextMenu(
+                    timestampLabel = timestampLabel,
+                    deleteLabel = if (preview.isVideo) copy.deleteFileLabel else copy.deletePhotoLabel,
+                    onDismiss = { showMenu = false },
+                    onDelete = { showMenu = false.also { onDeleteTransfer() } },
+                )
+            }
         }
+        if (!outgoing && side.visible) sideIcons()
     }
 }
 
@@ -1992,16 +2046,28 @@ private fun resolveSingleImagePreview(
     if (snapshot.totalFiles != 1) {
         return null
     }
-    if (fileKindFor(snapshot.currentFileName, 1) != FileKind.IMAGE) {
+    val kind = fileKindFor(snapshot.currentFileName, 1)
+    if (kind != FileKind.IMAGE && kind != FileKind.VIDEO) {
         return null
     }
+    val isVideo = kind == FileKind.VIDEO
     val exported = snapshot.exportedFiles.firstOrNull { isPreviewableUri(it.location) }
     if (exported != null) {
-        return PreviewImageItem(exported.location, exported.displayName, exported, snapshot.transferId, 0)
+        return PreviewImageItem(
+            exported.location,
+            exported.displayName,
+            exported,
+            snapshot.transferId,
+            0,
+            isVideo = isVideo,
+        )
     }
     val sentUri = sentImageUris.firstOrNull { isPreviewableUri(it) }
     if (sentUri != null) {
-        return PreviewImageItem(sentUri, snapshot.currentFileName, null, snapshot.transferId, 0)
+        return PreviewImageItem(sentUri, snapshot.currentFileName, null, snapshot.transferId, 0, isVideo = isVideo)
+    }
+    if (isVideo) {
+        return PreviewImageItem("", snapshot.currentFileName, null, snapshot.transferId, 0, isVideo = true)
     }
     return null
 }
@@ -2052,11 +2118,6 @@ private fun TransferBubbleHeader(
     val t = Teleport.tokens
     val fg = if (invertedText) t.surface else t.text
     val muted = if (invertedText) t.surface.copy(alpha = 0.68f) else t.textMuted
-    val kind =
-        remember(
-            snapshot.currentFileName,
-            snapshot.totalFiles,
-        ) { fileKindFor(snapshot.currentFileName, snapshot.totalFiles) }
     val title =
         remember(snapshot.currentFileName, snapshot.totalFiles, copy) {
             if (snapshot.totalFiles > 1) {
@@ -2067,7 +2128,12 @@ private fun TransferBubbleHeader(
         }
     val sizeText = remember(snapshot.totalBytes, language) { formatByteSize(snapshot.totalBytes, language) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TransferHeaderLeading(kind, singleImagePreview, fg, onPreviewImage)
+        TransferHeaderLeading(
+            fileName = if (snapshot.totalFiles == 1) snapshot.currentFileName else "",
+            singleImagePreview = singleImagePreview,
+            iconTint = fg,
+            onPreviewImage = onPreviewImage,
+        )
         Spacer(Modifier.width(8.dp))
         if (inlineSize) {
             Text(
@@ -2106,7 +2172,7 @@ private fun TransferBubbleHeader(
 
 @Composable
 private fun TransferHeaderLeading(
-    kind: FileKind,
+    fileName: String,
     singleImagePreview: PreviewImageItem?,
     iconTint: Color,
     onPreviewImage: (PreviewImageItem) -> Unit,
@@ -2115,14 +2181,15 @@ private fun TransferHeaderLeading(
         CompactImageThumb(
             uriString = singleImagePreview.uriString,
             size = 52.dp,
+            isVideo = singleImagePreview.isVideo,
             onClick = { onPreviewImage(singleImagePreview) },
         )
     } else {
-        Icon(
-            painter = painterResource(kind.icon),
-            contentDescription = null,
+        FileTypeBadgeIcon(
+            fileName = fileName,
+            isDir = false,
             tint = iconTint,
-            modifier = Modifier.size(20.dp),
+            size = 24.dp,
         )
     }
 }

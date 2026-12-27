@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.tungkernel.teleport"
         minSdk = 29
         targetSdk = 35
-        versionCode = 20500
-        versionName = "2.5.0"
+        versionCode = 20600
+        versionName = "2.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

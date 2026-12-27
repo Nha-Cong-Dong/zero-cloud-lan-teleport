@@ -614,12 +614,21 @@ Chế độ khách cho phép trao đổi tệp, thư mục và văn bản tức 
        "theme": "system",
        "accent": "graphite",
        "files": [
-         {"id": "a1b2c3d4", "name": "bao_cao.pdf", "size": 1048576, "is_dir": false}
+         {
+           "id": "a1b2c3d4",
+           "name": "bao_cao.pdf",
+           "size": 1048576,
+           "created_at": 1766840000.0,
+           "is_dir": false,
+           "can_preview": false,
+           "file_kind": "pdf"
+         }
        ]
      }
      ```
-5. `GET /api/download/<file_id>` & `GET /api/shared/<file_id>/tree`:
-   - Với tệp lẻ: tải tệp về trình duyệt theo dòng byte trực tiếp (khối 64 KiB), gửi kèm `Content-Disposition: attachment; filename="..."`; hỗ trợ tải ngắt quãng qua tiêu đề `Range: bytes=start-end` (`HTTP/1.1 206 Partial Content`). Khi có `?inline=1`, cho phép xem/phát trực tiếp ảnh an toàn (`image/png`, `image/jpeg`, `image/webp`, `image/gif`) và media (`video/mp4`, `video/webm`, `audio/mpeg`, `audio/ogg`, `audio/wav`, `audio/mp4`); luôn chặn `image/svg+xml` khỏi `inline` (ép `attachment`) để tránh thực thi kịch bản nhúng. Trả `403` khi `scope` là `"receive_only"` / `"drop_only"` hoặc sai `peer_id`; `410 Gone` khi phiên `one_shot` đã dùng xong.
+5. `GET /api/download/<file_id>`, `GET /api/shared/<file_id>/tree` & `GET /api/preview/<file_id>`:
+   - Với tệp lẻ: tải tệp về trình duyệt theo dòng byte trực tiếp (khối 64 KiB), gửi kèm `Content-Disposition: attachment; filename="..."`; hỗ trợ tải ngắt quãng qua tiêu đề `Range: bytes=start-end` (`HTTP/1.1 206 Partial Content`). Khi có `?inline=1`, cho phép xem/phát trực tiếp ảnh an toàn (`image/png`, `image/jpeg`, `image/webp`, `image/gif`), tài liệu PDF (`application/pdf`) và media (`video/mp4`, `video/webm`, `video/quicktime`, `video/x-matroska`, `audio/mpeg`, `audio/ogg`, `audio/wav`, `audio/mp4`); luôn chặn `image/svg+xml` khỏi `inline` (ép `attachment`) để tránh thực thi kịch bản nhúng. Trả `403` khi `scope` là `"receive_only"` / `"drop_only"` hoặc sai `peer_id`; `410 Gone` khi phiên `one_shot` đã dùng xong.
+   - Với tệp tài liệu/văn bản hỗ trợ xem nhanh (`can_preview = true`): `GET /api/preview/<file_id>` đọc tệp ngoài event loop với giới hạn an toàn (`15 MiB` cho OOXML `.docx`/`.xlsx`/`.xlsm`/`.pptx`, `512 KiB` cho văn bản/mã nguồn/`.csv`/`.tsv`, trần giải nén XML `8 MiB` chống zip-bomb và chặn `<!ENTITY`) rồi trả JSON cấu trúc để trình duyệt hiển thị trực tiếp mà không cần tải về hay cài phần mềm ngoài. Trả `403` khi `scope` là `"receive_only"` / `"drop_only"` hoặc sai `peer_id`, `404` khi tệp không tồn tại hoặc là thư mục.
    - Với thư mục chia sẻ (`is_dir = true`): `GET /api/shared/<file_id>/tree` trả danh sách tối đa `1 000` tệp con kèm cờ `truncated` khi thư mục vượt ngưỡng (`rel_path`, `size`, bỏ qua symlink thoát thư mục); `GET /api/download/<file_id>?subpath=<rel>` tải hoặc phát lẻ một tệp con sau khi kiểm `is_relative_to` nghiêm ngặt; tải trực tiếp `GET /api/download/<file_id>` không có `subpath` đóng gói thành luồng ZIP chuẩn `STORE` kèm `Content-Length` tính trước chính xác (và header `X-Teleport-Zip-Skipped` nếu có tệp không đọc được hoặc `>= 4 GiB`) với bộ nhớ $O(1)$.
 6. `GET /api/download-zip` và `POST /api/session/extend`:
    - `GET /api/download-zip`: đóng gói danh sách tệp/thư mục hợp lệ của trình duyệt đang gọi thành một luồng `teleport-files.zip` với `Content-Length` tính trước chính xác và bộ nhớ $O(1)$ (duyệt cây và tính CRC32 ngoài event loop). Hỗ trợ thêm `?ids=id1,id2,...` để tải gói ZIP chọn lọc theo danh sách tệp người dùng tích chọn (vẫn kiểm cô lập `peer_id`). Trả `403` khi `scope` là `"receive_only"` / `"drop_only"` hoặc `410` nếu `one_shot` đã hết lượt.

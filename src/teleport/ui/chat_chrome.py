@@ -45,8 +45,13 @@ from teleport.core.messages import MAX_CHAT_TEXT_BYTES
 from teleport.ui import icons, shortcuts, texts, theme
 from teleport.ui.buttons import AnimatedButton
 from teleport.ui.chat_bubbles_base import paint_cover_thumb
+from teleport.ui.file_preview import file_type_pixmap
 from teleport.ui.shortcuts import Shortcut
-from teleport.ui.thumbnails import ThumbnailLoader, is_thumbnailable
+from teleport.ui.thumbnails import (
+    ThumbnailLoader,
+    is_video_thumbnailable,
+    is_visual_media,
+)
 from teleport.ui.widgets import (
     AvatarKind,
     ChatInputEdit,
@@ -447,7 +452,8 @@ class _StagingItemTile(QWidget):
         self.setObjectName("stagingItemTile")
         self.path = path
         self._pixmap: QPixmap | None = None
-        self._is_image = is_thumbnailable(path)
+        self._is_image = is_visual_media(path)
+        self._is_video = is_video_thumbnailable(path)
         # D4: không gọi stat()/is_dir() trên thread Qt khi kéo-thả để tránh treo UI với ổ mạng.
         self._is_dir = not self._is_image and not path.suffix
         self.setFixedSize(_STAGING_BOX, _STAGING_BOX)
@@ -473,18 +479,23 @@ class _StagingItemTile(QWidget):
                 0.5, float(_STAGING_BOX - _STAGING_CARD) - 0.5, float(_STAGING_CARD), float(_STAGING_CARD)
             )
             if self._is_image:
-                paint_cover_thumb(painter, card, self._pixmap, tok, radius=10.0)
+                paint_cover_thumb(painter, card, self._pixmap, tok, radius=10.0, is_video=self._is_video)
                 return
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             clip = QPainterPath()
             clip.addRoundedRect(card, 10.0, 10.0)
             painter.fillPath(clip, tok.surface_raised)
-            ico_name = "folder" if self._is_dir else "document"
-            ico_sz = 18.0
+            ico_sz = 20.0
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-            pix = icons.pixmap(ico_name, 20, tok.text_muted, self.devicePixelRatioF())
+            pix = file_type_pixmap(
+                self.path.name or str(self.path),
+                is_dir=self._is_dir,
+                size=20,
+                tokens=tok,
+                dpr=float(self.devicePixelRatioF() or 1.0),
+            )
             ix = card.x() + (card.width() - ico_sz) / 2.0
-            iy = card.y() + 8.0
+            iy = card.y() + 7.0
             painter.drawPixmap(QRectF(ix, iy, ico_sz, ico_sz), pix, QRectF(pix.rect()))
             font = theme.font_for(theme.TextStyle.CAPTION, self.font())
             font.setPointSizeF(max(7.5, font.pointSizeF() - 1.5))

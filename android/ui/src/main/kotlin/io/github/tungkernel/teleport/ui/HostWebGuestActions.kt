@@ -307,6 +307,7 @@ private fun buildSharedFileFromUri(
         isDir = false,
         peerId = peerId,
         mimeType = mime,
+        previewUri = uri.toString(),
     )
 }
 

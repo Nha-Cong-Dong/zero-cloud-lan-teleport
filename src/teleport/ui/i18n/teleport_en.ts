@@ -142,6 +142,29 @@
             <numerusform>%n matches</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location filename="../file_preview.py"/>
+        <source>%n mục</source>
+        <translation>
+            <numerusform>%n item</numerusform>
+            <numerusform>%n items</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../file_preview.py"/>
+        <source>(Không có chữ)</source>
+        <translation>(No text)</translation>
+    </message>
+    <message>
+        <location filename="../file_preview.py"/>
+        <source>Bảng tính trống.</source>
+        <translation>Empty spreadsheet.</translation>
+    </message>
+    <message>
+        <location filename="../file_preview.py"/>
+        <source>Bỏ</source>
+        <translation>Remove</translation>
+    </message>
     <message>
         <location filename="../chat_chrome.py"/>
         <source>Bỏ {name} khỏi lượt gửi</source>
@@ -153,9 +176,24 @@
         <translation>Clipboard is currently empty.</translation>
     </message>
     <message>
+        <location filename="../chat_actions.py"/>
+        <source>Chi tiết tệp đã gửi</source>
+        <translation>Sent file details</translation>
+    </message>
+    <message>
+        <location filename="../chat_actions.py"/>
+        <source>Chi tiết tệp đã nhận</source>
+        <translation>Received file details</translation>
+    </message>
+    <message>
         <location filename="../chat_bubbles_items.py"/>
         <source>Chép lại</source>
         <translation>Copy</translation>
+    </message>
+    <message>
+        <location filename="../file_preview.py"/>
+        <source>Chỉ hiển thị phần đầu của tệp lớn. Bấm “Mở bằng ứng dụng” để xem đầy đủ.</source>
+        <translation>Showing the start of a large file. Click “Open with app” to view in full.</translation>
     </message>
     <message>
         <location filename="../chat.py"/>
@@ -220,6 +258,22 @@
         <source>Cỡ &amp; giờ</source>
         <translation>Size &amp; time</translation>
     </message>
+    <message numerus="yes">
+        <location filename="../chat_actions.py"/>
+        <source>Danh sách tệp đã gửi (%n)</source>
+        <translation>
+            <numerusform>Sent file (%n)</numerusform>
+            <numerusform>Sent files (%n)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../chat_actions.py"/>
+        <source>Danh sách tệp đã nhận (%n)</source>
+        <translation>
+            <numerusform>Received file (%n)</numerusform>
+            <numerusform>Received files (%n)</numerusform>
+        </translation>
+    </message>
     <message>
         <location filename="../chat_chrome.py"/>
         <source>Dán từ clipboard</source>
@@ -249,6 +303,7 @@
         <translation>Send files</translation>
     </message>
     <message>
+        <location filename="../chat_actions.py"/>
         <location filename="../chat_bubbles_items.py"/>
         <location filename="../chat_bubbles_transfer.py"/>
         <source>Gửi lại</source>
@@ -299,9 +354,11 @@
         <translation>HH:mm</translation>
     </message>
     <message>
+        <location filename="../chat_actions.py"/>
         <location filename="../chat_bubbles_items.py"/>
         <location filename="../chat_bubbles_transfer.py"/>
         <location filename="../device_panel.py"/>
+        <location filename="../file_preview.py"/>
         <location filename="../thumbnails.py"/>
         <source>Hiện trong thư mục</source>
         <translation>Show in folder</translation>
@@ -325,6 +382,16 @@
         <location filename="../chat_actions.py"/>
         <source>Không mở được thư mục {path}. Thư mục có thể đã bị xóa, đổi tên hay nằm trên ổ đã rút ra.</source>
         <translation>Couldn't open the folder {path}. It may have been deleted, renamed, or be on a drive that was removed.</translation>
+    </message>
+    <message>
+        <location filename="../file_preview.py"/>
+        <source>Không xem trước trực tiếp được định dạng tệp này.</source>
+        <translation>Cannot preview this file format directly.</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Không xem trước được video.</source>
+        <translation>Unable to preview video.</translation>
     </message>
     <message>
         <location filename="../thumbnails.py"/>
@@ -373,8 +440,19 @@
         <translation>Open Settings</translation>
     </message>
     <message>
+        <location filename="../file_preview.py"/>
+        <source>Mở bằng ứng dụng</source>
+        <translation>Open with app</translation>
+    </message>
+    <message>
+        <location filename="../file_preview.py"/>
+        <source>Mở bằng ứng dụng mặc định</source>
+        <translation>Open with default app</translation>
+    </message>
+    <message>
         <location filename="../chat_bubbles_items.py"/>
         <location filename="../chat_bubbles_transfer.py"/>
+        <location filename="../file_preview.py"/>
         <location filename="../thumbnails.py"/>
         <source>Mở file</source>
         <translation>Open file</translation>
@@ -413,12 +491,19 @@
         <translation>Type a message…</translation>
     </message>
     <message>
+        <location filename="../file_preview.py"/>
+        <location filename="../thumbnails.py"/>
+        <source>Phát video</source>
+        <translation>Play video</translation>
+    </message>
+    <message>
         <location filename="../thumbnails.py"/>
         <source>Phóng to</source>
         <translation>Zoom in</translation>
     </message>
     <message>
         <location filename="../chat_bubbles_items.py"/>
+        <location filename="../file_preview.py"/>
         <source>Sao chép</source>
         <translation>Copy</translation>
     </message>
@@ -487,6 +572,11 @@
         <source>Thông tin máy</source>
         <translation>Device info</translation>
     </message>
+    <message>
+        <location filename="../chat_actions.py"/>
+        <source>Thư mục</source>
+        <translation>Folder</translation>
+    </message>
     <message numerus="yes">
         <location filename="../chat_actions.py"/>
         <location filename="../main_window.py"/>
@@ -532,9 +622,19 @@
         <translation>Full screen</translation>
     </message>
     <message>
+        <location filename="../file_preview.py"/>
+        <source>Trang chiếu {index}</source>
+        <translation>Slide {index}</translation>
+    </message>
+    <message>
         <location filename="../chat_actions.py"/>
         <source>Trực tuyến</source>
         <translation>Online</translation>
+    </message>
+    <message>
+        <location filename="../file_preview.py"/>
+        <source>Tài liệu trống.</source>
+        <translation>Empty document.</translation>
     </message>
     <message>
         <location filename="../chat_bubbles_base.py"/>
@@ -592,8 +692,20 @@
         </translation>
     </message>
     <message>
+        <location filename="../chat_bubbles_items.py"/>
+        <location filename="../chat_bubbles_transfer.py"/>
+        <source>Xem chi tiết tệp</source>
+        <translation>View file details</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Xem video</source>
+        <translation>View video</translation>
+    </message>
+    <message>
         <location filename="../chat_bubbles_base.py"/>
         <location filename="../device_panel.py"/>
+        <location filename="../file_preview.py"/>
         <location filename="../thumbnails.py"/>
         <source>Xem ảnh</source>
         <translation>View photo</translation>
@@ -688,7 +800,13 @@
         <translation>Queued to send once back online</translation>
     </message>
     <message>
+        <location filename="../file_preview.py"/>
+        <source>Đang đọc nội dung tệp…</source>
+        <translation>Reading file content…</translation>
+    </message>
+    <message>
         <location filename="../chat_bubbles_items.py"/>
+        <location filename="../file_preview.py"/>
         <source>Đã chép</source>
         <translation>Copied</translation>
     </message>
@@ -711,6 +829,7 @@
     </message>
     <message>
         <location filename="../chat_bubbles_base.py"/>
+        <location filename="../file_preview.py"/>
         <source>Đóng</source>
         <translation>Close</translation>
     </message>
@@ -724,6 +843,11 @@
         <location filename="../thumbnails.py"/>
         <source>Đường dẫn</source>
         <translation>Path</translation>
+    </message>
+    <message>
+        <location filename="../file_preview.py"/>
+        <source>Đọc tệp</source>
+        <translation>Read file</translation>
     </message>
     <message>
         <location filename="../chat_chrome.py"/>
@@ -4929,8 +5053,23 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Bỏ tệp</source>
+        <translation>Remove file</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Bỏ {name} khỏi danh sách chia sẻ</source>
         <translation>Remove {name} from shared list</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Chi tiết tệp chia sẻ</source>
+        <translation>Shared file details</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Chi tiết tệp đã nhận</source>
+        <translation>Received file details</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -5026,6 +5165,22 @@
         <location filename="../web_guest_page.py"/>
         <source>Còn {mm}:{ss}</source>
         <translation>{mm}:{ss} left</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../web_guest_page.py"/>
+        <source>Danh sách tệp chia sẻ (%n)</source>
+        <translation>
+            <numerusform>Shared file (%n)</numerusform>
+            <numerusform>Shared files (%n)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../web_guest_page.py"/>
+        <source>Danh sách tệp đã nhận (%n)</source>
+        <translation>
+            <numerusform>Received file (%n)</numerusform>
+            <numerusform>Received files (%n)</numerusform>
+        </translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -5149,6 +5304,11 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Phát video</source>
+        <translation>Play video</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Phòng thu tệp</source>
         <translation>Drop-only room</translation>
     </message>
@@ -5211,11 +5371,6 @@ then drop files or type a message below</translation>
             <numerusform>Device (%n)</numerusform>
             <numerusform>Devices (%n)</numerusform>
         </translation>
-    </message>
-    <message>
-        <location filename="../web_guest_page.py"/>
-        <source>Thu gọn</source>
-        <translation>Collapse</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -5314,6 +5469,11 @@ then drop files or type a message below</translation>
         <location filename="../web_guest_page.py"/>
         <source>Văn bản gửi sang trình duyệt</source>
         <translation>Text sent to browser</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Xem chi tiết tệp</source>
+        <translation>View file details</translation>
     </message>
     <message numerus="yes">
         <location filename="../web_guest_page.py"/>
@@ -5444,6 +5604,11 @@ then drop files or type a message below</translation>
         <location filename="../web_guest_page.py"/>
         <source>Đóng &amp; mở thư mục</source>
         <translation>Close &amp; open folder</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Đọc tệp</source>
+        <translation>Read file</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>

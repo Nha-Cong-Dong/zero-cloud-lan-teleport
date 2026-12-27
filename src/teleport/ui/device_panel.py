@@ -47,10 +47,11 @@ from shiboken6 import isValid
 from teleport.ui import icons, motion, texts, theme
 from teleport.ui.buttons import ButtonLevels
 from teleport.ui.chat_bubbles_base import paint_cover_thumb
-from teleport.ui.thumbnails import ThumbnailLoader
+from teleport.ui.file_preview import file_type_pixmap
+from teleport.ui.thumbnails import ThumbnailLoader, is_video_thumbnailable
 from teleport.ui.widgets import AvatarKind, DeviceAvatar, Presence, ToggleSwitch, safe_tooltip
 
-PANEL_WIDTH = 268
+PANEL_WIDTH = 284
 _HEADER_AVATAR = 60
 _CIRCLE_SIZE = 38
 _ACTION_ICON_SIZE = 18
@@ -255,9 +256,11 @@ class _PanelActionRow(QAbstractButton):
         parent: QWidget | None = None,
         *,
         danger: bool = False,
+        file_name: str | None = None,
     ) -> None:
         super().__init__(parent)
         self._icon_name = icon_name
+        self._file_name = file_name
         self._danger = danger
         self._levels = ButtonLevels(self)
         self.setObjectName(object_name)
@@ -315,7 +318,15 @@ class _PanelActionRow(QAbstractButton):
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRoundedRect(rect, theme.RADIUS_CONTROL, theme.RADIUS_CONTROL)
             fg = t.danger if self._danger else (t.text if self.isEnabled() else t.text_muted)
-            pix = icons.pixmap(self._icon_name, _ASSET_ICON_SIZE, fg, self.devicePixelRatioF())
+            if self._file_name:
+                pix = file_type_pixmap(
+                    self._file_name,
+                    size=20,
+                    tokens=t,
+                    dpr=float(self.devicePixelRatioF() or 1.0),
+                )
+            else:
+                pix = icons.pixmap(self._icon_name, _ASSET_ICON_SIZE, fg, self.devicePixelRatioF())
             iy = (self.height() - _ACTION_ICON_SIZE) / 2
             painter.drawPixmap(
                 QRectF(10.0, iy, _ACTION_ICON_SIZE, _ACTION_ICON_SIZE),
@@ -495,6 +506,7 @@ class _SharedPhotoTile(QAbstractButton):
         super().__init__(parent)
         self.setObjectName("sharedPhotoTile")
         self.path = path
+        self._is_video = is_video_thumbnailable(path)
         self._pixmap: QPixmap | None = None
         self._hovered = False
         self.setFixedSize(self.TILE_SIZE, self.TILE_SIZE)
@@ -544,7 +556,15 @@ class _SharedPhotoTile(QAbstractButton):
         painter = QPainter(self)
         try:
             rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-            paint_cover_thumb(painter, rect, self._pixmap, t, radius=10.0, fallback_icon="image")
+            paint_cover_thumb(
+                painter,
+                rect,
+                self._pixmap,
+                t,
+                radius=10.0,
+                fallback_icon="image",
+                is_video=self._is_video,
+            )
             if self._hovered or theme.shows_focus_ring(self):
                 dark = theme.is_dark_palette(QApplication.palette())
                 pen_col = theme.focus_ring_color(dark) if theme.shows_focus_ring(self) else t.accent_strong
@@ -650,7 +670,7 @@ class DeviceInfoPanel(QFrame):
         self.prefs_section = _AccordionSection("devicePanelPrefs", inner, expanded=True)
         clip_row_w = QWidget(self.prefs_section.body)
         clip_row = QHBoxLayout(clip_row_w)
-        clip_row.setContentsMargins(10, 4, 8, 4)
+        clip_row.setContentsMargins(10, 4, 12, 4)
         clip_row.setSpacing(theme.SPACING[1])
         self.clip_switch_label = _plain_label("", clip_row_w)
         self.clipboard_switch = ToggleSwitch(clip_row_w)
@@ -662,7 +682,7 @@ class DeviceInfoPanel(QFrame):
 
         auto_row_w = QWidget(self.prefs_section.body)
         auto_row = QHBoxLayout(auto_row_w)
-        auto_row.setContentsMargins(10, 4, 8, 4)
+        auto_row.setContentsMargins(10, 4, 12, 4)
         auto_row.setSpacing(theme.SPACING[1])
         self.auto_switch_label = _plain_label("", auto_row_w)
         self.auto_accept_switch = ToggleSwitch(auto_row_w)
@@ -674,7 +694,7 @@ class DeviceInfoPanel(QFrame):
 
         bubble_row_w = QWidget(self.prefs_section.body)
         bubble_row = QHBoxLayout(bubble_row_w)
-        bubble_row.setContentsMargins(10, 4, 8, 4)
+        bubble_row.setContentsMargins(10, 4, 12, 4)
         bubble_row.setSpacing(theme.SPACING[1])
         self.bubble_switch_label = _plain_label("", bubble_row_w)
         self.floating_bubble_switch = ToggleSwitch(bubble_row_w)
@@ -866,9 +886,17 @@ class DeviceInfoPanel(QFrame):
                 normalized.append((item[0], float(item[1])))
             else:
                 normalized.append((item, 0.0))
+        files_list = list(files)
+        links_list = list(links)
+        if (
+            normalized == self._shared_photos
+            and files_list == self._shared_files
+            and links_list == self._shared_links
+        ):
+            return
         self._shared_photos = normalized
-        self._shared_files = list(files)
-        self._shared_links = list(links)
+        self._shared_files = files_list
+        self._shared_links = links_list
         self._rebuild_shared_media()
 
     def _select_shared_tab(self, tab_key: str) -> None:
@@ -913,7 +941,12 @@ class DeviceInfoPanel(QFrame):
                 self.media_list_layout.addWidget(lbl)
             else:
                 for name, path in self._shared_files[:12]:
-                    row = _PanelActionRow("document", "sharedFileRow", self.media_list_host)
+                    row = _PanelActionRow(
+                        "document",
+                        "sharedFileRow",
+                        self.media_list_host,
+                        file_name=name,
+                    )
                     row.set_label(texts.file_label(name))
                     if path is not None:
                         row.clicked.connect(lambda _c=False, fp=path: self.shared_file_clicked.emit(fp))

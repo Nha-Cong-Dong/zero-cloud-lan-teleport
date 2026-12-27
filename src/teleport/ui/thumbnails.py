@@ -9,7 +9,9 @@ mục gần nhất theo LRU.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import os
+import sys
 import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
@@ -66,13 +68,14 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from teleport.core.doc_preview import VIDEO_EXTENSIONS as VIDEO_THUMB_EXTENSIONS
 from teleport.ui import icons, motion, texts, theme
 from teleport.ui.buttons import AnimatedButton
 from teleport.ui.widgets import IconButton, safe_tooltip
 
 THUMB_EXTENSIONS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico"})
 THUMB_MAX_FILE_BYTES = 25 * 1024 * 1024  # 25 MiB: tránh tốn RAM với ảnh RAW/PNG khổng lồ
-THUMB_CACHE_LIMIT = 32
+THUMB_CACHE_LIMIT = 48
 THUMB_DEFAULT_SIZE = 72
 _ZOOM_MIN = 0.25
 _ZOOM_MAX = 5.0
@@ -89,8 +92,248 @@ def is_thumbnailable(path: Path | str | None) -> bool:
     return suffix in THUMB_EXTENSIONS
 
 
+def is_video_thumbnailable(path: Path | str | None) -> bool:
+    """True nếu đường dẫn mang đuôi video có thể trích khung hình đại diện."""
+    if not path:
+        return False
+    suffix = Path(os.fspath(path)).suffix.lower()
+    return suffix in VIDEO_THUMB_EXTENSIONS
+
+
+def is_visual_media(path: Path | str | None) -> bool:
+    """True nếu là ảnh hoặc video hiển thị được dạng khung hình thu nhỏ."""
+    return is_thumbnailable(path) or is_video_thumbnailable(path)
+
+
+def paint_video_play_badge(painter: QPainter, rect: QRectF, *, compact: bool = False) -> None:
+    """Vẽ nút phát hình tròn bán trong suốt và tam giác nét gọn ở giữa khung hình video."""
+    side = min(rect.width(), rect.height())
+    diameter = max(24.0, min(44.0 if not compact else 32.0, side * (0.34 if not compact else 0.36)))
+    cx = rect.center().x()
+    cy = rect.center().y()
+    badge_rect = QRectF(cx - diameter / 2.0, cy - diameter / 2.0, diameter, diameter)
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setPen(QPen(theme.VIDEO_BADGE_BORDER, 1.4))
+    painter.setBrush(theme.VIDEO_BADGE_BG)
+    painter.drawEllipse(badge_rect)
+    tri_r = diameter * 0.22
+    from PySide6.QtCore import QPointF
+
+    tri = QPainterPath()
+    tri.moveTo(QPointF(cx - tri_r * 0.62, cy - tri_r * 0.92))
+    tri.lineTo(QPointF(cx + tri_r * 1.05, cy))
+    tri.lineTo(QPointF(cx - tri_r * 0.62, cy + tri_r * 0.92))
+    tri.closeSubpath()
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(theme.VIDEO_BADGE_FG)
+    painter.drawPath(tri)
+    painter.restore()
+
+
+def _make_video_fallback_poster(pixel_size: int) -> QImage:
+    """Ảnh nền đại diện tối giản khi hệ điều hành không trích được khung hình video."""
+    w = max(96, min(640, int(pixel_size)))
+    h = max(64, round(w * 0.62))
+    img = QImage(w, h, QImage.Format.Format_ARGB32)
+    img.fill(theme.VIDEO_SURFACE_BG)
+    painter = QPainter(img)
+    try:
+        from PySide6.QtGui import QLinearGradient
+
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        grad = QLinearGradient(0.0, 0.0, float(w), float(h))
+        grad.setColorAt(0.0, theme.VIDEO_POSTER_TOP)
+        grad.setColorAt(1.0, theme.VIDEO_POSTER_BOTTOM)
+        painter.fillRect(0, 0, w, h, grad)
+    finally:
+        painter.end()
+    return img
+
+
+def _decode_video_thumbnail_win32(path: Path, pixel_size: int) -> QImage | None:
+    """Trích khung hình video bằng `IShellItemImageFactory` gốc của Windows (không cần ffmpeg)."""
+    if sys.platform != "win32":
+        return None
+
+    class _GUID(ctypes.Structure):
+        _fields_ = [
+            ("Data1", ctypes.c_uint32),
+            ("Data2", ctypes.c_uint16),
+            ("Data3", ctypes.c_uint16),
+            ("Data4", ctypes.c_ubyte * 8),
+        ]
+
+    class _SIZE(ctypes.Structure):
+        _fields_ = [("cx", ctypes.c_long), ("cy", ctypes.c_long)]
+
+    class _BITMAP(ctypes.Structure):
+        _fields_ = [
+            ("bmType", ctypes.c_long),
+            ("bmWidth", ctypes.c_long),
+            ("bmHeight", ctypes.c_long),
+            ("bmWidthBytes", ctypes.c_long),
+            ("bmPlanes", ctypes.c_uint16),
+            ("bmBitsPixel", ctypes.c_uint16),
+            ("bmBits", ctypes.c_void_p),
+        ]
+
+    class _BITMAPINFOHEADER(ctypes.Structure):
+        _fields_ = [
+            ("biSize", ctypes.c_uint32),
+            ("biWidth", ctypes.c_long),
+            ("biHeight", ctypes.c_long),
+            ("biPlanes", ctypes.c_uint16),
+            ("biBitCount", ctypes.c_uint16),
+            ("biCompression", ctypes.c_uint32),
+            ("biSizeImage", ctypes.c_uint32),
+            ("biXPelsPerMeter", ctypes.c_long),
+            ("biYPelsPerMeter", ctypes.c_long),
+            ("biClrUsed", ctypes.c_uint32),
+            ("biClrImportant", ctypes.c_uint32),
+        ]
+
+    iid_factory = _GUID(
+        0xBCC18B79,
+        0xBA16,
+        0x442F,
+        (ctypes.c_ubyte * 8)(0x80, 0xC4, 0x8A, 0x59, 0xC3, 0x0C, 0x46, 0x3B),
+    )
+    ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+
+    ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    ole32.CoInitializeEx.restype = ctypes.c_long
+    ole32.CoUninitialize.argtypes = []
+    ole32.CoUninitialize.restype = None
+
+    shell32.SHCreateItemFromParsingName.argtypes = [
+        ctypes.c_wchar_p,
+        ctypes.c_void_p,
+        ctypes.POINTER(_GUID),
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    shell32.SHCreateItemFromParsingName.restype = ctypes.c_long
+
+    gdi32.GetObjectW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    gdi32.GetObjectW.restype = ctypes.c_int
+    gdi32.GetDIBits.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_uint,
+        ctypes.c_uint,
+        ctypes.c_void_p,
+        ctypes.POINTER(_BITMAPINFOHEADER),
+        ctypes.c_uint,
+    ]
+    gdi32.GetDIBits.restype = ctypes.c_int
+    gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
+    gdi32.DeleteObject.restype = ctypes.c_int
+    user32.GetDC.argtypes = [ctypes.c_void_p]
+    user32.GetDC.restype = ctypes.c_void_p
+    user32.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    user32.ReleaseDC.restype = ctypes.c_int
+
+    hr_co = ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
+    co_inited = hr_co in (0, 1)
+    if hr_co not in (0, 1, -2147417850):  # S_OK, S_FALSE, RPC_E_CHANGED_MODE
+        return None
+
+    item_ptr = ctypes.c_void_p()
+    hbitmap = ctypes.c_void_p()
+    try:
+        hr = shell32.SHCreateItemFromParsingName(
+            os.fspath(path),
+            None,
+            ctypes.byref(iid_factory),
+            ctypes.byref(item_ptr),
+        )
+        if hr < 0 or not item_ptr.value:
+            return None
+        vtbl = ctypes.cast(item_ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        # IUnknown: 0=QueryInterface, 1=AddRef, 2=Release; IShellItemImageFactory: 3=GetImage
+        get_image_fn = ctypes.WINFUNCTYPE(
+            ctypes.c_long,
+            ctypes.c_void_p,
+            _SIZE,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_void_p),
+        )(vtbl[3])
+        side = max(64, min(1024, int(pixel_size)))
+        # SIIGBF_THUMBNAILONLY (0x08) | SIIGBF_BIGGERSIZEOK (0x01)
+        hr_img = get_image_fn(item_ptr, _SIZE(side, side), 0x09, ctypes.byref(hbitmap))
+        if hr_img < 0 or not hbitmap.value:
+            return None
+        bmp = _BITMAP()
+        if not gdi32.GetObjectW(hbitmap, ctypes.sizeof(bmp), ctypes.byref(bmp)):
+            return None
+        bw, bh = int(bmp.bmWidth), abs(int(bmp.bmHeight))
+        if bw <= 0 or bh <= 0 or bw > 4096 or bh > 4096:
+            return None
+        bmi = _BITMAPINFOHEADER()
+        bmi.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+        bmi.biWidth = bw
+        bmi.biHeight = -bh  # top-down DIB
+        bmi.biPlanes = 1
+        bmi.biBitCount = 32
+        bmi.biCompression = 0  # BI_RGB
+        buf = (ctypes.c_ubyte * (bw * bh * 4))()
+        hdc = user32.GetDC(None)
+        try:
+            lines = gdi32.GetDIBits(hdc, hbitmap, 0, bh, buf, ctypes.byref(bmi), 0)
+        finally:
+            if hdc:
+                user32.ReleaseDC(None, hdc)
+        if lines <= 0:
+            return None
+        raw_bytes = bytes(buf)
+        qimg = QImage(raw_bytes, bw, bh, bw * 4, QImage.Format.Format_ARGB32).copy()
+        if qimg.isNull():
+            return None
+        if qimg.width() > side or qimg.height() > side:
+            qimg = qimg.scaled(
+                side,
+                side,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        return qimg
+    except Exception:
+        return None
+    finally:
+        if hbitmap.value:
+            with contextlib.suppress(Exception):
+                gdi32.DeleteObject(hbitmap)
+        if item_ptr.value:
+            with contextlib.suppress(Exception):
+                vtbl_r = ctypes.cast(item_ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+                release_fn = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl_r[2])
+                release_fn(item_ptr)
+        if co_inited:
+            with contextlib.suppress(Exception):
+                ole32.CoUninitialize()
+
+
+def _decode_video_thumbnail(path: Path, pixel_size: int) -> QImage | None:
+    """Trích ảnh đại diện video; nếu OS không có codec thì trả poster tối giản sạch sẽ."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    if stat.st_size <= 0:
+        return None
+    img = _decode_video_thumbnail_win32(path, pixel_size)
+    if img is not None and not img.isNull():
+        return img
+    return _make_video_fallback_poster(pixel_size)
+
+
 def _decode_scaled(path: Path, pixel_size: int) -> QImage | None:
-    """Giải mã ảnh thu gọn ngay ở mức `QImageReader` trên thread nền (trả None nếu lỗi/quá lớn)."""
+    """Giải mã ảnh thu gọn ngay ở mức `QImageReader` hoặc trích khung hình video trên thread nền."""
+    if is_video_thumbnailable(path):
+        return _decode_video_thumbnail(path, pixel_size)
     try:
         stat = path.stat()
     except OSError:
@@ -192,8 +435,8 @@ class ThumbnailLoader(QObject):
         size: int = THUMB_DEFAULT_SIZE,
         dpr: float = 1.0,
     ) -> None:
-        """Yêu cầu ảnh thu nhỏ; gọi `callback(QPixmap)` ngay nếu có sẵn trong đệm, ngược lại nạp nền."""
-        if self._bridge.closing or not _enabled or not path.is_absolute() or not is_thumbnailable(path):
+        """Yêu cầu ảnh thu nhỏ (ảnh hoặc video); trả ngay nếu có sẵn trong đệm, ngược lại nạp nền."""
+        if self._bridge.closing or not _enabled or not path.is_absolute() or not is_visual_media(path):
             return
         norm_dpr = round(max(1.0, dpr), 2)
         key = (os.fspath(path), size, norm_dpr)
@@ -311,6 +554,7 @@ class _AlbumGridTile(QWidget):
         self.setToolTip(safe_tooltip(path.name))
         self.setAccessibleName(path.name)
         self._pixmap = pixmap if not pixmap.isNull() else None
+        self._is_video = is_video_thumbnailable(path)
         self._hovered = False
         self._deletable = deletable
 
@@ -374,10 +618,12 @@ class _AlbumGridTile(QWidget):
                     painter.drawPixmap(QRectF(dx, dy, dw, dh), self._pixmap, QRectF(self._pixmap.rect()))
                 painter.restore()
             else:
-                ico = icons.pixmap("image", 24, t.text_muted)
+                ico = icons.pixmap("video" if self._is_video else "image", 24, t.text_muted)
                 ix = rect.x() + (rect.width() - 24) / 2.0
                 iy = rect.y() + (rect.height() - 24) / 2.0
                 painter.drawPixmap(int(ix), int(iy), ico)
+            if self._is_video:
+                paint_video_play_badge(painter, rect, compact=True)
             if self._hovered:
                 painter.setPen(QPen(t.accent_strong, 2.0))
             else:
@@ -624,6 +870,14 @@ class QuickPreviewDialog(QDialog):
         self._grid_layout.setSpacing(theme.SPACING[2])
         self.grid_scroll.setWidget(self._grid_container)
         self._grid_built = False
+        self._grid_cols = 0
+
+        self.play_video_button = AnimatedButton(t("Chat", "Phát video"), self.scroll_area, primary=True)
+        self.play_video_button.setObjectName("quickPreviewPlayVideoBtn")
+        self.play_video_button.setProperty(theme.PRIMARY_PROPERTY, True)
+        self.play_video_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.play_video_button.clicked.connect(self._handle_open)
+        self.play_video_button.setVisible(False)
 
         self.view_stack = QStackedWidget(self)
         self.view_stack.setObjectName("quickPreviewStack")
@@ -659,6 +913,9 @@ class QuickPreviewDialog(QDialog):
 
     @staticmethod
     def _load_source(path: Path) -> QPixmap:
+        if is_video_thumbnailable(path):
+            img = _decode_video_thumbnail(path, 960)
+            return QPixmap.fromImage(img) if img is not None and not img.isNull() else QPixmap()
         reader = QImageReader(os.fspath(path))
         reader.setAutoTransform(True)
         img = reader.read()
@@ -718,10 +975,12 @@ class QuickPreviewDialog(QDialog):
 
     def _sync_current_image(self) -> None:
         t = QCoreApplication.translate
+        is_vid = is_video_thumbnailable(self._path)
+        base_title = t("Chat", "Xem video") if is_vid else t("Chat", "Xem ảnh")
         if len(self._paths) > 1:
-            self.setWindowTitle(f"{t('Chat', 'Xem ảnh')} ({self._index + 1} / {len(self._paths)})")
+            self.setWindowTitle(f"{base_title} ({self._index + 1} / {len(self._paths)})")
         else:
-            self.setWindowTitle(t("Chat", "Xem ảnh"))
+            self.setWindowTitle(base_title)
         self.name_label.setText(texts.file_label(self._path.name))
         has_image = not self._source.isNull()
         self.scroll_area.setWidgetResizable(not has_image)
@@ -730,19 +989,26 @@ class QuickPreviewDialog(QDialog):
             self.image_label.setProperty(theme.TONE_PROPERTY, None)
         else:
             self.image_label.setPixmap(QPixmap())
-            self.image_label.setText(t("Chat", "Không xem trước được ảnh."))
+            self.image_label.setText(
+                t("Chat", "Không xem trước được video.") if is_vid else t("Chat", "Không xem trước được ảnh.")
+            )
             self.image_label.setProperty(theme.TONE_PROPERTY, "muted")
 
-        for w in (
-            self.rotate_button,
-            self.copy_button,
+        for btn in (self.rotate_button, self.copy_button):
+            btn.setVisible(has_image and not is_vid)
+        for ctrl in (
             self.zoom_reset_button,
             self.zoom_out_button,
             self.zoom_slider,
             self.zoom_in_button,
             self.fullscreen_button,
         ):
-            w.setVisible(has_image)
+            ctrl.setVisible(has_image)
+        self.play_video_button.setVisible(is_vid and self._on_open is not None)
+        if is_vid:
+            tok = theme.tokens_for(self)
+            self.play_video_button.setIcon(icons.icon("play", 20, tok.accent_text, tok.text_muted))
+            self.play_video_button.adjustSize()
         self.reveal_button.setVisible(self._on_reveal is not None)
         self.open_button.setVisible(self._on_open is not None)
 
@@ -757,16 +1023,30 @@ class QuickPreviewDialog(QDialog):
         self._update_pixmap()
         self._position_nav_buttons()
 
-    def _populate_album_grid(self) -> None:
-        if self._grid_built:
+    def _album_grid_columns(self) -> int:
+        tile_w = 176
+        spacing = self._grid_layout.horizontalSpacing()
+        if spacing < 0:
+            spacing = theme.SPACING[2]
+        m = self._grid_layout.contentsMargins()
+        vp_w = self.grid_scroll.viewport().width()
+        if vp_w < tile_w + m.left() + m.right():
+            vp_w = max(self.width() - 48, tile_w + m.left() + m.right())
+        avail = max(tile_w, vp_w - m.left() - m.right() - 16)
+        fit = max(2, (avail + spacing) // (tile_w + spacing))
+        return max(2, min(6, len(self._paths), fit))
+
+    def _populate_album_grid(self, *, force: bool = False) -> None:
+        cols = self._album_grid_columns()
+        if self._grid_built and not force and cols == self._grid_cols:
             return
         self._grid_built = True
+        self._grid_cols = cols
         while self._grid_layout.count():
             item = self._grid_layout.takeAt(0)
             w = item.widget() if item is not None else None
             if w is not None:
                 w.deleteLater()
-        cols = min(6, len(self._paths)) if len(self._paths) >= 5 else max(2, len(self._paths))
         tile_w, tile_h = 176, 196
         deletable = self._on_delete is not None
         for idx, p in enumerate(self._paths):
@@ -778,7 +1058,10 @@ class QuickPreviewDialog(QDialog):
             if deletable:
                 tile.delete_requested.connect(lambda path=p: self._delete_path(path))
             self._grid_layout.addWidget(tile, idx // cols, idx % cols)
-        self._grid_layout.setRowStretch((len(self._paths) + cols - 1) // cols, 1)
+        rows = (len(self._paths) + cols - 1) // cols
+        for r in range(rows):
+            self._grid_layout.setRowStretch(r, 0)
+        self._grid_layout.setRowStretch(rows, 1)
 
     def _handle_delete_current(self) -> None:
         self._delete_path(self._path)
@@ -813,6 +1096,9 @@ class QuickPreviewDialog(QDialog):
 
     @staticmethod
     def _load_grid_thumb(path: Path, width: int, height: int) -> QPixmap:
+        if is_video_thumbnailable(path):
+            img = _decode_video_thumbnail(path, max(width, height))
+            return QPixmap.fromImage(img) if img is not None and not img.isNull() else QPixmap()
         reader = QImageReader(os.fspath(path))
         reader.setAutoTransform(True)
         raw = reader.size()
@@ -935,11 +1221,17 @@ class QuickPreviewDialog(QDialog):
         self.info_details_label.setText("\n".join(lines))
 
     def _position_nav_buttons(self) -> None:
-        if len(self._paths) <= 1:
-            return
         vp = self.scroll_area.viewport().geometry()
         if vp.width() <= 0 or vp.height() <= 0:
             vp = self.scroll_area.rect()
+        if not self.play_video_button.isHidden():
+            self.play_video_button.adjustSize()
+            px = vp.left() + max(8, (vp.width() - self.play_video_button.width()) // 2)
+            py = vp.top() + max(8, (vp.height() - self.play_video_button.height()) // 2)
+            self.play_video_button.move(px, py)
+            self.play_video_button.raise_()
+        if len(self._paths) <= 1:
+            return
         margin = 14
         y_prev = vp.top() + max(8, (vp.height() - self.prev_button.height()) // 2)
         y_next = vp.top() + max(8, (vp.height() - self.next_button.height()) // 2)
@@ -1145,6 +1437,8 @@ class QuickPreviewDialog(QDialog):
         if getattr(self, "_ready", False):
             self._update_pixmap()
             self._position_nav_buttons()
+            if self.view_stack.currentIndex() == 1 and len(self._paths) > 1:
+                self._populate_album_grid()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
