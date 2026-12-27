@@ -490,7 +490,7 @@ class DocumentPreviewDialog(QDialog):
             ]
             plain_chunks = []
             for sl in preview_obj.slides:
-                hdr = texts.fill(t("Chat", "Trang chiếu {n}"), n=str(sl.index))
+                hdr = texts.fill(t("Chat", "Trang chiếu {index}"), index=str(sl.index))
                 body_lines = "".join(f"<p style='margin:3px 0;'>{html.escape(line)}</p>" for line in sl.lines)
                 if not body_lines:
                     body_lines = (

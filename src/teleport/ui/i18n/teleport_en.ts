@@ -623,8 +623,8 @@
     </message>
     <message>
         <location filename="../file_preview.py"/>
-        <source>Trang chiếu {n}</source>
-        <translation>Slide {n}</translation>
+        <source>Trang chiếu {index}</source>
+        <translation>Slide {index}</translation>
     </message>
     <message>
         <location filename="../chat_actions.py"/>

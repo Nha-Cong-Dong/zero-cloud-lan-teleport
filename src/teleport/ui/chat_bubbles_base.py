@@ -647,7 +647,7 @@ def paint_cover_thumb(
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
     clip = QPainterPath()
     clip.addRoundedRect(rect, radius, radius)
-    painter.fillPath(clip, QColor(34, 33, 30) if is_video else tokens.surface)
+    painter.fillPath(clip, theme.VIDEO_SURFACE_BG if is_video else tokens.surface)
     if pixmap is not None and not pixmap.isNull():
         painter.save()
         painter.setClipPath(clip)

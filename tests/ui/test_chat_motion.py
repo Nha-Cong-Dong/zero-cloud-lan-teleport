@@ -1311,13 +1311,25 @@ def test_t18_geometry_unchanged(h, qtbot):
     container = wrapper_of(out).parentWidget()
     assert container.objectName() == "chatThreadContent"
     width = container.width()
+
+    def _expected_bubble_max(b) -> int:
+        row_w = b.parentWidget().width()
+        card_cap = round(row_w * BUBBLE_MAX_RATIO)
+        extra = b.side_actions_extra_width()
+        return min(row_w, card_cap + extra) if extra > 0 else card_cap
+
     qtbot.waitUntil(
-        lambda: out.maximumWidth() == round(out.parentWidget().width() * BUBBLE_MAX_RATIO), timeout=2000
+        lambda: (
+            out._card.maximumWidth() == round(out.parentWidget().width() * BUBBLE_MAX_RATIO)
+            and out.maximumWidth() == _expected_bubble_max(out)
+        ),
+        timeout=2000,
     )
     for b in (out, inc):
         row = b.parentWidget()
         assert row.width() == width - 2 * margin
-        assert b.maximumWidth() == round(row.width() * BUBBLE_MAX_RATIO)
+        assert b._card.maximumWidth() == round(row.width() * BUBBLE_MAX_RATIO)
+        assert b.maximumWidth() == _expected_bubble_max(b)
     out_right = out.mapTo(container, out.rect().topLeft()).x() + out.width()
     assert abs(out_right - (width - margin)) <= 1, (out_right, width)
     assert inc.mapTo(container, inc.rect().topLeft()).x() == margin

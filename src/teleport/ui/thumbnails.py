@@ -114,8 +114,8 @@ def paint_video_play_badge(painter: QPainter, rect: QRectF, *, compact: bool = F
     badge_rect = QRectF(cx - diameter / 2.0, cy - diameter / 2.0, diameter, diameter)
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setPen(QPen(QColor(255, 255, 255, 210), 1.4))
-    painter.setBrush(QColor(18, 17, 15, 168))
+    painter.setPen(QPen(theme.VIDEO_BADGE_BORDER, 1.4))
+    painter.setBrush(theme.VIDEO_BADGE_BG)
     painter.drawEllipse(badge_rect)
     tri_r = diameter * 0.22
     from PySide6.QtCore import QPointF
@@ -126,7 +126,7 @@ def paint_video_play_badge(painter: QPainter, rect: QRectF, *, compact: bool = F
     tri.lineTo(QPointF(cx - tri_r * 0.62, cy + tri_r * 0.92))
     tri.closeSubpath()
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(255, 255, 255, 245))
+    painter.setBrush(theme.VIDEO_BADGE_FG)
     painter.drawPath(tri)
     painter.restore()
 
@@ -136,15 +136,15 @@ def _make_video_fallback_poster(pixel_size: int) -> QImage:
     w = max(96, min(640, int(pixel_size)))
     h = max(64, round(w * 0.62))
     img = QImage(w, h, QImage.Format.Format_ARGB32)
-    img.fill(QColor(34, 33, 30))
+    img.fill(theme.VIDEO_SURFACE_BG)
     painter = QPainter(img)
     try:
         from PySide6.QtGui import QLinearGradient
 
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         grad = QLinearGradient(0.0, 0.0, float(w), float(h))
-        grad.setColorAt(0.0, QColor(48, 45, 41))
-        grad.setColorAt(1.0, QColor(24, 23, 21))
+        grad.setColorAt(0.0, theme.VIDEO_POSTER_TOP)
+        grad.setColorAt(1.0, theme.VIDEO_POSTER_BOTTOM)
         painter.fillRect(0, 0, w, h, grad)
     finally:
         painter.end()

@@ -221,6 +221,14 @@ _FOCUS_FILTER_PROPERTY = "teleport_theme_focus_filter"
 MICA_TINT_ALPHA = 178  # ≈ 0,70: alpha lớp màu `sidebar` phủ trên Mica
 MICA_RANGE: dict[bool, tuple[int, int]] = {False: (0xE0, 0xFF), True: (0x10, 0x40)}  # mức xám Mica giả định
 
+# Màu lớp phủ nút phát và nền poster đại diện video (gom tại theme.py theo quy chuẩn A6)
+VIDEO_SURFACE_BG = QColor(34, 33, 30)
+VIDEO_POSTER_TOP = QColor(48, 45, 41)
+VIDEO_POSTER_BOTTOM = QColor(24, 23, 21)
+VIDEO_BADGE_BG = QColor(18, 17, 15, 168)
+VIDEO_BADGE_BORDER = QColor(255, 255, 255, 210)
+VIDEO_BADGE_FG = QColor(255, 255, 255, 245)
+
 _Role = QPalette.ColorRole
 _Group = QPalette.ColorGroup
 
@@ -1090,11 +1098,6 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
             f" background-color: {pal.color(_Group.Disabled, _Role.Base).name()};"
             f" color: {t.text_muted.name()}; border-color: {border}; }}"
         ),
-        (
-            f"QToolTip {{ background-color: {t.surface_raised.name()}; color: {t.text.name()};"
-            f" border: 1px solid {blend(t.border, t.border_strong, 0.45).name()};"
-            f" border-radius: {RADIUS_CONTROL}px; padding: 5px 9px; }}"
-        ),
     ]
     return "\n".join(lines)
 
@@ -1466,6 +1469,12 @@ class _TeleportStyle(QProxyStyle):
         widget: QWidget | None = None,
     ) -> None:
         if element == QStyle.PrimitiveElement.PE_FrameFocusRect and isinstance(widget, QPushButton):
+            return
+        if element == QStyle.PrimitiveElement.PE_PanelTipLabel:
+            _, t = self._mode_tokens(option)
+            rect = QRectF(option.rect).adjusted(0.5, 0.5, -0.5, -0.5)
+            border = blend(t.border, t.border_strong, 0.45)
+            self._paint_box(painter, rect, float(RADIUS_CONTROL), t.surface_raised, border, 1.0)
             return
         if element == QStyle.PrimitiveElement.PE_IndicatorCheckBox:
             dark, t = self._mode_tokens(option)
