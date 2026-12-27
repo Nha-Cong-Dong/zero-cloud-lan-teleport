@@ -25,6 +25,10 @@ KEEP_ALIVE_TIMEOUT = 15.0
 KEEP_ALIVE_MAX_REQUESTS = 100
 UPLOAD_PROGRESS_MIN_INTERVAL = 0.2  # 200 ms tối thiểu giữa hai callback tiến độ upload
 UPLOAD_PROGRESS_MIN_BYTES = 1024 * 1024  # hoặc tối đa mỗi 1 MiB
+DOWNLOAD_PROGRESS_MIN_INTERVAL = 0.2  # 200 ms tối thiểu giữa hai callback tiến độ tải xuống
+DOWNLOAD_PROGRESS_MIN_BYTES = 1024 * 1024  # hoặc tối đa mỗi 1 MiB
+EXTEND_MIN_REMAINING_SECONDS = 300.0  # khách chỉ gia hạn được khi còn <= 5 phút
+EXTEND_RATE_LIMIT_SECONDS = 60.0  # mỗi IP gia hạn tối đa 1 lần / 60 giây
 RESUMABLE_UPLOAD_THRESHOLD = 8 * 1024 * 1024  # 8 MiB: ngưỡng kích hoạt upload phân mảnh nối tiếp
 RESUMABLE_CHUNK_SIZE = 4 * 1024 * 1024  # 4 MiB mỗi mảnh
 MAX_RESUMABLE_CHUNK_BYTES = 16 * 1024 * 1024  # trần an toàn cho mỗi yêu cầu chunk

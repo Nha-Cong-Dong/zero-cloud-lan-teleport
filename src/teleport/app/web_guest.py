@@ -21,6 +21,7 @@ from teleport.core.qr import (
     render_svg,
 )
 from teleport.net.discovery import local_ipv4_addresses, local_ipv4_interfaces
+from teleport.net.web_design_tokens import WEB_DEFAULT_ACCENT
 from teleport.net.web_guest import DEFAULT_INACTIVITY_TIMEOUT, GuestScope, WebGuestHttpServer
 
 if TYPE_CHECKING:
@@ -86,9 +87,13 @@ class WebGuestManager:
         on_peer_upload_complete: Callable[[str, str, str, int, Path], None] | None = None,
         on_peer_upload_aborted: Callable[[str, str, str], None] | None = None,
         theme: str = "system",
-        accent: str = "mint",
+        accent: str = WEB_DEFAULT_ACCENT,
         auto_accept: bool = True,
         on_upload_request: Callable[[str, str, str, str, int], None] | None = None,
+        on_download_start: Callable[[str, str, str, int], None] | None = None,
+        on_download_progress: Callable[[str, str, int, int], None] | None = None,
+        on_download_complete: Callable[[str, str, str, int], None] | None = None,
+        on_session_extended: Callable[[float | None], None] | None = None,
         font_bytes: bytes | None = None,
     ) -> None:
         self.receive_dir = receive_dir
@@ -110,6 +115,10 @@ class WebGuestManager:
         self.on_peer_upload_complete = on_peer_upload_complete
         self.on_peer_upload_aborted = on_peer_upload_aborted
         self.on_upload_request = on_upload_request
+        self.on_download_start = on_download_start
+        self.on_download_progress = on_download_progress
+        self.on_download_complete = on_download_complete
+        self.on_session_extended = on_session_extended
 
         self._server: WebGuestHttpServer | None = None
         self._session_info: GuestSessionInfo | None = None
@@ -131,6 +140,7 @@ class WebGuestManager:
         *,
         scope: GuestScope = GuestScope.BOTH,
         one_shot: bool = False,
+        shared_targets: Sequence[tuple[Path, str | None]] | None = None,
     ) -> GuestSessionInfo:
         """Khởi động một phiên chế độ khách mới, sinh mã QR và URL kết nối."""
         if self._server is not None:
@@ -139,7 +149,6 @@ class WebGuestManager:
         scope = GuestScope(scope)
         token = secrets.token_hex(16)
         pin = f"{secrets.randbelow(1_000_000):06d}"
-        self.receive_dir.mkdir(parents=True, exist_ok=True)
 
         self._server = WebGuestHttpServer(
             token=token,
@@ -163,13 +172,21 @@ class WebGuestManager:
             accent=self.accent,
             auto_accept=self.auto_accept,
             on_upload_request=self.on_upload_request,
+            on_download_start=self.on_download_start,
+            on_download_progress=self.on_download_progress,
+            on_download_complete=self.on_download_complete,
+            on_session_extended=self.on_session_extended,
             font_bytes=self._font_bytes,
         )
 
-        if shared_files:
+        if shared_targets:
+            for p, target_pid in shared_targets:
+                if p.is_file() or p.is_dir():
+                    await self._server.add_shared_file_async(p, peer_id=target_pid)
+        elif shared_files:
             for p in shared_files:
                 if p.is_file() or p.is_dir():
-                    self._server.add_shared_file(p)
+                    await self._server.add_shared_file_async(p)
         for pid, pdir in self._peer_upload_dirs.items():
             self._server.set_peer_upload_dir(pid, pdir)
 
@@ -226,6 +243,18 @@ class WebGuestManager:
         if not self._server:
             raise RuntimeError("Phiên chế độ khách chưa được khởi động")
         return self._server.add_shared_file(path, peer_id=peer_id)
+
+    async def add_file_to_share_async(self, path: Path, *, peer_id: str | None = None) -> str:
+        """Thêm tệp/thư mục bất đồng bộ (tính dung lượng thư mục ngoài event loop)."""
+        if not self._server:
+            raise RuntimeError("Phiên chế độ khách chưa được khởi động")
+        return await self._server.add_shared_file_async(path, peer_id=peer_id)
+
+    def cancel_upload(self, upload_id: str) -> bool:
+        """Chủ động hủy một lượt tải lên từ trình duyệt."""
+        if self._server is None:
+            return False
+        return self._server.cancel_upload(upload_id)
 
     def remove_shared_file(self, file_id: str) -> None:
         """Bỏ tệp khỏi danh sách chia sẻ."""

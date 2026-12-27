@@ -251,9 +251,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     guest.add_argument(
         "--scope",
-        choices=("both", "receive_only", "send_only"),
+        choices=("both", "receive_only", "send_only", "drop_only"),
         default="both",
-        help="phạm vi quyền của phiên khách (both, receive_only, send_only)",
+        help="phạm vi quyền của phiên khách (both, receive_only, send_only, drop_only)",
     )
     guest.add_argument(
         "--one-shot",

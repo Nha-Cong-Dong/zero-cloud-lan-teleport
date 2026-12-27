@@ -24,7 +24,7 @@
 > **About:** ZCL Teleport moves very large files and shared clipboard content between computers on the same local network. Data goes straight from one machine to the other, encrypted, without passing through any outside server and without collecting any user information. If the connection drops halfway, the app picks up where it stopped as soon as the link is back.
 
 > [!NOTE]
-> **Desktop `v1.14.2` and Android `v2.4.2` (`android-v2.4.2`) are ready** with signed/checksummed packages for Windows, macOS, Linux and Android. See what changed in [CHANGELOG.md](docs/community/CHANGELOG.md). Roadmap and progress: [ke_hoach.md](docs/product/ke_hoach.md) and [ke_hoach_android.md](docs/product/ke_hoach_android.md). Measured speeds: [benchmark.md](docs/technical/benchmark.md). Most internal project documents are written in Vietnamese.
+> **Desktop `v1.15.0` and Android `v2.5.0` (`android-v2.5.0`) are ready** with signed/checksummed packages for Windows, macOS, Linux and Android. See what changed in [CHANGELOG.md](docs/community/CHANGELOG.md). Roadmap and progress: [ke_hoach.md](docs/product/ke_hoach.md) and [ke_hoach_android.md](docs/product/ke_hoach_android.md). Measured speeds: [benchmark.md](docs/technical/benchmark.md). Most internal project documents are written in Vietnamese.
 
 ---
 
@@ -88,7 +88,7 @@ Acceptance criteria for every feature: [mvp.md](docs/product/mvp.md).
 | **Very large files & floating drop bubble** | Drag and drop one or many files, or pin a compact always-on-top floating bubble to any paired device for one-step drag-and-drop sending. The receiver is always asked first, and speed and progress are shown. | Done |
 | **Folders and multiple devices** | Send whole folder trees with their structure intact, to several devices at once. | Done |
 | **Direct chat, shared media gallery & persistent history** | Send encrypted text messages with persistent chat history (`chat_history.json`), offline queuing, frameless multi-photo grids with an **All photos** album view, local per-message and per-photo/file deletion on both Desktop and Android, auto-expanding multi-line input (`Shift+Enter`), warm charcoal dark theme, a 4-column month-grouped shared media gallery, and a unified staging tray for files, folders, and pasted screenshots (`Ctrl+V`). | Done |
-| **Web LAN Hub & Browser Guest mode (QR / PIN / PWA)** | A non-blocking 3-column page with live adapter/IP switching, session duration & `+10 min` extension, per-browser isolated chats, folder tree browsing & single-file downloads, Range audio/video preview, swipeable photo gallery, 6-digit PIN & browser-to-browser pairing, RAM relay with recipient selection, and **Auto-accept files** toggle. | Done |
+| **Web LAN Hub & Browser Guest mode (QR / PIN / PWA)** | Shared Web UI across Desktop and Android with live adapter/IP switching, QR zoom, 4 access modes (including one-way Drop box), one-shot sessions, `+10 min` extension, per-browser isolated chats with centered time separators, borderless photo grids, folder tree browsing & single-file downloads, Range audio/video preview, 6-digit PIN + `HttpOnly` cookie auth, browser-to-browser pairing, RAM relay, and **Auto-accept files** toggle. | Done |
 | **Auto-sorting and automatic push** | Received files are sorted into folders by file type or by sender with exclusion patterns and a live rule tester. New files dropped into a watched folder are sent automatically with persisted state, editable rules, quick-pick templates, and a pause-all switch. | Done |
 | **Manual pause & automatic resume** | Pause and resume active transfers manually (`pause-v1`), bump queued items, or let transfers continue automatically from where they stopped after a network drop or reboot. | Done |
 | **Integrity checks & signed receipts** | Every small piece and the whole file are verified against the original before completion, with ECDSA P-256 signed receipts you can inspect and re-verify offline. | Done |
@@ -99,22 +99,45 @@ Acceptance criteria for every feature: [mvp.md](docs/product/mvp.md).
 | **Command line** | Commands for quick use and automation. | Done |
 | **Cross-platform packages** | Installers and standalone packages for Windows (Microsoft Store, `.exe`, portable `.zip`), macOS (`.dmg`) and Linux (`AppImage`). | Done |
 
+### Dark theme (default)
+
 <table>
 <tr>
-<td width="50%"><img src="docs/assets/en-device-discovery.png" alt="Device discovery radar showing paired and nearby machines running ZCL Teleport on the local network"></td>
-<td width="50%"><img src="docs/assets/en-receive-prompt.png" alt="Direct chat, active file transfer progress, incoming file confirmation prompt, and device preferences panel"></td>
+<td width="50%"><img src="docs/assets/en-device-discovery.png" alt="Device discovery radar in dark theme showing paired and nearby machines running ZCL Teleport on the local network"></td>
+<td width="50%"><img src="docs/assets/en-receive-prompt.png" alt="Direct chat, frameless photo grid, active file transfer progress, and incoming file confirmation prompt in dark theme"></td>
 </tr>
 <tr>
 <td align="center"><b>Finding devices on the network</b></td>
 <td align="center"><b>Direct chat, file transfer &amp; incoming confirmation</b></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/assets/en-web-guest.png" alt="Three-column Share via browser workspace with QR code, 6-digit PIN, two-way browser chat, and upload approval"></td>
-<td width="50%"><img src="docs/assets/en-transfer-settings.png" alt="File transfer settings showing smart delta transfer, smart receive routing, and auto-push watch folders"></td>
+<td width="50%"><img src="docs/assets/en-web-guest.png" alt="Three-column Share via browser workspace in dark theme with QR code, 6-digit PIN, two-way browser chat, and upload approval"></td>
+<td width="50%"><img src="docs/assets/en-transfer-settings.png" alt="File transfer settings in dark theme showing smart delta transfer, smart receive routing, and auto-push watch folders"></td>
 </tr>
 <tr>
 <td align="center"><b>Share via browser (QR code &amp; 6-digit PIN)</b></td>
 <td align="center"><b>Smart delta, auto-sorting and watch folders</b></td>
+</tr>
+</table>
+
+### Light theme
+
+<table>
+<tr>
+<td width="50%"><img src="docs/assets/en-device-discovery-light.png" alt="Device discovery radar in light theme showing paired and nearby machines running ZCL Teleport on the local network"></td>
+<td width="50%"><img src="docs/assets/en-receive-prompt-light.png" alt="Direct chat, frameless photo grid, active file transfer progress, and incoming file confirmation prompt in light theme"></td>
+</tr>
+<tr>
+<td align="center"><b>Finding devices on the network (Light)</b></td>
+<td align="center"><b>Direct chat, file transfer &amp; incoming confirmation (Light)</b></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/assets/en-web-guest-light.png" alt="Three-column Share via browser workspace in light theme with QR code, 6-digit PIN, two-way browser chat, and upload approval"></td>
+<td width="50%"><img src="docs/assets/en-transfer-settings-light.png" alt="File transfer settings in light theme showing smart delta transfer, smart receive routing, and auto-push watch folders"></td>
+</tr>
+<tr>
+<td align="center"><b>Share via browser (Light)</b></td>
+<td align="center"><b>Smart delta, auto-sorting and watch folders (Light)</b></td>
 </tr>
 </table>
 
@@ -290,7 +313,8 @@ Detailed progress per phase lives in [ke_hoach.md](docs/product/ke_hoach.md).
 - **Upgrade `v1.12.0`:** Full feature and UX polish across Desktop, Web LAN Hub and CLI: 3× faster many-small-files NTFS receive path, manual transfer pause/resume (`pause-v1`), persistent chat history with offline queue, unified attachment staging tray & `Ctrl+V` clipboard paste, RAM-only clipboard history (`Ctrl+Shift+V`), signed receipt viewer, routing/watch exclusion rules & full CLI IPC commands, Web LAN Hub adapter switching / session extension / folder tree / media preview / gallery, and compact decluttered chat bubbles with footer copy buttons (done).
 - **Upgrade `v1.13.0`:** High-speed Wi-Fi transport upgrade (`stream-v1` persistent multi-file streams & `multi-stream-v1` parallel TCP streams for large files, backward-compatible with `protocol = 1`), 256 KiB zero-copy I/O and Web Guest HTTP/1.1 Keep-Alive, anti-stall Wi-Fi keepalive with wired Ethernet priority, integrated static landing site (`site/` + GitHub Pages), extended `protocol_v1` vectors, and automated cross-surface version parity checks (done).
 - **Upgrade `v1.14.0`:** Warm charcoal dark theme (`graphite` default) with synchronized floating side actions, `2×2` photo grids without raw filename clutter, 4-column month-grouped shared media gallery, Desktop Pairing QR, single-message deletion across Desktop & Android, selective file receive, adaptive `zstd-v1` compression, 1-to-1 folder sync, wave-2 transfer performance upgrades (`101.7 files/s` batched small-file NTFS finalize), early `pause-v1` resync fix, and initial iOS app (`ios/`) (done).
-- **Android (`v2.0.0` – `v2.4.0`):** Kotlin + Jetpack Compose app in [`android/`](android/) built directly on `protocol = 1`. `v2.4.0` introduces the warm charcoal dark theme and modern rounded Material 3 UI, 17× smoother chat scrolling (`1.94%` jank measured on real hardware), single-message deletion, month-grouped shared media gallery, selective file receive, Android Web Guest, QR pairing, `zstd-v1` compression, millisecond `mtime` compliance, and early `pause-v1` resync fix (released as `android-v2.4.0`; see [ke_hoach_android.md](docs/product/ke_hoach_android.md)).
+- **Upgrade `v1.15.0`:** Full Web Guest / Web LAN Hub UI, UX, and security synchronization across Desktop, Web, and Android: single shared Web UI source (`tools/web_design_sync.py`), `HttpOnly` cookie auth & security headers, rate-limited session extension, floating bottom chat toast notifications, top-aligned chat timeline with centered time separators & hover-only external copy buttons, modern auto-hide scrollbars, unclipped 2-row right-panel actions on `WebGuestPage`, and Web Hub pairing toast auto-dismiss fix (done).
+- **Android (`v2.0.0` – `v2.5.0`):** Kotlin + Jetpack Compose app in [`android/`](android/) built directly on `protocol = 1`. `v2.5.0` brings full-screen **Share via browser** (`WebGuestScreen`) synced with Desktop's shared Web UI, modular `WebGuestServer` (`:net`: 6-digit PIN + `HttpOnly` cookies, SSE, Range/206 media preview, streaming ZIP, folder tree browsing, resumable chunked uploads, 4 access modes including Drop box, one-shot sessions, Wi-Fi QR, and Android Share Sheet to browser) on top of `v2.4.x`'s warm charcoal UI, frameless photo grids, and 17× smoother chat scrolling (released as `android-v2.5.0`; see [ke_hoach_android.md](docs/product/ke_hoach_android.md)).
 
 ---
 

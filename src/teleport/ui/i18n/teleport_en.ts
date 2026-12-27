@@ -4949,6 +4949,16 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Chuẩn bảo mật Wi-Fi</source>
+        <translation>Wi-Fi security type</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Chép link trực tiếp</source>
+        <translation>Copy direct link</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Chưa có thiết bị</source>
         <translation>No devices</translation>
     </message>
@@ -4956,6 +4966,11 @@
         <location filename="../web_guest_page.py"/>
         <source>Chấp nhận</source>
         <translation>Accept</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Chế độ hiện tại chỉ nhận tệp từ trình duyệt; đổi quyền sang Hai chiều hoặc Chỉ gửi để chia sẻ tệp.</source>
+        <translation>Current scope only receives files from browsers; switch to Two-way or Send only to share files.</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -5064,6 +5079,16 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Không gửi được tin nhắn: </source>
+        <translation>Could not send message: </translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Không mật khẩu</source>
+        <translation>No password</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Không thể khởi động phiên khách: </source>
         <translation>Failed to start guest session: </translation>
     </message>
@@ -5071,6 +5096,11 @@
         <location filename="../web_guest_page.py"/>
         <source>Không tự tắt</source>
         <translation>Never auto-close</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Mã QR chia sẻ qua trình duyệt</source>
+        <translation>Browser sharing QR code</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -5091,6 +5121,11 @@
         <location filename="../web_guest_page.py"/>
         <source>Mở file</source>
         <translation>Open file</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Mở thư mục nhận</source>
+        <translation>Open receive folder</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -5121,6 +5156,11 @@
         <location filename="../web_guest_page.py"/>
         <source>Phòng thu tệp (Ẩn khách với nhau)</source>
         <translation>Drop-only room (Hide guests from each other)</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Phóng to QR</source>
+        <translation>Enlarge QR</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -5199,8 +5239,26 @@ then drop files or type a message below</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Tin nhắn vượt quá giới hạn 64 KB. Hãy chia ngắn hoặc gửi dưới dạng tệp.</source>
+        <translation>Message exceeds the 64 KB limit. Shorten it or send it as a file.</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Trình duyệt</source>
         <translation>Browser</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../web_guest_page.py"/>
+        <source>Trình duyệt đang tải %n file: {percent}% {size_info}</source>
+        <translation>
+            <numerusform>Browser downloading %n file: {percent}% {size_info}</numerusform>
+            <numerusform>Browser downloading %n files: {percent}% {size_info}</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Trình duyệt đang tải {filename}: {percent}% {size_info}</source>
+        <translation>Browser downloading {filename}: {percent}% {size_info}</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
@@ -5327,6 +5385,11 @@ then drop files or type a message below</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <source>Đã chép link</source>
+        <translation>Link copied</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
         <source>Đã hủy</source>
         <translation>Canceled</translation>
     </message>
@@ -5354,6 +5417,14 @@ then drop files or type a message below</translation>
             <numerusform>Received %n photos</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location filename="../web_guest_page.py"/>
+        <source>Đã tải %n lượt</source>
+        <translation>
+            <numerusform>Downloaded %n time</numerusform>
+            <numerusform>Downloaded %n times</numerusform>
+        </translation>
+    </message>
     <message>
         <location filename="../web_guest_page.py"/>
         <source>Đã từ chối</source>
@@ -5363,6 +5434,11 @@ then drop files or type a message below</translation>
         <location filename="../web_guest_page.py"/>
         <source>Đã đổi quyền phiên — mã QR mới đã được tạo, mã cũ không còn hiệu lực.</source>
         <translation>Session permissions changed — a new QR code has been created and the old one is no longer valid.</translation>
+    </message>
+    <message>
+        <location filename="../web_guest_page.py"/>
+        <source>Đóng</source>
+        <translation>Close</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>

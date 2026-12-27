@@ -706,3 +706,14 @@ def test_web_hub_new_message_pulse_assets() -> None:
     assert ".hub-peer-card:hover,.hub-peer-card.active{background:var(--selected);}" in WEB_HUB_CSS
     assert "flashPeer" in WEB_HUB_JS
     assert "deviceIcon" in WEB_HUB_JS
+
+
+def test_web_hub_pair_toast_dismisses_on_completion() -> None:
+    from teleport.net.web_hub_assets import WEB_HUB_JS
+
+    assert "function dismissPairToast(" in WEB_HUB_JS
+    assert "function syncPairToastWithPeers()" in WEB_HUB_JS
+    assert "bar.dataset.fromId = p.from_id" in WEB_HUB_JS
+    assert "bar.dataset.requestId = p.request_id" in WEB_HUB_JS
+    assert "dismissPairToast(p.peer_id || '', p.request_id || '');" in WEB_HUB_JS
+    assert "syncPairToastWithPeers();" in WEB_HUB_JS

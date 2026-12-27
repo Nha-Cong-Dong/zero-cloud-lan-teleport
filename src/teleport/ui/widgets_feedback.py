@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Callable
 from enum import StrEnum
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
@@ -120,8 +121,10 @@ class InfoBar(QFrame):
     action_triggered = Signal()
     dismissed = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, floating: bool = False) -> None:
         super().__init__(parent)
+        self._floating = bool(floating)
+        self._on_reposition: Callable[[], None] | None = None
         self._level = InfoLevel.INFO
         self._title = ""
         self._text = ""
@@ -133,17 +136,24 @@ class InfoBar(QFrame):
         self.icon_label = QLabel(self)
         self.icon_label.setFixedSize(_ICON_SIZE, _ICON_SIZE)
         self.title_label = _plain_label(self)
-        self.title_label.setFont(_demibold(self.title_label.font()))
+        if not self._floating:
+            self.title_label.setFont(_demibold(self.title_label.font()))
         self.text_label = _plain_label(self)
+        if self._floating:
+            self.text_label.setProperty(theme.TONE_PROPERTY, "muted")
         for label in (self.title_label, self.text_label):
             label.setWordWrap(True)
             label.setTextInteractionFlags(_TEXT_FLAGS)
             label.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.action_button = QPushButton(self)
+        if self._floating:
+            self.action_button.setProperty("bubbleAction", "true")
         self.action_button.clicked.connect(self.action_triggered)
         self.close_button = IconButton(
             "dismiss", QCoreApplication.translate("Widgets", "Đóng thông báo"), self
         )
+        if self._floating:
+            self.close_button.setFixedSize(26, 26)
         self.close_button.clicked.connect(self._on_close)
 
         text_column = QVBoxLayout()
@@ -152,14 +162,24 @@ class InfoBar(QFrame):
         text_column.addWidget(self.title_label)
         text_column.addWidget(self.text_label)
         grid = QGridLayout(self)
-        grid.setContentsMargins(theme.SPACING[2], theme.SPACING[1], theme.SPACING[1], theme.SPACING[1])
-        grid.setHorizontalSpacing(theme.SPACING[1] + 2)
-        grid.setVerticalSpacing(theme.SPACING[1])
-        grid.addWidget(self.icon_label, 0, 0, Qt.AlignmentFlag.AlignTop)
-        grid.addLayout(text_column, 0, 1)
-        grid.addWidget(self.close_button, 0, 2, Qt.AlignmentFlag.AlignTop)
-        grid.addWidget(self.action_button, 1, 1, Qt.AlignmentFlag.AlignLeft)
-        grid.setColumnStretch(1, 1)
+        if self._floating:
+            grid.setContentsMargins(14, 10, 10, 10)
+            grid.setHorizontalSpacing(10)
+            grid.setVerticalSpacing(2)
+            grid.addWidget(self.icon_label, 0, 0, Qt.AlignmentFlag.AlignVCenter)
+            grid.addLayout(text_column, 0, 1, Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(self.action_button, 0, 2, Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(self.close_button, 0, 3, Qt.AlignmentFlag.AlignVCenter)
+            grid.setColumnStretch(1, 1)
+        else:
+            grid.setContentsMargins(theme.SPACING[2], theme.SPACING[1], theme.SPACING[1], theme.SPACING[1])
+            grid.setHorizontalSpacing(theme.SPACING[1] + 2)
+            grid.setVerticalSpacing(theme.SPACING[1])
+            grid.addWidget(self.icon_label, 0, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addLayout(text_column, 0, 1)
+            grid.addWidget(self.close_button, 0, 2, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(self.action_button, 1, 1, Qt.AlignmentFlag.AlignLeft)
+            grid.setColumnStretch(1, 1)
 
         self.action_button.setVisible(False)
         self.setVisible(False)
@@ -197,6 +217,57 @@ class InfoBar(QFrame):
     def text(self) -> str:
         return self._text
 
+    def set_reposition_callback(self, callback: Callable[[], None] | None) -> None:
+        """Gắn hàm căn vị trí khi `InfoBar` chạy ở chế độ toast nổi (`floating=True`)."""
+        self._on_reposition = callback
+
+    def position_floating(
+        self,
+        *,
+        bottom_anchor: QWidget | None = None,
+        margin_bottom: int = 12,
+        margin_x: int = 16,
+        max_width: int = 480,
+    ) -> None:
+        """Đặt toast nổi căn giữa ngang ngay phía trên `bottom_anchor` (hoặc đáy widget cha)."""
+        if not self._floating:
+            return
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        pw = parent.width()
+        ph = parent.height()
+        if pw <= 0 or ph <= 0:
+            return
+        avail_w = min(max_width, max(160, pw - 2 * margin_x))
+        # Tính bề rộng gọn theo nội dung thực tế thay vì kéo hết bề ngang khung chat.
+        fm_title = self.title_label.fontMetrics()
+        text_w = fm_title.horizontalAdvance(self._title)
+        if self._text:
+            text_w = max(text_w, self.text_label.fontMetrics().horizontalAdvance(self._text))
+        extra_w = 14 + _ICON_SIZE + 10 + 10 + 8
+        if not self.action_button.isHidden():
+            extra_w += self.action_button.sizeHint().width() + 10
+        if not self.close_button.isHidden():
+            extra_w += self.close_button.width() + 10
+        w = min(avail_w, max(180, text_w + extra_w + 8))
+        lay = self.layout()
+        if lay is not None:
+            lay.activate()
+        h = self.heightForWidth(w)
+        if h <= 0:
+            h = self.sizeHint().height()
+        h = max(40, h)
+        bottom_y = ph - margin_bottom
+        if bottom_anchor is not None and not bottom_anchor.isHidden():
+            anchor_top = bottom_anchor.geometry().top()
+            if anchor_top > 0:
+                bottom_y = min(bottom_y, anchor_top - margin_bottom)
+        x = max(margin_x, (pw - w) // 2)
+        y = max(margin_bottom, bottom_y - h)
+        self.setGeometry(x, y, w, h)
+        self.raise_()
+
     def show_message(
         self,
         level: InfoLevel,
@@ -227,7 +298,17 @@ class InfoBar(QFrame):
         new_action = None if self.action_button.isHidden() else self.action_button.text()
         new_key = (self._level, self._title, self._text, new_action)
         parent = self.parentWidget()
-        if parent is None:
+        if self._floating:
+            if parent is not None:
+                self.setVisible(True)
+                if self._on_reposition is not None:
+                    self._on_reposition()
+                else:
+                    self.position_floating()
+                self.raise_()
+            else:
+                _set_shown(self, True)
+        elif parent is None:
             _set_shown(self, True)
         else:
             token = motion.NORMAL if parent.isVisible() else motion.INSTANT
@@ -274,6 +355,8 @@ class InfoBar(QFrame):
             self._language = language
             self._apply_sources()
             self.retranslate()
+            if self._floating and self._on_reposition is not None:
+                self._on_reposition()
         else:
             self.clear()
 
@@ -286,6 +369,9 @@ class InfoBar(QFrame):
         self._auto_ms = 0
         self._open = False
         self._move_focus_out()
+        if self._floating:
+            self.setVisible(False)
+            return
         if self.parentWidget() is None:  # mở bằng `_set_shown`, không qua animator: đóng tức thì
             self._height.collapse(motion.INSTANT)
             return
@@ -375,13 +461,32 @@ class InfoBar(QFrame):
         )
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        background, edge = _info_colors(theme.tokens_for(self), self._level)
+        t = theme.tokens_for(self)
+        if self._floating:
+            background = t.surface_raised
+            edge = t.border_strong
+        else:
+            background, edge = _info_colors(t, self._level)
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            if self._floating:
+                # Bóng đổ nhẹ dẫn xuất từ token màu để toast tách khỏi nền luồng chat.
+                dark = theme.is_dark_palette(self.palette())
+                shadow = QColor(t.surface if dark else t.text)
+                shadow.setAlpha(110 if dark else 28)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(shadow)
+                painter.drawRoundedRect(
+                    QRectF(self.rect()).adjusted(1.5, 2.5, -1.5, -0.5),
+                    theme.RADIUS_CARD,
+                    theme.RADIUS_CARD,
+                )
             painter.setPen(QPen(edge, 1))
             painter.setBrush(background)
-            rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            inset = 2.0 if self._floating else 0.5
+            bottom_inset = 3.0 if self._floating else 0.5
+            rect = QRectF(self.rect()).adjusted(inset, 0.5, -inset, -bottom_inset)
             painter.drawRoundedRect(rect, theme.RADIUS_CARD, theme.RADIUS_CARD)
         finally:
             painter.end()

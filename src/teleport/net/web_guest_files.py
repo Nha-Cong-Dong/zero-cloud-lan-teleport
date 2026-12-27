@@ -26,6 +26,10 @@ from teleport.net.web_guest_types import (
     _MAX_TRACKED_AUTH_IPS,
     _ZIP_MAX_UINT32,
     CHUNK_SIZE,
+    DOWNLOAD_PROGRESS_MIN_BYTES,
+    DOWNLOAD_PROGRESS_MIN_INTERVAL,
+    EXTEND_MIN_REMAINING_SECONDS,
+    EXTEND_RATE_LIMIT_SECONDS,
     KEEP_ALIVE_MAX_REQUESTS,
     KEEP_ALIVE_TIMEOUT,
     MAX_RESUMABLE_CHUNK_BYTES,
@@ -141,19 +145,21 @@ def _is_safe_inline_mime(mime_type: str) -> bool:
     return low.startswith("image/") or low in _INLINE_MEDIA_MIMES
 
 
-def _scan_shared_dir_tree(dir_path: Path) -> list[dict[str, object]]:
+def _scan_shared_dir_tree(dir_path: Path) -> tuple[list[dict[str, object]], bool]:
     """(thread) Liệt kê file trong thư mục chia sẻ (tối đa 1000 mục, chặn symlink thoát gốc)."""
     root = dir_path.resolve()
     items: list[dict[str, object]] = []
+    truncated = False
     for sub in sorted(dir_path.rglob("*")):
-        if len(items) >= _MAX_TREE_ITEMS:
-            break
         try:
             if not sub.is_file():
                 continue
             resolved = sub.resolve()
             if not resolved.is_relative_to(root):
                 continue
+            if len(items) >= _MAX_TREE_ITEMS:
+                truncated = True
+                break
             rel = sub.relative_to(dir_path).as_posix()
             size = sub.stat().st_size
         except OSError:
@@ -170,7 +176,7 @@ def _scan_shared_dir_tree(dir_path: Path) -> list[dict[str, object]]:
                 "is_media": low in _INLINE_MEDIA_MIMES,
             }
         )
-    return items
+    return items, truncated
 
 
 async def _send_static_asset(
@@ -244,14 +250,19 @@ async def _handle_get(
         # Trả về giao diện web khách và cấp cookie định danh thiết bị
         self._hub.ensure_peer(peer_id, client_ip)
         body = self._inject_appearance(WEB_GUEST_HTML)
+        extra_hdrs: dict[str, str] = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
+        if "gzip" in headers.get("accept-encoding", "").lower():
+            body = gzip.compress(body, compresslevel=6)
+            extra_hdrs["Content-Encoding"] = "gzip"
         await self._send_response(
             writer,
             200,
             "text/html; charset=utf-8",
             body,
+            extra_headers=extra_hdrs,
             set_cookies=[
                 f"teleport_peer={peer_id}; Path=/; HttpOnly; SameSite=Strict",
-                f"teleport_token={self.token}; Path=/; SameSite=Strict",
+                f"teleport_token={self.token}; Path=/; HttpOnly; SameSite=Strict",
             ],
         )
 
@@ -275,6 +286,8 @@ async def _handle_get(
         peer = self._hub.ensure_peer(peer_id, client_ip)
         cookie_pid = self._cookie_peer_id(headers)
         data = {
+            "session_id": self.session_id,
+            "hub_enabled": self.scope is not GuestScope.DROP_ONLY,
             "device_name": self.device_name,
             "files": self._get_files_meta(cookie_pid),
             "scope": self.scope.value,
@@ -312,9 +325,9 @@ async def _handle_get(
         if not folder_path.is_dir():
             await self._send_response(writer, 404, "text/plain", b"Directory Missing\n")
             return
-        tree_items = await asyncio.to_thread(_scan_shared_dir_tree, folder_path)
+        tree_items, truncated = await asyncio.to_thread(_scan_shared_dir_tree, folder_path)
         payload = json.dumps(
-            {"id": file_id, "name": folder_name, "files": tree_items},
+            {"id": file_id, "name": folder_name, "files": tree_items, "truncated": truncated},
             ensure_ascii=False,
         ).encode("utf-8")
         await self._send_response(writer, 200, "application/json; charset=utf-8", payload)
@@ -345,7 +358,7 @@ async def _handle_get(
         if not items:
             await self._send_response(writer, 404, "text/plain", b"No Files Shared\n")
             return
-        entries = _collect_zip_files(items)
+        entries = await asyncio.to_thread(_collect_zip_files, items)
         if not entries:
             await self._send_response(writer, 404, "text/plain", b"No Files Available\n")
             return
@@ -393,11 +406,13 @@ async def _handle_get(
                     headers,
                     writer,
                     inline=is_inline,
+                    file_id=file_id,
+                    peer_id=cookie_pid or peer_id,
                 )
                 if not is_inline:
                     self._consume_one_shot()
                 return
-            entries = _collect_zip_files([(filename, file_path, True)])
+            entries = await asyncio.to_thread(_collect_zip_files, [(filename, file_path, True)])
             if not entries:
                 await self._send_response(writer, 404, "text/plain", b"Empty Directory\n")
                 return
@@ -413,7 +428,14 @@ async def _handle_get(
         mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
         is_inline_media = inline_req and _is_safe_inline_mime(mime_type)
         await self._serve_file_download(
-            file_path, filename, file_size, headers, writer, inline=is_inline_media
+            file_path,
+            filename,
+            file_size,
+            headers,
+            writer,
+            inline=is_inline_media,
+            file_id=file_id,
+            peer_id=cookie_pid or peer_id,
         )
         if not is_inline_media:
             self._consume_one_shot()
@@ -434,7 +456,8 @@ async def _handle_get(
             "Content-Type: text/event-stream",
             "Cache-Control: no-cache",
             "Connection: keep-alive",
-            "Access-Control-Allow-Origin: *",
+            "X-Content-Type-Options: nosniff",
+            "Referrer-Policy: no-referrer",
             "\r\n",
         ]
         writer.write("\r\n".join(header_lines).encode("latin1"))
@@ -444,6 +467,8 @@ async def _handle_get(
         # Gửi dữ liệu khởi tạo (gồm danh sách các thiết bị khác đang mở)
         init_data = json.dumps(
             {
+                "session_id": self.session_id,
+                "hub_enabled": self.scope is not GuestScope.DROP_ONLY,
                 "device_name": self.device_name,
                 "files": self._get_files_meta(cookie_pid),
                 "scope": self.scope.value,
@@ -503,6 +528,8 @@ async def _serve_file_download(
     writer: asyncio.StreamWriter,
     *,
     inline: bool = False,
+    file_id: str = "",
+    peer_id: str = "",
 ) -> None:
     """Phục vụ tải tệp xuống kèm hỗ trợ HTTP Range ngắt quãng (đọc đĩa ngoài event loop)."""
     st = await asyncio.to_thread(os.stat, path)
@@ -541,9 +568,12 @@ async def _serve_file_download(
         f"Content-Disposition: {cd_val}",
         f"ETag: {etag}",
         "Accept-Ranges: bytes",
+        "X-Content-Type-Options: nosniff",
+        "Referrer-Policy: no-referrer",
     ]
     if inline:
         resp_headers.append("Cache-Control: private, max-age=300")
+        resp_headers.append("X-Frame-Options: SAMEORIGIN")
     if is_range:
         resp_headers.append(f"Content-Range: bytes {start}-{end}/{size}")
     if writer in self._keep_alive_writers:
@@ -564,6 +594,13 @@ async def _serve_file_download(
     ahead_key: tuple[str, int, int, int] | None = None
     ahead_task: asyncio.Task[bytes] | None = None
     self._active_transfers += 1
+    track_dl = (not inline) and bool(file_id)
+    sent_bytes = 0
+    last_dl_t = time.monotonic()
+    last_dl_bytes = 0
+    if track_dl and self.on_download_start is not None:
+        with contextlib.suppress(Exception):
+            self.on_download_start(file_id, filename, peer_id, content_length)
     try:
         pos = start
         while pos <= end and not self._closed:
@@ -619,11 +656,24 @@ async def _serve_file_download(
             if writer.transport.get_write_buffer_size() >= WEB_WRITE_HIGH:
                 await writer.drain()
             self._last_activity = time.monotonic()
+            sent_bytes += take
+            if track_dl and self.on_download_progress is not None:
+                now_dl = time.monotonic()
+                if (now_dl - last_dl_t) >= DOWNLOAD_PROGRESS_MIN_INTERVAL or (
+                    sent_bytes - last_dl_bytes
+                ) >= DOWNLOAD_PROGRESS_MIN_BYTES:
+                    last_dl_t = now_dl
+                    last_dl_bytes = sent_bytes
+                    with contextlib.suppress(Exception):
+                        self.on_download_progress(file_id, peer_id, sent_bytes, content_length)
             pos = next_pos
         if not self._closed and not writer.is_closing():
             await writer.drain()
         if pos <= end:
             self._keep_alive_writers.discard(writer)
+        elif track_dl and self.on_download_complete is not None:
+            with contextlib.suppress(Exception):
+                self.on_download_complete(file_id, filename, peer_id, sent_bytes)
     finally:
         self._active_transfers = max(0, self._active_transfers - 1)
         if ahead_task is not None:
@@ -950,6 +1000,43 @@ async def _handle_post(
         await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
         return
     if path == "/api/session/extend":
+        rem = self.remaining_seconds()
+        if rem is None:
+            await self._send_json(
+                writer,
+                400,
+                {"ok": False, "error": "Phiên này không đặt giới hạn tự tắt."},
+            )
+            return
+        if rem > EXTEND_MIN_REMAINING_SECONDS:
+            await self._send_json(
+                writer,
+                400,
+                {"ok": False, "error": "Chỉ có thể gia hạn khi phiên còn dưới 5 phút."},
+            )
+            return
+        now = time.monotonic()
+        last_ext = self._extend_rate.get(client_ip, 0.0)
+        if last_ext > 0.0 and (now - last_ext) < EXTEND_RATE_LIMIT_SECONDS:
+            retry_after = max(1, int(EXTEND_RATE_LIMIT_SECONDS - (now - last_ext)))
+            await self._send_response(
+                writer,
+                429,
+                "application/json; charset=utf-8",
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error": "Vui lòng đợi một lát trước khi gia hạn tiếp.",
+                        "retry_after": retry_after,
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8"),
+                extra_headers={"Retry-After": str(retry_after)},
+            )
+            return
+        if len(self._extend_rate) >= _MAX_TRACKED_AUTH_IPS:
+            self._extend_rate.clear()
+        self._extend_rate[client_ip] = now
         payload = self.extend_session(600.0)
         await self._send_json(writer, 200, payload)
         return

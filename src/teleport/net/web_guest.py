@@ -33,6 +33,7 @@ from teleport.net import web_guest_auth as _auth
 from teleport.net import web_guest_files as _files
 from teleport.net import web_guest_hub as _hub
 from teleport.net.connection_types import _configure_tcp_socket
+from teleport.net.web_design_tokens import WEB_DEFAULT_ACCENT, WEB_SURFACE_DARK, WEB_SURFACE_LIGHT
 from teleport.net.web_guest_assets import WEB_GUEST_PIN_HTML
 from teleport.net.web_guest_types import (
     _ALLOWED_ACCENTS as _ALLOWED_ACCENTS,
@@ -172,17 +173,22 @@ class WebGuestHttpServer:
         on_peer_upload_aborted: Callable[[str, str, str], None] | None = None,
         pin: str | None = None,
         theme: str = "system",
-        accent: str = "mint",
+        accent: str = WEB_DEFAULT_ACCENT,
         auto_accept: bool = True,
         on_upload_request: Callable[[str, str, str, str, int], None] | None = None,
+        on_download_start: Callable[[str, str, str, int], None] | None = None,
+        on_download_progress: Callable[[str, str, int, int], None] | None = None,
+        on_download_complete: Callable[[str, str, str, int], None] | None = None,
+        on_session_extended: Callable[[float | None], None] | None = None,
         font_bytes: bytes | None = None,
     ) -> None:
         self.token = token
+        self.session_id: str = secrets.token_hex(8)
         self.pin: str | None = pin.strip() if isinstance(pin, str) and pin.strip() else None
         raw_theme = theme.strip().lower() if isinstance(theme, str) else "system"
         self.theme: str = raw_theme if raw_theme in _ALLOWED_THEMES else "system"
-        raw_accent = accent.strip().lower() if isinstance(accent, str) else "mint"
-        self.accent: str = raw_accent if raw_accent in _ALLOWED_ACCENTS else "mint"
+        raw_accent = accent.strip().lower() if isinstance(accent, str) else WEB_DEFAULT_ACCENT
+        self.accent: str = raw_accent if raw_accent in _ALLOWED_ACCENTS else WEB_DEFAULT_ACCENT
         self._font_bytes: bytes | None = font_bytes
         self.upload_dir = upload_dir
         self.device_name = device_name
@@ -206,11 +212,17 @@ class WebGuestHttpServer:
         self.on_peer_upload_aborted = on_peer_upload_aborted
         self.auto_accept: bool = bool(auto_accept)
         self.on_upload_request = on_upload_request
+        self.on_download_start = on_download_start
+        self.on_download_progress = on_download_progress
+        self.on_download_complete = on_download_complete
+        self.on_session_extended = on_session_extended
 
         self.shared_files: dict[str, tuple[str, Path, int]] = {}
         self._shared_dirs: set[str] = set()
         self._shared_targets: dict[str, str | None] = {}
         self._failed_auth: dict[str, tuple[int, float]] = {}
+        self._extend_rate: dict[str, float] = {}
+        self._active_upload_cancels: set[str] = set()
         self._texts: list[dict[str, Any]] = []
         self._text_rate: dict[str, list[float]] = {}
         self._text_seq: int = 0
@@ -291,14 +303,42 @@ class WebGuestHttpServer:
         if self.inactivity_timeout > 0:
             self.inactivity_timeout = min(24 * 3600.0, rem + max(60.0, float(extra_seconds)))
         self._warning_sent = False
+        next_rem = self.remaining_seconds()
         payload = {
             "ok": True,
             "inactivity_timeout": self.inactivity_timeout,
             "expires_at": self.expires_at(),
-            "remaining": self.remaining_seconds(),
+            "remaining": next_rem,
         }
         self._broadcast_event("session_extended", payload)
+        if self.on_session_extended is not None:
+            try:
+                self.on_session_extended(next_rem)
+            except Exception as e:
+                log.error("Lỗi callback gia hạn phiên: %s", e)
         return payload
+
+    def cancel_upload(self, upload_id: str) -> bool:
+        """Chủ máy chủ động hủy một phiên tải lên đang chạy hoặc chờ duyệt."""
+        uid = upload_id.strip()
+        if not uid:
+            return False
+        matched = False
+        fut = self._pending_uploads.get(uid)
+        if fut is not None and not fut.done():
+            fut.set_result(False)
+            matched = True
+        sess = self._resumable_uploads.pop(uid, None)
+        if sess is not None:
+            matched = True
+            with contextlib.suppress(OSError):
+                if sess.temp_path.exists():
+                    sess.temp_path.unlink()
+            if self.on_peer_upload_aborted:
+                with contextlib.suppress(Exception):
+                    self.on_peer_upload_aborted(sess.peer_id, sess.display_name, "cancelled")
+        self._active_upload_cancels.add(uid)
+        return matched
 
     def set_auto_accept(self, enabled: bool) -> None:
         """Bật hoặc tắt chế độ tự động nhận file từ trình duyệt."""
@@ -309,8 +349,8 @@ class WebGuestHttpServer:
         """Cập nhật giao diện sáng/tối và màu nhấn rồi đẩy trực tiếp tới các trình duyệt đang mở."""
         raw_theme = theme.strip().lower() if isinstance(theme, str) else "system"
         next_theme = raw_theme if raw_theme in _ALLOWED_THEMES else "system"
-        raw_accent = accent.strip().lower() if isinstance(accent, str) else "mint"
-        next_accent = raw_accent if raw_accent in _ALLOWED_ACCENTS else "mint"
+        raw_accent = accent.strip().lower() if isinstance(accent, str) else WEB_DEFAULT_ACCENT
+        next_accent = raw_accent if raw_accent in _ALLOWED_ACCENTS else WEB_DEFAULT_ACCENT
         if next_theme == self.theme and next_accent == self.accent:
             return
         self.theme = next_theme
@@ -325,8 +365,8 @@ class WebGuestHttpServer:
         out = html.replace('<html lang="vi">', f'<html lang="vi"{attrs}>', 1)
         if self.theme == "light":
             out = out.replace(
-                '<meta name="theme-color" content="#141416">',
-                '<meta name="theme-color" content="#FAF7F2">',
+                f'<meta name="theme-color" id="themeColorMeta" content="{WEB_SURFACE_DARK}">',
+                f'<meta name="theme-color" id="themeColorMeta" content="{WEB_SURFACE_LIGHT}">',
                 1,
             )
         return out.encode("utf-8")
@@ -351,10 +391,10 @@ class WebGuestHttpServer:
                 '<meta name="viewport" content="width=device-width,initial-scale=1">'
                 "<title>ZCL Teleport</title><style>"
                 "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;"
-                "background:#FAF7F2;color:#241E1A;margin:0;min-height:100vh;display:flex;"
+                f"background:{WEB_SURFACE_LIGHT};color:#241E1A;margin:0;min-height:100vh;display:flex;"
                 "align-items:center;justify-content:center;padding:20px;}"
-                "@media(prefers-color-scheme:dark){body{background:#141416;color:#F0F0F2;}"
-                ".card{background:#1D1D20;border-color:#2D2D32;}}"
+                f"@media(prefers-color-scheme:dark){{body{{background:{WEB_SURFACE_DARK};color:#F8F6F0;}}"
+                ".card{background:#2A2820;border-color:#4D4A3D;}}"
                 ".card{max-width:380px;width:100%;background:#FFFFFF;border:1px solid #E6DFD5;"
                 "border-radius:12px;padding:24px;text-align:center;line-height:1.5;}"
                 "h1{font-size:1.1rem;margin:0 0 8px;}p{margin:0;font-size:0.94rem;opacity:0.85;}"
@@ -430,14 +470,24 @@ class WebGuestHttpServer:
                     with contextlib.suppress(Exception):
                         w.write(frame)
 
-    def add_shared_file(self, path: Path, *, peer_id: str | None = None) -> str:
+    def add_shared_file(
+        self,
+        path: Path,
+        *,
+        peer_id: str | None = None,
+        precomputed_size: int | None = None,
+    ) -> str:
         """Đưa một tệp hoặc thư mục trên máy tính vào danh sách chia sẻ cho điện thoại tải về."""
         if path.is_file():
             is_dir = False
-            size = path.stat().st_size
+            size = precomputed_size if precomputed_size is not None else path.stat().st_size
         elif path.is_dir():
             is_dir = True
-            size = sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+            size = (
+                precomputed_size
+                if precomputed_size is not None
+                else sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+            )
         else:
             raise FileNotFoundError(f"Tệp hoặc thư mục không tồn tại: {path}")
 
@@ -452,6 +502,15 @@ class WebGuestHttpServer:
             self._shared_dirs.discard(file_id)
         self._notify_files_updated(self._shared_targets[file_id])
         return file_id
+
+    async def add_shared_file_async(self, path: Path, *, peer_id: str | None = None) -> str:
+        """Phiên bản bất đồng bộ: tính tổng dung lượng thư mục ngoài event loop."""
+        if path.is_dir():
+            size = await asyncio.to_thread(
+                lambda: sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+            )
+            return self.add_shared_file(path, peer_id=peer_id, precomputed_size=size)
+        return self.add_shared_file(path, peer_id=peer_id)
 
     add_shared_path = add_shared_file
 
@@ -498,7 +557,6 @@ class WebGuestHttpServer:
 
     async def start(self, host: str = "0.0.0.0", port: int = 0) -> int:
         """Khởi động máy chủ HTTP trên cổng ngẫu nhiên hoặc chỉ định."""
-        self.upload_dir.mkdir(parents=True, exist_ok=True)
         self._server = await asyncio.start_server(self._handle_client, host, port, limit=WEB_READER_LIMIT)
         sockets = self._server.sockets
         if not sockets:

@@ -81,6 +81,7 @@ import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
 import io.github.tungkernel.teleport.ui.theme.TeleportSheetShape
 import io.github.tungkernel.teleport.ui.transferStatusLabel
+import io.github.tungkernel.teleport.ui.webGuestCopyFor
 import java.util.Locale
 
 /**
@@ -115,7 +116,9 @@ fun HomeScreen(
     onPairNew: () -> Unit,
     onOpenSettings: () -> Unit,
     onCopiedAddress: (String) -> Unit,
+    webGuestRunning: Boolean = false,
     onOpenWebGuest: () -> Unit = {},
+    onShareToWebGuest: () -> Unit = {},
 ) {
     val t = Teleport.tokens
     val state = rememberHomeScreenState(pendingShare)
@@ -126,6 +129,8 @@ fun HomeScreen(
     Column(modifier = modifier.background(if (sidebar) t.sidebar else t.surface)) {
         HomeHeader(
             copy = copy,
+            language = language,
+            webGuestRunning = webGuestRunning,
             onPairNew = onPairNew,
             onOpenWebGuest = onOpenWebGuest,
             onOpenSettings = onOpenSettings,
@@ -136,11 +141,13 @@ fun HomeScreen(
             canMultiSelect = pendingShare != null && peers.size >= 2,
             multiSelectMode = state.multiSelectMode,
             selectedCount = state.multiSelectIds.size,
+            language = language,
             copy = copy,
             onToggleMultiSelect = { state.toggleMultiSelect() },
             onConfirmMultiSend = {
                 if (state.multiSelectIds.isNotEmpty()) onSendShareToPeers(state.multiSelectIds.toList())
             },
+            onShareToWebGuest = onShareToWebGuest,
             onCancelShare = onCancelShare,
         )
         if (peers.size >= MIN_PEERS_FOR_FILTER) {
@@ -389,9 +396,11 @@ private fun HomeTopBanners(
     canMultiSelect: Boolean,
     multiSelectMode: Boolean,
     selectedCount: Int,
+    language: String,
     copy: UiCopy,
     onToggleMultiSelect: () -> Unit,
     onConfirmMultiSend: () -> Unit,
+    onShareToWebGuest: () -> Unit,
     onCancelShare: () -> Unit,
 ) {
     if (!hasLocalEndpoint) {
@@ -403,6 +412,7 @@ private fun HomeTopBanners(
         )
     }
     if (pendingShare != null) {
+        val wgCopy = remember(language) { webGuestCopyFor(language) }
         val summary =
             when (pendingShare) {
                 is PendingShare.Text -> pendingShare.text.take(SHARE_PREVIEW_CHARS)
@@ -422,6 +432,7 @@ private fun HomeTopBanners(
                             onClick = onConfirmMultiSend,
                         )
                     }
+                    QuietButton(text = wgCopy.shareToBrowserAction, onClick = onShareToWebGuest)
                     QuietButton(text = copy.cancelLabel, onClick = onCancelShare)
                 }
             },
@@ -470,11 +481,14 @@ private val LOGO_BACKGROUND = Color(0xFF141416)
 @Composable
 private fun HomeHeader(
     copy: UiCopy,
+    language: String,
+    webGuestRunning: Boolean,
     onPairNew: () -> Unit,
     onOpenWebGuest: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val t = Teleport.tokens
+    val wgCopy = remember(language) { webGuestCopyFor(language) }
     Row(
         modifier =
             Modifier
@@ -505,7 +519,24 @@ private fun HomeHeader(
             color = t.text,
             modifier = Modifier.weight(1f),
         )
-        IconAction(icon = R.drawable.ic_globe, contentDescription = "Web Guest", onClick = onOpenWebGuest)
+        Box(contentAlignment = Alignment.TopEnd) {
+            IconAction(
+                icon = R.drawable.ic_globe,
+                contentDescription = wgCopy.title,
+                tint = if (webGuestRunning) t.accent else t.textMuted,
+                onClick = onOpenWebGuest,
+            )
+            if (webGuestRunning) {
+                Box(
+                    modifier =
+                        Modifier
+                            .padding(top = 8.dp, end = 8.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(t.success),
+                )
+            }
+        }
         IconAction(icon = R.drawable.ic_add, contentDescription = copy.pairNewDeviceLabel, onClick = onPairNew)
         IconAction(icon = R.drawable.ic_settings, contentDescription = copy.settingsTitle, onClick = onOpenSettings)
     }

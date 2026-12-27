@@ -2,3 +2,9 @@ src/teleport/ui/assets/** -text
 src/teleport/ui/i18n/*.ts text eol=lf
 tests/vectors/**/*.json text eol=lf
 src/teleport/ui/i18n/*.qm binary
+android/net/src/main/resources/web_guest/*.html text eol=lf
+android/net/src/main/resources/web_guest/*.css text eol=lf
+android/net/src/main/resources/web_guest/*.js text eol=lf
+android/net/src/main/resources/web_guest/*.svg text eol=lf
+android/net/src/main/resources/web_guest/*.webmanifest text eol=lf
+android/net/src/main/resources/web_guest/*.png binary

@@ -180,10 +180,17 @@ internal class HostForegroundController(
 
     @Volatile
     private var serviceLanguage = currentSettings().language
+
+    @Volatile
+    private var webGuestRunning = false
     private val notifyThrottle = NotificationUpdateThrottle()
 
     fun setTaskRemoved(removed: Boolean) {
         taskRemoved = removed
+    }
+
+    fun setWebGuestRunning(running: Boolean) {
+        webGuestRunning = running
     }
 
     fun onTimeoutReset() {
@@ -200,6 +207,7 @@ internal class HostForegroundController(
         val lang = currentSettings().language
         when {
             active != null -> emitTransferNotification(active, lang)
+            webGuestRunning -> ensureListeningNotification(lang)
             isNodeStarted() && !taskRemoved && currentSettings().backgroundListen -> ensureListeningNotification(lang)
             serviceMode != ServiceMode.STOPPED -> stopForegroundNotification()
         }

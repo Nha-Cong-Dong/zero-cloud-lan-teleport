@@ -23,6 +23,8 @@ from teleport.app.web_guest import GuestSessionInfo, WebGuestManager
 from teleport.core.messages import validate_device_id, validate_device_name
 from teleport.core.routing import RoutingRule
 from teleport.core.watch import WatchPortalRule
+from teleport.net.web_design_tokens import WEB_DEFAULT_ACCENT
+from teleport.net.web_guest import GuestScope
 
 if TYPE_CHECKING:
     from teleport.app.node import Node
@@ -159,6 +161,11 @@ async def start_guest_session(
     preferred_ip: str | None = None,
     port: int | None = None,
     inactivity_timeout: float = 600.0,
+    *,
+    scope: GuestScope = GuestScope.BOTH,
+    one_shot: bool = False,
+    auto_accept: bool = True,
+    font_bytes: bytes | None = None,
 ) -> GuestSessionInfo:
     """Bắt đầu một phiên chia sẻ Web khách qua mã QR cho điện thoại."""
     self._check_running()
@@ -172,15 +179,22 @@ async def start_guest_session(
             device_name=self.name,
             inactivity_timeout=inactivity_timeout,
             theme=(settings_obj.theme if settings_obj and settings_obj.theme else "system"),
-            accent=(settings_obj.accent if settings_obj and settings_obj.accent else "mint"),
+            accent=(settings_obj.accent if settings_obj and settings_obj.accent else WEB_DEFAULT_ACCENT),
+            auto_accept=auto_accept,
+            font_bytes=font_bytes,
         )
     elif self._settings is not None:
         self._guest_manager.theme = self._settings.theme or "system"
-        self._guest_manager.accent = self._settings.accent or "mint"
+        self._guest_manager.accent = self._settings.accent or WEB_DEFAULT_ACCENT
+        self._guest_manager.auto_accept = bool(auto_accept)
+        if font_bytes is not None:
+            self._guest_manager._font_bytes = font_bytes
     return await self._guest_manager.start_session(
         shared_files=shared_files,
         preferred_ip=preferred_ip,
         port=port,
+        scope=scope,
+        one_shot=one_shot,
     )
 
 

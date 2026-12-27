@@ -443,8 +443,9 @@ class ChatView(QWidget):
         self._main_pane.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         # Dựng theo thứ tự Tab (spec B3 mục 9.10): info_bar → empty_state → threads → new_button → nút gửi.
-        self.info_bar = InfoBar(self._main_pane)
+        self.info_bar = InfoBar(self._main_pane, floating=True)
         self.info_bar.setObjectName("chatInfoBar")
+        self.info_bar.set_reposition_callback(self._position_info_bar)
         self.info_bar.action_triggered.connect(self._on_notice_action)
         self.info_bar.dismissed.connect(self._on_notice_dismissed)
         self.header = ChatHeader(self._main_pane)
@@ -525,9 +526,6 @@ class ChatView(QWidget):
         self.scroll_bottom_button.setVisible(False)
         self.scroll_bottom_button.clicked.connect(self._on_new_clicked)
 
-        info_wrap = QVBoxLayout()
-        info_wrap.setContentsMargins(_MARGIN, theme.SPACING[2], _MARGIN, 0)
-        info_wrap.addWidget(self.info_bar)
         new_row = QHBoxLayout()
         new_row.setContentsMargins(0, theme.SPACING[0], 0, theme.SPACING[0])
         new_row.addStretch(1)
@@ -538,12 +536,13 @@ class ChatView(QWidget):
         self._layout = pane_layout
         pane_layout.setContentsMargins(0, 0, 0, 0)
         pane_layout.setSpacing(0)
-        pane_layout.addLayout(info_wrap)
         pane_layout.addWidget(self.header)
         pane_layout.addWidget(self.search_bar)
         pane_layout.addWidget(self.threads, 1)
         pane_layout.addLayout(new_row)
         pane_layout.addWidget(self.composer)
+        self._main_pane.installEventFilter(self)
+        self.composer.installEventFilter(self)
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -938,8 +937,15 @@ class ChatView(QWidget):
             self.retranslate()
             self._retranslate_notice()
 
+    def _position_info_bar(self) -> None:
+        if not self.info_bar.is_open:
+            return
+        anchor = self.composer if not self.composer.isHidden() else None
+        self.info_bar.position_floating(bottom_anchor=anchor, margin_bottom=12, margin_x=_MARGIN)
+
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
+        self._position_info_bar()
         # Ví dụ từ trang Cài đặt về HOME: nạp lại lịch sử của luồng đang mở (bong bóng đã có giữ nguyên).
         thread = self._current_thread()
         if thread is not None and thread.history_state in (HistoryState.LOADED, HistoryState.FAILED):
@@ -950,6 +956,7 @@ class ChatView(QWidget):
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._sync_info_panel()
+        self._position_info_bar()
         if not self._drop_overlay.isHidden():
             self._drop_overlay.setGeometry(self.threads.geometry())
 
@@ -981,6 +988,13 @@ class ChatView(QWidget):
         return int(bubble.property("teleport_seq") or 0)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched in (self._main_pane, self.composer) and event.type() in (
+            QEvent.Type.Resize,
+            QEvent.Type.Show,
+            QEvent.Type.Hide,
+            QEvent.Type.LayoutRequest,
+        ):
+            self._position_info_bar()
         if (
             watched is self.composer.text_input
             and event.type() == QEvent.Type.KeyPress

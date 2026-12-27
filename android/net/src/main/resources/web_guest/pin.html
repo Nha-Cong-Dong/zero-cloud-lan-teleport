@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" id="themeColorMeta" content="#1B1A14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ZCL Teleport">
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/theme.css">
+<title>ZCL Teleport</title>
+<style>
+@font-face{font-family:"Bricolage Grotesque";src:url("/bricolage.ttf") format("truetype");font-weight:400 700;font-display:swap;}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:15px;background:var(--surface);color:var(--text);min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:calc(16px + env(safe-area-inset-top,0px)) 16px calc(16px + env(safe-area-inset-bottom,0px));}
+button,.brand,h2,p{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
+:focus-visible{outline:2px solid var(--text);outline-offset:2px;}
+.box{width:100%;max-width:390px;background:var(--raised);border:1px solid var(--border);border-radius:var(--radius-block);padding:24px;}
+.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:1.08rem;font-family:"Bricolage Grotesque",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+.brand img{width:28px;height:28px;border-radius:7px;}
+.lang{background:transparent;border:1px solid var(--border);color:var(--text);padding:6px 12px;min-height:36px;border-radius:var(--radius-control);font-size:0.84rem;font-weight:600;cursor:pointer;}
+.lang:hover{background:var(--selected);}
+h2{font-size:1.2rem;margin-bottom:6px;font-family:"Bricolage Grotesque",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+p{font-size:0.9rem;color:var(--muted);margin-bottom:18px;line-height:1.45;}
+input{width:100%;padding:12px;font-size:1.45rem;letter-spacing:0.22em;text-align:center;font-family:ui-monospace,Consolas,monospace;font-weight:700;border:1px solid var(--border-strong);border-radius:var(--radius-card);background:var(--surface);color:var(--text);margin-bottom:12px;}
+input:focus{outline:2px solid var(--accent-strong);border-color:transparent;}
+.btn{width:100%;padding:11px;min-height:44px;border:var(--primary-border) solid var(--accent-strong);border-radius:var(--radius-control);background:var(--accent);color:var(--accent-text);font-weight:600;font-size:0.96rem;cursor:pointer;}
+.btn:hover:not(:disabled){background:var(--accent-hover);}
+.btn:active:not(:disabled){background:var(--accent-pressed);}
+.btn:disabled{opacity:0.6;cursor:default;}
+.err{color:var(--danger);background:var(--danger-bg);border:1px solid var(--danger);border-radius:var(--radius-card);padding:8px 10px;font-size:0.86rem;margin-top:12px;text-align:center;}
+.err:empty{display:none;}
+</style>
+</head>
+<body>
+<div class="box">
+<div class="top">
+<div class="brand"><img src="/logo.svg" alt="ZCL Teleport" width="28" height="28"><span>ZCL Teleport</span></div>
+<button type="button" class="lang" id="langBtn" onclick="toggleLang()">EN</button>
+</div>
+<h2 id="titleText">Nhập mã PIN 6 số</h2>
+<p id="subText">Xem mã PIN trên cửa sổ ZCL Teleport ở máy chia sẻ để kết nối trực tiếp trong mạng nội bộ.</p>
+<form id="pinForm" onsubmit="return submitPin(event)">
+<input id="pinInput" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="000 000" autofocus>
+<button type="submit" class="btn" id="submitBtn">Kết nối</button>
+</form>
+<div class="err" id="errText"></div>
+</div>
+<script>
+const LIGHT_BG='#FAF7F2',DARK_BG='#1B1A14';
+try{const t=localStorage.getItem('zcl_theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch(_){}
+function syncMeta(){const th=document.documentElement.dataset.theme,dk=th==='dark'||(th!=='light'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);const m=document.getElementById('themeColorMeta');if(m)m.setAttribute('content',dk?DARK_BG:LIGHT_BG);}
+syncMeta();
+if(window.matchMedia){try{window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',syncMeta);}catch(_){}}
+let lang=(()=>{try{const s=localStorage.getItem('zcl_lang');if(s==='vi'||s==='en')return s;}catch(_){}return (navigator.language||'').toLowerCase().startsWith('vi')?'vi':'en';})();
+const T={
+vi:{btn:'EN',title:'Nhập mã PIN 6 số',sub:'Xem mã PIN trên cửa sổ ZCL Teleport ở máy chia sẻ để kết nối trực tiếp trong mạng nội bộ.',go:'Kết nối',empty:'Vui lòng nhập đủ 6 chữ số PIN.',wrong:'Mã PIN không đúng.',gone:'Phiên chia sẻ đã kết thúc.',locked:'Nhập sai quá nhiều lần. Vui lòng thử lại sau.',net:'Không kết nối được tới máy chia sẻ.'},
+en:{btn:'VI',title:'Enter 6-digit PIN',sub:'Check the PIN shown in ZCL Teleport on the sharing computer to connect over your local network.',go:'Connect',empty:'Please enter the 6-digit PIN.',wrong:'Incorrect PIN.',gone:'This sharing session has ended.',locked:'Too many failed attempts. Please try again later.',net:'Cannot reach the host computer.'}
+};
+const pinEl=document.getElementById('pinInput');
+let autoSubmitting=false;
+pinEl.addEventListener('input',()=>{
+const d=(pinEl.value||'').replace(/\D/g,'').slice(0,6);
+pinEl.value=d.length>3?(d.slice(0,3)+' '+d.slice(3)):d;
+if(d.length===6&&!autoSubmitting){autoSubmitting=true;submitPin();}
+});
+function renderTexts(){
+const t=T[lang];document.documentElement.lang=lang;
+document.getElementById('langBtn').innerText=t.btn;
+document.getElementById('titleText').innerText=t.title;
+document.getElementById('subText').innerText=t.sub;
+document.getElementById('submitBtn').innerText=t.go;
+}
+function toggleLang(){lang=lang==='vi'?'en':'vi';try{localStorage.setItem('zcl_lang',lang);}catch(_){}renderTexts();}
+async function submitPin(ev){
+if(ev)ev.preventDefault();
+const btn=document.getElementById('submitBtn');
+if(btn.disabled)return false;
+const t=T[lang],err=document.getElementById('errText');
+const raw=(pinEl.value||'').replace(/\D/g,'');
+if(raw.length<6){autoSubmitting=false;err.innerText=t.empty;return false;}
+err.innerText='';btn.disabled=true;
+try{
+const resp=await fetch('/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:raw})});
+if(resp.ok){window.location.replace('/');return false;}
+let data=null;try{data=await resp.json();}catch(_){}
+if(resp.status===429){err.innerText=t.locked;}
+else if(resp.status===410){err.innerText=t.gone;}
+else{
+const rem=data&&typeof data.remaining_attempts==='number'?data.remaining_attempts:null;
+err.innerText=rem!==null&&rem>0?(t.wrong+' ('+rem+')'):t.wrong;
+}
+pinEl.value='';pinEl.focus();
+}catch(_){err.innerText=t.net;}
+finally{btn.disabled=false;autoSubmitting=false;}
+return false;
+}
+renderTexts();
+</script>
+</body>
+</html>

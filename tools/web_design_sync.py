@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 THEME_PY = ROOT / "src" / "teleport" / "ui" / "theme.py"
 ICONS_DIR = ROOT / "src" / "teleport" / "ui" / "assets" / "icons"
 TARGET = ROOT / "src" / "teleport" / "net" / "web_design_tokens.py"
+ANDROID_WEB_DIR = ROOT / "android" / "net" / "src" / "main" / "resources" / "web_guest"
 _SVG_NS = "{http://www.w3.org/2000/svg}"
 
 # Tập biểu tượng Fluent dùng trong Web Guest / Web Hub (tên gốc bỏ `_20_regular.svg`).
@@ -140,16 +141,32 @@ def build_theme_css(literals: dict[str, Any]) -> str:
     ]
 
     def neutral_mode(idx: int) -> list[tuple[str, str]]:
-        return [(css, tokens[key][idx]) for key, css in _NEUTRAL_CSS_NAMES.items()]
+        pairs = [(css, tokens[key][idx]) for key, css in _NEUTRAL_CSS_NAMES.items()]
+        pairs.extend(
+            [
+                ("--msg-in-border", tokens["border"][0] if idx == 0 else "transparent"),
+                ("--scroll-thumb", "rgba(102,91,78,0.28)" if idx == 0 else "rgba(212,207,195,0.22)"),
+                ("--scroll-thumb-hover", "rgba(102,91,78,0.52)" if idx == 0 else "rgba(212,207,195,0.44)"),
+            ]
+        )
+        return pairs
 
     def accent_mode(name: str, idx: int) -> list[tuple[str, str]]:
         data = accents[name]
-        return [(css, data[key][idx]) for key, css in _ACCENT_CSS_NAMES.items()]
+        pairs = [(css, data[key][idx]) for key, css in _ACCENT_CSS_NAMES.items()]
+        warm_mono_dark = idx == 1 and name == "graphite"
+        pairs.extend(
+            [
+                ("--msg-out-bg", tokens["text"][1] if warm_mono_dark else data["bubble_out"][idx]),
+                ("--msg-out-text", tokens["surface"][1] if warm_mono_dark else tokens["text"][idx]),
+                ("--msg-out-link", "rgba(27,26,20,0.78)" if warm_mono_dark else data["accent_text"][idx]),
+            ]
+        )
+        return pairs
 
-    lines: list[str] = [
-        f":root{{{_css_decls([*dimens, *neutral_mode(0), *accent_mode(default_accent, 0)])}}}",
-    ]
-    dark_default = _css_decls([*neutral_mode(1), *accent_mode(default_accent, 1)])
+    light_tokens = _css_decls([*dimens, *neutral_mode(0), *accent_mode(default_accent, 0)])
+    lines: list[str] = [f":root{{color-scheme:light;{light_tokens}}}"]
+    dark_default = f"color-scheme:dark;{_css_decls([*neutral_mode(1), *accent_mode(default_accent, 1)])}"
     lines.append(f'@media (prefers-color-scheme:dark){{:root:not([data-theme="light"]){{{dark_default}}}}}')
     lines.append(f':root[data-theme="dark"]{{{dark_default}}}')
 
@@ -228,22 +245,82 @@ def render_module() -> str:
     )
 
 
+def render_android_web_bundle() -> dict[str, bytes]:
+    """Thu thập gói tài nguyên Web tĩnh dùng chung cho máy chủ Android `:net`."""
+    src_dir = str(ROOT / "src")
+    if src_dir not in sys.path:
+        sys.path.insert(0, src_dir)
+    import importlib
+
+    import teleport.net.web_design_tokens as tok_mod
+    import teleport.net.web_guest_assets as guest_mod
+    import teleport.net.web_hub_assets as hub_mod
+
+    importlib.reload(tok_mod)
+    importlib.reload(guest_mod)
+    importlib.reload(hub_mod)
+
+    return {
+        "guest.html": guest_mod.WEB_GUEST_HTML.encode("utf-8"),
+        "pin.html": guest_mod.WEB_GUEST_PIN_HTML.encode("utf-8"),
+        "theme.css": tok_mod.WEB_THEME_CSS.encode("utf-8"),
+        "hub.css": hub_mod.WEB_HUB_CSS.encode("utf-8"),
+        "hub.js": hub_mod.WEB_HUB_JS.encode("utf-8"),
+        "logo.svg": guest_mod.WEB_GUEST_LOGO_SVG,
+        "manifest.webmanifest": hub_mod.WEB_MANIFEST_JSON,
+        "icon-192.png": hub_mod.WEB_ICON_192_PNG,
+        "icon-512.png": hub_mod.WEB_ICON_512_PNG,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="chỉ kiểm tra, không ghi")
     args = parser.parse_args(argv)
     content = render_module()
     current = TARGET.read_text(encoding="utf-8") if TARGET.exists() else None
-    if current == content:
+    tokens_ok = current == content
+
+    if not tokens_ok:
+        if args.check:
+            print(
+                "web_design_tokens.py lệch nguồn thiết kế desktop; chạy tools/web_design_sync.py",
+                file=sys.stderr,
+            )
+            return 1
+        TARGET.write_text(content, encoding="utf-8", newline="\n")
+        print(f"Đã ghi {TARGET.relative_to(ROOT)} ({len(content)} byte).")
+
+    bundle = render_android_web_bundle()
+    text_exts = {".html", ".css", ".js", ".svg", ".webmanifest"}
+    mismatched: list[str] = []
+    for name, expected in bundle.items():
+        dest = ANDROID_WEB_DIR / name
+        if not dest.exists():
+            mismatched.append(name)
+            continue
+        actual = dest.read_bytes()
+        if Path(name).suffix.lower() in text_exts:
+            actual = actual.replace(b"\r\n", b"\n")
+            expected = expected.replace(b"\r\n", b"\n")
+        if actual != expected:
+            mismatched.append(name)
+
+    if not mismatched:
         return 0
     if args.check:
         print(
-            "web_design_tokens.py lệch nguồn thiết kế desktop; chạy tools/web_design_sync.py",
+            "Tài nguyên Web Android lệch bản Desktop "
+            f"({', '.join(mismatched)}); chạy tools/web_design_sync.py",
             file=sys.stderr,
         )
         return 1
-    TARGET.write_text(content, encoding="utf-8", newline="\n")
-    print(f"Đã ghi {TARGET.relative_to(ROOT)} ({len(content)} byte).")
+
+    ANDROID_WEB_DIR.mkdir(parents=True, exist_ok=True)
+    for name in mismatched:
+        dest = ANDROID_WEB_DIR / name
+        dest.write_bytes(bundle[name])
+    print(f"Đã đồng bộ {len(mismatched)} tệp Web sang {ANDROID_WEB_DIR.relative_to(ROOT)}.")
     return 0
 
 

@@ -45,7 +45,6 @@ WEB_GUEST_LOGO_SVG = (
 )
 
 _ICO_MORE = WEB_SVG_ICONS["more_horizontal"]
-_ICO_DISMISS = WEB_SVG_ICONS["dismiss"]
 _FONT_FACE_CSS = (
     '@font-face{font-family:"Bricolage Grotesque";src:url("/bricolage.ttf") format("truetype");'
     "font-weight:400 700;font-display:swap;}"
@@ -105,11 +104,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 </head>
 <body>
 <div class="win-drop hidden" id="windowDropOverlay"><div class="win-drop-pill" id="winDropLabel"></div></div>
-<div class="zcl-lightbox hidden" id="imgLightbox" onclick="if(event.target===this)closeLightbox()">
-<button type="button" class="zcl-lightbox-close" id="lightboxCloseBtn" onclick="closeLightbox()" aria-label="Đóng">__ICO_DISMISS__</button>
-<img id="imgLightboxPic" src="" alt="">
-<div class="zcl-lightbox-cap" id="imgLightboxCap"></div>
-</div>
 <input type="file" id="filePicker" multiple class="hidden" onchange="onHostFilesPicked(Array.from(this.files||[]));this.value=''">
 <input type="file" id="folderPicker" webkitdirectory directory multiple class="hidden" onchange="onHostFilesPicked(Array.from(this.files||[]));this.value=''">
 <input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" onchange="onHostFilesPicked(Array.from(this.files||[]));this.value=''">
@@ -131,7 +125,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <span class="awake-pill hidden" id="awakePill"><span class="awake-dot"></span><span id="awakePillLabel"></span></span>
 <button type="button" class="hdr-icon-btn hidden" id="hdrUnpairBtn" onclick="window.ZclHub&&window.ZclHub.requestUnpair()"></button>
 <div class="hdr-menu-wrap" id="hdrMenuWrap">
-<button type="button" class="hdr-icon-btn hdr-more-btn" id="hdrMoreBtn" onclick="toggleHdrMenu(event)" aria-label="Tùy chọn">__ICO_MORE__</button>
+<button type="button" class="hdr-icon-btn hdr-more-btn" id="hdrMoreBtn" onclick="toggleHdrMenu(event)" aria-label="Tùy chọn" aria-haspopup="menu" aria-expanded="false">__ICO_MORE__</button>
 <div class="hdr-menu-items" id="hdrMenuItems">
 <button type="button" class="hdr-icon-btn" id="keepAwakeBtn" onclick="toggleKeepAwake()" aria-label="Giữ sáng màn hình"></button>
 <button type="button" class="hdr-icon-btn" id="bgModeBtn" onclick="toggleBgMode()" aria-label="Chạy nền"></button>
@@ -168,12 +162,10 @@ let sessionExpired = false;
 let expiredReason = '';
 let connLost = false;
 let peerDeviceName = '';
+let sessionId = '';
+let hubEnabled = true;
 let soundEnabled = true;
 try { soundEnabled = localStorage.getItem('zcl_sound') !== '0'; } catch (_) {}
-let keepAwakeEnabled = true;
-try { keepAwakeEnabled = localStorage.getItem('zcl_keep_awake') !== '0'; } catch (_) {}
-let bgModeEnabled = true;
-try { bgModeEnabled = localStorage.getItem('zcl_bg_mode') !== '0'; } catch (_) {}
 let resumableThreshold = 8 * 1024 * 1024;
 let resumableChunkSize = 4 * 1024 * 1024;
 let themeOverride = '';
@@ -225,34 +217,24 @@ function toggleTheme() {
 function toggleHdrMenu(ev) {
   if (ev) ev.stopPropagation();
   const w = $('hdrMenuWrap');
-  if (w) w.classList.toggle('open');
+  const b = $('hdrMoreBtn');
+  if (w) {
+    const isOpen = w.classList.toggle('open');
+    if (b) b.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+  }
 }
 function closeHdrMenu() {
   const w = $('hdrMenuWrap');
+  const b = $('hdrMoreBtn');
   if (w) w.classList.remove('open');
+  if (b) b.setAttribute('aria-expanded', 'false');
 }
 document.addEventListener('click', (e) => {
   const w = $('hdrMenuWrap');
-  if (w && w.classList.contains('open') && !w.contains(e.target)) w.classList.remove('open');
+  if (w && w.classList.contains('open') && !w.contains(e.target)) closeHdrMenu();
 });
-
-function openLightbox(url, caption) {
-  const box = $('imgLightbox');
-  const pic = $('imgLightboxPic');
-  const cap = $('imgLightboxCap');
-  if (!box || !pic || !url) return;
-  pic.src = url;
-  if (cap) cap.innerText = caption || '';
-  box.classList.remove('hidden');
-}
-function closeLightbox() {
-  const box = $('imgLightbox');
-  const pic = $('imgLightboxPic');
-  if (box) box.classList.add('hidden');
-  if (pic) pic.src = '';
-}
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { closeLightbox(); closeHdrMenu(); }
+  if (e.key === 'Escape') closeHdrMenu();
 });
 
 if (window.matchMedia) {
@@ -350,6 +332,7 @@ const I18N = {
     oneShotBadge: 'Chỉ dùng 1 lượt',
     expiredOneShot: 'Phiên chỉ dùng 1 lượt đã hoàn tất và đóng.',
     expiredClosed: 'Máy chia sẻ đã dừng phiên này.',
+    expiredTimeout: 'Phiên đã tự đóng do hết thời gian chờ.',
     sendErr: 'Không gửi được tin nhắn. Hãy thử lại.',
   },
   en: {
@@ -387,6 +370,7 @@ const I18N = {
     oneShotBadge: 'One-time session',
     expiredOneShot: 'This one-time session has finished and closed.',
     expiredClosed: 'The host has ended this session.',
+    expiredTimeout: 'This session expired due to inactivity.',
     sendErr: 'Could not send message. Please try again.',
   }
 };
@@ -408,8 +392,6 @@ function updateTexts() {
   if (db) { db.title = t.devicesBtn; db.setAttribute('aria-label', t.devicesBtn); }
   const mb = $('hdrMoreBtn');
   if (mb) { mb.title = t.moreBtn; mb.setAttribute('aria-label', t.moreBtn); }
-  const cb = $('lightboxCloseBtn');
-  if (cb) cb.setAttribute('aria-label', t.closeBtn);
   const wd = $('winDropLabel');
   if (wd) wd.innerText = t.winDrop;
   updateScopeBadge();
@@ -526,6 +508,8 @@ async function fetchInfo() {
     if (resp.status === 410) { markExpired('one_shot'); return; }
     if (!resp.ok) return;
     const data = await resp.json();
+    if (data.session_id) sessionId = String(data.session_id);
+    if (typeof data.hub_enabled === 'boolean') hubEnabled = data.hub_enabled;
     if (data.device_name) peerDeviceName = data.device_name;
     if (typeof data.auto_accept === 'boolean') hostAutoAccept = data.auto_accept;
     if (typeof data.resumable_threshold === 'number' && data.resumable_threshold > 0) resumableThreshold = data.resumable_threshold;
@@ -581,7 +565,7 @@ async function sendTextValue(val) {
   }
 }
 
-const UPLOAD_CONCURRENCY = 4, MEM_LIM = 4 * 1024 * 1024, MEM_BATCH = 8 * 1024 * 1024;
+const UPLOAD_CONCURRENCY = 4;
 const uploadQueue = [];
 let uploadSeq = 0, batchSeq = 0, activeUploads = 0;
 let _progRaf = 0, _lastProgFlush = 0;
@@ -1075,6 +1059,8 @@ function connectEvents() {
     try {
       const payload = JSON.parse(ev.data);
       connLost = false;
+      if (payload.session_id) sessionId = String(payload.session_id);
+      if (typeof payload.hub_enabled === 'boolean') hubEnabled = payload.hub_enabled;
       if (typeof payload.auto_accept === 'boolean') hostAutoAccept = payload.auto_accept;
       if (payload.theme || payload.accent) applyHostAppearance(payload.theme, payload.accent);
       if (payload.scope || typeof payload.one_shot === 'boolean') applyScope(payload.scope, payload.one_shot);
@@ -1139,7 +1125,6 @@ window.ZclGuest = {
   formatEta,
   appendLinkSafeText,
   playSfx,
-  openLightbox,
   openFilePicker: () => { const p = $('filePicker'); if (p) p.click(); },
   openFolderPicker: () => { const p = $('folderPicker'); if (p) p.click(); },
   openCameraPicker: () => { const p = $('cameraInput'); if (p) p.click(); },
@@ -1147,7 +1132,7 @@ window.ZclGuest = {
   getHostState: () => ({
     files: lastFiles, texts: lastTexts, uploads: uploadQueue, scope: currentScope,
     oneShot: currentOneShot, autoAccept: hostAutoAccept, expired: sessionExpired,
-    expiredReason, connLost, hostUnread,
+    expiredReason, connLost, hostUnread, sessionId, hubEnabled,
     deviceName: peerDeviceName, resumableChunkSize, lastSseActivityAt,
   }),
   hasActiveTransfers,
@@ -1184,7 +1169,6 @@ connectEvents();
     .replace("__LIGHT_BG__", WEB_SURFACE_LIGHT)
     .replace("__DARK_BG__", WEB_SURFACE_DARK)
     .replace("__ICO_MORE__", _ICO_MORE)
-    .replace("__ICO_DISMISS__", _ICO_DISMISS)
 )
 
 WEB_GUEST_PIN_HTML = (

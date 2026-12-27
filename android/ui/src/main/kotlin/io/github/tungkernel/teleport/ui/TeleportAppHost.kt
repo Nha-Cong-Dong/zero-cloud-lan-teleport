@@ -61,12 +61,23 @@ class TeleportAppHost private constructor(
     private val configDir = File(appContext.filesDir, CONFIG_SUBDIR).apply { mkdirs() }
     private val stagingDir = File(appContext.filesDir, STAGING_SUBDIR).apply { mkdirs() }
     private val webGuestDir = File(appContext.filesDir, WEB_GUEST_SUBDIR).apply { mkdirs() }
-    private val webGuestController =
+    internal val webGuestController =
         WebGuestController(
             receiveDir = webGuestDir,
             deviceNameProvider = { _settings.value.deviceName },
             lanHostProvider = {
                 listLocalLanIpv4Addresses().firstOrNull() ?: "127.0.0.1"
+            },
+            lanHostsProvider = { listLocalLanIpv4Addresses() },
+            stagingDir = File(stagingDir, "web_guest_part"),
+            exporterProvider = { resolvePeerExporter(appContext, _settings.value, null) },
+            wakeGuard = AndroidTransferWakeGuard(appContext),
+            themeProvider = { _settings.value.themeMode },
+            accentProvider = { _settings.value.accentColor },
+            fontBytesProvider = { loadBundledWebFontBytes(appContext) },
+            onRunningChanged = { running ->
+                foregroundService.setWebGuestRunning(running)
+                foregroundService.sync(_transfers.value)
             },
         )
     val webGuestSession: StateFlow<WebGuestSessionState?> = webGuestController.session
@@ -507,7 +518,8 @@ class TeleportAppHost private constructor(
     ) {
         val currentNode = activeNode ?: return
         runCatching {
-            currentNode.updateSettings(transform)
+            val updated = currentNode.updateSettings(transform)
+            webGuestController.updateAppearance(updated.themeMode, updated.accentColor)
             if (copy != null) {
                 _noticeMessage.value = copy.settingsSavedMsg
             }
@@ -668,7 +680,7 @@ class TeleportAppHost private constructor(
     internal fun handleTaskRemoved() {
         foregroundService.setTaskRemoved(true)
         activeNode?.setTaskRemoved(true)
-        if (!hasActiveTransfer(_transfers.value)) {
+        if (!hasActiveTransfer(_transfers.value) && !webGuestController.isRunning) {
             foregroundService.stopNow()
         } else {
             foregroundService.sync(_transfers.value)
@@ -688,11 +700,7 @@ class TeleportAppHost private constructor(
     }
 
     fun startWebGuest() {
-        scope.launch {
-            runActionSafely {
-                webGuestController.start()
-            }
-        }
+        startWebGuestSession()
     }
 
     fun stopWebGuest() {

@@ -582,7 +582,7 @@ def test_web_guest_v2_html_enhancements() -> None:
     assert "user-scalable=no" not in WEB_GUEST_HTML
     assert "navigator.language" in WEB_GUEST_HTML
     assert "workBody" not in WEB_GUEST_HTML
-    assert "imgLightbox" in WEB_GUEST_HTML
+    assert "imgLightbox" not in WEB_GUEST_HTML
     assert "cancelUploadEntry" in WEB_GUEST_HTML and "retryUploadEntry" in WEB_GUEST_HTML
     assert "file-thumb" in WEB_GUEST_HTML
     assert "soundBtn" in WEB_GUEST_HTML and "playSfx" in WEB_GUEST_HTML
@@ -724,7 +724,7 @@ async def test_web_guest_logo_route_and_theme_sync(temp_dirs: tuple[Path, Path])
         accent="neon-pink",
     )
     assert server_fallback.theme == "system"
-    assert server_fallback.accent == "mint"
+    assert server_fallback.accent == "graphite"
 
     port = await server.start(host="127.0.0.1", port=0)
     try:
@@ -1503,5 +1503,64 @@ async def test_web_guest_drop_only_session_isolates_peers_and_splits_dirs(tmp_pa
             assert up_a.status_code == 200 and up_b.status_code == 200
             assert (upload_dir / "An" / "bai_nop.txt").read_bytes() == b"nop tu An"
             assert (upload_dir / "Bình" / "bai_nop.txt").read_bytes() == b"nop tu Binh"
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_web_guest_security_headers_extend_guard_and_download_callbacks(
+    temp_dirs: tuple[Path, Path],
+) -> None:
+    """Kiểm tra cookie HttpOnly, security headers, extend guard, session_id/hub_enabled và callback tải."""
+    upload_dir, share_dir = temp_dirs
+    sample = share_dir / "demo.bin"
+    sample.write_bytes(b"Z" * 16384)
+    dl_events: list[tuple[str, int]] = []
+    ext_events: list[float | None] = []
+
+    server = WebGuestHttpServer(
+        token="sec_tok",
+        pin="654321",
+        upload_dir=upload_dir,
+        inactivity_timeout=600.0,
+        on_download_start=lambda fid, _n, _p, tot: dl_events.append(("start", tot)),
+        on_download_complete=lambda fid, _n, _p, sent: dl_events.append(("done", sent)),
+        on_session_extended=ext_events.append,
+    )
+    fid = server.add_shared_file(sample)
+    port = await server.start(host="127.0.0.1", port=0)
+    try:
+        async with SimpleHttpClient(base_url=f"http://127.0.0.1:{port}") as client:
+            page = await client.get("/", params={"token": "sec_tok"})
+            assert page.status_code == 200
+            hdrs = {k.lower(): v for k, v in page.headers.items()}
+            assert "httponly" in hdrs.get("set-cookie", "").lower()
+            assert hdrs.get("x-content-type-options") == "nosniff"
+            assert hdrs.get("x-frame-options") == "DENY"
+            assert hdrs.get("referrer-policy") == "no-referrer"
+            assert "no-store" in hdrs.get("cache-control", "")
+
+            info = await client.get("/api/info", params={"token": "sec_tok"})
+            data = info.json()
+            assert isinstance(data["session_id"], str) and len(data["session_id"]) == 16
+            assert data["hub_enabled"] is True
+
+            # Còn > 5 phút không cho khách gia hạn sớm
+            early_ext = await client.post("/api/session/extend?token=sec_tok", content=b"{}")
+            assert early_ext.status_code == 400
+
+            # Khi còn <= 5 phút thì cho gia hạn 1 lần, lần 2 liên tiếp bị 429
+            server.inactivity_timeout = 200.0
+            ok_ext = await client.post("/api/session/extend?token=sec_tok", content=b"{}")
+            assert ok_ext.status_code == 200
+            assert len(ext_events) == 1
+            server.inactivity_timeout = 200.0
+            rate_ext = await client.post("/api/session/extend?token=sec_tok", content=b"{}")
+            assert rate_ext.status_code == 429
+
+            # Tải về kích hoạt callback download
+            dl = await client.get(f"/api/download/{fid}", params={"token": "sec_tok"})
+            assert dl.status_code == 200 and len(dl.content) == 16384
+            assert ("start", 16384) in dl_events and ("done", 16384) in dl_events
     finally:
         await server.stop()

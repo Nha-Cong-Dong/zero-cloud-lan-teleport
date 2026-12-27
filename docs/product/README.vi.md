@@ -24,7 +24,7 @@
 > **Giới thiệu:** ZCL Teleport giúp bạn chuyển các file dung lượng rất lớn và đồng bộ nội dung sao chép giữa các máy tính trong cùng một mạng nội bộ nhanh chóng, bảo mật trực tiếp giữa hai máy mà không đi qua máy chủ bên ngoài hay thu thập thông tin người dùng. Khi đường truyền bị ngắt giữa chừng, ứng dụng tự động gửi tiếp phần còn lại ngay khi kết nối trở lại.
 
 > [!NOTE]
-> **Bản máy tính `v1.14.2` và bản Android `v2.4.2` (`android-v2.4.2`) đã sẵn sàng** cho Windows, macOS, Linux và Android. Chi tiết thay đổi: [docs/community/CHANGELOG.md](../community/CHANGELOG.md). Lộ trình và tiến độ: [docs/product/ke_hoach.md](ke_hoach.md) và [docs/product/ke_hoach_android.md](ke_hoach_android.md). Kết quả đo tốc độ thực tế: [docs/technical/benchmark.md](../technical/benchmark.md).
+> **Bản máy tính `v1.15.0` và bản Android `v2.5.0` (`android-v2.5.0`) đã sẵn sàng** cho Windows, macOS, Linux và Android. Chi tiết thay đổi: [docs/community/CHANGELOG.md](../community/CHANGELOG.md). Lộ trình và tiến độ: [docs/product/ke_hoach.md](ke_hoach.md) và [docs/product/ke_hoach_android.md](ke_hoach_android.md). Kết quả đo tốc độ thực tế: [docs/technical/benchmark.md](../technical/benchmark.md).
 
 ---
 
@@ -85,7 +85,7 @@ Tiêu chí chi tiết cho từng tính năng: [docs/product/mvp.md](mvp.md).
 | **Gửi file dung lượng cực lớn & bong bóng nổi** | Kéo thả một hoặc nhiều file, hoặc ghim bong bóng tròn luôn nổi cho từng máy để kéo thả gửi nhanh khi cửa sổ chính thu gọn. Bên nhận luôn được hỏi ý kiến trước khi nhận; hiển thị rõ tốc độ và tiến độ truyền. | Hoàn thành |
 | **Gửi cả thư mục & nhiều máy** | Hỗ trợ gửi toàn bộ cây thư mục con giữ nguyên cấu trúc; gửi cùng lúc tới nhiều thiết bị trong mạng nội bộ. | Hoàn thành |
 | **Nhắn tin trực tiếp, thư viện ảnh chia sẻ & lịch sử bền** | Trao đổi văn bản trực tiếp có lưu bền lịch sử (`chat_history.json`), xếp hàng khi ngoại tuyến, khung lưới nhiều ảnh không viền kèm chế độ xem **Tất cả ảnh**, xóa cục bộ từng tin nhắn và từng ảnh/file đồng bộ giữa máy tính và điện thoại, tông tối than ấm dịu mắt, lưới ảnh chia sẻ 4 cột theo tháng, khung nhập nhiều dòng tự giãn (`Shift+Enter`) và khay xếp chờ file/thư mục/ảnh dán (`Ctrl+V`) trước khi bấm **Gửi**. | Hoàn thành |
-| **Web LAN Hub & chia sẻ qua trình duyệt (QR / PIN / PWA)** | Trang chia sẻ 3 cột chọn card mạng/IP trực tiếp, gia hạn phiên `+10 phút`, tách riêng cuộc trò chuyện theo trình duyệt, duyệt cây thư mục tải lẻ, xem trước video/âm thanh và gallery ảnh vuốt ngang, ghép đôi bằng mã 6 số, truyền file qua RAM kèm chọn máy nhận và công tắc **Tự động nhận file**. | Hoàn thành |
+| **Web LAN Hub & chia sẻ qua trình duyệt (QR / PIN / PWA)** | Giao diện Web dùng chung giữa Máy tính và Android, chọn card mạng/IP trực tiếp, phóng to mã QR, 4 chế độ quyền (gồm Hộp nhận kín), phiên 1 lượt, gia hạn `+10 phút`, tách riêng cuộc trò chuyện theo trình duyệt kèm mốc thời gian ở giữa, lưới ảnh không viền, duyệt cây thư mục tải lẻ, xem trước video/âm thanh, mã PIN 6 số + Cookie `HttpOnly`, ghép đôi trình duyệt–trình duyệt, truyền file qua RAM và công tắc **Tự động nhận file**. | Hoàn thành |
 | **Tự phân loại & cổng đẩy tự động** | Tự động sắp xếp file nhận vào thư mục đích theo loại file hoặc máy gửi kèm mẫu loại trừ và ô chạy thử quy tắc; tự gửi file mới đặt vào thư mục theo dõi có nhớ trạng thái, nút sửa quy tắc, mẫu chọn nhanh và tạm dừng toàn bộ. | Hoàn thành |
 | **Tạm dừng thủ công & tự động nhận tiếp** | Tạm dừng/tiếp tục chủ động từng lượt truyền (`pause-v1`), ưu tiên lượt xếp hàng hoặc tự động gửi tiếp đúng phần còn thiếu khi kết nối trở lại. | Hoàn thành |
 | **Kiểm tra toàn vẹn & biên lai ký số** | Từng phần nhỏ và toàn bộ file đều được kiểm tra khớp bản gốc trước khi hoàn tất, kèm biên lai ký số ECDSA P-256 xem và đối chiếu lại ngoại tuyến bất cứ lúc nào. | Hoàn thành |
@@ -96,22 +96,45 @@ Tiêu chí chi tiết cho từng tính năng: [docs/product/mvp.md](mvp.md).
 | **Hỗ trợ dòng lệnh** | Cung cấp lệnh điều khiển cho người thích thao tác nhanh hoặc tự động hóa công việc. | Hoàn thành |
 | **Gói cài đặt đa nền tảng** | Bộ cài đặt và gói chạy độc lập cho Windows (Microsoft Store, `.exe`, `.zip` chạy ngay), macOS (`.dmg`) và Linux (`AppImage`). | Hoàn thành |
 
+### Giao diện tối (mặc định)
+
 <table>
 <tr>
-<td width="50%"><img src="../assets/tim-may-moi.png" alt="Màn hình tìm máy: hiển thị các máy đang mở ZCL Teleport trong mạng nội bộ"></td>
-<td width="50%"><img src="../assets/hoi-nhan-file.png" alt="Màn hình trò chuyện trực tiếp, tiến độ gửi file, hộp xác nhận nhận file và bảng tùy chỉnh thiết bị"></td>
+<td width="50%"><img src="../assets/tim-may-moi.png" alt="Màn hình tìm máy ở giao diện tối: hiển thị các máy đang mở ZCL Teleport trong mạng nội bộ"></td>
+<td width="50%"><img src="../assets/hoi-nhan-file.png" alt="Màn hình trò chuyện trực tiếp, lưới ảnh không viền, tiến độ gửi file và hộp xác nhận nhận file ở giao diện tối"></td>
 </tr>
 <tr>
 <td align="center"><b>Tìm máy trong mạng</b></td>
 <td align="center"><b>Nhắn tin trực tiếp, gửi file &amp; xác nhận nhận</b></td>
 </tr>
 <tr>
-<td width="50%"><img src="../assets/web-qr-khach.png" alt="Trang Chia sẻ qua trình duyệt 3 cột với mã QR, mã PIN 6 số, nhắn tin và duyệt file tải lên"></td>
-<td width="50%"><img src="../assets/tu-dong-hoa-cai-dat.png" alt="Trang Cài đặt truyền file hiển thị truyền thông minh phần thay đổi, tự phân loại và cổng đẩy tự động"></td>
+<td width="50%"><img src="../assets/web-qr-khach.png" alt="Trang Chia sẻ qua trình duyệt 3 cột ở giao diện tối với mã QR, mã PIN 6 số, nhắn tin hai chiều và duyệt file tải lên"></td>
+<td width="50%"><img src="../assets/tu-dong-hoa-cai-dat.png" alt="Trang Cài đặt truyền file ở giao diện tối hiển thị truyền thông minh phần thay đổi, tự phân loại và cổng đẩy tự động"></td>
 </tr>
 <tr>
 <td align="center"><b>Chia sẻ qua trình duyệt (QR &amp; mã PIN 6 số)</b></td>
 <td align="center"><b>Tự phân loại tệp nhận &amp; cổng đẩy tự động</b></td>
+</tr>
+</table>
+
+### Giao diện sáng
+
+<table>
+<tr>
+<td width="50%"><img src="../assets/tim-may-moi-light.png" alt="Màn hình tìm máy ở giao diện sáng: hiển thị các máy đang mở ZCL Teleport trong mạng nội bộ"></td>
+<td width="50%"><img src="../assets/hoi-nhan-file-light.png" alt="Màn hình trò chuyện trực tiếp, lưới ảnh không viền, tiến độ gửi file và hộp xác nhận nhận file ở giao diện sáng"></td>
+</tr>
+<tr>
+<td align="center"><b>Tìm máy trong mạng (Sáng)</b></td>
+<td align="center"><b>Nhắn tin trực tiếp, gửi file &amp; xác nhận nhận (Sáng)</b></td>
+</tr>
+<tr>
+<td width="50%"><img src="../assets/web-qr-khach-light.png" alt="Trang Chia sẻ qua trình duyệt 3 cột ở giao diện sáng với mã QR, mã PIN 6 số, nhắn tin hai chiều và duyệt file tải lên"></td>
+<td width="50%"><img src="../assets/tu-dong-hoa-cai-dat-light.png" alt="Trang Cài đặt truyền file ở giao diện sáng hiển thị truyền thông minh phần thay đổi, tự phân loại và cổng đẩy tự động"></td>
+</tr>
+<tr>
+<td align="center"><b>Chia sẻ qua trình duyệt (Sáng)</b></td>
+<td align="center"><b>Tự phân loại tệp nhận &amp; cổng đẩy tự động (Sáng)</b></td>
 </tr>
 </table>
 
@@ -280,7 +303,8 @@ Tiến độ chi tiết từng giai đoạn được cập nhật tại [docs/pr
 - **Bản nâng cấp `v1.12.0`:** Hoàn thiện toàn diện hiệu năng, tính năng và giao diện Máy tính, Web LAN Hub và CLI: nhận nhiều file nhỏ nhanh hơn 3× trên Windows NTFS, tạm dừng/tiếp tục thủ công (`pause-v1`), lưu bền lịch sử chat & hàng chờ ngoại tuyến, khay xếp chờ file/ảnh thống nhất kèm dán `Ctrl+V`, lịch sử clipboard trong RAM (`Ctrl+Shift+V`), trình xem biên lai ký số, mẫu loại trừ & IPC CLI đầy đủ, nâng cấp Web LAN Hub (đổi card mạng trực tiếp, gia hạn phiên, duyệt cây thư mục, xem trước media/gallery) và tinh gọn bong bóng chat kèm nút sao chép cạnh giờ gửi (Đã hoàn thành).
 - **Bản nâng cấp `v1.13.0`:** Tăng tốc truyền file qua Wi-Fi bằng luồng bền vững đa tệp (`stream-v1`) và đa luồng TCP song song (`multi-stream-v1`, giữ tương thích ngược `protocol = 1`), tối ưu đọc/ghi `256 KiB` và Web Guest HTTP/1.1 Keep-Alive, chống treo Wi-Fi kèm ưu tiên dây mạng LAN, gộp trang giới thiệu tĩnh `site/` + GitHub Pages, khóa bổ sung bộ vector `protocol_v1` và kiểm tra tự động chống lệch phiên bản (Đã hoàn thành).
 - **Bản nâng cấp `v1.14.0`:** Làm mới giao diện với tông tối than ấm (`Than chì` mặc định), bong bóng tối giản kèm nút thao tác tròn nổi, lưới ảnh `2×2` không bày tên file dài, mục **Ảnh & file đã chia sẻ** 4 cột theo tháng, ghép đôi bằng mã QR trên máy tính, xóa từng tin nhắn đồng bộ đa nền tảng, chọn nhận từng file, nén thích ứng `zstd-v1`, đồng bộ thư mục 1-1, nâng cấp hiệu năng truyền đợt 2 (`101,7 tệp/s` trên NTFS), vá treo tạm dừng sớm và khởi tạo bản iOS (`ios/`) (Đã hoàn thành).
-- **Bản Android (`v2.0.0` – `v2.4.0`):** Ứng dụng Kotlin + Jetpack Compose trong [`android/`](../../android/) chạy trực tiếp trên nền `protocol = 1`; bản `v2.4.0` nâng cấp giao diện bo tròn hiện đại cùng tông tối than ấm, cuộn tin nhắn cũ mượt hơn 17 lần (`1,94%` khung giật trên máy thật), xóa từng tin nhắn khi nhấn giữ, thư viện ảnh chia sẻ theo tháng, chọn nhận từng file, Web Guest trên Android, ghép đôi QR, nén `zstd-v1`, sửa chuẩn `mtime` mili giây và vá treo tạm dừng sớm (Đã phát hành `android-v2.4.0`; chi tiết xem [ke_hoach_android.md](ke_hoach_android.md)).
+- **Bản nâng cấp `v1.15.0`:** Đồng bộ toàn diện giao diện, tính năng và bảo mật cho Chia sẻ qua trình duyệt (Web Guest / Web LAN Hub) giữa Máy tính, Web và Android: dùng chung một nguồn Web UI (`tools/web_design_sync.py`), xác thực Cookie `HttpOnly` và tiêu đề bảo mật HTTP, giới hạn gia hạn phiên, chuyển thông báo trong khung chat sang toast nổi gọn ở đáy, đồng bộ luồng tin nhắn căn trên kèm mốc thời gian giữa và nút sao chép ẩn khi di chuột, thanh cuộn ẩn hiện đại, bố cục 2 hàng nút trên `WebGuestPage` và vá lỗi thanh thông báo ghép đôi Web Hub không tự đóng (Đã hoàn thành).
+- **Bản Android (`v2.0.0` – `v2.5.0`):** Ứng dụng Kotlin + Jetpack Compose trong [`android/`](../../android/) chạy trực tiếp trên nền `protocol = 1`; bản `v2.5.0` bổ sung màn hình **Chia sẻ qua trình duyệt** toàn phần (`WebGuestScreen`) dùng chung Web UI với bản máy tính cùng máy chủ `WebGuestServer` nâng cấp (mã PIN 6 số + Cookie `HttpOnly`, SSE, phát media Range/206, tải ZIP theo luồng, duyệt thư mục, tải lên nối tiếp, 4 chế độ quyền gồm Hộp nhận kín, phiên 1 lượt, QR Wi-Fi và gửi thẳng từ Share Sheet sang trình duyệt) kế thừa giao diện than ấm bo tròn, lưới ảnh không viền và cuộn mượt 17 lần của `v2.4.x` (Đã phát hành `android-v2.5.0`; chi tiết xem [ke_hoach_android.md](ke_hoach_android.md)).
 
 ---
 
