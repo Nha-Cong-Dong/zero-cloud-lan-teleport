@@ -338,9 +338,14 @@ def test_web_guest_photo_group_opens_album_grid_and_single_opens_image(
     assert single_dlg.title_label.text() == "Chi tiết tệp chia sẻ"
     single_dlg.close()
 
-    # Stylesheet toàn cục có luật QToolTip rõ màu (tránh nền đen chữ đen trên Windows)
+    # Bảng màu và _TeleportStyle vẽ QToolTip rõ màu ở cả Sáng/Tối (tránh nền đen chữ đen trên Windows)
+    from PySide6.QtGui import QPalette
+
     from teleport.ui import theme
 
-    assert "QToolTip {" in theme.stylesheet(False)
-    assert "QToolTip {" in theme.stylesheet(True)
+    for dark in (False, True):
+        pal = theme.palette(dark)
+        tok = theme.tokens(dark)
+        assert pal.color(QPalette.ColorRole.ToolTipBase) == tok.surface_raised
+        assert pal.color(QPalette.ColorRole.ToolTipText) == tok.text
     page.close()
