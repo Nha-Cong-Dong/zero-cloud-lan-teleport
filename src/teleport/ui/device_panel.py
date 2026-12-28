@@ -9,7 +9,6 @@ hàng 3 nút tròn thao tác nhanh (Gửi file, Tìm kiếm, Cài đặt) và c�
 from __future__ import annotations
 
 import datetime
-import os
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -1007,7 +1006,8 @@ class DeviceInfoPanel(QFrame):
 
     @staticmethod
     def _shared_photo_month(path: Path, shared_at: float) -> tuple[int, int] | None:
-        """Nhóm ảnh theo tháng gửi/nhận hợp lệ; bỏ qua mốc 1970 do `mtime = 0` hoặc lệch đơn vị."""
+        """Nhóm ảnh theo tháng gửi/nhận hợp lệ (không gọi `os.stat` đồng bộ trên luồng Qt chính)."""
+        del path
         min_valid_ts = 31_536_000.0  # 1971-01-01 UTC
         if shared_at >= min_valid_ts:
             try:
@@ -1015,13 +1015,6 @@ class DeviceInfoPanel(QFrame):
                 return (dt.year, dt.month)
             except (OSError, OverflowError, ValueError):
                 pass
-        try:
-            st = os.stat(path)
-            if st.st_mtime >= min_valid_ts:
-                dt = datetime.datetime.fromtimestamp(st.st_mtime)
-                return (dt.year, dt.month)
-        except (OSError, OverflowError, ValueError):
-            pass
         return None
 
     def _populate_shared_photo_grid(self) -> None:

@@ -688,11 +688,11 @@ def test_hw1_after_started_each_open_reads_history(env, qtbot):
     entries = [hentry(1), hentry(2, OTHER_ID)]
     env.host.run_calls(FakeNode([dview(), dview(OTHER_ID, OTHER)], entries))
     conv = env.window.conversations
-    for target in (OTHER_ID, PEER_ID, OTHER_ID):
+    for target, expected in ((OTHER_ID, [OTHER_ID]), (PEER_ID, [PEER_ID]), (OTHER_ID, [])):
         conv.select_device(target)
         qtbot.wait(HISTORY_DEBOUNCE_MS * 3)
         node = FakeNode([dview(), dview(OTHER_ID, OTHER)], entries)
-        assert _history_calls(env, node) == [target]
+        assert _history_calls(env, node) == expected
 
 
 # =================================================================================================

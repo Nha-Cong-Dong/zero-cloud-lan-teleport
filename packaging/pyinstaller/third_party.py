@@ -433,9 +433,10 @@ QT_OWNER = "pyside6-essentials"
 QT_LICENSE_VERSION = "6.12.0"
 QT_LICENSES_DIR = f"qt-{QT_LICENSE_VERSION}"
 _QT_SUBMODULES = f"https://download.qt.io/official_releases/qt/6.12/{QT_LICENSE_VERSION}/submodules/"
-# qtbase: Qt6Core/Gui/Widgets/Network.dll và plugin; qtsvg: Qt6Svg.dll (QSvgRenderer cho icon của ui).
+# qtbase: Qt6Core/Gui/Widgets/Network.dll và plugin; qtsvg: Qt6Svg.dll; qtimageformats: qwebp.dll.
 QT_SOURCE_URL = f"{_QT_SUBMODULES}qtbase-everywhere-src-{QT_LICENSE_VERSION}.tar.xz"
 QTSVG_SOURCE_URL = f"{_QT_SUBMODULES}qtsvg-everywhere-src-{QT_LICENSE_VERSION}.tar.xz"
+QTIMAGEFORMATS_SOURCE_URL = f"{_QT_SUBMODULES}qtimageformats-everywhere-src-{QT_LICENSE_VERSION}.tar.xz"
 # PyPI không có sdist của PySide6-Essentials/shiboken6, nên chỉ tới gói mã nguồn chính thức của Qt.
 PYSIDE_SOURCE_URL = (
     f"https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-{QT_LICENSE_VERSION}-src/"
@@ -443,6 +444,7 @@ PYSIDE_SOURCE_URL = (
 )
 _QTBASE = f"https://github.com/qt/qtbase/blob/v{QT_LICENSE_VERSION}/{{}}"
 _QTSVG = f"https://github.com/qt/qtsvg/blob/v{QT_LICENSE_VERSION}/{{}}"
+_QTIMAGEFORMATS = f"https://github.com/qt/qtimageformats/blob/v{QT_LICENSE_VERSION}/{{}}"
 _PYSIDE = f"https://github.com/pyside/pyside-setup/blob/v{QT_LICENSE_VERSION}/{{}}"
 
 # Giấy phép được chấp nhận cho thành phần lồng trong Qt/PySide6 (QT_EMBEDDED): SPDX_COMPATIBLE cộng các
@@ -454,6 +456,7 @@ QT_SPDX_COMPATIBLE: frozenset[str] = SPDX_COMPATIBLE | frozenset(
         "FTL",
         "HPND",
         "HPND-sell-variant",
+        "IJG",
         "Imlib2",
         "Libpng",
         "libpng-2.0",
@@ -480,6 +483,10 @@ QT_REVIEWED_FILES: frozenset[str] = frozenset(
         "pyside6/qt6svg.dll",  # qtsvg: rà theo REUSE.toml (v6.12.0 không có qt_attribution.json)
         "pyside6/plugins/platforms/qwindows.dll",
         "pyside6/plugins/styles/qmodernwindowsstyle.dll",
+        "pyside6/plugins/imageformats/qgif.dll",
+        "pyside6/plugins/imageformats/qico.dll",
+        "pyside6/plugins/imageformats/qjpeg.dll",
+        "pyside6/plugins/imageformats/qwebp.dll",
         "pyside6/qtcore.pyd",
         "pyside6/qtgui.pyd",
         "pyside6/qtwidgets.pyd",
@@ -520,6 +527,11 @@ def _qt(path: str, name: str) -> tuple[str, str]:
 def _qtsvg(path: str, name: str) -> tuple[str, str]:
     """(file trong licenses/qt-<ver>/, URL nguồn trong qtsvg đúng tag)."""
     return (name, _QTSVG.format(path))
+
+
+def _qtimgfmt(path: str, name: str) -> tuple[str, str]:
+    """(file trong licenses/qt-<ver>/, URL nguồn trong qtimageformats đúng tag)."""
+    return (name, _QTIMAGEFORMATS.format(path))
 
 
 _CC0 = _qt("LICENSES/CC0-1.0.txt", "CC0-1.0.txt")
@@ -743,6 +755,23 @@ QT_EMBEDDED: tuple[QtEmbedded, ...] = (
         "",
     ),
     (
+        "pyside6/plugins/imageformats/qjpeg.dll",
+        "LibJPEG-turbo 3.2.0",
+        "IJG AND BSD-3-Clause",
+        (
+            _qt("src/3rdparty/libjpeg/LICENSE", "libjpeg-LICENSE.txt"),
+            _qt("src/3rdparty/libjpeg/ijg-license.txt", "libjpeg-ijg-license.txt"),
+        ),
+        "",
+    ),
+    (
+        "pyside6/plugins/imageformats/qwebp.dll",
+        "WebP (libwebp) 1.6.0",
+        "BSD-3-Clause",
+        (_qtimgfmt("src/3rdparty/libwebp/COPYING", "libwebp-COPYING.txt"),),
+        "",
+    ),
+    (
         "shiboken6/shiboken6.abi3.dll",
         "Mã lấy từ Python 3.7.0 (bufferprocs_py37, shibokensupport/signature)",
         "Python-2.0",
@@ -779,7 +808,9 @@ PACKAGE_LICENSE_TEXTS: dict[str, tuple[str, tuple[tuple[str, str, str], ...]]] =
         + QT_SOURCE_URL
         + " (Qt6Core, Qt6Gui, Qt6Widgets, Qt6Network và plugin) ; "
         + QTSVG_SOURCE_URL
-        + " (Qt6Svg)",
+        + " (Qt6Svg) ; "
+        + QTIMAGEFORMATS_SOURCE_URL
+        + " (qwebp)",
         _LGPL3,
     ),
     "shiboken6": (_LGPL3_NOTE, _LGPL3),
@@ -1586,6 +1617,10 @@ def build_source(
         ]
         if any(f.replace("\\", "/").lower() == "pyside6/qt6svg.dll" for f in qt.files):
             lines.append(f"Mã nguồn Qt SVG {QT_LICENSE_VERSION} (Qt6Svg.dll): {QTSVG_SOURCE_URL}")
+        if any(f.replace("\\", "/").lower() == "pyside6/plugins/imageformats/qwebp.dll" for f in qt.files):
+            lines.append(
+                f"Mã nguồn Qt Image Formats {QT_LICENSE_VERSION} (qwebp.dll): {QTIMAGEFORMATS_SOURCE_URL}"
+            )
         lines += [
             f"Mã nguồn PySide6/shiboken6 {QT_LICENSE_VERSION}: {PYSIDE_SOURCE_URL}",
             "Kho mã PySide6: " + " ; ".join(_project_urls(md.distribution(qt.name))[1:]),

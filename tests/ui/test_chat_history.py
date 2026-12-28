@@ -359,8 +359,8 @@ def test_h2_entries_of_other_device_are_ignored(view, qtbot):
 # =================================================================================================
 
 
-def test_h3_leaving_thread_unloads_history_keeps_session_and_reopen_asks_again(view, qtbot):
-    from teleport.ui.chat import HistoryState
+def test_h3_leaving_thread_keeps_lru_history_and_evicts_oldest_over_cap(view, qtbot):
+    from teleport.ui.chat import MAX_CACHED_HISTORY_THREADS, HistoryState
 
     k = skey("send", 50)
     view.handle(status_changed(k))
@@ -368,25 +368,36 @@ def test_h3_leaving_thread_unloads_history_keeps_session_and_reopen_asks_again(v
     assert len(history_bubbles(view)) == 2
     open_thread(view, qtbot, OTHER_ID)
     thread = view.thread_for(PEER_ID)
-    assert history_bubbles(view) == []
+    # Trong trần LRU: đổi tab sang máy khác vẫn giữ lịch sử để quay lại tức thì (không hỏi lại).
+    assert thread.history_state is HistoryState.LOADED
+    assert len(thread.history_bubbles()) == 2
+    view.set_device(PEER_ID)
+    assert view.needed.count(PEER_ID) == 1
+
+    # Mở vượt trần LRU -> luồng ít dùng nhất tự xả lịch sử, nhưng vẫn giữ bong bóng phiên.
+    extra_ids = [f"{i:02x}" * 16 for i in range(10, 10 + MAX_CACHED_HISTORY_THREADS)]
+    for idx, dev_id in enumerate(extra_ids, start=10):
+        open_and_load(view, qtbot, [hentry(idx, device_id=dev_id, device_name=f"M-{idx}")], dev_id)
     assert thread.history_state is HistoryState.NONE
+    assert thread.history_bubbles() == []
     assert [b.key for b in thread.bubbles()] == [k], "bong bóng phiên giữ"
-    open_thread(view, qtbot, PEER_ID)
-    assert view.needed.count(PEER_ID) == 2
 
 
-def test_h3_at_most_one_thread_holds_history_widgets(view, qtbot):
+def test_h3_at_most_lru_cap_threads_hold_history_widgets(view, qtbot):
+    from teleport.ui.chat import MAX_CACHED_HISTORY_THREADS
     from teleport.ui.chat_bubbles import HistoryBubble
 
-    open_and_load(view, qtbot, [hentry(1), hentry(2)])
-    open_and_load(view, qtbot, [hentry(3, device_id=OTHER_ID, device_name=OTHER)], OTHER_ID)
-    threads = {d: view.thread_for(d) for d in (PEER_ID, OTHER_ID, THIRD_ID)}
+    all_ids = [PEER_ID, OTHER_ID, THIRD_ID, "dd" * 16, "ee" * 16, "ff" * 16]
+    for idx, dev_id in enumerate(all_ids, start=1):
+        open_and_load(view, qtbot, [hentry(idx, device_id=dev_id, device_name=f"Dev-{idx}")], dev_id)
     holders = {
         d
-        for d, t in threads.items()
-        if t is not None and any(isinstance(b, HistoryBubble) for b in t.bubbles())
+        for d in all_ids
+        if (t := view.thread_for(d)) is not None and any(isinstance(b, HistoryBubble) for b in t.bubbles())
     }
-    assert holders == {OTHER_ID}
+    assert len(holders) <= MAX_CACHED_HISTORY_THREADS
+    assert all_ids[-1] in holders
+    assert all_ids[0] not in holders
 
 
 def test_h3_unload_history_directly(view, qtbot):
@@ -781,8 +792,20 @@ def test_invalidate_history_other_device_keeps_open_thread(view, qtbot):
     assert len(history_bubbles(view)) == 1
 
 
-def test_show_event_reloads_open_thread_history(view, qtbot):
+def test_show_event_keeps_loaded_history_and_reloads_failed(view, qtbot):
+    from teleport.ui.chat import HISTORY_DEBOUNCE_MS, HistoryState
+
     open_and_load(view, qtbot, [hentry(1)])
+    before = len(view.needed)
+    view.hide()
+    settle()
+    view.show()
+    settle(qtbot, HISTORY_DEBOUNCE_MS + 40)
+    assert len(view.needed) == before
+    assert view.thread_for(PEER_ID).history_state is HistoryState.LOADED
+
+    # Khi lần đọc trước lỗi (FAILED), showEvent vẫn kích hoạt nạp lại.
+    view.thread_for(PEER_ID).set_history_failed()
     view.hide()
     settle()
     with qtbot.waitSignal(view.history_needed, timeout=2000) as blocker:

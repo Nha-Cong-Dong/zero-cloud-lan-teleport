@@ -773,11 +773,12 @@ class GroupFilesDialog(QDialog):
         list_lay.setContentsMargins(0, 2, 6, 2)
         list_lay.setSpacing(6)
 
-        media_batch = [
-            it.path
-            for it in self._items
-            if it.path is not None and not it.is_dir and is_visual_media(it.path) and it.path.is_file()
-        ]
+        def _current_media_batch() -> list[Path]:
+            return [
+                it.path
+                for it in self._items
+                if it.path is not None and not it.is_dir and is_visual_media(it.path) and it.path.is_file()
+            ]
 
         for item in self._items:
             card = QFrame(list_host)
@@ -815,14 +816,18 @@ class GroupFilesDialog(QDialog):
             ) -> _RowCircleButton:
                 return _RowCircleButton(ico_name, tip, parent_w, danger=danger)
 
+            def _open_media_item(path: Path) -> None:
+                if on_preview_media is not None:
+                    on_preview_media(path, _current_media_batch())
+
             primary_action: Callable[[], None] | None = None
             if is_img and p is not None and on_preview_media is not None:
-                primary_action = functools.partial(on_preview_media, p, media_batch)
+                primary_action = functools.partial(_open_media_item, p)
             elif is_vid and p is not None:
                 if on_open_file is not None and item.can_open and shell.is_safe_to_open(p):
                     primary_action = functools.partial(on_open_file, p)
                 elif on_preview_media is not None:
-                    primary_action = functools.partial(on_preview_media, p, media_batch)
+                    primary_action = functools.partial(_open_media_item, p)
             elif is_doc and p is not None and on_preview_doc is not None:
                 primary_action = functools.partial(on_preview_doc, p)
             elif (
@@ -855,7 +860,7 @@ class GroupFilesDialog(QDialog):
 
             if is_img and p is not None and on_preview_media is not None:
                 btn = _make_btn("image", t("Chat", "Xem ảnh"))
-                btn.clicked.connect(functools.partial(on_preview_media, p, media_batch))
+                btn.clicked.connect(lambda _c=False, path=p: on_preview_media(path, _current_media_batch()))
                 card_lay.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
             elif is_vid and p is not None and primary_action is not None:
                 btn = _make_btn("play", t("Chat", "Phát video"))

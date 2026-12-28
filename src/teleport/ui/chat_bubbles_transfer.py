@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -278,6 +279,8 @@ class TransferBubble(_Bubble):
         self.last_path: Path | None = None  # `FileDone.path` cuối (bên nhận)
         # Mọi `FileDone.path` bên nhận, tối đa `shell.REVEAL_MAX_ITEMS` cuối (“Hiện trong thư mục”).
         self.saved_paths: tuple[Path, ...] = ()
+        # Tối đa 8 đường dẫn ảnh/video đầu tiên của lượt nhận (không bị cắt sau 32 tệp).
+        self.preview_media_paths: tuple[Path, ...] = ()
         self.source_paths: tuple[Path, ...] = ()
         self.renamed: dict[int, str] = {}
         self._resend_known = False
@@ -540,6 +543,11 @@ class TransferBubble(_Bubble):
         if self.key.direction is Direction.RECEIVE:
             limit = max(1, int(shell.REVEAL_MAX_ITEMS))
             self.saved_paths = (*self.saved_paths, update.path)[-limit:]
+            from teleport.ui.chat_bubbles_base import THUMB_GRID_MAX_TILES
+            from teleport.ui.thumbnails import is_visual_media
+
+            if len(self.preview_media_paths) < THUMB_GRID_MAX_TILES and is_visual_media(update.path):
+                self.preview_media_paths = (*self.preview_media_paths, update.path)
         # Trùng tên có sẵn thì file được lưu với tên khác (protocol.md §4.4). `FileDone.name` bên nhận
         # ĐÃ là tên lưu cuối: so với tên gốc (đã làm sạch) trong `info.names`, dự phòng tên của `offer`.
         original = self.original_name(update.file_index)
@@ -906,15 +914,35 @@ class TransferBubble(_Bubble):
             cands.pop(pos)
         if self.key.direction is Direction.RECEIVE:
             self.saved_paths = tuple(cands)
+            self.preview_media_paths = tuple(
+                p for p in self.preview_media_paths if str(p).casefold() != key_cf
+            )
             self.last_path = cands[-1] if cands else None
         else:
             self.source_paths = tuple(cands)
-        if self.offer_names and 0 <= (pos if pos >= 0 else index) < len(self.offer_names):
-            drop_i = pos if pos >= 0 else index
+        drop_i = pos if pos >= 0 else index
+        if self.offer_names and 0 <= drop_i < len(self.offer_names):
             self.offer_names = tuple(n for i, n in enumerate(self.offer_names) if i != drop_i)
+        if self.info is not None:
+            new_names = (
+                tuple(n for i, n in enumerate(self.info.names) if i != drop_i)
+                if 0 <= drop_i < len(self.info.names)
+                else self.info.names
+            )
+            new_files = (
+                tuple(f for i, f in enumerate(self.info.files) if i != drop_i)
+                if 0 <= drop_i < len(self.info.files)
+                else self.info.files
+            )
+            if new_names != self.info.names or new_files != self.info.files:
+                self.info = dataclasses.replace(self.info, names=new_names, files=new_files)
         self.file_count = max(1, self.file_count - 1)
         if self.file_count == 1 and cands:
             self.first_name = cands[0].name
+        elif self.info is not None and self.info.names:
+            self.first_name = self.info.names[0]
+        elif self.offer_names:
+            self.first_name = self.offer_names[0]
         self._has_thumb = False
         self._thumb_path = None
         self._has_grid_thumb = False

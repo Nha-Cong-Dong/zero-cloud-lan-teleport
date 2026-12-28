@@ -48,6 +48,7 @@ from teleport.ui.chat_bubbles_base import (
     _icon_action,
     _IconLabel,
     _label,
+    _unc_share,
     can_open_saved,
     clock_text,
     file_icon,
@@ -101,6 +102,8 @@ class HistoryBubble(_Bubble):
         self._receive_dir = receive_dir
         self._receipt_available = False
         self._files_expanded = False
+        self._source_exists_cache: bool | None = None
+        self._single_source_file_cache: bool | None = None
         self.files_list_label = _label(wrap=True, caption=True, tone="muted")
         self.files_list_label.setObjectName("bubbleFilesList")
         self.files_list_label.setVisible(False)
@@ -168,6 +171,8 @@ class HistoryBubble(_Bubble):
     def apply_updated_entry(self, entry: HistoryEntry) -> None:
         """Cập nhật lại mục lịch sử sau khi xóa bớt một ảnh/file bên trong nhóm."""
         self.entry = entry
+        self._source_exists_cache = None
+        self._single_source_file_cache = None
         self._has_thumb = False
         self._thumb_path = None
         self._has_grid_thumb = False
@@ -217,8 +222,13 @@ class HistoryBubble(_Bubble):
                 if self.entry.file_count == 1 and len(self.entry.source_paths) == 1
                 else ""
             )
-            src_p = Path(src_raw) if src_raw else None
-            can_open_file = src_p is not None and src_p.is_file() and shell.is_safe_to_open(src_p)
+            if not src_raw or _unc_share(src_raw) is not None:
+                can_open_file = False
+            else:
+                if self._single_source_file_cache is None:
+                    src_p = Path(src_raw)
+                    self._single_source_file_cache = src_p.is_file() and shell.is_safe_to_open(src_p)
+                can_open_file = self._single_source_file_cache
         self.open_file_button.setVisible(can_open_file)
         self._sync_actions_bar()
 
@@ -285,7 +295,11 @@ class HistoryBubble(_Bubble):
             return False
         if _result_of(self.entry.result) is TransferResult.UNPAIRED:
             return False
-        return any(Path(p).exists() for p in self.entry.source_paths)
+        if self._source_exists_cache is None:
+            self._source_exists_cache = any(
+                _unc_share(p) is None and Path(p).exists() for p in self.entry.source_paths
+            )
+        return self._source_exists_cache
 
     def _existing_source_paths(self) -> list[Path]:
         if self.key.direction is not Direction.SEND or not self.entry.source_paths:
@@ -293,7 +307,9 @@ class HistoryBubble(_Bubble):
         result = _result_of(self.entry.result)
         if result is TransferResult.UNPAIRED:
             return []
-        return [Path(p) for p in self.entry.source_paths if Path(p).exists()]
+        paths = [Path(p) for p in self.entry.source_paths if _unc_share(p) is None and Path(p).exists()]
+        self._source_exists_cache = bool(paths)
+        return paths
 
     def _update_resend(self) -> None:
         self.resend_button.setVisible(self._has_existing_source())

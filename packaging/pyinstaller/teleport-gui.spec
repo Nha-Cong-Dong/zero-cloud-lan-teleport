@@ -134,15 +134,20 @@ a = Analysis(
 pyz = PYZ(a.pure)
 
 # Phần Qt không dùng mà hook của PyInstaller vẫn gom (theo đường dẫn đích, chữ thường, dấu "/").
-# Giữ: Qt6Core/Gui/Widgets/Network/Svg, plugins/platforms/qwindows.dll, plugins/styles/. PNG đọc được
-# không cần plugin (có sẵn trong QtGui); icon cửa sổ và khay vẽ bằng mã lúc chạy (tray.make_icon), icon
-# SVG của ui vẽ thẳng bằng QSvgRenderer (ui/icons.py, không QIcon(đường dẫn .svg)), icon của
-# Teleport.exe là tài nguyên trong exe (teleport.ico), nên không cần plugin imageformats/iconengines
-# (kể cả qsvg.dll, qsvgicon.dll).
+# Giữ: Qt6Core/Gui/Widgets/Network/Svg, plugins/platforms/qwindows.dll, plugins/styles/, và đúng 4
+# plugin ảnh phục vụ khung chat/xem trước (qjpeg.dll, qwebp.dll, qgif.dll, qico.dll; PNG có sẵn trong
+# QtGui). Icon SVG của ui vẽ thẳng bằng QSvgRenderer (ui/icons.py, không QIcon(đường dẫn .svg)), nên
+# bỏ các plugin imageformats/iconengines không dùng (kể cả qsvg.dll, qsvgicon.dll, qpdf.dll...).
 QT_UNUSED = (
     "pyside6/opengl32sw.dll",  # OpenGL phần mềm (Mesa), ui không dùng OpenGL
     "pyside6/translations/*",  # bản dịch của Qt; ui chỉ nạp teleport_*.qm của mình
-    "pyside6/plugins/imageformats/*",
+    "pyside6/plugins/imageformats/qicns.dll",
+    "pyside6/plugins/imageformats/qpdf.dll",
+    "pyside6/plugins/imageformats/qsvg.dll",
+    "pyside6/plugins/imageformats/qtga.dll",
+    "pyside6/plugins/imageformats/qtiff.dll",
+    "pyside6/plugins/imageformats/qwbmp.dll",
+    "pyside6/plugins/vectorimageformats/*",
     "pyside6/plugins/iconengines/*",
     "pyside6/plugins/generic/*",
     "pyside6/plugins/platforminputcontexts/*",

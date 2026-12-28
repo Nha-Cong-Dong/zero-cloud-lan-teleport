@@ -5,6 +5,13 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+### Fixed
+- **Hiển thị đầy đủ ảnh `.jpg`/`.webp`/`.gif`/`.ico` và chống giật ảnh trong khung chat (`packaging/pyinstaller/teleport-gui.spec`, `third_party.py`, `ui/thumbnails.py`, `ui/chat_bubbles*.py`, `ui/web_guest_page.py`):**
+  - Đóng gói kèm 4 plugin giải mã ảnh cần thiết của Qt (`qjpeg.dll`, `qwebp.dll`, `qgif.dll`, `qico.dll`, kèm kiểm duyệt giấy phép `LibJPEG-turbo` và `libwebp` và kiểm tra tự động trong `--selftest`) giúp bản cài Windows / Microsoft Store hiển thị đầy đủ ảnh thu nhỏ và xem trước mọi định dạng phổ biến.
+  - Sửa ảnh đại diện video Windows (`Format_RGB32` tránh khung đen alpha=0), dựng lưới ảnh trong 1 lần bố trí duy nhất, giữ ổn định 8 ảnh đầu khi nhận quá 32 tệp, tăng bộ nhớ đệm LRU lên 160 mục kèm negative cache, nâng cỡ giải mã lưới ảnh Web Guest lên `180 px`, và sửa lỗi HiDPI/nạp lưới bất đồng bộ/chặn xoay video/chỉ số xóa trên `QuickPreviewDialog`.
+- **Xóa khung vuông thừa sau tooltip, menu nổi, popover và sửa lớp phủ thả tệp (`ui/theme.py`, `ui/floating_bubble.py`, `ui/home.py`, `ui/web_guest_page.py`):** đồng bộ `QToolTip.setPalette` theo sáng/tối và bật nền trong suốt không bóng vuông cho `QTipLabel`, `FloatingBubble._menu`, `ThisDevicePopover`; giữ nguyên chất liệu Mica khi mở cửa sổ từ bong bóng nổi; đặt đúng kích thước cho `DropOverlay` của Web Guest.
+- **Đổi tab cuộc trò chuyện tức thì không giật lag và sửa lỗi tính năng khung chat (`ui/chat*.py`, `ui/device_panel.py`, `ui/file_preview.py`, `ui/activity.py`, `ui/transfers.py`, `ui/app*.py`, `ui/web_guest_page.py`):** giữ cache LRU 4 cuộc trò chuyện gần nhất, bỏ I/O đĩa đồng bộ dư thừa và cập nhật bề ngang tại chỗ khi đổi cỡ Web Guest; giữ nguyên chữ hoa/thường liên kết ở cột thông tin phải và tự làm mới theo thời gian thực; xóa lịch sử sạch cả tin nhắn/lượt đã xong trong phiên; đồng bộ tên tệp và danh sách xem trước khi xóa lẻ từng mục; cập nhật số kết quả tìm kiếm và đóng đủ mọi hộp thoại không chặn của Web Guest.
+
 ## [android-v2.6.0] - 2026-12-27
 
 ### Added

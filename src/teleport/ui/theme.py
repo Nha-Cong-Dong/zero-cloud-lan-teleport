@@ -188,6 +188,7 @@ from PySide6.QtWidgets import (
     QStyleOptionSlider,
     QStyleOptionSpinBox,
     QTextEdit,
+    QToolTip,
     QWidget,
 )
 
@@ -763,6 +764,20 @@ class _FocusUXFilter(QObject):
         if isinstance(watched, QWidget):
             etype = event.type()
             if (
+                etype == QEvent.Type.Polish
+                and watched.inherits("QTipLabel")
+                and not watched.property("_zclTipStyled")
+            ):
+                watched.setProperty("_zclTipStyled", True)
+                watched.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+                watched.setAutoFillBackground(False)
+                if not watched.testAttribute(Qt.WidgetAttribute.WA_WState_Created):
+                    watched.setWindowFlags(
+                        watched.windowFlags()
+                        | Qt.WindowType.FramelessWindowHint
+                        | Qt.WindowType.NoDropShadowWindowHint
+                    )
+            if (
                 isinstance(watched, QScrollBar)
                 and etype in (QEvent.Type.Polish, QEvent.Type.Show)
                 and not watched.property("_zclScrollBound")
@@ -1131,8 +1146,10 @@ def apply(app: QGuiApplication, scheme: Qt.ColorScheme | None = None) -> None:
         _reapply(app)
         return
     dark = is_dark(scheme)
-    app.setPalette(palette(dark))
+    pal = palette(dark)
+    app.setPalette(pal)
     if isinstance(app, QApplication):
+        QToolTip.setPalette(pal)
         app.setStyleSheet(stylesheet(dark, _plain_button_height()))
 
 
@@ -1157,6 +1174,8 @@ def _reapply(app: QGuiApplication) -> None:
     if app.palette() != pal:
         app.setPalette(pal)
     if isinstance(app, QApplication):
+        if QToolTip.palette() != pal:
+            QToolTip.setPalette(pal)
         css = stylesheet(dark, _plain_button_height())
         if app.styleSheet() != css:
             app.setStyleSheet(css)
@@ -1168,6 +1187,8 @@ def _ensure_setup(app: QGuiApplication) -> None:
     _set_base_font(app)
     if isinstance(app, QApplication) and not app.property(_FOCUS_FILTER_PROPERTY):
         app.setProperty(_FOCUS_FILTER_PROPERTY, True)
+        # Tắt hiệu ứng cuốn khung chữ nhật (QRollEffect) để tooltip bo tròn trong suốt không nháy góc vuông.
+        QApplication.setEffectEnabled(Qt.UIEffect.UI_AnimateTooltip, False)
         app.installEventFilter(_FocusUXFilter(app))
     if not app.property(_CONNECTED_PROPERTY):
         app.setProperty(_CONNECTED_PROPERTY, True)

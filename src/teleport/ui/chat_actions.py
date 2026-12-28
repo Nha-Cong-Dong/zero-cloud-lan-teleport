@@ -26,12 +26,12 @@ from teleport.app.transfers import (
     Direction,
 )
 from teleport.core.doc_preview import is_readable_document
-from teleport.ui import i18n, send, shell, shortcuts, texts
+from teleport.ui import i18n, send, shell, shortcuts, texts, theme
 from teleport.ui.chat_bubbles import (
     HistoryBubble,
     TransferBubble,
 )
-from teleport.ui.chat_bubbles_base import THUMB_GRID_MAX_TILES
+from teleport.ui.chat_bubbles_base import THUMB_GRID_MAX_TILES, _unc_share
 from teleport.ui.chat_chrome import (
     PasteOutcome,
     paste_no_device_text,
@@ -297,9 +297,34 @@ def _open_single_file(self: ChatView, path: Path, root: Path | None) -> None:
     self._folder_warning(path.parent)
 
 
+def _bubble_target_card_width(self: ChatView) -> int | None:
+    """Ước lượng bề ngang thẻ bong bóng theo khung luồng hiện tại để lưới ảnh không nhảy cỡ khi hiện."""
+    from teleport.ui.widgets import BUBBLE_MAX_RATIO
+
+    vp_w = 0
+    thread = self._current_thread()
+    if thread is not None:
+        vp = thread.scroll_area.viewport()
+        if vp is not None:
+            vp_w = vp.width()
+    if vp_w <= 0:
+        vp_w = self.threads.width()
+    if vp_w <= 64:
+        return None
+    row_w = max(180, vp_w - 2 * theme.SPACING[3])
+    return max(180, round(row_w * BUBBLE_MAX_RATIO))
+
+
 def _request_bubble_thumb(self: ChatView, bubble: TransferBubble | HistoryBubble, path: Path) -> None:
     dpr = float(self.devicePixelRatioF() or 1.0)
-    if self._thumbs.cached(path, size=280, dpr=dpr) is None and path.is_file():
+    card_w = _bubble_target_card_width(self)
+    if card_w is not None:
+        bubble.set_available_card_width(card_w)
+    if (
+        self._thumbs.cached(path, size=280, dpr=dpr) is None
+        and not str(path).startswith(("\\\\", "//"))
+        and path.is_file()
+    ):
         bubble.reserve_thumbnail(path)
 
     def on_ready(pix: QPixmap | None) -> None:
@@ -330,8 +355,13 @@ def _request_bubble_grid_thumbs(
         if total_hint is not None and total_hint > len(imgs) and len(imgs) == len(paths)
         else len(imgs)
     )
+    card_w = _bubble_target_card_width(self)
+    if card_w is not None:
+        bubble.set_available_card_width(card_w)
     bubble.reserve_grid_thumbnails(imgs, total)
     for idx, img_path in enumerate(imgs[:THUMB_GRID_MAX_TILES]):
+        if bubble.thumb_grid.slot_has_pixmap(idx):
+            continue
 
         def _on_tile(pix: QPixmap | None, p: Path = img_path, tot: int = total, s: int = idx) -> None:
             if isValid(bubble):
@@ -448,6 +478,7 @@ def _open_thumb_preview(
         on_open=lambda p: self._open_single_file(p, None),
         on_reveal=lambda p: self._reveal((p,), self._receive_dir),
         on_delete=lambda p: _delete_preview_path(self, p),
+        thumbs=self._thumbs,
         start_in_grid=open_grid,
     )
     self._preview_dialog = dlg
@@ -576,8 +607,11 @@ def _open_bubble_files_dialog(self: ChatView, bubble: HistoryBubble | TransferBu
             bubble.delete_clicked.emit()
             return True
         target = it.path if it.path is not None else Path(it.name)
-        idx_i = int(it.key) if it.key.isdigit() else 0
-        return self._delete_transfer_item(bubble, target, idx_i)
+        idx_i = items.index(it) if it in items else (int(it.key) if it.key.isdigit() else 0)
+        ok = self._delete_transfer_item(bubble, target, idx_i)
+        if ok and it in items:
+            items.remove(it)
+        return ok
 
     footer_label = ""
     footer_cb: Callable[[list[GroupFileItem]], None] | None = None
@@ -665,6 +699,7 @@ def _refresh_shared_media(self: ChatView) -> None:
     import re
 
     from teleport.ui.chat_bubbles import HistoryBubble, TextBubble, TransferBubble
+    from teleport.ui.chat_bubbles_items import _strip_url_trailing
 
     if self._device_id is None:
         self.info_panel.set_shared_items(photos=(), files=(), links=())
@@ -678,13 +713,21 @@ def _refresh_shared_media(self: ChatView) -> None:
     links: list[str] = []
     seen_photos: set[str] = set()
     seen_links: set[str] = set()
-    url_re = re.compile(r"https?://[^\s<>\"']+")
+    url_re = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+
+    def _is_local_file(p: Path) -> bool:
+        return _unc_share(str(p)) is None and p.is_file()
+
+    def _local_exists(p: Path) -> bool:
+        return _unc_share(str(p)) is None and p.exists()
+
     for b in reversed(thread.bubbles()):
         if isinstance(b, TextBubble):
-            for match in url_re.findall(b.searchable_text()):
-                if match not in seen_links:
-                    seen_links.add(match)
-                    links.append(match)
+            for match in url_re.findall(b.text):
+                core, _tail = _strip_url_trailing(match)
+                if core and core not in seen_links:
+                    seen_links.add(core)
+                    links.append(core)
         elif isinstance(b, HistoryBubble):
             if b.entry.saved_paths:
                 cands = [Path(p) for p in b.entry.saved_paths]
@@ -695,13 +738,13 @@ def _refresh_shared_media(self: ChatView) -> None:
             else:
                 cands = []
             for p in cands:
-                if is_visual_media(p) and p.is_file():
+                if is_visual_media(p) and _is_local_file(p):
                     key = str(p).casefold()
                     if key not in seen_photos:
                         seen_photos.add(key)
                         photos.append((p, b.at))
                 else:
-                    files.append((p.name, p if p.exists() else None))
+                    files.append((p.name, p if _local_exists(p) else None))
         elif isinstance(b, TransferBubble):
             cands = (
                 list(b.saved_paths)
@@ -709,13 +752,13 @@ def _refresh_shared_media(self: ChatView) -> None:
                 else ([b.last_path] if b.last_path else list(b.source_paths))
             )
             for p in cands:
-                if is_visual_media(p) and p.is_file():
+                if is_visual_media(p) and _is_local_file(p):
                     key = str(p).casefold()
                     if key not in seen_photos:
                         seen_photos.add(key)
                         photos.append((p, b.at))
                 else:
-                    files.append((p.name, p if p.exists() else None))
+                    files.append((p.name, p if _local_exists(p) else None))
     self.info_panel.set_shared_items(photos=photos, files=files, links=links)
 
 
@@ -761,7 +804,14 @@ def _sync_info_panel(self: ChatView, *, refresh_media: bool = True) -> None:
     if visibility_changed:
         self.info_panel.setVisible(shown)
     if shown and (refresh_media or visibility_changed):
-        _refresh_shared_media(self)
+        thread = self._current_thread()
+        waiting_first_load = (
+            thread is not None
+            and not thread.has_bubbles()
+            and (thread.history_state is HistoryState.LOADING or self._history_pending())
+        )
+        if not waiting_first_load:
+            _refresh_shared_media(self)
     self.header.set_narrow_more_visible(narrow)
     self.header.set_info_active(shown)
 

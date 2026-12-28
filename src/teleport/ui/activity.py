@@ -152,6 +152,20 @@ class ActivityTracker:
         self._session_last.clear()
         self._finished.clear()
 
+    def clear_finished(self, device_id: str | None = None) -> frozenset[str]:
+        """Xóa dòng tóm tắt lượt đã kết thúc của một máy (hoặc mọi máy), giữ nguyên lượt đang chạy."""
+        changed: set[str] = set()
+        if device_id is None:
+            changed.update(self._last.keys())
+            self._last.clear()
+            self._session_last.clear()
+        else:
+            if device_id in self._last:
+                del self._last[device_id]
+                changed.add(device_id)
+            self._session_last.discard(device_id)
+        return frozenset(changed)
+
     def get(self, device_id: str) -> DeviceActivity:
         active = self._active.get(device_id)
         last = self._last.get(device_id)

@@ -741,9 +741,9 @@ class GuiApp(QObject):
         settings_page.set_change_available(True)
         self.settings.name_changed.connect(self._on_name_changed)
         self.settings.visibility_changed.connect(self._on_visibility_changed)
-        self.settings.history_cleared.connect(self.transfers.view.invalidate_history)
+        self.settings.history_cleared.connect(self.transfers.clear_history_view)
         self.settings.device_settings_changed.connect(self._on_device_settings_synced)
-        self.pairing.history_cleared.connect(self.transfers.view.invalidate_history)
+        self.pairing.history_cleared.connect(self.transfers.clear_history_view)
         discover = self.window.discover
         discover.pair_requested.connect(self.pairing.pair_device)
         discover.manual_address_entered.connect(self.pairing.pair_address)

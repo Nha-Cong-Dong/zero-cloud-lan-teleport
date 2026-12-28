@@ -639,7 +639,8 @@ def paint_cover_thumb(
     *,
     radius: float = 8.0,
     extra_count: int = 0,
-    fallback_icon: str = "document",
+    fallback_icon: str = "image",
+    fallback_label: str = "",
     is_video: bool = False,
 ) -> None:
     """Vẽ ảnh thu nhỏ bo góc cắt giữa lấp đầy khung vuông, kèm nút phát video hoặc lớp phủ `+N`."""
@@ -665,8 +666,23 @@ def paint_cover_thumb(
         ico_sz = 20
         ico_pix = icons.pixmap(fallback_icon, ico_sz, tokens.text_muted)
         ix = rect.x() + (rect.width() - ico_sz) / 2.0
-        iy = rect.y() + (rect.height() - ico_sz) / 2.0
-        painter.drawPixmap(int(ix), int(iy), ico_pix)
+        if fallback_label and rect.height() >= 56.0:
+            iy = rect.y() + (rect.height() - ico_sz) / 2.0 - 9.0
+            painter.drawPixmap(int(ix), int(iy), ico_pix)
+            painter.save()
+            painter.setClipPath(clip)
+            font = theme.font_for(theme.TextStyle.CAPTION, painter.font())
+            painter.setFont(font)
+            painter.setPen(tokens.text_muted)
+            label_rect = QRectF(rect.x() + 6.0, iy + ico_sz + 4.0, max(8.0, rect.width() - 12.0), 18.0)
+            elided = painter.fontMetrics().elidedText(
+                fallback_label, Qt.TextElideMode.ElideMiddle, int(label_rect.width())
+            )
+            painter.drawText(label_rect, int(Qt.AlignmentFlag.AlignCenter), elided)
+            painter.restore()
+        else:
+            iy = rect.y() + (rect.height() - ico_sz) / 2.0
+            painter.drawPixmap(int(ix), int(iy), ico_pix)
     if extra_count > 0:
         painter.save()
         painter.setClipPath(clip)
@@ -699,6 +715,7 @@ def _render_cover_cache(
     radius: float,
     extra_count: int = 0,
     is_video: bool = False,
+    fallback_label: str = "",
 ) -> QPixmap:
     """Dựng sẵn pixmap bo góc cắt giữa một lần theo DPR hiện tại để cuộn chat mượt 60 FPS."""
     w = max(1, widget.width())
@@ -717,6 +734,7 @@ def _render_cover_cache(
             theme.tokens_for(widget),
             radius=radius,
             extra_count=extra_count,
+            fallback_label=fallback_label,
             is_video=is_video,
         )
     finally:
@@ -733,7 +751,8 @@ class _ThumbLabel(QLabel):
         super().__init__(parent)
         self._cover_pixmap: QPixmap | None = None
         self._is_video = False
-        self._rendered_key: tuple[int, int, int, float, int, bool] | None = None
+        self._fallback_label = ""
+        self._rendered_key: tuple[int, int, int, float, int, bool, str] | None = None
         self._rendered_cache: QPixmap | None = None
         self.setFixedSize(THUMB_SINGLE_WIDTH, THUMB_SINGLE_HEIGHT)
 
@@ -745,9 +764,18 @@ class _ThumbLabel(QLabel):
             self._rendered_cache = None
             self.update()
 
+    def set_fallback_label(self, label: str) -> None:
+        if label != self._fallback_label:
+            self._fallback_label = label
+            self._rendered_key = None
+            self._rendered_cache = None
+            self.update()
+
     def setPixmap(self, pixmap: QPixmap | QImage) -> None:
         pix = QPixmap.fromImage(pixmap) if isinstance(pixmap, QImage) else pixmap
         self._cover_pixmap = pix if not pix.isNull() else None
+        if self._cover_pixmap is not None:
+            self._fallback_label = ""
         self._rendered_key = None
         self._rendered_cache = None
         super().setPixmap(pix)
@@ -756,6 +784,7 @@ class _ThumbLabel(QLabel):
     def clear(self) -> None:
         self._cover_pixmap = None
         self._is_video = False
+        self._fallback_label = ""
         self._rendered_key = None
         self._rendered_cache = None
         super().clear()
@@ -771,6 +800,7 @@ class _ThumbLabel(QLabel):
             round(float(self.devicePixelRatioF()), 2),
             t.surface.rgb(),
             self._is_video,
+            self._fallback_label,
         )
         if self._rendered_key != key or self._rendered_cache is None:
             self._rendered_cache = _render_cover_cache(
@@ -778,6 +808,7 @@ class _ThumbLabel(QLabel):
                 self._cover_pixmap,
                 radius=14.0,
                 is_video=self._is_video,
+                fallback_label=self._fallback_label,
             )
             self._rendered_key = key
         painter = QPainter(self)
@@ -904,8 +935,12 @@ class _ThumbTile(QLabel):
         self._cover_pixmap: QPixmap | None = None
         self._extra_count = 0
         self._is_video = False
-        self._rendered_key: tuple[int, int, int, float, int, int, bool] | None = None
+        self._fallback_label = ""
+        self._rendered_key: tuple[int, int, int, float, int, int, bool, str] | None = None
         self._rendered_cache: QPixmap | None = None
+
+    def has_pixmap(self) -> bool:
+        return self._cover_pixmap is not None and not self._cover_pixmap.isNull()
 
     def set_video(self, is_video: bool) -> None:
         flag = bool(is_video)
@@ -915,9 +950,25 @@ class _ThumbTile(QLabel):
             self._rendered_cache = None
             self.update()
 
+    def set_fallback_label(self, label: str) -> None:
+        if label != self._fallback_label:
+            self._fallback_label = label
+            self._rendered_key = None
+            self._rendered_cache = None
+            self.update()
+
     def setPixmap(self, pixmap: QPixmap | QImage) -> None:
         pix = QPixmap.fromImage(pixmap) if isinstance(pixmap, QImage) else pixmap
-        self._cover_pixmap = pix if not pix.isNull() else None
+        new_pix = pix if not pix.isNull() else None
+        if (
+            new_pix is not None
+            and self._cover_pixmap is not None
+            and int(new_pix.cacheKey()) == int(self._cover_pixmap.cacheKey())
+        ):
+            return
+        self._cover_pixmap = new_pix
+        if self._cover_pixmap is not None:
+            self._fallback_label = ""
         self._rendered_key = None
         self._rendered_cache = None
         super().setPixmap(pix)
@@ -947,6 +998,7 @@ class _ThumbTile(QLabel):
             self._extra_count,
             t.surface.rgb(),
             self._is_video,
+            self._fallback_label,
         )
         if self._rendered_key != key or self._rendered_cache is None:
             self._rendered_cache = _render_cover_cache(
@@ -955,6 +1007,7 @@ class _ThumbTile(QLabel):
                 radius=12.0,
                 extra_count=self._extra_count,
                 is_video=self._is_video,
+                fallback_label=self._fallback_label,
             )
             self._rendered_key = key
         painter = QPainter(self)
@@ -1089,7 +1142,9 @@ class _ThumbGrid(QWidget):
         if parent is not None:
             parent.updateGeometry()
 
-    def add_placeholder_tile(self, path: Path, *, slot: int | None = None) -> _ThumbTile | None:
+    def add_placeholder_tile(
+        self, path: Path, *, slot: int | None = None, relayout: bool = True
+    ) -> _ThumbTile | None:
         """Tạo sẵn ô ảnh chờ theo đúng thứ tự (dùng khi ảnh được nạp bất đồng bộ từ `ThumbnailLoader`)."""
         if len(self._tiles) >= THUMB_GRID_MAX_TILES:
             return None
@@ -1106,10 +1161,44 @@ class _ThumbGrid(QWidget):
         self._tiles.append(tile)
         self._paths.append(path)
         self._path_keys.add(key)
-        self._relayout_tiles()
-        self._sync_extra()
-        self.setVisible(len(self._tiles) >= 2)
+        if relayout:
+            self._relayout_tiles()
+            self._sync_extra()
+            self.setVisible(len(self._tiles) >= 2)
         return tile
+
+    def reserve_placeholders(self, paths: Sequence[Path], total: int) -> list[tuple[int, _ThumbTile, Path]]:
+        """Dựng hàng loạt toàn bộ ô chờ trong một lần relayout duy nhất để tránh giật khung."""
+        self._total = max(0, total)
+        created: list[tuple[int, _ThumbTile, Path]] = []
+        for idx, img_path in enumerate(paths[:THUMB_GRID_MAX_TILES]):
+            if idx in self._slots:
+                continue
+            tile = self.add_placeholder_tile(img_path, slot=idx, relayout=False)
+            if tile is not None:
+                created.append((idx, tile, img_path))
+        if created:
+            self._relayout_tiles()
+            self._sync_extra()
+            self.setVisible(len(self._tiles) >= 2)
+        else:
+            self._sync_extra()
+        return created
+
+    def slot_has_pixmap(self, slot: int) -> bool:
+        return 0 <= slot < len(self._tiles) and self._tiles[slot].has_pixmap()
+
+    def mark_slot_failed(self, path: Path, *, slot: int | None = None) -> None:
+        if slot is not None and 0 <= slot < len(self._tiles):
+            if not self._tiles[slot].has_pixmap():
+                self._tiles[slot].set_fallback_label(path.name)
+            return
+        key = os.path.normcase(os.fspath(path))
+        for idx, p in enumerate(self._paths):
+            if os.path.normcase(os.fspath(p)) == key and idx < len(self._tiles):
+                if not self._tiles[idx].has_pixmap():
+                    self._tiles[idx].set_fallback_label(path.name)
+                return
 
     def set_tile_pixmap(self, pixmap: QPixmap, path: Path, *, slot: int | None = None) -> bool:
         """Gán ảnh vào ô đã dựng sẵn (không relayout, không làm nhảy chiều cao bong bóng)."""
@@ -1258,14 +1347,8 @@ class _Bubble(ChatBubble):
         """Dựng sẵn các ô ảnh chờ theo đúng bố cục để không nhảy chiều cao khi ảnh nạp bất đồng bộ."""
         if len(paths) < 2:
             return
-        self.thumb_grid.set_total(total)
-        added_any = False
-        for idx, img_path in enumerate(paths[:THUMB_GRID_MAX_TILES]):
-            if self.thumb_grid.has_slot(idx):
-                continue
-            if self.thumb_grid.add_placeholder_tile(img_path, slot=idx) is not None:
-                added_any = True
-        if added_any or self.thumb_grid.paths():
+        created = self.thumb_grid.reserve_placeholders(paths, total)
+        if created or self.thumb_grid.paths():
             self._has_grid_thumb = True
             if self._is_photo_grid_only():
                 self._sync_thumb_header()
@@ -1282,6 +1365,7 @@ class _Bubble(ChatBubble):
     ) -> None:
         """Thêm một ô ảnh vào lưới ghép ảnh; ẩn tiêu đề & khung nếu là nhóm ảnh thuần như 1 ảnh."""
         if pixmap is None or pixmap.isNull():
+            self.thumb_grid.mark_slot_failed(path, slot=slot)
             return
         if slot is not None and self.thumb_grid.has_slot(slot):
             self.thumb_grid.set_tile_pixmap(pixmap, path, slot=slot)

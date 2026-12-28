@@ -71,7 +71,6 @@ from teleport.ui.chat import save_clipboard_image
 from teleport.ui.chat_bubbles import BubbleBar
 from teleport.ui.chat_bubbles_base import (
     THUMB_GRID_MAX_TILES,
-    THUMB_GRID_SIZE,
     THUMB_SINGLE_HEIGHT,
     THUMB_SINGLE_WIDTH,
     TimeSeparator,
@@ -1551,10 +1550,11 @@ class WebGuestPage(QWidget):
             if isValid(dialog):
                 dialog.close()
                 dialog.deleteLater()
-        preview = self._preview_dialog
-        self._preview_dialog = None
-        if preview is not None and isValid(preview):
-            preview.close()
+        for attr in ("_preview_dialog", "_doc_preview_dialog", "_group_list_dialog", "_qr_zoom_dialog"):
+            dlg = getattr(self, attr, None)
+            setattr(self, attr, None)
+            if dlg is not None and isValid(dlg):
+                dlg.close()
         self._thumbs.clear_cache()
 
     def shutdown_thumbnails(self) -> None:
@@ -1566,6 +1566,8 @@ class WebGuestPage(QWidget):
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         mime = event.mimeData()
         if mime is not None and mime.hasUrls() and any(u.isLocalFile() for u in mime.urls()):
+            self._drop_overlay.setGeometry(self.rect())
+            self._drop_overlay.raise_()
             self._drop_overlay.show_text(
                 QCoreApplication.translate("WebGuest", "Thả file hoặc thư mục để chia sẻ ngay")
             )
@@ -1806,9 +1808,22 @@ class WebGuestPage(QWidget):
         new_max_w = self._chat_bubble_max_width()
         if left_changed:
             self._rebuild_peers_list()
-        if new_max_w != self._last_bubble_max_w or right_changed:
+        if right_changed or abs(new_max_w - self._last_bubble_max_w) >= 8:
             self._last_bubble_max_w = new_max_w
-            self._rebuild_chat_list()
+            self._update_chat_bubble_widths(new_max_w)
+
+    def _update_chat_bubble_widths(self, max_w: int) -> None:
+        """Cập nhật bề ngang tại chỗ cho các bong bóng đang hiển thị khi đổi cỡ cửa sổ (không dựng lại)."""
+        for i in range(self.chat_items_layout.count()):
+            item = self.chat_items_layout.itemAt(i)
+            row = item.widget() if item is not None else None
+            if row is None:
+                continue
+            for bubble in row.findChildren(_WebGuestCardBubble):
+                bubble.set_card_max_width(max_w)
+                bubble.set_available_card_width(max_w)
+                extra = bubble.side_actions_extra_width()
+                bubble.setMaximumWidth(max_w + extra if extra > 0 else max_w)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -2892,9 +2907,15 @@ class WebGuestPage(QWidget):
         return btn
 
     @staticmethod
-    def _apply_thumb_pixmap(widget: _ThumbLabel | _ThumbTile, pix: QPixmap | None) -> None:
-        if isValid(widget) and pix is not None and not pix.isNull():
+    def _apply_thumb_pixmap(
+        widget: _ThumbLabel | _ThumbTile, pix: QPixmap | None, *, fallback_name: str = ""
+    ) -> None:
+        if not isValid(widget):
+            return
+        if pix is not None and not pix.isNull():
             widget.setPixmap(pix)
+        elif fallback_name:
+            widget.set_fallback_label(fallback_name)
 
     def _populate_thumb_grid(
         self,
@@ -2902,21 +2923,17 @@ class WebGuestPage(QWidget):
         image_paths: Sequence[Path],
         total_count: int,
     ) -> None:
-        grid.set_total(total_count)
         grid.set_max_width(self._chat_bubble_max_width())
-        show_n = min(THUMB_GRID_MAX_TILES, len(image_paths))
+        show_paths = image_paths[:THUMB_GRID_MAX_TILES]
+        created = grid.reserve_placeholders(show_paths, total_count)
         dpr = self.devicePixelRatioF()
-        for idx in range(show_n):
-            img_path = image_paths[idx]
-            tile = grid.add_placeholder_tile(img_path, slot=idx)
-            if tile is None:
-                continue
+        for _idx, tile, img_path in created:
             tile.setToolTip(safe_tooltip(img_path.name))
             req_path = img_path if img_path.is_absolute() else img_path.resolve()
             self._thumbs.request(
                 req_path,
-                functools.partial(self._apply_thumb_pixmap, tile),
-                size=THUMB_GRID_SIZE,
+                functools.partial(self._apply_thumb_pixmap, tile, fallback_name=img_path.name),
+                size=180,
                 dpr=dpr,
             )
 
@@ -3009,7 +3026,7 @@ class WebGuestPage(QWidget):
             req_path = p if p.is_absolute() else p.resolve()
             self._thumbs.request(
                 req_path,
-                functools.partial(self._apply_thumb_pixmap, thumb),
+                functools.partial(self._apply_thumb_pixmap, thumb, fallback_name=p.name),
                 size=THUMB_SINGLE_WIDTH,
                 dpr=self.devicePixelRatioF(),
             )
@@ -3118,7 +3135,7 @@ class WebGuestPage(QWidget):
             req_path = path if path.is_absolute() else path.resolve()
             self._thumbs.request(
                 req_path,
-                functools.partial(self._apply_thumb_pixmap, thumb),
+                functools.partial(self._apply_thumb_pixmap, thumb, fallback_name=name),
                 size=THUMB_SINGLE_WIDTH,
                 dpr=self.devicePixelRatioF(),
             )
@@ -3959,6 +3976,7 @@ class WebGuestPage(QWidget):
             on_open=self._open_received,
             on_reveal=self._reveal_received,
             on_delete=on_delete,
+            thumbs=self._thumbs,
             start_in_grid=open_grid,
         )
         self._preview_dialog = dlg
