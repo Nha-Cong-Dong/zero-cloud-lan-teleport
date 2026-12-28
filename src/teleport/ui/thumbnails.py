@@ -613,19 +613,6 @@ def _normalize_gallery(path: Path, paths: Sequence[Path] | None) -> tuple[list[P
     return result, idx
 
 
-_FILE_CARD_ACCENTS: dict[FileKind, str] = {
-    "pdf": "#D94B4B",
-    "word": "#2F6FED",
-    "excel": "#218752",
-    "ppt": "#D96B27",
-    "archive": "#B88214",
-    "audio": "#A64AC9",
-    "code": "#0F8B8D",
-    "image": "#6B5CE7",
-    "text": "#4C6B8A",
-}
-
-
 def _file_card_ext_badge(file_name: str, kind: FileKind) -> str:
     ext = Path(file_name).suffix.lstrip(".").upper()
     if ext:
@@ -665,7 +652,7 @@ def paint_file_card_tile(
 
     kind = classify_file_kind(file_name)
     is_dark = tokens.surface.lightness() < 128
-    accent_hex = _FILE_CARD_ACCENTS.get(kind)
+    accent_hex = theme.FILE_CARD_ACCENTS.get(kind)
     accent = QColor(accent_hex) if accent_hex is not None else QColor(tokens.accent_strong)
 
     clip = QPainterPath()

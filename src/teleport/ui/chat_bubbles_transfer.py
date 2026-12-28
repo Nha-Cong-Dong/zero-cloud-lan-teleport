@@ -546,8 +546,7 @@ class TransferBubble(_Bubble):
             return
         self.last_path = update.path
         if self.key.direction is Direction.RECEIVE:
-            # Giữ đủ đường dẫn từ đầu phiên để đồng bộ với lưới ảnh, danh sách file và xóa từng mục.
-            self.saved_paths = (*self.saved_paths, update.path)
+            self.saved_paths = (*self.saved_paths, update.path)[-shell.REVEAL_MAX_ITEMS :]
             from teleport.ui.chat_bubbles_base import THUMB_GRID_MAX_TILES
             from teleport.ui.thumbnails import is_visual_media
 

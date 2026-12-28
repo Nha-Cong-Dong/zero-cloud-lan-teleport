@@ -1747,6 +1747,19 @@ class _TeleportStyle(QProxyStyle):
         super().drawComplexControl(control, option, painter, widget)
 
 
+FILE_CARD_ACCENTS: dict[str, str] = {
+    "pdf": "#D94B4B",
+    "word": "#2F6FED",
+    "excel": "#218752",
+    "ppt": "#D96B27",
+    "archive": "#B88214",
+    "audio": "#A64AC9",
+    "code": "#0F8B8D",
+    "image": "#6B5CE7",
+    "text": "#4C6B8A",
+}
+
+
 def _set_style(app: QGuiApplication) -> None:
     """Đặt `_TeleportStyle` (nền Fusion) một lần (`_STYLE_PROPERTY`; `style().name()` rỗng khi có QSS)."""
     if isinstance(app, QApplication) and not app.property(_STYLE_PROPERTY):
