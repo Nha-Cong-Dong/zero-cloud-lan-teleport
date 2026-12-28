@@ -16,7 +16,7 @@ from types import FrameType
 from typing import TYPE_CHECKING, cast
 
 from PySide6.QtCore import QBuffer, QIODevice, QObject, QTimer
-from PySide6.QtGui import QFontInfo
+from PySide6.QtGui import QFontInfo, QImageReader
 from PySide6.QtWidgets import QApplication, QWidget
 
 from teleport import paths
@@ -309,6 +309,13 @@ def _assets_ok() -> bool:
                 return False
     if icons.pixmap("checkmark_circle", 20, _app.theme.tokens(False).success).isNull():
         log.error("selftest: không vẽ được icon")
+        return False
+    supported = {
+        bytes(fmt.data()).decode("ascii", "ignore").lower() for fmt in QImageReader.supportedImageFormats()
+    }
+    missing_formats = sorted({"png", "jpeg", "webp", "gif", "ico"} - supported)
+    if missing_formats:
+        log.error("selftest: thiếu codec giải mã ảnh %s", ", ".join(missing_formats))
         return False
     for code in _app.i18n.available_languages():
         if code != _app.i18n.SOURCE_LANGUAGE and not _app.i18n.loadable(code):

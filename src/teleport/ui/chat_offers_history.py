@@ -159,6 +159,7 @@ def clear(self: ChatView) -> None:
             thread.setParent(None)
             thread.deleteLater()
         self._threads.clear()
+        self._history_lru.clear()
         self._set_new_count(0)
         if self._device_id is not None:
             self._thread(self._device_id)
@@ -190,15 +191,16 @@ def _handle(self: ChatView, update: TransferUpdate) -> None:
             existing.apply_file_done(update)
             if existing.file_count == 1 and update.path is not None and is_visual_media(update.path):
                 self._request_bubble_thumb(existing, update.path)
-            elif existing.file_count > 1 and existing.saved_paths:
-                img_paths = [p for p in existing.saved_paths if is_visual_media(p)]
+            elif existing.file_count > 1 and existing.preview_media_paths:
+                img_paths = existing.preview_media_paths
                 if len(img_paths) >= 2:
+                    all_media = len(img_paths) == min(len(existing.saved_paths), len(img_paths)) and all(
+                        is_visual_media(p) for p in existing.saved_paths
+                    )
                     self._request_bubble_grid_thumbs(
                         existing,
                         img_paths,
-                        total_hint=existing.file_count
-                        if len(img_paths) == len(existing.saved_paths)
-                        else None,
+                        total_hint=existing.file_count if all_media else None,
                     )
     elif isinstance(update, TransferFinished):
         if update.result is TransferResult.SUSPENDED:
@@ -207,6 +209,11 @@ def _handle(self: ChatView, update: TransferUpdate) -> None:
         if bubble.finish(update):
             self._mark_changed()
             self._trim(update.info.key.device_id)
+            if update.info.key.device_id == self._device_id:
+                if not self.search_bar.isHidden():
+                    self._on_search_query(self.search_bar.edit.text())
+                if update.result is TransferResult.DONE and not self.info_panel.isHidden():
+                    self._refresh_shared_media()
     elif isinstance(update, TransferResumed):
         self._ensure(update.info.key).apply_resumed(update.info)
     elif isinstance(update, DataUnreachable):
@@ -370,6 +377,11 @@ def add_text_message(
         self._mark_changed()
         self._trim(device_id)
         self._update_page()
+        if not from_history and device_id == self._device_id:
+            if not self.search_bar.isHidden():
+                self._on_search_query(self.search_bar.edit.text())
+            if not self.info_panel.isHidden():
+                self._refresh_shared_media()
         return bubble
 
 
@@ -402,6 +414,11 @@ def remove_text_message(
         if removed:
             self._mark_changed()
             self._update_page()
+            if device_id == self._device_id:
+                if not self.search_bar.isHidden():
+                    self._on_search_query(self.search_bar.edit.text())
+                if not self.info_panel.isHidden():
+                    self._refresh_shared_media()
         return removed
 
 
@@ -426,8 +443,11 @@ def remove_transfer_bubble(self: ChatView, bubble: HistoryBubble | TransferBubbl
                 del self._bubbles[key]
             self._mark_changed()
             self._update_page()
-            if not self.info_panel.isHidden():
-                self._refresh_shared_media()
+            if key.device_id == self._device_id:
+                if not self.search_bar.isHidden():
+                    self._on_search_query(self.search_bar.edit.text())
+                if not self.info_panel.isHidden():
+                    self._refresh_shared_media()
         return removed
 
 
@@ -603,8 +623,20 @@ def load_history(
             thread.add_many(batch)
             self._mark_changed()
         thread.history_state = HistoryState.LOADED
+        self._history_lru[device_id] = None
+        self._history_lru.move_to_end(device_id)
+        while len(self._history_lru) > _chat.MAX_CACHED_HISTORY_THREADS:
+            evict_id, _ = self._history_lru.popitem(last=False)
+            if evict_id == self._device_id:
+                self._history_lru[evict_id] = None
+                break
+            evict_thread = self._threads.get(evict_id)
+            if evict_thread is not None and evict_thread.unload_history():
+                self._mark_changed()
         self._trim(device_id)
         self._update_page()
+        if not self.search_bar.isHidden():
+            self._on_search_query(self.search_bar.edit.text())
         if not self.info_panel.isHidden():
             self._refresh_shared_media()
 
@@ -618,15 +650,27 @@ def history_failed(self: ChatView, device_id: str) -> None:
     self._update_page()
 
 
-def invalidate_history(self: ChatView, device_id: str | None) -> None:
+def invalidate_history(
+    self: ChatView, device_id: str | None, *, include_finished_session: bool = False
+) -> None:
     """Gỡ lịch sử của một máy (None: mọi máy), đặt NONE; luồng đang mở thì nạp lại."""
     with self._changes():
         for thread_id, thread in self._threads.items():
-            if (device_id is None or thread_id == device_id) and thread.unload_history():
-                self._mark_changed()
+            if device_id is None or thread_id == device_id:
+                self._history_lru.pop(thread_id, None)
+                if include_finished_session:
+                    finished_keys = [
+                        k for k, b in self._bubbles.items() if k.device_id == thread_id and b.finished
+                    ]
+                    for k in finished_keys:
+                        self._bubbles.pop(k, None)
+                if thread.unload_history(include_finished_session=include_finished_session):
+                    self._mark_changed()
         if self._device_id is not None and device_id in (None, self._device_id):
             self._schedule_history()
         self._update_page()
+        if not self.info_panel.isHidden() and device_id in (None, self._device_id):
+            self._refresh_shared_media()
 
 
 def _thread(self: ChatView, device_id: str) -> ChatThread:

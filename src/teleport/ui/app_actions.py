@@ -611,7 +611,11 @@ def _on_clear_device_history_done(self: GuiApp, host: NodeHost, device_id: str, 
             level=InfoLevel.ERROR,
         )
         return
-    self.transfers.view.invalidate_history(device_id)
+    clear_fn = getattr(self.transfers, "clear_history_view", None)
+    if callable(clear_fn):
+        clear_fn(device_id)
+    else:
+        self.transfers.view.invalidate_history(device_id, include_finished_session=True)
     self.transfers.view.show_notice(
         lambda: texts.fill(
             t("GuiApp", "Đã xóa lịch sử truyền với {name}."),

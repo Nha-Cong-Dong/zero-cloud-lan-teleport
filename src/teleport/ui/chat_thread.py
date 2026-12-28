@@ -350,7 +350,10 @@ class ChatThread(QWidget):
         item.wrapper.deleteLater()
         import teleport.ui.chat as _chat
 
-        self._fix_separator(index, _chat._wall_now())
+        if self._search_query:
+            self.refresh_separators()
+        else:
+            self._fix_separator(index, _chat._wall_now())
         return True
 
     def trim(self, limit: int) -> list[Bubble]:
@@ -364,19 +367,49 @@ class ChatThread(QWidget):
             removed.append(victim)
         return removed
 
-    def unload_history(self) -> bool:
-        """Gỡ mọi `HistoryBubble` và `TextBubble` nạp từ lịch sử, đặt NONE; bong bóng của phiên giữ."""
-        bubbles: list[Bubble] = [
-            i.bubble
-            for i in self._items
-            if isinstance(i.bubble, HistoryBubble)
-            or (isinstance(i.bubble, TextBubble) and i.bubble.from_history)
-        ]
-        for bubble in bubbles:
-            self.remove(bubble)
+    def unload_history(self, *, include_finished_session: bool = False) -> bool:
+        """Gỡ mọi `HistoryBubble` và `TextBubble` lịch sử theo lô (tùy chọn kèm bong bóng phiên đã xong)."""
+        to_remove: list[_Item] = []
+        kept: list[_Item] = []
+        for item in self._items:
+            bubble = item.bubble
+            is_hist = isinstance(bubble, HistoryBubble) or (
+                isinstance(bubble, TextBubble) and bubble.from_history
+            )
+            is_session_done = include_finished_session and (
+                isinstance(bubble, TextBubble) or (isinstance(bubble, TransferBubble) and bubble.finished)
+            )
+            if is_hist or is_session_done:
+                to_remove.append(item)
+            else:
+                kept.append(item)
+        if to_remove:
+            container = self._container
+            container.setUpdatesEnabled(False)
+            try:
+                self._items = kept
+                for item in to_remove:
+                    bubble = item.bubble
+                    bubble.removeEventFilter(self)
+                    self.motion.forget(bubble)
+                    if isinstance(
+                        bubble, TransferBubble | HistoryBubble | PendingBubble | ClipboardNote | TextBubble
+                    ):
+                        bubble.motion = None
+                    if self._current is bubble:
+                        self._current = None
+                    if bubble in self._counted:
+                        self._counted.discard(bubble)
+                        self._set_unseen(self._unseen - 1)
+                    self._layout.removeWidget(item.wrapper)
+                    item.wrapper.setParent(None)
+                    item.wrapper.deleteLater()
+                self.refresh_separators()
+            finally:
+                container.setUpdatesEnabled(True)
         self.history_state = HistoryState.NONE
         self.history_note.setVisible(False)
-        return bool(bubbles)
+        return bool(to_remove)
 
     def set_history_failed(self) -> None:
         self.history_state = HistoryState.FAILED

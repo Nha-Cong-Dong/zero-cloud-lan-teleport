@@ -1167,6 +1167,16 @@ class TransfersController(QObject):
         self.view.load_snapshot(infos)
         self._push_activity(sorted(self.activity.load_snapshot(infos, _wall_now())))
 
+    def clear_history_view(self, device_id: str | None = None) -> None:
+        """Xóa lịch sử (kể cả tin nhắn và lượt đã kết thúc trong phiên) khỏi khung chat và cột trái."""
+        try:
+            self.view.invalidate_history(device_id, include_finished_session=True)
+        except TypeError:
+            self.view.invalidate_history(device_id)
+        changed = sorted(self.activity.clear_finished(device_id))
+        if changed:
+            self._push_activity(changed)
+
     def _on_history(self, host: NodeHost, result: object) -> None:
         """Lượt gần nhất của mỗi máy trong lịch sử (lúc `started`); chỉ dùng cho máy chưa có trong phiên."""
         if host is not self._host or self._closing:

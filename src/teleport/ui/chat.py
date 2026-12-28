@@ -145,6 +145,7 @@ import datetime
 import secrets
 import tempfile
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from itertools import pairwise
@@ -353,6 +354,7 @@ _clipboard_mime: Callable[[], QMimeData | None] = _system_clipboard_mime
 
 HISTORY_DEBOUNCE_MS = 120
 MAX_THREAD_BUBBLES = 200
+MAX_CACHED_HISTORY_THREADS = 4
 PIN_SLACK = 24  # px
 
 
@@ -408,6 +410,7 @@ class ChatView(QWidget):
         self._devices = devices
         self._device_id: str | None = None
         self._threads: dict[str, ChatThread] = {}
+        self._history_lru: OrderedDict[str, None] = OrderedDict()
         self._bubbles: dict[TransferKey, TransferBubble] = {}
         self._pending: dict[int, tuple[str, PendingBubble]] = {}
         self._clip_notes: dict[str, ClipboardNote] = {}  # device_id → note clipboard mới nhất
@@ -609,7 +612,7 @@ class ChatView(QWidget):
         return self._device_id
 
     def set_device(self, device_id: str | None) -> None:
-        """Mở luồng của `device_id` (None: không máy nào); rời luồng cũ thì gỡ lịch sử của nó."""
+        """Mở luồng của `device_id` (None: không máy nào); giữ cache LRU lịch sử để đổi tab tức thì."""
         self.threads.setUpdatesEnabled(False)
         try:
             with self._changes():
@@ -623,8 +626,8 @@ class ChatView(QWidget):
                     thread = self._threads.get(old)
                     if thread is not None:
                         thread.motion.finish()  # rời luồng: chuyển động về cuối ngay
-                        if thread.unload_history():
-                            self._mark_changed()
+                        if thread.history_state is HistoryState.LOADING:
+                            thread.history_state = HistoryState.NONE
                 self._device_id = device_id
                 if old != device_id:
                     restored = self._drafts.get(device_id, "") if device_id is not None else ""
@@ -643,7 +646,12 @@ class ChatView(QWidget):
                     self.header.set_quick_state(clipboard=clip, auto_accept=auto)
                     self.info_panel.set_quick_state(clipboard=clip, auto_accept=auto)
                     self.info_panel.set_receive_dir(recv_dir)
-                    self._schedule_history()
+                    if thread.history_state is HistoryState.LOADED:
+                        self._history_timer.stop()
+                        self._history_lru[device_id] = None
+                        self._history_lru.move_to_end(device_id)
+                    else:
+                        self._schedule_history()
                 else:
                     self._history_timer.stop()
                     self.info_panel.set_receive_dir(None)
@@ -955,9 +963,10 @@ class ChatView(QWidget):
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self._position_info_bar()
-        # Ví dụ từ trang Cài đặt về HOME: nạp lại lịch sử của luồng đang mở (bong bóng đã có giữ nguyên).
+        # Chỉ nạp lại khi luồng đang mở chưa có lịch sử hoặc lần trước đọc lỗi
+        # (tránh nạp thừa khi khôi phục cửa sổ từ khay hệ thống).
         thread = self._current_thread()
-        if thread is not None and thread.history_state in (HistoryState.LOADED, HistoryState.FAILED):
+        if thread is not None and thread.history_state in (HistoryState.NONE, HistoryState.FAILED):
             thread.history_state = HistoryState.NONE
             thread.history_note.setVisible(False)
             self._schedule_history()

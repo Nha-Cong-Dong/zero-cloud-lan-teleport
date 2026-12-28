@@ -244,12 +244,16 @@ def animate_popup_from_bubble(
     reveal: Callable[[], None] | None = None,
 ) -> None:
     """Hiệu ứng lướt mượt từ phía bong bóng (`origin`) khi mở cửa sổ, không đổi kích thước để tránh giật."""
+    # Không đổi `windowOpacity` lên cửa sổ đang bật nền trong suốt Mica (backdrop.py: Mica sẽ hỏng).
+    translucent = window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
     if not motion.should_animate() or _qt_platform() == "offscreen":
         if reveal is not None:
             reveal()
-        window.setWindowOpacity(1.0)
+        if not translucent:
+            window.setWindowOpacity(1.0)
         return
-    window.setWindowOpacity(0.0)
+    if not translucent:
+        window.setWindowOpacity(0.0)
     try:
         if reveal is not None:
             reveal()
@@ -270,9 +274,11 @@ def animate_popup_from_bubble(
             start_pos = QPoint(target_pos.x() + dx, target_pos.y() + dy)
             motion.animate(window, "pos", target_pos, motion.NORMAL, start=start_pos)
     except Exception:
-        window.setWindowOpacity(1.0)
+        if not translucent:
+            window.setWindowOpacity(1.0)
         raise
-    motion.fade_in_window(window, motion.FAST)
+    if not translucent:
+        motion.fade_in_window(window, motion.FAST)
 
 
 class _BubbleNameTag(QWidget):
@@ -379,7 +385,7 @@ class FloatingBubble(QWidget):
 
         self._menu = QMenu(self)
         self._menu.setObjectName("floatingBubbleMenu")
-        self._menu.setProperty(theme.MENU_PROPERTY, True)
+        theme.style_menu(self._menu)
         self._hide_action = QAction(self._menu)
         self._hide_action.triggered.connect(self.hide_requested)
         self._menu.addAction(self._hide_action)

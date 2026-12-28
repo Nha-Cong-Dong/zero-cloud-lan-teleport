@@ -345,8 +345,12 @@ class ThisDevicePopover(QFrame):
     transfer_device_clicked = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        super().__init__(
+            parent,
+            Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint,
+        )
         self.setObjectName("thisDevicePopover")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setProperty(theme.SURFACE_PROPERTY, "card")
         self.setFixedWidth(316)
 
