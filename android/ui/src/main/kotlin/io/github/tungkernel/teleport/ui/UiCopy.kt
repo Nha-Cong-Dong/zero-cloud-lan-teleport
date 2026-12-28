@@ -242,6 +242,8 @@ class UiCopy internal constructor(
     val statusRejected: String = extra.statusRejected
     val statusCancelled: String = extra.statusCancelled
     val statusFailed: String = extra.statusFailed
+    val previewSentTemplate: String = extra.previewSentTemplate
+    val previewReceivedTemplate: String = extra.previewReceivedTemplate
     val fileCountTemplate: String = extra.fileCountTemplate
     val statusPaused: String = extra.statusPaused
     val pauseLabel: String = extra.pauseLabel
@@ -529,6 +531,8 @@ internal data class UiCopyExtra(
     val statusRejected: String,
     val statusCancelled: String,
     val statusFailed: String,
+    val previewSentTemplate: String,
+    val previewReceivedTemplate: String,
     val fileCountTemplate: String,
     val statusPaused: String,
     val pauseLabel: String,
@@ -840,6 +844,8 @@ private val VietnameseCopy =
                 statusRejected = "Đã từ chối",
                 statusCancelled = "Đã hủy",
                 statusFailed = "Lỗi",
+                previewSentTemplate = "Đã gửi %s",
+                previewReceivedTemplate = "Đã nhận %s",
                 fileCountTemplate = "%d file",
                 statusPaused = "Đã tạm dừng",
                 pauseLabel = "Tạm dừng",
@@ -1159,6 +1165,8 @@ private val EnglishCopy =
                 statusRejected = "Declined",
                 statusCancelled = "Cancelled",
                 statusFailed = "Failed",
+                previewSentTemplate = "Sent %s",
+                previewReceivedTemplate = "Received %s",
                 fileCountTemplate = "%d file(s)",
                 statusPaused = "Paused",
                 pauseLabel = "Pause",

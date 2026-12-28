@@ -75,6 +75,7 @@ import io.github.tungkernel.teleport.ui.displayNameForPeer
 import io.github.tungkernel.teleport.ui.formatPercent
 import io.github.tungkernel.teleport.ui.formatShareItemsCount
 import io.github.tungkernel.teleport.ui.hasActiveTransfer
+import io.github.tungkernel.teleport.ui.peerLatestPreviewLine
 import io.github.tungkernel.teleport.ui.presenceLine
 import io.github.tungkernel.teleport.ui.sortPeersForHome
 import io.github.tungkernel.teleport.ui.theme.Teleport
@@ -354,7 +355,7 @@ private fun HomePeerList(
                 multiSelected = peer.deviceId in multiSelectIds,
                 os = peer.os ?: osById[peer.deviceId],
                 peerTransfers = transfers.filter { it.peerDeviceId == peer.deviceId },
-                latestMessage = messages.lastOrNull { it.peerDeviceId == peer.deviceId },
+                latestMessage = messages.filter { it.peerDeviceId == peer.deviceId }.maxByOrNull { it.timestampMs },
                 unreadCount = unreadByPeer[peer.deviceId] ?: 0,
                 language = language,
                 selected = peer.deviceId == selectedPeerId,
@@ -569,8 +570,8 @@ private fun buildPeerRowMeta(
             else -> presenceLine(peer.online, os, null, copy) to Tone.MUTED
         }
     val preview =
-        if (waitingOffer == null && activeTx == null && latestMessage != null) {
-            latestMessage.text.replace('\n', ' ').take(PREVIEW_MSG_CHARS)
+        if (waitingOffer == null && activeTx == null) {
+            peerLatestPreviewLine(peerTransfers, latestMessage, copy, PREVIEW_MSG_CHARS)
         } else {
             null
         }

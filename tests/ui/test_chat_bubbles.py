@@ -989,3 +989,75 @@ def test_clipboard_note_copy_button_copies_text(qtbot):
     note.copy_button.click()
     assert QApplication.clipboard().text() == "hello world"
     assert "Đã chép" in note.copy_button.text()
+
+
+def test_clicking_blocked_extension_file_card_reveals_in_folder_without_error(view, tmp_path, monkeypatch):
+    """Ấn thẻ file có đuôi bị chặn thực thi (.jar) mở thư mục chứa thay vì báo lỗi mất thư mục."""
+    import teleport.ui.shell as shell_mod
+
+    mods_dir = tmp_path / "Mods"
+    mods_dir.mkdir()
+    jar = mods_dir / "architectury-9.2.14-forge.jar"
+    jar.write_bytes(b"PK\x03\x04")
+
+    revealed: list[tuple[tuple[Path, ...], Path | None]] = []
+    executed: list[Path] = []
+
+    def _fake_show(files, root, *, open_url, folder=None):
+        revealed.append((tuple(files), root))
+        return True
+
+    def _fake_open_file(path, root, *, open_url):
+        executed.append(path)
+        return True
+
+    monkeypatch.setattr(shell_mod, "show_in_folder", _fake_show)
+    monkeypatch.setattr(shell_mod, "open_file_in_os", _fake_open_file)
+
+    k = key("send")
+    view.handle(status_changed(k, "transferring", files=((jar.name, 567_000),)))
+    view.handle(finished(k, "done", files=((jar.name, 567_000),)))
+    b = view.row(k)
+    b.set_source_paths((jar,))
+    assert b.thumb_label.is_file_card()
+
+    b.thumbnail_clicked.emit(jar)
+    assert executed == []
+    assert revealed == [((jar,), mods_dir)]
+    assert view.info_bar.isHidden()
+
+
+def test_active_single_file_transfer_uses_compact_header_until_done(view, tmp_path):
+    """Đang gửi file thường không lồng thẻ pastel trong khung tiến trình; chỉ hiện thẻ khi xong."""
+    doc = tmp_path / "GEMINI.md"
+    doc.write_text("# ZCL", encoding="utf-8")
+
+    k = key("send")
+    view.handle(status_changed(k, "reconnecting", files=((doc.name, 6600),)))
+    b = view.row(k)
+    b.set_source_paths((doc,))
+    assert not b.thumb_label.is_file_card()
+    assert b.thumb_label.isHidden()
+    assert not b._head_bar.isHidden()
+    assert b.head.indexOf(b.pause_button) >= 0
+    assert b.head.indexOf(b.cancel_button) >= 0
+
+    view.handle(finished(k, "done", files=((doc.name, 6600),)))
+    assert b.thumb_label.is_file_card()
+    assert not b.thumb_label.isHidden()
+    assert b._is_clean_photo_bubble()
+    assert b._head_bar.isHidden()
+
+
+def test_active_single_photo_moves_controls_into_status_row(view, tmp_path):
+    """Đang gửi ảnh đơn ẩn hàng tiêu đề thừa và đặt nút tạm dừng/hủy cùng hàng trạng thái."""
+    img = tmp_path / "photo.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    k = key("send")
+    view.handle(status_changed(k, "transferring", files=((img.name, 12_000),)))
+    b = view.row(k)
+    b.reserve_thumbnail(img)
+    assert b._head_bar.isHidden()
+    assert b.status_row.indexOf(b.pause_button) >= 0
+    assert b.status_row.indexOf(b.cancel_button) >= 0

@@ -690,6 +690,43 @@ header .brand h1{font-size:1.06rem;font-weight:700;letter-spacing:-0.015em;displ
 .hub-photo-row{display:flex;gap:4px;width:100%;}
 .hub-photo-tile{position:relative;padding:0;border:none;border-radius:12px;overflow:hidden;background:var(--raised);cursor:pointer;display:block;flex:1 1 0;min-width:0;}
 .hub-photo-tile img,.hub-photo-tile video{width:100%;height:100%;object-fit:cover;display:block;background:#1f1e1c;}
+.hub-file-card,.hub-photo-tile.is-file-tile{--fc-bg:#F4F3F0;--fc-bd:#DDDBD5;--fc-badge-bg:#E6E4DE;--fc-badge-fg:#5A574E;}
+.hub-file-card[data-cat="pdf"],.hub-photo-tile.is-file-tile[data-cat="pdf"]{--fc-bg:#FDF0F0;--fc-bd:#F4C8C8;--fc-badge-bg:#F8D8D8;--fc-badge-fg:#A33030;}
+.hub-file-card[data-cat="doc"],.hub-photo-tile.is-file-tile[data-cat="doc"]{--fc-bg:#EFF4FC;--fc-bd:#C8DAF4;--fc-badge-bg:#D6E5FA;--fc-badge-fg:#2658A8;}
+.hub-file-card[data-cat="sheet"],.hub-photo-tile.is-file-tile[data-cat="sheet"]{--fc-bg:#EEF8F2;--fc-bd:#C2E5D0;--fc-badge-bg:#D2F0DE;--fc-badge-fg:#1F7244;}
+.hub-file-card[data-cat="slide"],.hub-photo-tile.is-file-tile[data-cat="slide"]{--fc-bg:#FDF3EB;--fc-bd:#F5D4B8;--fc-badge-bg:#FCE4CE;--fc-badge-fg:#B25014;}
+.hub-file-card[data-cat="archive"],.hub-photo-tile.is-file-tile[data-cat="archive"]{--fc-bg:#FBF6E9;--fc-bd:#ECDAA8;--fc-badge-bg:#F5E8C0;--fc-badge-fg:#8A6312;}
+.hub-file-card[data-cat="audio"],.hub-photo-tile.is-file-tile[data-cat="audio"]{--fc-bg:#F6F0FA;--fc-bd:#DFC9EE;--fc-badge-bg:#EBDCF6;--fc-badge-fg:#7339A3;}
+.hub-file-card[data-cat="code"],.hub-photo-tile.is-file-tile[data-cat="code"]{--fc-bg:#F1F4F8;--fc-bd:#D2DCE7;--fc-badge-bg:#E0E8F1;--fc-badge-fg:#3C5370;}
+.hub-file-card[data-cat="svg"],.hub-photo-tile.is-file-tile[data-cat="svg"]{--fc-bg:#F3F2FC;--fc-bd:#D5D2F5;--fc-badge-bg:#E4E2FA;--fc-badge-fg:#4B43A8;}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .hub-file-card,:root:not([data-theme="light"]) .hub-photo-tile.is-file-tile{--fc-bg:#252421;--fc-bd:#3F3D37;--fc-badge-bg:#36342F;--fc-badge-fg:#C4C0B6;}
+  :root:not([data-theme="light"]) .hub-file-card[data-cat="pdf"],:root:not([data-theme="light"]) .hub-photo-tile.is-file-tile[data-cat="pdf"]{--fc-bg:#2E1E20;--fc-bd:#5A3438;--fc-badge-bg:#4A282C;--fc-badge-fg:#F29999;}
+  :root:not([data-theme="light"]) .hub-file-card[data-cat="doc"],:root:not([data-theme="light"]) .hub-photo-tile.is-file-tile[data-cat="doc"]{--fc-bg:#1D2534;--fc-bd:#324462;--fc-badge-bg:#283854;--fc-badge-fg:#8DB8F8;}
+  :root:not([data-theme="light"]) .hub-file-card[data-cat="sheet"],:root:not([data-theme="light"]) .hub-photo-tile.is-file-tile[data-cat="sheet"]{--fc-bg:#1B2B23;--fc-bd:#2E4F3D;--fc-badge-bg:#244232;--fc-badge-fg:#7ED6A4;}
+  :root:not([data-theme="light"]) .hub-file-card[data-cat="slide"],:root:not([data-theme="light"]) .hub-photo-tile.is-file-tile[data-cat="slide"]{--fc-bg:#2F231A;--fc-bd:#59402B;--fc-badge-bg:#4B3422;--fc-badge-fg:#F4AE7A;}
+  :root:not([data-theme="light"]) .hub-file-card[data-cat="archive"],:root:not([data-theme="light"]) .hub-photo-tile.is-file-tile[data-cat="archive"]{--fc-bg:#2C2619;--fc-bd:#544729;--fc-badge-bg:#453A21;--fc-badge-fg:#E8C468;}
+  :root:not([data-theme="light"]) .hub-file-card[data-cat="audio"],:root:not([data-theme="light"]) .hub-photo-tile.is-file-tile[data-cat="audio"]{--fc-bg:#271F30;--fc-bd:#4B3A5E;--fc-badge-bg:#3D2E4E;--fc-badge-fg:#CCA0F0;}
+  :root:not([data-theme="light"]) .hub-file-card[data-cat="code"],:root:not([data-theme="light"]) .hub-photo-tile.is-file-tile[data-cat="code"]{--fc-bg:#1F242C;--fc-bd:#384252;--fc-badge-bg:#2E3746;--fc-badge-fg:#A2B8D4;}
+  :root:not([data-theme="light"]) .hub-file-card[data-cat="svg"],:root:not([data-theme="light"]) .hub-photo-tile.is-file-tile[data-cat="svg"]{--fc-bg:#222032;--fc-bd:#403C60;--fc-badge-bg:#332F50;--fc-badge-fg:#B1ABF5;}
+}
+:root[data-theme="dark"] .hub-file-card,:root[data-theme="dark"] .hub-photo-tile.is-file-tile{--fc-bg:#252421;--fc-bd:#3F3D37;--fc-badge-bg:#36342F;--fc-badge-fg:#C4C0B6;}
+:root[data-theme="dark"] .hub-file-card[data-cat="pdf"],:root[data-theme="dark"] .hub-photo-tile.is-file-tile[data-cat="pdf"]{--fc-bg:#2E1E20;--fc-bd:#5A3438;--fc-badge-bg:#4A282C;--fc-badge-fg:#F29999;}
+:root[data-theme="dark"] .hub-file-card[data-cat="doc"],:root[data-theme="dark"] .hub-photo-tile.is-file-tile[data-cat="doc"]{--fc-bg:#1D2534;--fc-bd:#324462;--fc-badge-bg:#283854;--fc-badge-fg:#8DB8F8;}
+:root[data-theme="dark"] .hub-file-card[data-cat="sheet"],:root[data-theme="dark"] .hub-photo-tile.is-file-tile[data-cat="sheet"]{--fc-bg:#1B2B23;--fc-bd:#2E4F3D;--fc-badge-bg:#244232;--fc-badge-fg:#7ED6A4;}
+:root[data-theme="dark"] .hub-file-card[data-cat="slide"],:root[data-theme="dark"] .hub-photo-tile.is-file-tile[data-cat="slide"]{--fc-bg:#2F231A;--fc-bd:#59402B;--fc-badge-bg:#4B3422;--fc-badge-fg:#F4AE7A;}
+:root[data-theme="dark"] .hub-file-card[data-cat="archive"],:root[data-theme="dark"] .hub-photo-tile.is-file-tile[data-cat="archive"]{--fc-bg:#2C2619;--fc-bd:#544729;--fc-badge-bg:#453A21;--fc-badge-fg:#E8C468;}
+:root[data-theme="dark"] .hub-file-card[data-cat="audio"],:root[data-theme="dark"] .hub-photo-tile.is-file-tile[data-cat="audio"]{--fc-bg:#271F30;--fc-bd:#4B3A5E;--fc-badge-bg:#3D2E4E;--fc-badge-fg:#CCA0F0;}
+:root[data-theme="dark"] .hub-file-card[data-cat="code"],:root[data-theme="dark"] .hub-photo-tile.is-file-tile[data-cat="code"]{--fc-bg:#1F242C;--fc-bd:#384252;--fc-badge-bg:#2E3746;--fc-badge-fg:#A2B8D4;}
+:root[data-theme="dark"] .hub-file-card[data-cat="svg"],:root[data-theme="dark"] .hub-photo-tile.is-file-tile[data-cat="svg"]{--fc-bg:#222032;--fc-bd:#403C60;--fc-badge-bg:#332F50;--fc-badge-fg:#B1ABF5;}
+.hub-file-card{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:168px;height:132px;max-width:min(168px,68vw);padding:22px 12px 10px;border-radius:14px;border:1px solid var(--fc-bd);background:var(--fc-bg);color:var(--text);cursor:pointer;text-align:center;flex-shrink:0;box-sizing:border-box;font-family:inherit;transition:filter 0.12s,border-color 0.12s;}
+.hub-file-card:hover,.hub-photo-tile.is-file-tile:hover{filter:brightness(0.97);}
+.hub-photo-tile.is-file-tile{border:1px solid var(--fc-bd);background:var(--fc-bg);color:var(--text);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:18px 8px 8px;text-align:center;box-sizing:border-box;font-family:inherit;}
+.hub-fc-badge{position:absolute;top:7px;right:7px;padding:1.5px 6px;border-radius:6px;background:var(--fc-badge-bg);color:var(--fc-badge-fg);font-size:0.64rem;font-weight:700;letter-spacing:0.02em;line-height:1.35;text-transform:uppercase;pointer-events:none;}
+.hub-fc-ico{width:26px;height:26px;display:flex;align-items:center;justify-content:center;color:var(--fc-badge-fg);flex-shrink:0;}
+.hub-fc-ico .zcl-ico{width:24px;height:24px;}
+.hub-fc-name{width:100%;font-size:0.78rem;font-weight:600;line-height:1.25;color:var(--text);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;}
+.hub-fc-sub{width:100%;font-size:0.72rem;line-height:1.25;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .hub-video-play-badge{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:40px;height:40px;border-radius:50%;background:rgba(18,17,15,0.66);border:1.5px solid rgba(255,255,255,0.82);color:#fff;display:flex;align-items:center;justify-content:center;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,0.28);}
 .hub-video-play-badge.compact{width:30px;height:30px;}
 .hub-video-play-badge svg{width:16px;height:16px;margin-left:2px;}
@@ -2592,6 +2629,55 @@ WEB_HUB_JS = r"""(function(){
     return { rows: [4, 4], width: 540, rowH: 114 };
   }
 
+  function fileCardMeta(name, isDir){
+    if (isDir) return { cat: 'other', badge: 'DIR' };
+    const dot = String(name || '').lastIndexOf('.');
+    const ext = dot > 0 ? String(name).slice(dot + 1).toLowerCase() : '';
+    const badge = (ext ? ext.toUpperCase().slice(0, 5) : 'FILE');
+    if (ext === 'pdf') return { cat: 'pdf', badge };
+    if (ext === 'doc' || ext === 'docx' || ext === 'rtf' || ext === 'odt') return { cat: 'doc', badge };
+    if (ext === 'xls' || ext === 'xlsx' || ext === 'csv' || ext === 'ods') return { cat: 'sheet', badge };
+    if (ext === 'ppt' || ext === 'pptx' || ext === 'odp') return { cat: 'slide', badge };
+    if (ext === 'zip' || ext === 'rar' || ext === '7z' || ext === 'tar' || ext === 'gz' || ext === 'bz2' || ext === 'xz') return { cat: 'archive', badge };
+    if (ext === 'mp3' || ext === 'wav' || ext === 'flac' || ext === 'ogg' || ext === 'm4a' || ext === 'aac' || ext === 'opus') return { cat: 'audio', badge };
+    if (ext === 'svg') return { cat: 'svg', badge };
+    if (ext === 'txt' || ext === 'md' || ext === 'json' || ext === 'xml' || ext === 'yaml' || ext === 'yml' || ext === 'py' || ext === 'js' || ext === 'ts' || ext === 'html' || ext === 'css' || ext === 'kt' || ext === 'java' || ext === 'c' || ext === 'cpp' || ext === 'rs' || ext === 'go' || ext === 'sh' || ext === 'ps1' || ext === 'bat' || ext === 'log' || ext === 'ini' || ext === 'toml' || ext === 'sql') return { cat: 'code', badge };
+    return { cat: 'other', badge };
+  }
+
+  function populateFileCardEl(el, name, isDir, subtitle){
+    const info = fileCardMeta(name, isDir);
+    el.dataset.cat = info.cat;
+    const badge = document.createElement('span');
+    badge.className = 'hub-fc-badge';
+    badge.innerText = info.badge;
+    const ico = document.createElement('span');
+    ico.className = 'hub-fc-ico';
+    ico.innerHTML = fileIcon(!!isDir, name);
+    const nm = document.createElement('span');
+    nm.className = 'hub-fc-name';
+    nm.innerText = name || '';
+    el.append(badge, ico, nm);
+    if (subtitle) {
+      const sub = document.createElement('span');
+      sub.className = 'hub-fc-sub';
+      sub.innerText = subtitle;
+      el.appendChild(sub);
+    }
+  }
+
+  function buildSingleFileCard(name, isDir, subtitle, onClick){
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'hub-file-card';
+    btn.title = subtitle ? (name + ' · ' + subtitle) : (name || '');
+    btn.setAttribute('aria-label', subtitle ? (name + ' (' + subtitle + ')') : (name || ''));
+    populateFileCardEl(btn, name, isDir, subtitle);
+    if (onClick) btn.onclick = onClick;
+    else btn.style.cursor = 'default';
+    return btn;
+  }
+
   function buildBalancedPhotoGrid(items, onOpenIndex){
     const t = tr();
     const showMax = Math.min(8, items.length);
@@ -2612,7 +2698,11 @@ WEB_HUB_JS = r"""(function(){
         tile.className = 'hub-photo-tile';
         tile.style.height = spec.rowH + 'px';
         tile.setAttribute('aria-label', it.name || t.previewAlt);
-        if (it.isVideo || isVideoName(it.name)) {
+        if (it.isFileCard || !it.url) {
+          tile.classList.add('is-file-tile');
+          tile.title = it.name || '';
+          populateFileCardEl(tile, it.name, !!it.isDir, '');
+        } else if (it.isVideo || isVideoName(it.name)) {
           const v = document.createElement('video');
           v.src = it.url + '#t=0.1';
           v.muted = true;
@@ -2657,21 +2747,25 @@ WEB_HUB_JS = r"""(function(){
       }
       thumbUrl = st.thumbUrls[tk] || '';
     }
-    if (thumbUrl && r.status === 'done') {
+    if (r.status === 'done') {
       const block = document.createElement('div');
       block.className = 'hub-photo-block ' + (isMine ? 'mine' : 'theirs');
       block.dataset.relayId = r.relay_id;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'hub-photo-single';
-      btn.setAttribute('aria-label', r.filename || t.previewAlt);
-      const im = document.createElement('img');
-      im.src = thumbUrl;
-      im.alt = r.filename || t.previewAlt;
-      im.loading = 'lazy';
-      btn.onclick = () => openGalleryLightbox([{ url: thumbUrl, dlUrl: thumbUrl, name: r.filename }], 0);
-      btn.appendChild(im);
-      block.appendChild(btn);
+      if (thumbUrl) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'hub-photo-single';
+        btn.setAttribute('aria-label', r.filename || t.previewAlt);
+        const im = document.createElement('img');
+        im.src = thumbUrl;
+        im.alt = r.filename || t.previewAlt;
+        im.loading = 'lazy';
+        btn.onclick = () => openGalleryLightbox([{ url: thumbUrl, dlUrl: thumbUrl, name: r.filename }], 0);
+        btn.appendChild(im);
+        block.appendChild(btn);
+      } else {
+        block.appendChild(buildSingleFileCard(r.filename, false, fmtB(r.size || 0), null));
+      }
       return block;
     }
 
@@ -3482,40 +3576,35 @@ WEB_HUB_JS = r"""(function(){
       } else if (entry.kind === 'file_group') {
         const grp = entry.items;
         const groupIds = grp.map((x) => x.id);
-        const totalSz = grp.reduce((acc, x) => acc + Number(x.size || 0), 0);
         const zipUrl = '/api/download-zip?ids=' + encodeURIComponent(groupIds.join(',')) + '&token=' + encodeURIComponent(tok());
-        const wrap = document.createElement('div');
-        wrap.className = 'hub-msg-row theirs';
-        const row = document.createElement('div');
-        row.className = 'hub-bubble-group theirs';
-
-        const head = document.createElement('div');
-        head.className = 'hub-group-head';
-        const ico = document.createElement('div');
-        ico.className = 'hub-file-ico';
-        ico.innerHTML = ICO.document;
-        const det = document.createElement('div');
-        det.className = 'file-details';
-        const fn = document.createElement('div');
-        fn.className = 'file-name';
-        fn.innerText = t.sharedFilesTitle.replace('{n}', String(grp.length));
-        const meta = document.createElement('div');
-        meta.className = 'file-meta';
-        meta.innerText = fmtB(totalSz);
-        det.append(fn, meta);
-        head.append(ico, det);
-        row.appendChild(head);
-
-        let previewNames = grp.slice(0, 3).map((x) => x.name).join(', ');
-        if (grp.length > 3) previewNames += ', ' + t.andMoreFiles.replace('{n}', String(grp.length - 3));
-        const sumEl = document.createElement('div');
-        sumEl.className = 'hub-group-summary';
-        sumEl.innerText = previewNames;
-        sumEl.title = grp.map((x) => x.name).join('\n');
-        row.appendChild(sumEl);
+        const block = document.createElement('div');
+        block.className = 'hub-photo-block theirs';
+        const groupItems = grp.map((f) => {
+          const visual = isVisualHostFile(f);
+          return {
+            id: f.id,
+            name: f.name,
+            isDir: !!f.is_dir,
+            isFileCard: !visual,
+            isVideo: !!(f.is_video || isVideoName(f.name)),
+            url: visual ? ('/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()) + '&inline=1') : '',
+            dlUrl: '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()),
+          };
+        });
+        const visualGal = groupItems.filter((x) => !x.isFileCard);
+        const grid = buildBalancedPhotoGrid(groupItems, (idx) => {
+          const picked = groupItems[idx];
+          if (picked && !picked.isFileCard && visualGal.length > 0) {
+            const gi = visualGal.findIndex((x) => x.id === picked.id);
+            openGalleryLightbox(visualGal, gi >= 0 ? gi : 0, { startInGrid: visualGal.length >= 2, zipUrl, zipName: 'teleport-files.zip' });
+          } else {
+            openHostFilesModal(grp, zipUrl, 'teleport-files.zip');
+          }
+        });
+        block.appendChild(grid);
 
         const sideActs = document.createElement('div');
-        sideActs.className = 'hub-side-acts';
+        sideActs.className = 'hub-photo-side-acts';
         sideActs.appendChild(buildSideCircleBtn({
           href: zipUrl,
           download: 'teleport-files.zip',
@@ -3530,40 +3619,27 @@ WEB_HUB_JS = r"""(function(){
           ariaLabel: t.showList.replace('{n}', String(grp.length)),
           onClick: () => openHostFilesModal(grp, zipUrl, 'teleport-files.zip'),
         }));
-        wrap.append(row, sideActs);
-        feed.appendChild(wrap);
+        block.appendChild(sideActs);
+        feed.appendChild(block);
       } else if (entry.kind === 'file') {
         const f = entry.item;
-        const wrap = document.createElement('div');
-        wrap.className = 'hub-msg-row theirs';
-        const row = document.createElement('div');
-        row.className = 'hub-bubble-file theirs';
+        const block = document.createElement('div');
+        block.className = 'hub-photo-block theirs';
         const inlineUrl = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()) + '&inline=1';
-        const ico = document.createElement('div');
-        ico.className = 'hub-file-ico';
-        ico.innerHTML = fileIcon(f.is_dir, f.name);
-        row.appendChild(ico);
-
-        const det = document.createElement('div');
-        det.className = 'file-details';
-        const fn = document.createElement('div');
-        fn.className = 'file-name';
-        fn.title = f.name;
-        fn.innerText = f.name;
-        const meta = document.createElement('div');
-        meta.className = 'file-meta';
-        meta.innerText = f.is_dir ? ((gt.folderTag || 'Folder') + ' · ' + fmtB(f.size)) : fmtB(f.size);
-        if (st.downloadedIds[f.id]) {
-          const tag = document.createElement('span');
-          tag.className = 'hub-dl-tag';
-          tag.innerText = t.downloadedTag;
-          meta.appendChild(tag);
+        const dlUrl = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok());
+        const metaText = f.is_dir ? ((gt.folderTag || 'Folder') + ' · ' + fmtB(f.size)) : fmtB(f.size);
+        let onCardClick = () => openHostFilesModal([f], '', f.name);
+        if (f.is_dir) {
+          onCardClick = () => openFolderModal(f.id, f.name);
+        } else if (f.is_media) {
+          onCardClick = () => openGalleryLightbox([{ url: inlineUrl, dlUrl, name: f.name, isVideo: !!(f.is_video || isVideoName(f.name)) }], 0);
+        } else if (f.is_pdf || f.is_doc_preview) {
+          onCardClick = () => openDocPreviewModal(f.id, f.name, dlUrl, !!f.is_pdf);
         }
-        det.append(fn, meta);
-        row.appendChild(det);
+        block.appendChild(buildSingleFileCard(f.name, !!f.is_dir, metaText, onCardClick));
 
         const sideActs = document.createElement('div');
-        sideActs.className = 'hub-side-acts';
+        sideActs.className = 'hub-photo-side-acts';
         if (f.is_dir) {
           sideActs.appendChild(buildSideCircleBtn({
             icon: ICO.folder_open,
@@ -3576,25 +3652,18 @@ WEB_HUB_JS = r"""(function(){
             icon: ICO.play,
             title: t.previewBtn,
             ariaLabel: t.previewBtn + ': ' + f.name,
-            onClick: () => openGalleryLightbox([{ url: inlineUrl, dlUrl: '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()), name: f.name, isVideo: !!(f.is_video || isVideoName(f.name)) }], 0),
+            onClick: onCardClick,
           }));
         } else if (f.is_pdf || f.is_doc_preview) {
-          const dlUrlDoc = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok());
-          const openDoc = () => openDocPreviewModal(f.id, f.name, dlUrlDoc, !!f.is_pdf);
-          row.style.cursor = 'pointer';
-          row.onclick = openDoc;
           sideActs.appendChild(buildSideCircleBtn({
             icon: ICO.document,
             title: t.readFileBtn,
             ariaLabel: t.readFileBtn + ': ' + f.name,
-            onClick: openDoc,
+            onClick: onCardClick,
           }));
-        } else {
-          row.style.cursor = 'pointer';
-          row.onclick = () => openHostFilesModal([f], '', f.name);
         }
         sideActs.appendChild(buildSideCircleBtn({
-          href: '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()),
+          href: dlUrl,
           download: f.is_dir ? (f.name + '.zip') : f.name,
           icon: ICO.arrow_download,
           title: f.is_dir ? (t.dlBtn + ' (.zip)') : t.dlBtn,
@@ -3620,8 +3689,14 @@ WEB_HUB_JS = r"""(function(){
           };
           sideActs.appendChild(chk);
         }
-        wrap.append(row, sideActs);
-        feed.appendChild(wrap);
+        if (st.downloadedIds[f.id]) {
+          const tag = document.createElement('span');
+          tag.className = 'hub-photo-dl-dot';
+          tag.innerText = t.downloadedTag;
+          sideActs.appendChild(tag);
+        }
+        block.appendChild(sideActs);
+        feed.appendChild(block);
       } else if (entry.kind === 'text') {
         const m = entry.item;
         feed.appendChild(buildTextBubble(m.text || '', m.sender !== 'host', t, entryTs));
@@ -3674,18 +3749,33 @@ WEB_HUB_JS = r"""(function(){
             rows: modalRows,
           });
         };
-        const allDoneImages = imgItems.length === items.length && items.every((u) => u.status === 'done');
-        if (allDoneImages) {
+        const allDoneBatch = items.every((u) => u.status === 'done');
+        if (allDoneBatch) {
           const block = document.createElement('div');
           block.className = 'hub-photo-block mine';
           block.dataset.uploadBatch = bid;
-          const batchGal = imgItems.map((x) => ({
-            url: x.url,
-            dlUrl: x.url,
-            name: (x.u.file && x.u.file.name) || '',
-            isVideo: isVideoUpload(x.u),
-          }));
-          const grid = buildBalancedPhotoGrid(batchGal, (idx) => openGalleryLightbox(batchGal, idx, { startInGrid: batchGal.length >= 2 }));
+          const batchItems = items.map((u) => {
+            const url = getUploadThumbUrl(u);
+            const nm = u.relPath || (u.file && u.file.name) || '';
+            return {
+              uid: u.uid,
+              url: url || '',
+              dlUrl: url || '',
+              name: nm,
+              isFileCard: !url,
+              isVideo: isVideoUpload(u),
+            };
+          });
+          const batchGal = batchItems.filter((x) => !x.isFileCard);
+          const grid = buildBalancedPhotoGrid(batchItems, (idx) => {
+            const picked = batchItems[idx];
+            if (picked && !picked.isFileCard && batchGal.length > 0) {
+              const gi = batchGal.findIndex((x) => x.uid === picked.uid);
+              openGalleryLightbox(batchGal, gi >= 0 ? gi : 0, { startInGrid: batchGal.length >= 2 });
+            } else {
+              openUploadBatchModal();
+            }
+          });
           const sideActs = document.createElement('div');
           sideActs.className = 'hub-photo-side-acts';
           sideActs.appendChild(buildSideCircleBtn({
@@ -3808,34 +3898,40 @@ WEB_HUB_JS = r"""(function(){
             rows: [{ name: fname, thumbUrl: isVidUp ? '' : (thumbUrl || ''), meta: stTxt, onPreview, actions: acts }],
           });
         };
-        if (thumbUrl && u.status === 'done') {
+        if (u.status === 'done') {
           const block = document.createElement('div');
           block.className = 'hub-photo-block mine';
           block.dataset.uploadUid = String(u.uid);
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'hub-photo-single';
-          btn.setAttribute('aria-label', fname || t.previewAlt);
-          if (isVidUp) {
-            const v = document.createElement('video');
-            v.src = thumbUrl + '#t=0.1';
-            v.muted = true;
-            v.playsInline = true;
-            v.preload = 'metadata';
-            btn.appendChild(v);
-            const playOv = document.createElement('span');
-            playOv.className = 'hub-video-play-badge';
-            playOv.innerHTML = PLAY_TRI_SVG;
-            btn.appendChild(playOv);
+          if (thumbUrl) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'hub-photo-single';
+            btn.setAttribute('aria-label', fname || t.previewAlt);
+            if (isVidUp) {
+              const v = document.createElement('video');
+              v.src = thumbUrl + '#t=0.1';
+              v.muted = true;
+              v.playsInline = true;
+              v.preload = 'metadata';
+              btn.appendChild(v);
+              const playOv = document.createElement('span');
+              playOv.className = 'hub-video-play-badge';
+              playOv.innerHTML = PLAY_TRI_SVG;
+              btn.appendChild(playOv);
+            } else {
+              const im = document.createElement('img');
+              im.src = thumbUrl;
+              im.alt = fname || t.previewAlt;
+              im.loading = 'lazy';
+              btn.appendChild(im);
+            }
+            const uIdx = uploadImgGallery.findIndex((x) => x.uid === u.uid);
+            btn.onclick = () => openGalleryLightbox(uploadImgGallery, uIdx >= 0 ? uIdx : 0);
+            block.appendChild(btn);
           } else {
-            const im = document.createElement('img');
-            im.src = thumbUrl;
-            im.alt = fname || t.previewAlt;
-            im.loading = 'lazy';
-            btn.appendChild(im);
+            const sz = fmtB((u.file && u.file.size) || 0);
+            block.appendChild(buildSingleFileCard(fname, false, sz, openSingleUploadModal));
           }
-          const uIdx = uploadImgGallery.findIndex((x) => x.uid === u.uid);
-          btn.onclick = () => openGalleryLightbox(uploadImgGallery, uIdx >= 0 ? uIdx : 0);
           const sideActs = document.createElement('div');
           sideActs.className = 'hub-photo-side-acts';
           sideActs.appendChild(buildSideCircleBtn({
@@ -3844,7 +3940,7 @@ WEB_HUB_JS = r"""(function(){
             ariaLabel: t.fileDetailTip + ': ' + fname,
             onClick: openSingleUploadModal,
           }));
-          block.append(btn, sideActs);
+          block.appendChild(sideActs);
           feed.appendChild(block);
           return;
         }

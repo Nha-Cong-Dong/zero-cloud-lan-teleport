@@ -36,7 +36,7 @@ internal object ThumbnailCache {
     private const val THUMB_MAX_PX = 360
     private const val DISK_THUMB_MAX_PX = 720
     private const val DISK_JPEG_QUALITY = 84
-    private const val MAX_PERSIST_PER_TRANSFER = 12
+    private const val MAX_PERSIST_PER_TRANSFER = 24
     private const val MAX_CONCURRENT_DECODES = 2
     private const val DISK_DIR_NAME = "zcl_thumbs"
     private const val VIDEO_FRAME_TIME_US = 500_000L
@@ -58,7 +58,7 @@ internal object ThumbnailCache {
         }
 
     private val failedTimestamps = ConcurrentHashMap<String, Long>()
-    private val transferDiskIndex = ConcurrentHashMap<String, List<String>>()
+    private val transferDiskIndex = ConcurrentHashMap<String, Map<Int, String>>()
     private val indexLoaded = AtomicBoolean(false)
 
     val isIndexLoaded: Boolean
@@ -76,7 +76,7 @@ internal object ThumbnailCache {
             val root = File(context.applicationContext.cacheDir, DISK_DIR_NAME)
             val dirs = root.listFiles()?.filter { it.isDirectory }.orEmpty()
             for (dir in dirs) {
-                val uris = scanTransferDir(dir)
+                val uris = scanTransferDirIndexed(dir)
                 if (uris.isNotEmpty()) {
                     transferDiskIndex[dir.name] = uris
                 }
@@ -87,11 +87,20 @@ internal object ThumbnailCache {
 
     /** Tra cứu nhanh danh sách `file://` thumbnail của lượt truyền hoàn toàn trong RAM (0 syscall đĩa). */
     fun getCachedTransferThumbnailsSync(transferId: String): List<String> =
+        transferDiskIndex[sanitizeId(transferId)]
+            ?.toSortedMap()
+            ?.values
+            ?.toList()
+            .orEmpty()
+
+    /** Tra cứu ánh xạ `fileIndex -> file://` theo đúng chỉ số tệp gốc trong lượt truyền (0 syscall đĩa). */
+    fun getCachedTransferThumbnailsIndexedSync(transferId: String): Map<Int, String> =
         transferDiskIndex[sanitizeId(transferId)].orEmpty()
 
     suspend fun loadThumbnail(
         context: Context,
         uriString: String,
+        forceRetry: Boolean = false,
     ): ImageBitmap? =
         loadScaled(
             context = context,
@@ -99,7 +108,7 @@ internal object ThumbnailCache {
             maxSidePx = THUMB_MAX_PX,
             cacheKey = "t:$uriString",
             preferRgb565 = true,
-            useFailureCooldown = true,
+            useFailureCooldown = !forceRetry,
         )
 
     /**
@@ -124,8 +133,8 @@ internal object ThumbnailCache {
         if (full != null) return full
         getCachedThumbnail(uriString)?.let { return it }
         if (transferId.isNotBlank()) {
-            val diskUris = findCachedThumbnails(context, transferId)
-            val fallbackUri = diskUris.getOrNull(indexInTransfer) ?: diskUris.firstOrNull()
+            val diskMap = findCachedThumbnailsIndexed(context, transferId)
+            val fallbackUri = diskMap[indexInTransfer] ?: diskMap.values.firstOrNull()
             if (fallbackUri != null && fallbackUri != uriString) {
                 loadScaled(
                     context = context,
@@ -163,41 +172,47 @@ internal object ThumbnailCache {
                 }
             }
         }
-        val persisted = scanTransferDir(folder)
+        val persisted = scanTransferDirIndexed(folder)
         if (persisted.isNotEmpty()) {
             transferDiskIndex[safeId] = persisted
         }
         pruneDiskCacheIfNeeded(root)
     }
 
-    /** Trả về danh sách `file://` của các ảnh thu nhỏ đã lưu sẵn cho một lượt truyền (ưu tiên RAM). */
-    fun findCachedThumbnails(
+    /** Trả về ánh xạ `fileIndex -> file://` của các ảnh thu nhỏ đã lưu sẵn cho một lượt truyền. */
+    fun findCachedThumbnailsIndexed(
         context: Context,
         transferId: String,
-    ): List<String> {
+    ): Map<Int, String> {
         val safeId = sanitizeId(transferId)
         transferDiskIndex[safeId]?.let { return it }
-        if (indexLoaded.get()) return emptyList()
+        if (indexLoaded.get()) return emptyMap()
         val folder = File(File(context.applicationContext.cacheDir, DISK_DIR_NAME), safeId)
-        val uris = scanTransferDir(folder)
+        val uris = scanTransferDirIndexed(folder)
         if (uris.isNotEmpty()) {
             transferDiskIndex[safeId] = uris
         }
         return uris
     }
 
-    /** Xóa sạch ảnh thu nhỏ đĩa và chỉ mục RAM của một lượt truyền vừa bị xóa khỏi lịch sử. */
+    /** Trả về danh sách `file://` của các ảnh thu nhỏ đã lưu sẵn cho một lượt truyền (ưu tiên RAM). */
+    fun findCachedThumbnails(
+        context: Context,
+        transferId: String,
+    ): List<String> = findCachedThumbnailsIndexed(context, transferId).toSortedMap().values.toList()
+
+    /** Xóa sạch ảnh thu nhỏ đĩa, chỉ mục RAM và bộ đệm bitmap của một lượt truyền vừa bị xóa. */
     fun removeTransferThumbnails(
         context: Context,
         transferId: String,
     ) {
         val safeId = sanitizeId(transferId)
-        transferDiskIndex.remove(safeId)
+        transferDiskIndex.remove(safeId)?.values?.forEach(::evictRamUri)
         val folder = File(File(context.applicationContext.cacheDir, DISK_DIR_NAME), safeId)
         runCatching { folder.deleteRecursively() }
     }
 
-    /** Xóa một ảnh thu nhỏ cụ thể trong bộ đệm đĩa của lượt truyền nhiều ảnh và cập nhật chỉ mục RAM. */
+    /** Xóa một ảnh thu nhỏ cụ thể trong bộ đệm đĩa theo chỉ số gốc và dịch chỉ số các tệp sau nó cho khớp `files`. */
     fun removeTransferThumbnailAt(
         context: Context,
         transferId: String,
@@ -206,31 +221,59 @@ internal object ThumbnailCache {
     ): List<String> {
         val safeId = sanitizeId(transferId)
         val folder = File(File(context.applicationContext.cacheDir, DISK_DIR_NAME), safeId)
-        val files =
-            folder.listFiles()
-                ?.filter { it.isFile && it.length() > 0L }
-                ?.sortedBy { it.nameWithoutExtension.toIntOrNull() ?: Int.MAX_VALUE }
-                .orEmpty()
+        val files = listSortedThumbFiles(folder)
         val target =
             files.firstOrNull { !uriString.isNullOrBlank() && Uri.fromFile(it).toString() == uriString }
-                ?: files.getOrNull(itemIndex)
+                ?: files.firstOrNull { it.nameWithoutExtension.toIntOrNull() == itemIndex }
+        val removedIdx = target?.nameWithoutExtension?.toIntOrNull() ?: itemIndex
         if (target != null) {
+            evictRamUri(Uri.fromFile(target).toString())
             runCatching { target.delete() }
         }
-        val remaining = scanTransferDir(folder)
+        if (!uriString.isNullOrBlank()) evictRamUri(uriString)
+        if (removedIdx >= 0) shiftThumbnailFilesAfter(folder, removedIdx)
+        val remaining = scanTransferDirIndexed(folder)
         if (remaining.isEmpty()) {
             transferDiskIndex.remove(safeId)
         } else {
             transferDiskIndex[safeId] = remaining
         }
-        return remaining
+        return remaining.toSortedMap().values.toList()
     }
 
-    private fun scanTransferDir(folder: File): List<String> {
-        val files = folder.listFiles()?.filter { it.isFile && it.length() > 0L } ?: return emptyList()
-        return files
-            .sortedBy { it.nameWithoutExtension.toIntOrNull() ?: Int.MAX_VALUE }
-            .map { Uri.fromFile(it).toString() }
+    private fun listSortedThumbFiles(folder: File): List<File> =
+        folder.listFiles()
+            ?.filter { it.isFile && it.length() > 0L }
+            ?.sortedBy { it.nameWithoutExtension.toIntOrNull() ?: Int.MAX_VALUE }
+            .orEmpty()
+
+    private fun shiftThumbnailFilesAfter(
+        folder: File,
+        removedIdx: Int,
+    ) {
+        val toShift = listSortedThumbFiles(folder).filter { (it.nameWithoutExtension.toIntOrNull() ?: -1) > removedIdx }
+        for (file in toShift) {
+            val oldIdx = file.nameWithoutExtension.toIntOrNull() ?: continue
+            evictRamUri(Uri.fromFile(file).toString())
+            runCatching { file.renameTo(File(folder, "${oldIdx - 1}.jpg")) }
+        }
+    }
+
+    private fun evictRamUri(uriString: String) {
+        cache.remove("t:$uriString")
+        cache.remove("p:$uriString")
+        failedTimestamps.remove("t:$uriString")
+        failedTimestamps.remove("p:$uriString")
+    }
+
+    private fun scanTransferDirIndexed(folder: File): Map<Int, String> {
+        val files = folder.listFiles()?.filter { it.isFile && it.length() > 0L } ?: return emptyMap()
+        return buildMap {
+            for (file in files.sortedBy { it.nameWithoutExtension.toIntOrNull() ?: Int.MAX_VALUE }) {
+                val idx = file.nameWithoutExtension.toIntOrNull() ?: continue
+                put(idx, Uri.fromFile(file).toString())
+            }
+        }
     }
 
     private suspend fun loadScaled(

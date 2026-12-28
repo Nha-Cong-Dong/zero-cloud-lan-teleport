@@ -45,6 +45,7 @@ from teleport.ui.chat_bubbles_base import (
     set_tone,
 )
 from teleport.ui.offer import OfferEntry, OfferPhase
+from teleport.ui.thumbnails import is_visual_media
 from teleport.ui.transfers_view import (
     _FLOWING_STATUSES,
     _WAITING_STATUSES,
@@ -293,6 +294,7 @@ class TransferBubble(_Bubble):
         self._context = context
         self.offer_panel: OfferPanel | None = None
         self._offer_flashed = False  # viền đã nháy cho lời mời (tối đa một lần mỗi bong bóng)
+        self._controls_in_status = False
 
         self.pause_button = IconButton(
             "pause", QCoreApplication.translate("Chat", "Tạm dừng"), self, show_text=False
@@ -335,6 +337,9 @@ class TransferBubble(_Bubble):
         self.delete_button = _icon_action("delete", self, danger=True)
         self.delete_button.setObjectName("deleteTransferBubbleButton")
         self.delete_button.clicked.connect(self.delete_clicked)
+        del_sp = self.delete_button.sizePolicy()
+        del_sp.setRetainSizeWhenHidden(True)
+        self.delete_button.setSizePolicy(del_sp)
         self.delete_button.setVisible(False)
         self._actions_bar = QWidget(self)
         self._actions_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -541,8 +546,8 @@ class TransferBubble(_Bubble):
             return
         self.last_path = update.path
         if self.key.direction is Direction.RECEIVE:
-            limit = max(1, int(shell.REVEAL_MAX_ITEMS))
-            self.saved_paths = (*self.saved_paths, update.path)[-limit:]
+            # Giữ đủ đường dẫn từ đầu phiên để đồng bộ với lưới ảnh, danh sách file và xóa từng mục.
+            self.saved_paths = (*self.saved_paths, update.path)
             from teleport.ui.chat_bubbles_base import THUMB_GRID_MAX_TILES
             from teleport.ui.thumbnails import is_visual_media
 
@@ -778,10 +783,12 @@ class TransferBubble(_Bubble):
             self._status_bar.setVisible(False)
             self.status_icon.setVisible(False)
             self.status_label.setVisible(False)
-            show_rename = bool(self.renamed) and not (self._has_thumb or self._is_photo_grid_only())
+            show_rename = bool(self.renamed) and not (
+                self._is_single_media_bubble() or self._is_photo_grid_only()
+            )
             self.detail_label.setVisible(show_rename)
             self.setToolTip(safe_tooltip(detail) if detail else "")
-            if self._has_thumb or self._is_photo_grid_only():
+            if self._is_single_media_bubble() or self._is_photo_grid_only():
                 self._sync_thumb_header()
         else:
             self._status_bar.setVisible(True)
@@ -876,25 +883,44 @@ class TransferBubble(_Bubble):
         self._update_file_list()
         self._update_receipt()
         self._sync_actions_bar()
+        show_single_file_card = (
+            self.finished and self.kind is Kind.DONE and self.offer_panel is None and self.file_count == 1
+        )
+        if not show_single_file_card:
+            if self._has_thumb and self.thumb_label.is_file_card():
+                self.set_thumbnail(None)
+        elif not self._has_thumb or self.thumb_label.is_file_card():
+            single_path = self.last_path or (self.source_paths[0] if self.source_paths else None)
+            fallback_name = single_path.name if single_path is not None else ""
+            card_name = single_name or self.first_name or fallback_name
+            if card_name and not is_visual_media(single_path or Path(card_name)):
+                self.set_file_card(single_path, card_name, size)
         self._sync_thumb_header()
         self._sync_warm_mono_palette()
+
+    def _sync_media_controls(self, *, in_status_row: bool) -> None:
+        if in_status_row == self._controls_in_status:
+            return
+        if in_status_row:
+            self.head.removeWidget(self.pause_button)
+            self.head.removeWidget(self.cancel_button)
+            self.status_row.addWidget(self.pause_button, 0, Qt.AlignmentFlag.AlignVCenter)
+            self.status_row.addWidget(self.cancel_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        else:
+            self.status_row.removeWidget(self.pause_button)
+            self.status_row.removeWidget(self.cancel_button)
+            self.head.addWidget(self.pause_button, 0, Qt.AlignmentFlag.AlignTop)
+            self.head.addWidget(self.cancel_button, 0, Qt.AlignmentFlag.AlignTop)
+        self._controls_in_status = in_status_row
 
     def _can_delete(self) -> bool:
         return self.finished
 
     def _on_hover_changed(self) -> None:
         show = self._hovered and self.finished
-        if show:
-            if not self.delete_button.isHidden():
-                return
-            self.notify_side_actions_changed(assume_visible=True, extra_widgets=(self.delete_button,))
-            self.delete_button.setVisible(True)
-            self._sync_actions_bar()
-        else:
-            if self.delete_button.isHidden():
-                return
-            self.delete_button.setVisible(False)
-            self._sync_actions_bar()
+        if (not self.delete_button.isHidden()) == show:
+            return
+        self.delete_button.setVisible(show)
 
     def remove_path_item(self, path: Path, index: int = -1) -> bool:
         """Gỡ một ảnh/file cụ thể khỏi bong bóng phiên nhiều file; trả False nếu không còn file nào."""
@@ -924,6 +950,9 @@ class TransferBubble(_Bubble):
         if self.offer_names and 0 <= drop_i < len(self.offer_names):
             self.offer_names = tuple(n for i, n in enumerate(self.offer_names) if i != drop_i)
         if self.info is not None:
+            removed_size = 0
+            if 0 <= drop_i < len(self.info.files):
+                removed_size = max(0, int(self.info.files[drop_i].size))
             new_names = (
                 tuple(n for i, n in enumerate(self.info.names) if i != drop_i)
                 if 0 <= drop_i < len(self.info.names)
@@ -935,7 +964,16 @@ class TransferBubble(_Bubble):
                 else self.info.files
             )
             if new_names != self.info.names or new_files != self.info.files:
-                self.info = dataclasses.replace(self.info, names=new_names, files=new_files)
+                new_total = max(0, self.info.total_bytes - removed_size)
+                new_done = min(new_total, self.info.done_bytes)
+                self.info = dataclasses.replace(
+                    self.info,
+                    names=new_names,
+                    files=new_files,
+                    total_bytes=new_total,
+                    done_bytes=new_done,
+                )
+                self.total_bytes = new_total
         self.file_count = max(1, self.file_count - 1)
         if self.file_count == 1 and cands:
             self.first_name = cands[0].name
@@ -949,11 +987,12 @@ class TransferBubble(_Bubble):
         self.thumb_label.clear()
         self.thumb_label.setVisible(False)
         self.thumb_grid.clear_grid()
+        self._reset_size_inline()
         self._render()
         return True
 
     def _sync_actions_bar(self) -> None:
-        any_btn = any(
+        any_btn = self._can_delete() or any(
             not btn.isHidden()
             for btn in (
                 self.open_file_button,
@@ -981,6 +1020,17 @@ class TransferBubble(_Bubble):
 
     def set_source_paths(self, paths: Sequence[Path]) -> None:
         self.source_paths = tuple(paths)
+        if (
+            self.finished
+            and self.kind is Kind.DONE
+            and self.file_count == 1
+            and len(self.source_paths) == 1
+            and self.offer_panel is None
+            and not is_visual_media(self.source_paths[0])
+            and (not self._has_thumb or self.thumb_label.is_file_card())
+        ):
+            p = self.source_paths[0]
+            self.set_file_card(p, self.first_name or p.name, self.size_label.text())
         self._update_open_file()
         self._update_file_list()
 

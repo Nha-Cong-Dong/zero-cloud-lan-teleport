@@ -167,13 +167,13 @@ def test_web_guest_single_line_elided_filename_and_staging_tray(
         im.fill(0xFF228866)
         assert im.save(str(f))
 
-    # File thường: tên 1 dòng không wordWrap, nút Bỏ tròn nằm bên ngoài thẻ bong bóng.
+    # File thường: thẻ file pastel bo góc đồng bộ Peer Chat, nút Bỏ tròn nằm bên ngoài.
     assert page.add_shared_paths([doc]) == 1
     doc_frame = page.chat_list_widget.findChild(QFrame, "webGuestSharedRow")
     assert doc_frame is not None
-    name_labels = [lbl for lbl in doc_frame.findChildren(QLabel) if lbl.text() == doc.name]
-    assert len(name_labels) == 1
-    assert not name_labels[0].wordWrap()
+    doc_card = doc_frame.findChild(QLabel, "webGuestSingleFile")
+    assert doc_card is not None
+    assert doc.name in doc_card.accessibleName()
     rm_btn = doc_frame.findChild(QPushButton, "webGuestRemoveSharedBtn")
     assert rm_btn is not None and rm_btn.width() == 28 and rm_btn.height() == 28
     page.remove_shared_path(doc)

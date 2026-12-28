@@ -269,6 +269,51 @@ class UiHelpersTest {
     }
 
     @Test
+    fun peerLatestPreviewLinePrefersLatestTransferOrMessage() {
+        val vi = copyForLanguage(AppSettings.LANG_VI)
+        val en = copyForLanguage(AppSettings.LANG_EN)
+        val msg = ChatEntry("m1", "peerA", outgoing = false, text = "xin chào", timestampMs = 200L)
+        val sentSingle =
+            TransferSnapshot(
+                transferId = "tx1",
+                peerDeviceId = "peerA",
+                peerName = "Tung",
+                direction = Direction.SEND,
+                status = TransferStatus.COMPLETED,
+                statusMessage = "",
+                completedBytes = 100L,
+                totalBytes = 100L,
+                currentFileIndex = 0,
+                totalFiles = 1,
+                currentFileName = "PTA_paper.pdf",
+                timestampMs = 300L,
+            )
+        val recvBatch =
+            sentSingle.copy(
+                transferId = "tx2",
+                direction = Direction.RECEIVE,
+                totalFiles = 5,
+                timestampMs = 400L,
+            )
+        val cancelled =
+            sentSingle.copy(
+                transferId = "tx3",
+                status = TransferStatus.CANCELLED,
+                timestampMs = 500L,
+            )
+
+        assertEquals("Đã gửi PTA_paper.pdf", peerLatestPreviewLine(listOf(sentSingle), msg, vi))
+        assertEquals("Sent PTA_paper.pdf", peerLatestPreviewLine(listOf(sentSingle), msg, en))
+        assertEquals("Đã nhận 5 file", peerLatestPreviewLine(listOf(sentSingle, recvBatch), msg, vi))
+        assertEquals("Received 5 file(s)", peerLatestPreviewLine(listOf(sentSingle, recvBatch), msg, en))
+        assertEquals("Đã hủy · PTA_paper.pdf", peerLatestPreviewLine(listOf(cancelled), msg, vi))
+
+        val newerMsg = msg.copy(msgId = "m2", text = "mới hơn file", timestampMs = 600L)
+        assertEquals("mới hơn file", peerLatestPreviewLine(listOf(cancelled), newerMsg, vi))
+        assertNull(peerLatestPreviewLine(emptyList(), null, vi))
+    }
+
+    @Test
     fun notificationThrottleRateLimitsProgressAndFlushesStateChanges() {
         val throttle = NotificationUpdateThrottle(minIntervalMs = 500L)
         val start = NotificationKey("t1", TransferStatus.TRANSFERRING, "a.bin", 10)

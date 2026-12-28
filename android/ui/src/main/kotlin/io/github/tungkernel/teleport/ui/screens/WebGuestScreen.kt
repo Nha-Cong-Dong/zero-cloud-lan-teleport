@@ -402,9 +402,7 @@ private fun WebGuestConversationPane(
             onCopiedNotice = onCopiedNotice,
             onPreviewPhotos = { req -> previewRequest = req },
         )
-    LaunchedEffect(visibleTimeline.size) {
-        if (visibleTimeline.isNotEmpty()) listState.animateScrollToItem(visibleTimeline.lastIndex)
-    }
+    WebGuestAutoScrollEffect(visibleTimeline, selectedPeerId, listState)
 
     Column(modifier = modifier.imePadding()) {
         if (session.peers.isNotEmpty()) {
@@ -584,19 +582,37 @@ private fun WebGuestTimelineBody(
         return
     }
     val rows = remember(items, uiCopy) { buildWebGuestTimelineRows(items, uiCopy) }
+    val reversedRows = remember(rows) { rows.asReversed() }
     LazyColumn(
         state = listState,
+        reverseLayout = true,
         modifier = modifier,
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Top),
     ) {
-        items(rows, key = { it.key }) { row ->
+        items(reversedRows, key = { it.key }) { row ->
             WebGuestDisplayRowContent(
                 row = row,
                 wgCopy = wgCopy,
                 callbacks = callbacks,
             )
         }
+    }
+}
+
+@Composable
+private fun WebGuestAutoScrollEffect(
+    visibleTimeline: List<WebGuestTimelineItem>,
+    selectedPeerId: String?,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+) {
+    var prevLastId by remember(selectedPeerId) { mutableStateOf(visibleTimeline.lastOrNull()?.id) }
+    LaunchedEffect(visibleTimeline.lastOrNull()?.id, visibleTimeline.size) {
+        val lastId = visibleTimeline.lastOrNull()?.id
+        if (lastId != null && lastId != prevLastId && listState.firstVisibleItemIndex <= 1) {
+            listState.animateScrollToItem(0)
+        }
+        prevLastId = lastId
     }
 }
 
@@ -668,15 +684,9 @@ private data class WebGuestDisplayRow(
     val key: String get() = entry.key
 }
 
-private fun isSharedPhotoEntry(item: WebGuestTimelineItem): Boolean =
-    item is WebGuestTimelineItem.SharedItem &&
-        !item.previewUri.isNullOrBlank() &&
-        isWebGuestImageName(item.name, item.isDir, item.mimeType)
+private fun isSharedPhotoEntry(item: WebGuestTimelineItem): Boolean = item is WebGuestTimelineItem.SharedItem
 
-private fun isReceivedPhotoEntry(item: WebGuestTimelineItem): Boolean =
-    item is WebGuestTimelineItem.ReceivedFile &&
-        item.location.isNotBlank() &&
-        isWebGuestImageName(item.displayName, isDir = false)
+private fun isReceivedPhotoEntry(item: WebGuestTimelineItem): Boolean = item is WebGuestTimelineItem.ReceivedFile
 
 private fun buildWebGuestTimelineRows(
     items: List<WebGuestTimelineItem>,

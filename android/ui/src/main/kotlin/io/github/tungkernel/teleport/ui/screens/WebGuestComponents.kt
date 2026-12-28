@@ -57,9 +57,10 @@ import io.github.tungkernel.teleport.net.WebGuestScope
 import io.github.tungkernel.teleport.ui.FileKind
 import io.github.tungkernel.teleport.ui.R
 import io.github.tungkernel.teleport.ui.WebGuestCopy
+import io.github.tungkernel.teleport.ui.components.CleanMixedGridBubble
 import io.github.tungkernel.teleport.ui.components.CleanPhotoBubble
-import io.github.tungkernel.teleport.ui.components.CleanPhotoGridBubble
-import io.github.tungkernel.teleport.ui.components.FileTypeBadgeIcon
+import io.github.tungkernel.teleport.ui.components.CleanSingleFileBubble
+import io.github.tungkernel.teleport.ui.components.GridTileItem
 import io.github.tungkernel.teleport.ui.components.IconAction
 import io.github.tungkernel.teleport.ui.components.PreviewImageItem
 import io.github.tungkernel.teleport.ui.components.PrimaryButton
@@ -644,20 +645,6 @@ internal fun WebGuestTimelineRow(
 }
 
 private val WEB_GUEST_PILL_SHAPE = RoundedCornerShape(20.dp)
-private val WEB_GUEST_OUT_BUBBLE_SHAPE =
-    RoundedCornerShape(
-        topStart = TeleportDimens.MobileRadiusBubble,
-        topEnd = TeleportDimens.MobileRadiusBubble,
-        bottomStart = TeleportDimens.MobileRadiusBubble,
-        bottomEnd = TeleportDimens.MobileRadiusBubbleTail,
-    )
-private val WEB_GUEST_IN_BUBBLE_SHAPE =
-    RoundedCornerShape(
-        topStart = TeleportDimens.MobileRadiusBubble,
-        topEnd = TeleportDimens.MobileRadiusBubble,
-        bottomStart = TeleportDimens.MobileRadiusBubbleTail,
-        bottomEnd = TeleportDimens.MobileRadiusBubble,
-    )
 private val GRAPHITE_DARK_BUBBLE_OUT = teleportTokens(dark = true, accent = AppSettings.ACCENT_GRAPHITE).bubbleOut
 
 internal fun isWebGuestImageName(
@@ -682,6 +669,27 @@ internal fun isWebGuestVideoName(
     return fileKindFor(name, 1) == FileKind.VIDEO
 }
 
+private fun buildSharedGroupTiles(items: List<WebGuestTimelineItem.SharedItem>): List<GridTileItem> =
+    items.map { entry ->
+        val uri = entry.previewUri?.takeIf { s -> s.isNotBlank() }
+        val isImg = uri != null && isWebGuestImageName(entry.name, entry.isDir, entry.mimeType)
+        val isVid = uri != null && isWebGuestVideoName(entry.name, entry.isDir, entry.mimeType)
+        if (isImg || isVid) GridTileItem.Media(uri, isVideo = isVid) else GridTileItem.FileCard(entry.name)
+    }
+
+private fun buildSharedGroupPreviews(items: List<WebGuestTimelineItem.SharedItem>): List<PreviewImageItem> =
+    items.mapIndexedNotNull { idx, entry ->
+        val uri = entry.previewUri?.takeIf { s -> s.isNotBlank() } ?: return@mapIndexedNotNull null
+        if (!isWebGuestImageName(entry.name, entry.isDir, entry.mimeType)) return@mapIndexedNotNull null
+        PreviewImageItem(
+            uriString = uri,
+            displayName = entry.name,
+            transferId = entry.fileId,
+            indexInTransfer = idx,
+            openAsAlbum = true,
+        )
+    }
+
 @Composable
 internal fun WebGuestSharedPhotoGroupRow(
     items: List<WebGuestTimelineItem.SharedItem>,
@@ -689,22 +697,10 @@ internal fun WebGuestSharedPhotoGroupRow(
     onRemoveAll: (List<String>) -> Unit,
     onPreviewPhotos: (WebGuestPhotoPreviewRequest) -> Unit,
 ) {
-    val previewItems =
-        remember(items) {
-            items.mapIndexedNotNull { idx, entry ->
-                val uri = entry.previewUri?.takeIf { s -> s.isNotBlank() } ?: return@mapIndexedNotNull null
-                PreviewImageItem(
-                    uriString = uri,
-                    displayName = entry.name,
-                    transferId = entry.fileId,
-                    indexInTransfer = idx,
-                    openAsAlbum = true,
-                )
-            }
-        }
-    val uris = remember(previewItems) { previewItems.map { it.uriString } }
+    if (items.size < 2) return
+    val tiles = remember(items) { buildSharedGroupTiles(items) }
+    val previewItems = remember(items) { buildSharedGroupPreviews(items) }
     val totalSize = remember(items) { formatCompactSize(items.sumOf { it.sizeBytes.coerceAtLeast(0L) }) }
-    if (uris.size < 2) return
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -716,25 +712,55 @@ internal fun WebGuestSharedPhotoGroupRow(
                 danger = true,
                 onClick = { onRemoveAll(items.map { it.fileId }) },
             )
-            CleanPhotoGridBubble(
-                uriStrings = uris,
-                totalPhotoCount = items.size,
+            CleanMixedGridBubble(
+                tiles = tiles,
+                totalItemCount = items.size,
                 timestampLabel = "",
                 onClickIndex = { idx ->
-                    onPreviewPhotos(
-                        WebGuestPhotoPreviewRequest(
-                            items = previewItems,
-                            startIndex = idx.coerceIn(0, previewItems.lastIndex),
-                            openAsAlbum = true,
-                            isShared = true,
-                            subtitle = totalSize,
-                        ),
-                    )
+                    if (previewItems.isNotEmpty()) {
+                        val clickedId = items.getOrNull(idx)?.fileId
+                        val pIdx = previewItems.indexOfFirst { it.transferId == clickedId }.coerceAtLeast(0)
+                        onPreviewPhotos(
+                            WebGuestPhotoPreviewRequest(
+                                items = previewItems,
+                                startIndex = pIdx,
+                                openAsAlbum = true,
+                                isShared = true,
+                                subtitle = totalSize,
+                            ),
+                        )
+                    }
                 },
             )
         }
     }
 }
+
+private fun buildReceivedGroupTiles(items: List<WebGuestTimelineItem.ReceivedFile>): List<GridTileItem> =
+    items.map { entry ->
+        val isImg = entry.location.isNotBlank() && isWebGuestImageName(entry.displayName, isDir = false)
+        val isVid = entry.location.isNotBlank() && isWebGuestVideoName(entry.displayName, isDir = false)
+        if (isImg || isVid) {
+            GridTileItem.Media(entry.location, isVideo = isVid)
+        } else {
+            GridTileItem.FileCard(entry.displayName)
+        }
+    }
+
+private fun buildReceivedGroupPreviews(items: List<WebGuestTimelineItem.ReceivedFile>): List<PreviewImageItem> =
+    items.mapIndexedNotNull { idx, entry ->
+        if (entry.location.isBlank() || !isWebGuestImageName(entry.displayName, isDir = false)) {
+            return@mapIndexedNotNull null
+        }
+        PreviewImageItem(
+            uriString = entry.location,
+            displayName = entry.displayName,
+            exported = ExportedFile(entry.displayName, entry.displayName, entry.location),
+            transferId = entry.id,
+            indexInTransfer = idx,
+            openAsAlbum = true,
+        )
+    }
 
 @Composable
 internal fun WebGuestReceivedPhotoGroupRow(
@@ -744,41 +770,35 @@ internal fun WebGuestReceivedPhotoGroupRow(
     onShare: (WebGuestTimelineItem.ReceivedFile) -> Unit,
     onPreviewPhotos: (WebGuestPhotoPreviewRequest) -> Unit,
 ) {
-    val previewItems =
-        remember(items) {
-            items.mapIndexed { idx, entry ->
-                PreviewImageItem(
-                    uriString = entry.location,
-                    displayName = entry.displayName,
-                    exported = ExportedFile(entry.displayName, entry.displayName, entry.location),
-                    transferId = entry.id,
-                    indexInTransfer = idx,
-                    openAsAlbum = true,
-                )
-            }
-        }
-    val uris = remember(previewItems) { previewItems.map { it.uriString } }
-    val totalSize = remember(items) { formatCompactSize(items.sumOf { it.sizeBytes.coerceAtLeast(0L) }) }
     val first = items.firstOrNull() ?: return
+    val tiles = remember(items) { buildReceivedGroupTiles(items) }
+    val previewItems = remember(items) { buildReceivedGroupPreviews(items) }
+    val totalSize = remember(items) { formatCompactSize(items.sumOf { it.sizeBytes.coerceAtLeast(0L) }) }
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            CleanPhotoGridBubble(
-                uriStrings = uris,
-                totalPhotoCount = items.size,
+            CleanMixedGridBubble(
+                tiles = tiles,
+                totalItemCount = items.size,
                 timestampLabel = "",
                 onClickIndex = { idx ->
-                    onPreviewPhotos(
-                        WebGuestPhotoPreviewRequest(
-                            items = previewItems,
-                            startIndex = idx.coerceIn(0, previewItems.lastIndex),
-                            openAsAlbum = true,
-                            isShared = false,
-                            subtitle = totalSize,
-                        ),
-                    )
+                    val picked = items.getOrNull(idx)
+                    val pIdx = previewItems.indexOfFirst { it.transferId == picked?.id }
+                    if (pIdx >= 0) {
+                        onPreviewPhotos(
+                            WebGuestPhotoPreviewRequest(
+                                items = previewItems,
+                                startIndex = pIdx,
+                                openAsAlbum = true,
+                                isShared = false,
+                                subtitle = totalSize,
+                            ),
+                        )
+                    } else if (picked != null) {
+                        onOpen(picked)
+                    }
                 },
             )
             WebGuestSideCircleButton(
@@ -937,55 +957,11 @@ private fun WebGuestSharedPhotoSingleRow(
 }
 
 @Composable
-private fun WebGuestFileBubbleContent(
-    fileName: String,
-    isDir: Boolean,
-    title: String,
-    subtitle: String,
-    titleColor: androidx.compose.ui.graphics.Color,
-    mutedColor: androidx.compose.ui.graphics.Color,
-) {
-    Row(
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        FileTypeBadgeIcon(
-            fileName = fileName,
-            isDir = isDir,
-            tint = mutedColor,
-            size = 24.dp,
-        )
-        Column(modifier = Modifier.weight(1f, fill = false)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = titleColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = mutedColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
 private fun WebGuestSharedFileRow(
     item: WebGuestTimelineItem.SharedItem,
     wgCopy: WebGuestCopy,
     onRemove: (String) -> Unit,
 ) {
-    val t = Teleport.tokens
-    val warmMonoOut = t.isDark && t.bubbleOut == GRAPHITE_DARK_BUBBLE_OUT
-    val bg = if (warmMonoOut) t.text else t.bubbleOut
-    val fg = if (warmMonoOut) t.surface else t.text
-    val muted = if (warmMonoOut) t.surface.copy(alpha = 0.72f) else t.textMuted
     val dlSuffix =
         if (item.downloadCount > 0) {
             " · " + String.format(Locale.US, wgCopy.downloadedCountTemplate, item.downloadCount)
@@ -1003,20 +979,12 @@ private fun WebGuestSharedFileRow(
                 danger = true,
                 onClick = { onRemove(item.fileId) },
             )
-            Surface(
-                modifier = Modifier.widthIn(min = 160.dp, max = 268.dp),
-                shape = WEB_GUEST_OUT_BUBBLE_SHAPE,
-                color = bg,
-            ) {
-                WebGuestFileBubbleContent(
-                    fileName = item.name,
-                    isDir = item.isDir,
-                    title = item.name,
-                    subtitle = "${formatCompactSize(item.sizeBytes)}$dlSuffix",
-                    titleColor = fg,
-                    mutedColor = muted,
-                )
-            }
+            CleanSingleFileBubble(
+                fileName = item.name,
+                sizeLabel = "${formatCompactSize(item.sizeBytes)}$dlSuffix",
+                timestampLabel = "",
+                onClick = {},
+            )
         }
     }
 }
@@ -1100,28 +1068,17 @@ private fun WebGuestReceivedFileRow(
     onOpen: (WebGuestTimelineItem.ReceivedFile) -> Unit,
     onShare: (WebGuestTimelineItem.ReceivedFile) -> Unit,
 ) {
-    val t = Teleport.tokens
-    val showBorder = !t.isDark
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Surface(
-                modifier = Modifier.widthIn(min = 160.dp, max = 252.dp),
-                shape = WEB_GUEST_IN_BUBBLE_SHAPE,
-                color = t.bubbleIn,
-                border = if (showBorder) BorderStroke(1.dp, t.border) else null,
-            ) {
-                WebGuestFileBubbleContent(
-                    fileName = item.displayName,
-                    isDir = false,
-                    title = item.displayName,
-                    subtitle = formatCompactSize(item.sizeBytes),
-                    titleColor = t.text,
-                    mutedColor = t.textMuted,
-                )
-            }
+            CleanSingleFileBubble(
+                fileName = item.displayName,
+                sizeLabel = formatCompactSize(item.sizeBytes),
+                timestampLabel = "",
+                onClick = { onOpen(item) },
+            )
             WebGuestSideCircleButton(
                 iconRes = R.drawable.ic_document,
                 contentDescription = wgCopy.openFileLabel,

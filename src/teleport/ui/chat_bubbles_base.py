@@ -63,9 +63,14 @@ from teleport.core.doc_preview import classify_file_kind
 from teleport.ui import chat_motion, icons, offer, shell, texts, theme
 from teleport.ui.chat_motion import ThreadMotion, check_fraction, flash_extra, tint_alpha
 from teleport.ui.file_preview import file_type_pixmap
-from teleport.ui.thumbnails import is_video_thumbnailable, paint_video_play_badge
+from teleport.ui.thumbnails import (
+    is_video_thumbnailable,
+    is_visual_media,
+    paint_file_card_tile,
+    paint_video_play_badge,
+)
 from teleport.ui.transfers_view import BAR_MAX
-from teleport.ui.widgets import BubbleEmphasis, ChatBubble, IconButton, bubble_path
+from teleport.ui.widgets import BubbleEmphasis, ChatBubble, IconButton, bubble_path, safe_tooltip
 from teleport.ui.widgets import Direction as Side
 
 SEPARATOR_GAP = 3600.0  # giây; cách bong bóng trước ≥ mức này thì có dòng mốc
@@ -708,6 +713,38 @@ def paint_cover_thumb(
     painter.drawPath(clip)
 
 
+def _render_file_card_cache(
+    widget: QWidget,
+    file_name: str,
+    *,
+    radius: float,
+    extra_count: int = 0,
+    subtitle: str = "",
+) -> QPixmap:
+    w = max(1, widget.width())
+    h = max(1, widget.height())
+    dpr = max(1.0, float(widget.devicePixelRatioF()))
+    out = QPixmap(max(1, round(w * dpr)), max(1, round(h * dpr)))
+    out.setDevicePixelRatio(dpr)
+    out.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(out)
+    try:
+        rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
+        paint_file_card_tile(
+            painter,
+            rect,
+            file_name,
+            theme.tokens_for(widget),
+            radius=radius,
+            extra_count=extra_count,
+            dpr=dpr,
+            subtitle=subtitle,
+        )
+    finally:
+        painter.end()
+    return out
+
+
 def _render_cover_cache(
     widget: QWidget,
     pixmap: QPixmap | None,
@@ -742,8 +779,12 @@ def _render_cover_cache(
     return out
 
 
+THUMB_FILE_CARD_WIDTH = 168
+THUMB_FILE_CARD_HEIGHT = 132
+
+
 class _ThumbLabel(QLabel):
-    """Nhãn ảnh/video thu nhỏ bo góc cắt giữa trong bong bóng; bấm chuột trái để xem nhanh."""
+    """Nhãn ảnh/video thu nhỏ hoặc thẻ tệp bo góc trong bong bóng; bấm chuột trái để xem/mở nhanh."""
 
     clicked = Signal()
 
@@ -752,9 +793,29 @@ class _ThumbLabel(QLabel):
         self._cover_pixmap: QPixmap | None = None
         self._is_video = False
         self._fallback_label = ""
-        self._rendered_key: tuple[int, int, int, float, int, bool, str] | None = None
+        self._file_card_name = ""
+        self._file_card_subtitle = ""
+        self._rendered_key: tuple[int, int, int, float, int, bool, str, str, str] | None = None
         self._rendered_cache: QPixmap | None = None
         self.setFixedSize(THUMB_SINGLE_WIDTH, THUMB_SINGLE_HEIGHT)
+
+    def is_file_card(self) -> bool:
+        return bool(self._file_card_name)
+
+    def set_file_card(self, file_name: str, subtitle: str = "") -> None:
+        if file_name != self._file_card_name or subtitle != self._file_card_subtitle:
+            self._file_card_name = file_name
+            self._file_card_subtitle = subtitle
+            if file_name:
+                self._cover_pixmap = None
+                self._is_video = False
+                self._fallback_label = ""
+                self.setAccessibleName(f"{file_name} ({subtitle})" if subtitle else file_name)
+            else:
+                self.setAccessibleName("")
+            self._rendered_key = None
+            self._rendered_cache = None
+            self.update()
 
     def set_video(self, is_video: bool) -> None:
         flag = bool(is_video)
@@ -785,6 +846,8 @@ class _ThumbLabel(QLabel):
         self._cover_pixmap = None
         self._is_video = False
         self._fallback_label = ""
+        self._file_card_name = ""
+        self._file_card_subtitle = ""
         self._rendered_key = None
         self._rendered_cache = None
         super().clear()
@@ -801,15 +864,25 @@ class _ThumbLabel(QLabel):
             t.surface.rgb(),
             self._is_video,
             self._fallback_label,
+            self._file_card_name,
+            self._file_card_subtitle,
         )
         if self._rendered_key != key or self._rendered_cache is None:
-            self._rendered_cache = _render_cover_cache(
-                self,
-                self._cover_pixmap,
-                radius=14.0,
-                is_video=self._is_video,
-                fallback_label=self._fallback_label,
-            )
+            if self._file_card_name and self._cover_pixmap is None:
+                self._rendered_cache = _render_file_card_cache(
+                    self,
+                    self._file_card_name,
+                    radius=14.0,
+                    subtitle=self._file_card_subtitle,
+                )
+            else:
+                self._rendered_cache = _render_cover_cache(
+                    self,
+                    self._cover_pixmap,
+                    radius=14.0,
+                    is_video=self._is_video,
+                    fallback_label=self._fallback_label,
+                )
             self._rendered_key = key
         painter = QPainter(self)
         try:
@@ -936,11 +1009,27 @@ class _ThumbTile(QLabel):
         self._extra_count = 0
         self._is_video = False
         self._fallback_label = ""
-        self._rendered_key: tuple[int, int, int, float, int, int, bool, str] | None = None
+        self._file_card_name = ""
+        self._rendered_key: tuple[int, int, int, float, int, int, bool, str, str] | None = None
         self._rendered_cache: QPixmap | None = None
 
     def has_pixmap(self) -> bool:
         return self._cover_pixmap is not None and not self._cover_pixmap.isNull()
+
+    def is_file_card(self) -> bool:
+        return bool(self._file_card_name)
+
+    def has_extra(self) -> bool:
+        return self._extra_count > 0
+
+    def set_file_card(self, file_name: str) -> None:
+        if file_name != self._file_card_name:
+            self._file_card_name = file_name
+            self._rendered_key = None
+            self._rendered_cache = None
+            if file_name:
+                self.setToolTip(safe_tooltip(file_name))
+            self.update()
 
     def set_video(self, is_video: bool) -> None:
         flag = bool(is_video)
@@ -999,16 +1088,25 @@ class _ThumbTile(QLabel):
             t.surface.rgb(),
             self._is_video,
             self._fallback_label,
+            self._file_card_name,
         )
         if self._rendered_key != key or self._rendered_cache is None:
-            self._rendered_cache = _render_cover_cache(
-                self,
-                self._cover_pixmap,
-                radius=12.0,
-                extra_count=self._extra_count,
-                is_video=self._is_video,
-                fallback_label=self._fallback_label,
-            )
+            if self._file_card_name and self._cover_pixmap is None:
+                self._rendered_cache = _render_file_card_cache(
+                    self,
+                    self._file_card_name,
+                    radius=12.0,
+                    extra_count=self._extra_count,
+                )
+            else:
+                self._rendered_cache = _render_cover_cache(
+                    self,
+                    self._cover_pixmap,
+                    radius=12.0,
+                    extra_count=self._extra_count,
+                    is_video=self._is_video,
+                    fallback_label=self._fallback_label,
+                )
             self._rendered_key = key
         painter = QPainter(self)
         try:
@@ -1156,7 +1254,10 @@ class _ThumbGrid(QWidget):
         elif key in self._path_keys:
             return None
         tile = _ThumbTile(self)
-        tile.set_video(is_video_thumbnailable(path))
+        if is_visual_media(path):
+            tile.set_video(is_video_thumbnailable(path))
+        else:
+            tile.set_file_card(path.name)
         tile.clicked.connect(lambda p=path: self.tile_clicked.emit(p))
         self._tiles.append(tile)
         self._paths.append(path)
@@ -1186,7 +1287,19 @@ class _ThumbGrid(QWidget):
         return created
 
     def slot_has_pixmap(self, slot: int) -> bool:
-        return 0 <= slot < len(self._tiles) and self._tiles[slot].has_pixmap()
+        return 0 <= slot < len(self._tiles) and (
+            self._tiles[slot].has_pixmap() or self._tiles[slot].is_file_card()
+        )
+
+    def has_file_cards(self) -> bool:
+        return any(tile.is_file_card() for tile in self._tiles)
+
+    def tile_has_extra(self, path: Path) -> bool:
+        key = os.path.normcase(os.fspath(path))
+        for idx, p in enumerate(self._paths):
+            if os.path.normcase(os.fspath(p)) == key and idx < len(self._tiles):
+                return self._tiles[idx].has_extra()
+        return False
 
     def mark_slot_failed(self, path: Path, *, slot: int | None = None) -> None:
         if slot is not None and 0 <= slot < len(self._tiles):
@@ -1227,8 +1340,11 @@ class _ThumbGrid(QWidget):
             tile.setPixmap(pixmap)
 
     def _sync_extra(self) -> None:
-        last_idx = THUMB_GRID_MAX_TILES - 1
-        extra = max(0, self._total - THUMB_GRID_MAX_TILES)
+        shown = len(self._tiles)
+        if shown <= 0:
+            return
+        last_idx = shown - 1
+        extra = max(0, self._total - shown)
         for i, tile in enumerate(self._tiles):
             tile.set_extra_count(extra if i == last_idx else 0)
 
@@ -1285,7 +1401,9 @@ class _Bubble(ChatBubble):
         self._names_col.addWidget(self.title_label)
         self._names_col.addWidget(self.size_label)
         self._size_inline = False
-        self.head = QHBoxLayout()
+        self._head_bar = QWidget(self)
+        self._head_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.head = QHBoxLayout(self._head_bar)
         self.head.setContentsMargins(0, 0, 0, 0)
         self.head.setSpacing(theme.SPACING[1])
         self.head.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -1299,24 +1417,26 @@ class _Bubble(ChatBubble):
         self.status_row.addWidget(self.status_label, 0, Qt.AlignmentFlag.AlignVCenter)
         self.status_row.addStretch(1)
         self.body().addWidget(self.thumb_label, 0, Qt.AlignmentFlag.AlignLeft)
-        self.body().addLayout(self.head)
+        self.body().addWidget(self._head_bar)
         self.body().addWidget(self.thumb_grid, 0, Qt.AlignmentFlag.AlignLeft)
 
-    def _is_photo_grid_only(self) -> bool:
-        """True khi bong bóng nhiều file là nhóm ảnh/video thuần đã tải lưới thu nhỏ."""
-        if not self._has_grid_thumb or self.thumb_grid.isHidden():
-            return False
+    def _bubble_file_count(self) -> int:
         entry = getattr(self, "entry", None)
-        if entry is not None and entry.names:
-            return all(file_icon((name,), 1) in ("image", "video") for name in entry.names)
-        info = getattr(self, "info", None)
-        if info is not None and info.names:
-            return all(file_icon((name,), 1) in ("image", "video") for name in info.names)
-        return True
+        if entry is not None:
+            return int(entry.file_count)
+        return int(getattr(self, "file_count", 1))
+
+    def _is_single_media_bubble(self) -> bool:
+        """True khi bong bóng 1 tệp hiển thị ảnh/video thu nhỏ."""
+        return self._has_thumb and self._bubble_file_count() == 1
+
+    def _is_photo_grid_only(self) -> bool:
+        """True khi bong bóng nhiều mục hiển thị dạng lưới không viền (thuần ảnh hoặc hỗn hợp có ô tệp)."""
+        return self._has_grid_thumb and not self.thumb_grid.isHidden()
 
     def _is_clean_photo_bubble(self) -> bool:
         """True khi bong bóng chỉ hiển thị ảnh đơn/lưới ảnh thuần (không vẽ khung thẻ bên ngoài)."""
-        if not (self._has_thumb or self._is_photo_grid_only()):
+        if not (self._is_single_media_bubble() or self._is_photo_grid_only()):
             return False
         if self.emphasis is not BubbleEmphasis.NONE:
             return False
@@ -1329,6 +1449,15 @@ class _Bubble(ChatBubble):
         pbar = getattr(self, "progress_bar", None)
         return not (pbar is not None and not pbar.isHidden())
 
+    def _reset_size_inline(self) -> None:
+        """Đưa `size_label` về cột tên và khôi phục lề chuẩn khi bong bóng đổi bố cục (vd. xóa mục)."""
+        if self._size_inline:
+            self.head.removeWidget(self.size_label)
+            self._names_col.addWidget(self.size_label)
+            self._size_inline = False
+        self.body().setContentsMargins(10, 8, 10, 8)
+        self.body().setSpacing(6)
+
     def _draws_card_frame(self) -> bool:
         return not self._is_clean_photo_bubble()
 
@@ -1338,8 +1467,12 @@ class _Bubble(ChatBubble):
         inner_w = max(180, int(card_width) - margins.left() - margins.right())
         self.thumb_grid.set_max_width(inner_w)
         if self._has_thumb:
-            w = min(THUMB_SINGLE_WIDTH, inner_w)
-            h = max(100, round(w * THUMB_SINGLE_HEIGHT / THUMB_SINGLE_WIDTH))
+            if self.thumb_label.is_file_card():
+                w = min(THUMB_FILE_CARD_WIDTH, inner_w)
+                h = THUMB_FILE_CARD_HEIGHT
+            else:
+                w = min(THUMB_SINGLE_WIDTH, inner_w)
+                h = max(100, round(w * THUMB_SINGLE_HEIGHT / THUMB_SINGLE_WIDTH))
             if self.thumb_label.width() != w or self.thumb_label.height() != h:
                 self.thumb_label.setFixedSize(w, h)
 
@@ -1424,8 +1557,10 @@ class _Bubble(ChatBubble):
     def _delete_label(self) -> str:
         t = QCoreApplication.translate
         if self._has_thumb:
+            if self.thumb_label.is_file_card():
+                return t("Chat", "Xóa file")
             return t("Chat", "Xóa ảnh")
-        if self._is_photo_grid_only():
+        if self._is_photo_grid_only() and any(not tile.is_file_card() for tile in self.thumb_grid._tiles):
             return t("Chat", "Xóa nhóm ảnh")
         return t("Chat", "Xóa file")
 
@@ -1472,8 +1607,14 @@ class _Bubble(ChatBubble):
             def _open_tile(_c: bool = False, p: Path = tile_path) -> None:
                 self.thumbnail_clicked.emit(p)
 
-            menu.addAction(t("Chat", "Xem ảnh"), _open_tile)
-        elif self._thumb_path is not None:
+            if is_visual_media(tile_path):
+                act_text = t("Chat", "Xem ảnh")
+            elif shell.is_safe_to_open(tile_path):
+                act_text = t("Chat", "Mở file")
+            else:
+                act_text = t("Chat", "Hiện trong thư mục")
+            menu.addAction(act_text, _open_tile)
+        elif self._thumb_path is not None and not self.thumb_label.is_file_card():
             menu.addAction(t("Chat", "Xem ảnh"), self._on_thumb_clicked)
         self._populate_context_menu(menu)
         if menu.actions():
@@ -1483,15 +1624,16 @@ class _Bubble(ChatBubble):
         if self._can_delete():
             menu.addSeparator()
             if hit_tile is not None and len(self.thumb_grid.paths()) >= 2:
-                tile_path, tile_idx = hit_tile
+                tile_path, _tile_idx = hit_tile
                 del_one = QAction(
                     icons.icon("delete", 20, tok.danger, tok.text_muted),
                     t("Chat", "Xóa ảnh này"),
                     menu,
                 )
 
-                def _emit_item(_c: bool = False, p: Path = tile_path, i: int = tile_idx) -> None:
-                    self.delete_item_clicked.emit(p, i)
+                def _emit_item(_c: bool = False, p: Path = tile_path) -> None:
+                    # Truyền index = -1 để luôn khớp theo đường dẫn thật trong lô (tránh lệch chỉ số lô trộn).
+                    self.delete_item_clicked.emit(p, -1)
 
                 del_one.triggered.connect(_emit_item)
                 menu.addAction(del_one)
@@ -1537,12 +1679,18 @@ class _Bubble(ChatBubble):
         dlg.resize(420, 160)
         dlg.show()
 
+    def _sync_media_controls(self, *, in_status_row: bool) -> None:
+        """Lớp con (`TransferBubble`) có thể dời nút tạm dừng/hủy vào dòng trạng thái khi ẩn tiêu đề."""
+        del in_status_row
+
     def _sync_thumb_header(self) -> None:
         """Ẩn icon, tên file, cỡ và thu viền sát ảnh cho bong bóng ảnh đơn hoặc nhóm ảnh thuần."""
-        if self._has_thumb or self._is_photo_grid_only():
+        if self._is_single_media_bubble() or self._is_photo_grid_only():
+            self._head_bar.setVisible(False)
             self.icon_label.setVisible(False)
             self.title_label.setVisible(False)
             self.size_label.setVisible(False)
+            self._sync_media_controls(in_status_row=True)
             # Khi lượt truyền ảnh đã xong không lỗi, ẩn luôn dòng phụ (đổi tên / tiết kiệm delta)
             # để giữ khung ảnh sạch không viền; thông tin đầy đủ vẫn ở tooltip & Thông số file.
             if self._status_bar.isHidden() and self.emphasis is BubbleEmphasis.NONE:
@@ -1550,22 +1698,54 @@ class _Bubble(ChatBubble):
             if self._is_clean_photo_bubble():
                 self.body().setContentsMargins(0, 0, 0, 0)
                 self.body().setSpacing(0)
+                self.detail_label.setMaximumWidth(16777215)
             else:
                 self.body().setContentsMargins(6, 6, 6, 6)
-                self.body().setSpacing(6)
+                self.body().setSpacing(4)
+                media_w = (
+                    self.thumb_grid.width()
+                    if self._is_photo_grid_only() and self.thumb_grid.width() > 0
+                    else self.thumb_label.width()
+                )
+                self.detail_label.setMaximumWidth(max(THUMB_SINGLE_WIDTH, media_w))
         else:
+            self._head_bar.setVisible(True)
+            self.icon_label.setVisible(True)
             self.title_label.setVisible(True)
             self.size_label.setVisible(True)
-            self.body().setContentsMargins(10, 8, 10, 8)
+            self._sync_media_controls(in_status_row=False)
+            self.detail_label.setMaximumWidth(16777215)
+            if self._size_inline:
+                self.body().setContentsMargins(8, 8, 8, 8)
+            else:
+                self.body().setContentsMargins(10, 8, 10, 8)
             self.body().setSpacing(6)
         self.update()
 
+    def set_file_card(self, path: Path | None, file_name: str, subtitle: str = "") -> None:
+        """Hiển thị thẻ tệp đơn lẻ bo góc đồng bộ với ô tệp trong lưới hỗn hợp."""
+        self._thumb_path = path
+        self._has_thumb = True
+        self.thumb_label.set_file_card(file_name, subtitle)
+        if (
+            self.thumb_label.width() != THUMB_FILE_CARD_WIDTH
+            or self.thumb_label.height() != THUMB_FILE_CARD_HEIGHT
+        ):
+            self.thumb_label.setFixedSize(THUMB_FILE_CARD_WIDTH, THUMB_FILE_CARD_HEIGHT)
+        self.thumb_label.setCursor(
+            Qt.CursorShape.PointingHandCursor if path is not None else Qt.CursorShape.ArrowCursor
+        )
+        self.thumb_label.setVisible(True)
+        self._sync_thumb_header()
+
     def reserve_thumbnail(self, path: Path) -> None:
         """Giữ sẵn khung ảnh/video chờ trước khi nạp bất đồng bộ để tránh nhảy chiều cao tin nhắn."""
-        if self._has_thumb:
+        if self._has_thumb and not self.thumb_label.is_file_card():
             return
         self._thumb_path = path
         self._has_thumb = True
+        self.thumb_label.set_file_card("")
+        self.thumb_label.setFixedSize(THUMB_SINGLE_WIDTH, THUMB_SINGLE_HEIGHT)
         self.thumb_label.set_video(is_video_thumbnailable(path))
         self.thumb_label.setCursor(Qt.CursorShape.PointingHandCursor)
         self.thumb_label.setVisible(True)
@@ -1577,6 +1757,8 @@ class _Bubble(ChatBubble):
         if valid and pixmap is not None:
             self._thumb_path = path
             self._has_thumb = True
+            self.thumb_label.set_file_card("")
+            self.thumb_label.setFixedSize(THUMB_SINGLE_WIDTH, THUMB_SINGLE_HEIGHT)
             self.thumb_label.set_video(is_video_thumbnailable(path))
             self.thumb_label.setPixmap(pixmap)
             self.thumb_label.setCursor(
@@ -1680,7 +1862,7 @@ class _Bubble(ChatBubble):
                     preserve_visibility=True,
                     file_name=self.icon_label.file_name,
                 )
-        if self._has_thumb or self._is_photo_grid_only():
+        if self._is_single_media_bubble() or self._is_photo_grid_only():
             self.icon_label.setVisible(False)
         t = theme.tokens_for(self)
         icon_fg = t.surface if warm else None
@@ -1712,7 +1894,7 @@ class _Bubble(ChatBubble):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
-        if not theme.shows_focus_ring(self):
+        if not self._draws_card_frame() or not theme.shows_focus_ring(self):
             return
         dark = theme.is_dark_palette(QApplication.palette())
         inset = _FOCUS_INSET

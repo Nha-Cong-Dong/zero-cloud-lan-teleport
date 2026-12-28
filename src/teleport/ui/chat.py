@@ -729,17 +729,32 @@ class ChatView(QWidget):
         bubble = self._bubbles.get(key)
         if bubble is None or not paths:
             return
-        bubble.set_source_paths(paths)
-        if bubble.file_count == 1 and len(paths) == 1 and is_visual_media(paths[0]):
-            self._request_bubble_thumb(bubble, paths[0])
+        resolved = tuple(paths)
+        if (
+            bubble.file_count > 1
+            and len(resolved) == 1
+            and bubble.info is not None
+            and bubble.info.names
+            and resolved[0].is_dir()
+        ):
+            root = resolved[0]
+            resolved = tuple(root / name for name in bubble.info.names)
+        bubble.set_source_paths(resolved)
+        if bubble.file_count == 1 and len(resolved) == 1 and is_visual_media(resolved[0]):
+            self._request_bubble_thumb(bubble, resolved[0])
         elif bubble.file_count > 1:
-            img_paths = [p for p in paths if is_visual_media(p)]
-            if len(img_paths) >= 2:
+            if len(resolved) >= 2:
                 self._request_bubble_grid_thumbs(
                     bubble,
-                    img_paths,
-                    total_hint=bubble.file_count if len(img_paths) == len(paths) else None,
+                    resolved,
+                    total_hint=bubble.file_count,
                 )
+            else:
+                img_paths = [p for p in resolved if is_visual_media(p)]
+                if len(img_paths) == 1:
+                    self._request_bubble_thumb(bubble, img_paths[0])
+        if bubble.finished and key.device_id == self._device_id and not self.info_panel.isHidden():
+            self._refresh_shared_media()
 
     def stage_paths(self, device_id: str, paths: Sequence[Path]) -> int:
         """Xếp chờ danh sách đường dẫn vào khay đính kèm của `device_id` để gửi gộp 1 lượt."""

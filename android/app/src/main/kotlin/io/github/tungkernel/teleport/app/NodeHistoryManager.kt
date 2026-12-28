@@ -200,7 +200,14 @@ private fun resolveFileDropIndex(
     itemIndex: Int,
 ): Int {
     if (droppedExp != null) {
-        val byRel = files.indexOfFirst { it.relPath == droppedExp.relPath || it.name == droppedExp.displayName }
+        val strippedRel = droppedExp.relPath.substringAfter('/', droppedExp.relPath)
+        val byRel =
+            files.indexOfFirst {
+                it.relPath == droppedExp.relPath ||
+                    it.relPath == strippedRel ||
+                    droppedExp.relPath.endsWith("/${it.relPath}") ||
+                    it.name == droppedExp.displayName
+            }
         if (byRel >= 0) return byRel
     }
     return if (itemIndex in files.indices) itemIndex else -1

@@ -808,4 +808,4 @@ internal suspend fun discardAllStagingImpl(node: TeleportNode): Long {
 
 private const val CONTENT_URI_PREFIX = "content://"
 private const val WILDCARD_MIME = "*/*"
-private const val MAX_TRACKED_PREVIEW_URIS = 16
+private const val MAX_TRACKED_PREVIEW_URIS = 24
