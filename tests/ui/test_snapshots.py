@@ -314,14 +314,11 @@ def scene_running_full(qtbot) -> QWidget:
 
 
 def scene_running_unavailable(qtbot) -> QWidget:
-    """RUNNING mà thư mục nhận đã lưu không mở được (spec B1b): huy hiệu “Không nhận file”, chân “Lưu
-    vào” báo warning kèm “Đổi…”, dải thông báo có nút “Chọn thư mục nhận”."""
-    from teleport.ui import receive_dir
-
+    """RUNNING mà thư mục nhận đã lưu không mở được: huy hiệu “Không nhận file”, chân “Lưu vào” báo
+    warning kèm “Đổi…” (không lặp thêm dải thông báo ở giữa khung chat)."""
     window = _main_window(qtbot)
     view = _chat_view(window)
     missing = Path("E:/Teleport")
-    view.show_notice(receive_dir.unavailable_text(missing), receive_dir.choose_action_text(), lambda: None)
     window.set_transfer_summary(view.has_content(), view.active_count())
     window.show_running("Laptop-Minh", None, missing)
     window.set_addresses(["192.168.1.15"], None)

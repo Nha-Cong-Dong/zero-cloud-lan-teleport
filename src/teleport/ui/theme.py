@@ -991,7 +991,6 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
         f'QToolButton[sideCircleAction="true"]:pressed {{ background: {t.border.name()}; }}',
         f'QPushButton[bubbleLink="true"] {{ background: transparent; border: 1px solid transparent;'
         f" border-radius: 4px; padding: 2px 6px; color: {t.text_muted.name()}; font-weight: 500; }}",
-        f'QPushButton[bubbleLink="true"][bubbleLinkAccent="true"] {{ color: {t.accent_text.name()}; }}',
         f'QPushButton[bubbleLink="true"]:hover {{ background: {t.selected.name()};'
         f" color: {t.accent_text.name()}; }}",
         f'QPushButton[bubbleLink="true"]:pressed {{ background: {t.border.name()};'
@@ -1000,6 +999,18 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
         (
             f'QPushButton[bubbleLink="true"][{MOUSE_FOCUS_PROPERTY}="true"]:focus {{'
             " border-color: transparent; }"
+        ),
+        f'QPushButton[bubbleLink="true"][bubbleLinkAccent="true"] {{ background: {t.surface_raised.name()};'
+        f" border: 1px solid {blend(t.border, t.border_strong, 0.45).name()}; border-radius: 14px;"
+        f" padding: 4px 12px; color: {t.accent_text.name()}; font-weight: 600; }}",
+        f'QPushButton[bubbleLink="true"][bubbleLinkAccent="true"]:hover {{ background: {t.selected.name()};'
+        f" border-color: {t.border_strong.name()}; color: {t.accent_text.name()}; }}",
+        f'QPushButton[bubbleLink="true"][bubbleLinkAccent="true"]:pressed {{ background: {t.border.name()};'
+        f" color: {t.text.name()}; }}",
+        f'QPushButton[bubbleLink="true"][bubbleLinkAccent="true"]:focus {{ border-color: {ring}; }}',
+        (
+            f'QPushButton[bubbleLink="true"][bubbleLinkAccent="true"][{MOUSE_FOCUS_PROPERTY}="true"]:focus {{'
+            f" border-color: {blend(t.border, t.border_strong, 0.45).name()}; }}"
         ),
         f"#emptyActionButton {{ background-color: {colors['normal'][1].name()};"
         f" color: {colors['normal'][0].name()}; border: 2px solid {edge}; border-radius: {RADIUS_CARD}px;"
@@ -1569,6 +1580,20 @@ class _TeleportStyle(QProxyStyle):
             self._paint_box(painter, QRectF(option.rect), float(RADIUS_CONTROL), fill, border, border_w)
             return
         super().drawPrimitive(element, option, painter, widget)
+
+    def subElementRect(
+        self,
+        element: QStyle.SubElement,
+        option: QStyleOption,
+        widget: QWidget | None = None,
+    ) -> QRect:
+        rect = super().subElementRect(element, option, widget)  # type: ignore[arg-type]
+        if element == QStyle.SubElement.SE_LineEditContents:
+            if widget is not None and isinstance(widget.parent(), (QAbstractSpinBox, QComboBox)):
+                return rect
+            if rect.width() > 24:
+                return rect.adjusted(8, 0, -8, 0)
+        return rect
 
     def drawComplexControl(
         self,

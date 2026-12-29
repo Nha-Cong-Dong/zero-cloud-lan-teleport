@@ -70,6 +70,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSizePolicy,
+    QSpacerItem,
     QVBoxLayout,
     QWidget,
 )
@@ -271,6 +272,7 @@ class FirstRunForm(QWidget):
         self._dir_error: TextSource | None = None
         self._autostart_supported = False
         self._autostart_hint: TextSource = ""
+        self._compact = False
 
         self.illustration = Illustration(Scene.WELCOME, self)  # trang trí, không nhận Tab
         self.tagline_label = _text_label("firstRunTagline")
@@ -343,12 +345,16 @@ class FirstRunForm(QWidget):
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
+        self._illustration_default_size = self.illustration.sizeHint()
         column.addWidget(self.illustration, 0, Qt.AlignmentFlag.AlignHCenter)
-        column.addSpacing(_ITEM_GAP)  # minh họa đi cùng câu giá trị: khoảng cách trong nhóm
+        self._gap_after_illus = QSpacerItem(0, _ITEM_GAP)
+        column.addSpacerItem(self._gap_after_illus)  # minh họa đi cùng câu giá trị: khoảng cách trong nhóm
         column.addWidget(self.tagline_label)
-        column.addSpacing(_ITEM_GAP)
+        self._gap_after_tagline = QSpacerItem(0, _ITEM_GAP)
+        column.addSpacerItem(self._gap_after_tagline)
         column.addWidget(self.features)
-        column.addSpacing(_INTRO_GAP)
+        self._gap_after_intro = QSpacerItem(0, _INTRO_GAP)
+        column.addSpacerItem(self._gap_after_intro)
 
         column.addWidget(self.name_label)
         column.addSpacing(_ITEM_GAP)
@@ -356,7 +362,8 @@ class FirstRunForm(QWidget):
         column.addWidget(self.name_error_label)
         column.addSpacing(_TIGHT_GAP)
         column.addWidget(self.name_hint_label)
-        column.addSpacing(_GROUP_GAP)
+        self._gap_between_groups = QSpacerItem(0, _GROUP_GAP)
+        column.addSpacerItem(self._gap_between_groups)
 
         column.addWidget(self.dir_caption)
         column.addSpacing(_ITEM_GAP)
@@ -382,8 +389,10 @@ class FirstRunForm(QWidget):
         autostart_column.addWidget(self.autostart_hint_label)
         autostart_column.addWidget(self.autostart_state_label)
         column.addWidget(self.autostart_row)
-        column.addSpacing(_GROUP_GAP)
+        self._gap_before_consent = QSpacerItem(0, _GROUP_GAP)
+        column.addSpacerItem(self._gap_before_consent)
         column.addWidget(self.consent_label)
+        self._column = column
 
         QWidget.setTabOrder(self.name_edit, self.dir_button)
         QWidget.setTabOrder(self.dir_button, self.autostart_switch)
@@ -394,6 +403,28 @@ class FirstRunForm(QWidget):
         self.autostart_row.setVisible(False)
         self._refresh_icons()
         self.retranslate()
+
+    def set_compact(self, compact: bool) -> None:
+        """Thu gọn minh họa và khoảng đệm dọc khi cửa sổ thấp (≤ 520 px) để nút Bắt đầu không bị khuất."""
+        if compact == self._compact:
+            return
+        self._compact = compact
+        if compact:
+            self.illustration.setVisible(False)
+            self._gap_after_illus.changeSize(0, 0)
+            self._gap_after_tagline.changeSize(0, _TIGHT_GAP)
+            self._gap_after_intro.changeSize(0, _ITEM_GAP)
+            self._gap_between_groups.changeSize(0, _ITEM_GAP)
+            self._gap_before_consent.changeSize(0, _TIGHT_GAP)
+        else:
+            self.illustration.setVisible(True)
+            self.illustration.setFixedSize(self._illustration_default_size)
+            self._gap_after_illus.changeSize(0, _ITEM_GAP)
+            self._gap_after_tagline.changeSize(0, _ITEM_GAP)
+            self._gap_after_intro.changeSize(0, _INTRO_GAP)
+            self._gap_between_groups.changeSize(0, _GROUP_GAP)
+            self._gap_before_consent.changeSize(0, _GROUP_GAP)
+        self._column.invalidate()
 
     # ---- Giá trị -------------------------------------------------------------------------------
 

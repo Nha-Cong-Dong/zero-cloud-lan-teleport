@@ -154,10 +154,28 @@ from teleport.ui.chat_bubbles_base import (
     BUBBLE_MIN_WIDTH as BUBBLE_MIN_WIDTH,
 )
 from teleport.ui.chat_bubbles_base import (
+    CLUSTER_GAP_SECONDS as CLUSTER_GAP_SECONDS,
+)
+from teleport.ui.chat_bubbles_base import (
+    MESSAGE_GAP_NORMAL as MESSAGE_GAP_NORMAL,
+)
+from teleport.ui.chat_bubbles_base import (
+    MESSAGE_GAP_SEPARATOR as MESSAGE_GAP_SEPARATOR,
+)
+from teleport.ui.chat_bubbles_base import (
+    MESSAGE_GAP_TIGHT as MESSAGE_GAP_TIGHT,
+)
+from teleport.ui.chat_bubbles_base import (
+    MESSAGE_GAP_WIDE as MESSAGE_GAP_WIDE,
+)
+from teleport.ui.chat_bubbles_base import (
     NOTE_PREVIEW_CHARS as NOTE_PREVIEW_CHARS,
 )
 from teleport.ui.chat_bubbles_base import (
     SEPARATOR_GAP as SEPARATOR_GAP,
+)
+from teleport.ui.chat_bubbles_base import (
+    WIDE_GAP_SECONDS as WIDE_GAP_SECONDS,
 )
 from teleport.ui.chat_bubbles_base import (
     BubbleBar as BubbleBar,
@@ -218,6 +236,9 @@ from teleport.ui.chat_bubbles_base import (
 )
 from teleport.ui.chat_bubbles_base import (
     files_text as files_text,
+)
+from teleport.ui.chat_bubbles_base import (
+    message_gap as message_gap,
 )
 from teleport.ui.chat_bubbles_base import (
     needs_separator as needs_separator,

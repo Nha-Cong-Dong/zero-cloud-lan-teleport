@@ -32,6 +32,7 @@ def _plain_label(text: str, parent: QWidget | None = None, *, muted: bool = Fals
     lbl = QLabel(text, parent)
     lbl.setTextFormat(Qt.TextFormat.PlainText)
     lbl.setWordWrap(True)
+    lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
     if muted:
         lbl.setProperty(theme.TONE_PROPERTY, "muted")
     return lbl
@@ -176,7 +177,7 @@ class ClipboardHistoryDialog(QDialog):
         card = QFrame(self.body)
         card.setObjectName("clipboardCurrentItem")
         card.setProperty(theme.SURFACE_PROPERTY, "raised")
-        card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         row = QHBoxLayout(card)
         row.setContentsMargins(theme.SPACING[3], theme.SPACING[2], theme.SPACING[3], theme.SPACING[2])
         row.setSpacing(theme.SPACING[2])
@@ -249,7 +250,7 @@ class ClipboardHistoryDialog(QDialog):
         card = QFrame(self.body)
         card.setObjectName("clipboardHistoryItem")
         card.setProperty(theme.SURFACE_PROPERTY, "raised")
-        card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         row = QHBoxLayout(card)
         row.setContentsMargins(theme.SPACING[3], theme.SPACING[2], theme.SPACING[3], theme.SPACING[2])
         row.setSpacing(theme.SPACING[2])

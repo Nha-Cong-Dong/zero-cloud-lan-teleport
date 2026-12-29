@@ -82,6 +82,7 @@ from teleport.ui.chat_bubbles_base import (
     _ThumbLabel,
     _ThumbTile,
     full_timestamp_text,
+    message_gap,
     needs_separator,
     separator_text,
 )
@@ -838,7 +839,7 @@ class WebGuestPage(QWidget):
         self.chat_list_widget.setMinimumWidth(0)
         self.chat_items_layout = QVBoxLayout(self.chat_list_widget)
         self.chat_items_layout.setContentsMargins(0, 0, 0, 0)
-        self.chat_items_layout.setSpacing(theme.SPACING[1])
+        self.chat_items_layout.setSpacing(0)
         chat_body_layout.addWidget(self.chat_list_widget)
 
         self._chat_bottom_spacer = QWidget(chat_body)
@@ -1787,6 +1788,7 @@ class WebGuestPage(QWidget):
             self.right_panel.setFixedWidth(right_w)
             self._right_content.setMaximumWidth(right_w - 2)
             self.qr_label.setFixedSize(qr_size, qr_size)
+            self.idle_illustration.setFixedSize(*((160, 96) if compact else (200, 120)))
             self._apply_qr_pixmap()
 
         if self._compact_layout != compact:
@@ -3897,17 +3899,30 @@ class WebGuestPage(QWidget):
             tok = theme.tokens_for(self)
             now = time.time()
             prev_ts: float | None = None
+            prev_side: Direction | None = None
             for kind, payload, wall_ts in self._group_timeline_items(bucket, items):
+                if kind in ("shared", "shared_group"):
+                    cur_side = Direction.OUT
+                elif kind in ("received", "received_group", "pending_upload"):
+                    cur_side = Direction.IN
+                else:
+                    cur_side = Direction.OUT if bool(payload[0]) else Direction.IN
+                gap = (
+                    message_gap(prev_ts, prev_side, wall_ts, cur_side) if wall_ts > 0.0 else theme.SPACING[1]
+                )
+                if prev_ts is not None and gap > 0:
+                    self.chat_items_layout.addSpacing(gap)
                 if wall_ts > 0.0 and needs_separator(prev_ts, wall_ts):
                     sep_lbl = separator_text(wall_ts, now)
                     if sep_lbl:
                         sep = TimeSeparator(self.chat_list_widget)
                         sep.setObjectName("webGuestTimeSeparator")
                         sep.setText(sep_lbl)
-                        sep.setContentsMargins(0, 6, 0, 2)
+                        sep.setContentsMargins(0, 0, 0, 4)
                         self.chat_items_layout.addWidget(sep)
                 if wall_ts > 0.0:
                     prev_ts = wall_ts
+                    prev_side = cur_side
                 if kind == "shared":
                     widget = self._build_shared_bubble(payload, tok)
                 elif kind == "shared_group":
@@ -3976,8 +3991,9 @@ class WebGuestPage(QWidget):
     def _sync_session_controls(self) -> None:
         t = QCoreApplication.translate
         has_qr = self._session_info is not None
+        self.qr_frame.setVisible(has_qr)
         self.qr_label.setVisible(has_qr)
-        self.idle_illustration.setVisible(not has_qr)
+        self.idle_illustration.setVisible(False)
         if self._session_active:
             self.session_toggle_btn.setText(t("WebGuest", "Dừng phiên"))
             self.subtitle.setText("")
