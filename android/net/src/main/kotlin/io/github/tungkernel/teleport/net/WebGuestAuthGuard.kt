@@ -69,6 +69,38 @@ internal class WebGuestAuthGuard(
         return true
     }
 
+    /**
+     * Xác thực request kèm khóa IP và đếm lần sai khi client gửi token/PIN không khớp.
+     * Nếu client không gửi bất kỳ credential nào (vd: tải trang nhập PIN lần đầu), không tính là thử sai.
+     */
+    fun verifyRequest(
+        clientIp: String,
+        headers: Map<String, String>,
+        query: Map<String, String>,
+    ): PinCheckResult {
+        val lockedSec = isIpLocked(clientIp)
+        if (lockedSec > 0L) {
+            return PinCheckResult(
+                ok = false,
+                statusCode = HttpStatus.TOO_MANY_REQUESTS,
+                retryAfterSec = lockedSec,
+            )
+        }
+        if (isRequestAuthorized(headers, query)) {
+            return PinCheckResult(ok = true, statusCode = HttpStatus.OK)
+        }
+        val attempted =
+            !headers["x-teleport-token"].isNullOrBlank() ||
+                !query["token"].isNullOrBlank() ||
+                !extractCookie(headers["cookie"], COOKIE_TOKEN).isNullOrBlank() ||
+                !headers["x-teleport-pin"].isNullOrBlank() ||
+                !query["pin"].isNullOrBlank()
+        if (attempted) {
+            return recordFailure(clientIp)
+        }
+        return PinCheckResult(ok = false, statusCode = HttpStatus.FORBIDDEN)
+    }
+
     fun verifyPin(
         clientIp: String,
         rawPin: String,

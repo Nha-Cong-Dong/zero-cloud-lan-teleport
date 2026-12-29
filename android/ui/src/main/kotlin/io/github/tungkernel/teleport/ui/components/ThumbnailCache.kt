@@ -167,8 +167,12 @@ internal object ThumbnailCache {
                 val bmp =
                     decodeBestBitmap(context, uri.toString(), DISK_THUMB_MAX_PX, preferRgb565 = false)
                         ?: return@forEachIndexed
-                FileOutputStream(target).use { out ->
-                    bmp.compress(Bitmap.CompressFormat.JPEG, DISK_JPEG_QUALITY, out)
+                try {
+                    FileOutputStream(target).use { out ->
+                        bmp.compress(Bitmap.CompressFormat.JPEG, DISK_JPEG_QUALITY, out)
+                    }
+                } finally {
+                    bmp.recycle()
                 }
             }
         }

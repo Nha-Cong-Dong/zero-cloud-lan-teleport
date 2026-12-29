@@ -46,7 +46,7 @@
 
 ### Phạm vi `v2.4.0` (giao diện bo tròn than ấm, cuộn mượt 17×, tính năng mở rộng & chuẩn hóa `mtime`)
 - Giao diện & trải nghiệm di động: tông tối than ấm (`graphite` mặc định), bo góc Material 3 hiện đại (`MobileRadius*` giữ nguyên 5 hằng đồng bộ Desktop), xóa từng tin nhắn qua menu nhấn giữ, thư viện **Ảnh & file đã chia sẻ** 4 cột gom theo tháng, bỏ nút **Trình duyệt** trùng lặp trên trang chính, tối ưu bộ đệm ảnh RAM/đĩa nền và loại mặt nạ stencil `.clip()` trên bong bóng (giảm giật cuộn lịch sử từ `33,33%` xuống `1,94%`, `p99 = 25 ms` trên Redmi Note 13).
-- Tính năng & hiệu năng đợt 2: chọn nhận từng tệp, Web Guest trực tiếp trên Android, ghép đôi mã QR, nén thích ứng `zstd-v1`, đồng bộ thư mục 1-1, `SEND_CHUNK_FAST = 128 KiB`, `verified.log`, `FileUtils.copy` API 29+ và `select` đọc/băm.
+- Tính năng & hiệu năng đợt 2: nền tảng giao thức chọn nhận từng tệp (`selective-v1`, giao diện chọn từng tệp chi tiết bổ sung ở `v2.7.0`), Web Guest trực tiếp trên Android, ghép đôi mã QR, nén thích ứng `zstd-v1`, đồng bộ thư mục 1-1, `SEND_CHUNK_FAST = 128 KiB`, `verified.log`, `FileUtils.copy` API 29+ và `select` đọc/băm.
 - Sửa lỗi cốt lõi & phát hành: chuẩn hóa gửi `mtime` mili giây theo `protocol = 1` (chống lỗi năm `1970` khi nhận trên máy tính), vá treo đồng bộ `TransferResume` khi bên gửi tạm dừng sớm, bổ sung cấu hình build `profile` (R8 + ART profile) và metadata F-Droid `20400.txt`.
 
 ### Phạm vi `v2.5.0` (hoàn thiện & đồng bộ Chia sẻ qua trình duyệt ngang hàng Desktop)

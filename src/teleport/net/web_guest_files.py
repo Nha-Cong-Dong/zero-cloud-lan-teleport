@@ -28,6 +28,7 @@ from teleport.core.filenames import sanitize_filename, sanitize_rel_path
 from teleport.net.web_guest_assets import WEB_GUEST_HTML
 from teleport.net.web_guest_types import (
     _HOST_CACHE_CHUNK,
+    _HTTP_BODY_READ_TIMEOUT,
     _MAX_TRACKED_AUTH_IPS,
     _ZIP_MAX_UINT32,
     CHUNK_SIZE,
@@ -593,16 +594,40 @@ async def _serve_file_download(
     is_range = False
     allow_range = not if_range or if_range == etag
     if allow_range and range_header.startswith("bytes="):
-        try:
-            parts = range_header[6:].split("-", 1)
-            if parts[0].strip():
-                start = int(parts[0].strip())
-            if len(parts) > 1 and parts[1].strip():
-                end = int(parts[1].strip())
-            if 0 <= start <= end < size:
-                is_range = True
-        except ValueError:
-            pass
+        spec = range_header[6:].strip()
+        if spec and "," not in spec and "-" in spec:
+            left_s, right_s = spec.split("-", 1)
+            left_s = left_s.strip()
+            right_s = right_s.strip()
+            try:
+                if not left_s and right_s:
+                    # Suffix range: bytes=-N (N byte cuối cùng)
+                    suffix = int(right_s)
+                    if suffix > 0 and size > 0:
+                        req_start = max(0, size - suffix)
+                        req_end = size - 1
+                        start, end = req_start, req_end
+                        is_range = True
+                elif left_s:
+                    req_start = int(left_s)
+                    req_end = int(right_s) if right_s else (size - 1)
+                    if req_start < 0 or (right_s and req_end < req_start):
+                        pass
+                    elif size == 0 or req_start >= size:
+                        await self._send_response(
+                            writer,
+                            416,
+                            "text/plain; charset=utf-8",
+                            b"Range Not Satisfiable\n",
+                            extra_headers={"Content-Range": f"bytes */{size}"},
+                        )
+                        return
+                    else:
+                        start = req_start
+                        end = min(req_end, size - 1)
+                        is_range = True
+            except ValueError:
+                pass
 
     content_length = max(0, end - start + 1)
     mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
@@ -902,9 +927,9 @@ def _resolve_upload_target(
         parts = clean_rel.split("/")
         if len(parts) >= 2:
             target_parent = target_dir.joinpath(*parts[:-1])
-            target_parent.mkdir(parents=True, exist_ok=True)
             if not target_parent.resolve().is_relative_to(upload_root):
                 raise ValueError("Đường dẫn lưu trữ vượt ngoài thư mục nhận")
+            target_parent.mkdir(parents=True, exist_ok=True)
             final_path = self._resolve_unique_path(target_parent / parts[-1])
             display_name = f"{'/'.join(parts[:-1])}/{final_path.name}"
             return display_name, final_path
@@ -1262,15 +1287,30 @@ async def _handle_post(
                 self._keep_alive_writers.discard(writer)
             pending_chunks: list[bytes] = []
             pending_len = 0
+            last_disk_check = 0
             while remaining > 0:
                 want = CHUNK_SIZE - pending_len
                 read_size = min(want, int(remaining)) if remaining != float("inf") else want
-                chunk = await reader.read(read_size)
+                try:
+                    chunk = await asyncio.wait_for(
+                        reader.read(read_size),
+                        timeout=_HTTP_BODY_READ_TIMEOUT,
+                    )
+                except TimeoutError as exc:
+                    raise OSError("Hết thời gian chờ dữ liệu tải lên") from exc
                 if not chunk:
                     break
                 pending_chunks.append(chunk)
                 pending_len += len(chunk)
                 received += len(chunk)
+                if remaining == float("inf") and received - last_disk_check >= 4 * 1024 * 1024:
+                    last_disk_check = received
+                    try:
+                        if shutil.disk_usage(target_dir).free < 16 * 1024 * 1024:
+                            raise OSError("Không đủ chỗ trống trên ổ đĩa")
+                    except OSError as exc:
+                        if "Không đủ chỗ trống" in str(exc):
+                            raise
                 now_t = time.monotonic()
                 self._last_activity = now_t
                 if remaining != float("inf"):
@@ -1653,7 +1693,17 @@ async def _handle_resumable_chunk(
                 while remaining > 0:
                     want = CHUNK_SIZE - pending_len
                     read_size = min(want, remaining)
-                    piece = await reader.read(read_size)
+                    try:
+                        piece = await asyncio.wait_for(
+                            reader.read(read_size),
+                            timeout=_HTTP_BODY_READ_TIMEOUT,
+                        )
+                    except TimeoutError:
+                        self._keep_alive_writers.discard(writer)
+                        await self._send_json(
+                            writer, 408, {"ok": False, "error": "Hết thời gian chờ mảnh dữ liệu"}
+                        )
+                        return
                     if not piece:
                         break
                     pending_chunks.append(piece)
@@ -1749,9 +1799,15 @@ async def _handle_resumable_finish(
         if body_data is None:
             return
         upload_id = str(body_data.get("upload_id") or "").strip()
-    elif int(headers.get("content-length", "0") or "0") > 0:
-        with contextlib.suppress(Exception):
-            await reader.readexactly(min(4096, int(headers.get("content-length", "0") or "0")))
+    else:
+        try:
+            extra_len = int(headers.get("content-length", "0") or "0")
+        except ValueError:
+            await self._send_json(writer, 400, {"ok": False, "error": "Content-Length không hợp lệ"})
+            return
+        if extra_len > 0:
+            with contextlib.suppress(Exception):
+                await reader.readexactly(min(4096, extra_len))
 
     if not upload_id:
         await self._send_json(writer, 400, {"ok": False, "error": "Thiếu upload_id"})
@@ -1832,9 +1888,15 @@ async def _handle_resumable_cancel(
         if body_data is None:
             return
         upload_id = str(body_data.get("upload_id") or "").strip()
-    elif int(headers.get("content-length", "0") or "0") > 0:
-        with contextlib.suppress(Exception):
-            await reader.readexactly(min(4096, int(headers.get("content-length", "0") or "0")))
+    else:
+        try:
+            extra_len = int(headers.get("content-length", "0") or "0")
+        except ValueError:
+            await self._send_json(writer, 400, {"ok": False, "error": "Content-Length không hợp lệ"})
+            return
+        if extra_len > 0:
+            with contextlib.suppress(Exception):
+                await reader.readexactly(min(4096, extra_len))
 
     if not upload_id:
         await self._send_json(writer, 400, {"ok": False, "error": "Thiếu upload_id"})

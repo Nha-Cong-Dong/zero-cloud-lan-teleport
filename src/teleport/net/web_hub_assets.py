@@ -1187,7 +1187,8 @@ WEB_HUB_JS = r"""(function(){
     const t = tr();
     const prevFocus = document.activeElement;
     const old = document.getElementById('hubDocPreviewModal');
-    if (old) old.remove();
+    if (old) { if (typeof old._cleanup === 'function') old._cleanup(); else old.remove(); }
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
     const back = document.createElement('div');
     back.id = 'hubDocPreviewModal';
     back.className = 'hub-modal-backdrop';
@@ -1222,10 +1223,12 @@ WEB_HUB_JS = r"""(function(){
     dlA.innerText = t.dlOriginal;
 
     const closeModal = () => {
+      if (ac) { try { ac.abort(); } catch (_) {} }
       document.removeEventListener('keydown', onEsc);
       back.remove();
       if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
     };
+    back._cleanup = closeModal;
     const onEsc = (e) => { if (e.key === 'Escape') closeModal(); };
     document.addEventListener('keydown', onEsc);
 
@@ -1256,8 +1259,10 @@ WEB_HUB_JS = r"""(function(){
 
     body.innerText = t.loading;
     try {
-      const r = await fetch('/api/preview/' + encodeURIComponent(fileId) + '?token=' + encodeURIComponent(tok()));
+      const r = await fetch('/api/preview/' + encodeURIComponent(fileId) + '?token=' + encodeURIComponent(tok()), ac ? { signal: ac.signal } : undefined);
+      if (!back.isConnected) return;
       const d = r.ok ? await r.json() : null;
+      if (!back.isConnected) return;
       body.innerHTML = '';
       if (!d || d.kind === 'unsupported') {
         body.innerText = t.docUnsupported;
@@ -1481,7 +1486,7 @@ WEB_HUB_JS = r"""(function(){
     let touchX = null;
     const t = tr();
     const old = document.getElementById('hubGalleryLightbox');
-    if (old) old.remove();
+    if (old) { if (typeof old._cleanup === 'function') old._cleanup(); else old.remove(); }
     const wrap = document.createElement('div');
     wrap.id = 'hubGalleryLightbox';
     wrap.className = 'hub-gal-backdrop';
@@ -1573,11 +1578,18 @@ WEB_HUB_JS = r"""(function(){
     const dlA = document.createElement('a');
     dlA.className = 'btn-mini';
     dlA.innerText = t.dlOriginal;
+    const stopMedia = () => {
+      stage.querySelectorAll('video,audio').forEach((m) => {
+        try { m.pause(); m.removeAttribute('src'); m.load(); } catch (_) {}
+      });
+    };
     const close = () => {
+      stopMedia();
       document.removeEventListener('keydown', onKey);
       wrap.remove();
       if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
     };
+    wrap._cleanup = close;
     closeB.onclick = close;
     wrap.onclick = (e) => { if (e.target === wrap || e.target === stage) close(); };
     const renderItem = () => {
@@ -1627,6 +1639,8 @@ WEB_HUB_JS = r"""(function(){
       gridToggleBtn.classList.toggle('hidden', !canGrid || gridMode);
       zipA.classList.toggle('hidden', !gridMode || !options.zipUrl);
       if (gridMode) {
+        stopMedia();
+        stage.querySelectorAll('img,video,audio').forEach((n) => n.remove());
         headTitle.innerText = t.allPhotosCount.replace('{n}', String(items.length));
       } else {
         renderItem();
@@ -1671,7 +1685,7 @@ WEB_HUB_JS = r"""(function(){
     const t = tr();
     const prevFocus = document.activeElement;
     const old = document.getElementById('hubBatchFilesModal');
-    if (old) old.remove();
+    if (old) { if (typeof old._cleanup === 'function') old._cleanup(); else old.remove(); }
     const back = document.createElement('div');
     back.id = 'hubBatchFilesModal';
     back.className = 'hub-modal-backdrop';
@@ -1699,6 +1713,7 @@ WEB_HUB_JS = r"""(function(){
       back.remove();
       if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
     };
+    back._cleanup = closeModal;
     const onEsc = (e) => { if (e.key === 'Escape') closeModal(); };
     document.addEventListener('keydown', onEsc);
     const cls = document.createElement('button');
@@ -1780,7 +1795,8 @@ WEB_HUB_JS = r"""(function(){
     const t = tr();
     const prevFocus = document.activeElement;
     const old = document.getElementById('hubFolderModal');
-    if (old) old.remove();
+    if (old) { if (typeof old._cleanup === 'function') old._cleanup(); else old.remove(); }
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
     const back = document.createElement('div');
     back.id = 'hubFolderModal';
     back.className = 'hub-modal-backdrop';
@@ -1795,10 +1811,12 @@ WEB_HUB_JS = r"""(function(){
     title.id = 'hubFolderTitle';
     title.innerText = folderName;
     const closeModal = () => {
+      if (ac) { try { ac.abort(); } catch (_) {} }
       document.removeEventListener('keydown', onEsc);
       back.remove();
       if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
     };
+    back._cleanup = closeModal;
     const onEsc = (e) => { if (e.key === 'Escape') closeModal(); };
     document.addEventListener('keydown', onEsc);
     const cls = document.createElement('button');
@@ -1816,8 +1834,10 @@ WEB_HUB_JS = r"""(function(){
     document.body.appendChild(back);
     cls.focus();
     try {
-      const r = await fetch('/api/shared/' + encodeURIComponent(fileId) + '/tree?token=' + encodeURIComponent(tok()));
+      const r = await fetch('/api/shared/' + encodeURIComponent(fileId) + '/tree?token=' + encodeURIComponent(tok()), ac ? { signal: ac.signal } : undefined);
+      if (!back.isConnected) return;
       const d = r.ok ? await r.json() : null;
+      if (!back.isConnected) return;
       body.innerHTML = '';
       if (d && d.truncated) {
         const warn = document.createElement('div');
@@ -2747,16 +2767,27 @@ WEB_HUB_JS = r"""(function(){
     return grid;
   }
 
+  function putThumbUrl(key, file){
+    if (!key || !file) return '';
+    if (st.thumbUrls[key]) return st.thumbUrls[key];
+    const keys = Object.keys(st.thumbUrls);
+    while (keys.length >= 64) {
+      const oldest = keys.shift();
+      if (oldest) {
+        try { URL.revokeObjectURL(st.thumbUrls[oldest]); } catch (_) {}
+        delete st.thumbUrls[oldest];
+      }
+    }
+    try { st.thumbUrls[key] = URL.createObjectURL(file); } catch (_) { return ''; }
+    return st.thumbUrls[key] || '';
+  }
+
   function buildRelayCard(r){
     const t = tr();
     const isMine = r.from_id === st.myId;
     let thumbUrl = '';
     if (r.file && isImageFile(r.file)) {
-      const tk = 'r:' + r.relay_id;
-      if (!st.thumbUrls[tk]) {
-        try { st.thumbUrls[tk] = URL.createObjectURL(r.file); } catch (_) {}
-      }
-      thumbUrl = st.thumbUrls[tk] || '';
+      thumbUrl = putThumbUrl('r:' + r.relay_id, r.file);
     }
     if (r.status === 'done') {
       const block = document.createElement('div');
@@ -2875,7 +2906,13 @@ WEB_HUB_JS = r"""(function(){
           icon: ICO.dismiss,
           title: t.cancel,
           danger: true,
-          onClick: () => apiPost('/api/relay/cancel/' + encodeURIComponent(r.relay_id), {}),
+          onClick: () => {
+            r.status = 'canceled';
+            if (r.xhr) { try { r.xhr.abort(); } catch (_) {} r.xhr = null; }
+            r._blob = null;
+            r._blobPromise = null;
+            apiPost('/api/relay/cancel/' + encodeURIComponent(r.relay_id), {});
+          },
         }));
       }
       act.classList.toggle('hidden', act.childElementCount === 0);
@@ -2904,8 +2941,12 @@ WEB_HUB_JS = r"""(function(){
     const wasPinned = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) <= 48 || feed.childElementCount === 0;
     const prevTop = feed.scrollTop;
     st._peerFeedSig[peer.id] = sig;
-    feed.innerHTML = '';
     if (items.length === 0) {
+      feed.innerHTML = '';
+      feed._renderedPeerId = peer.id;
+      feed._renderedUids = [];
+      feed._prevTs = null;
+      feed._prevMine = null;
       const em = document.createElement('div');
       em.className = 'empty-state';
       const txt = document.createElement('div');
@@ -2922,9 +2963,31 @@ WEB_HUB_JS = r"""(function(){
       feed.appendChild(em);
       return;
     }
+    const prevUids = Array.isArray(feed._renderedUids) ? feed._renderedUids : [];
+    const canAppend = feed._renderedPeerId === peer.id
+      && prevUids.length > 0
+      && items.length >= prevUids.length
+      && prevUids.every((u, idx) => items[idx].uid === u);
     let prevTs = null;
     let prevMine = null;
-    items.forEach((it) => {
+    let startIdx = 0;
+    if (canAppend) {
+      for (let idx = 0; idx < prevUids.length; idx++) {
+        const existing = items[idx];
+        if (existing.kind === 'relay') {
+          const r = st.relays[existing.relay_id] || existing;
+          const row = feed.querySelector('[data-relay-id="' + r.relay_id + '"]');
+          if (row) syncRelayCard(row, r, t);
+        }
+      }
+      prevTs = feed._prevTs;
+      prevMine = feed._prevMine;
+      startIdx = prevUids.length;
+    } else {
+      feed.innerHTML = '';
+    }
+    for (let idx = startIdx; idx < items.length; idx++) {
+      const it = items[idx];
       const itemTs = Number(it.ts || 0);
       const isMine = it.kind === 'text' ? (it.from_id === st.myId) : ((st.relays[it.relay_id] || it).from_id === st.myId);
       const hasSep = itemTs > 0 && needsSeparator(prevTs, itemTs);
@@ -2948,7 +3011,11 @@ WEB_HUB_JS = r"""(function(){
         prevTs = itemTs;
         prevMine = isMine;
       }
-    });
+    }
+    feed._renderedPeerId = peer.id;
+    feed._renderedUids = items.map((it) => it.uid);
+    feed._prevTs = prevTs;
+    feed._prevMine = prevMine;
     if (wasPinned) feed.scrollTop = feed.scrollHeight;
     else feed.scrollTop = prevTop;
   }
@@ -3060,10 +3127,7 @@ WEB_HUB_JS = r"""(function(){
     const isImg = (f.type && f.type.startsWith('image/')) || /\.(png|jpe?g|webp|gif|bmp|ico)$/i.test(f.name || '');
     const isVid = isVideoUpload(u);
     if (!isImg && !isVid) return '';
-    if (!st.thumbUrls[u.uid]) {
-      try { st.thumbUrls[u.uid] = URL.createObjectURL(f); } catch (_) { return ''; }
-    }
-    return st.thumbUrls[u.uid] || '';
+    return putThumbUrl(u.uid, f);
   }
 
   function syncHostUploadBatchRow(row, items, t){
@@ -3226,9 +3290,14 @@ WEB_HUB_JS = r"""(function(){
     const shouldScroll = !!st._forceHostScroll || (st._lastHostCountKey !== countKey && wasNearBottom);
     st._forceHostScroll = false;
     st._lastHostCountKey = countKey;
-    feed.innerHTML = '';
+    const envSig = [lng, isMobLayout, hs.expired ? '1' : '0', hs.connLost ? '1' : '0', st.fileFilter || '', selSig, expSig].join('|');
 
     if (files.length === 0 && texts.length === 0 && uploads.length === 0) {
+      feed.innerHTML = '';
+      feed._renderedEnvSig = envSig;
+      feed._renderedKeys = [];
+      feed._prevHostTs = null;
+      feed._prevHostMine = null;
       const em = document.createElement('div');
       em.className = 'empty-state';
       const txt = document.createElement('div');
@@ -3487,9 +3556,42 @@ WEB_HUB_JS = r"""(function(){
       });
     }
 
+    const entryKeys = renderTimeline.map((entry) => {
+      if (entry.kind === 'file') return 'f:' + entry.item.id + (st.downloadedIds[entry.item.id] ? 'd' : '');
+      if (entry.kind === 'text') return 't:' + entry.item.id;
+      if (entry.kind === 'upload') return 'u:' + entry.item.uid + ':' + entry.item.status;
+      if (entry.kind === 'upload_batch') return 'ub:' + entry.batchId + ':' + entry.items.map((x) => x.uid + ':' + x.status).join(',');
+      if (entry.kind === 'photo_group') return 'pg:' + entry.items.map((x) => x.id + (st.downloadedIds[x.id] ? 'd' : '')).join(',');
+      if (entry.kind === 'file_group') return 'fg:' + entry.items.map((x) => x.id + (st.downloadedIds[x.id] ? 'd' : '')).join(',');
+      return entry.kind + ':' + entry.seq;
+    });
+    const prevKeys = Array.isArray(feed._renderedKeys) ? feed._renderedKeys : [];
+    const canAppendHost = feed._renderedEnvSig === envSig
+      && prevKeys.length > 0
+      && entryKeys.length >= prevKeys.length
+      && prevKeys.every((k, idx) => entryKeys[idx] === k);
     let prevHostTs = null;
     let prevHostMine = null;
-    renderTimeline.forEach((entry) => {
+    let renderEntries = renderTimeline;
+    if (canAppendHost) {
+      prevHostTs = feed._prevHostTs;
+      prevHostMine = feed._prevHostMine;
+      renderEntries = renderTimeline.slice(prevKeys.length);
+      uploads.forEach((u) => {
+        if (u.batchId && batchGroups[u.batchId] && batchGroups[u.batchId].length >= 2) return;
+        const row = feed.querySelector('[data-upload-uid="' + u.uid + '"]');
+        if (row) syncHostUploadRow(row, u);
+      });
+      Object.keys(batchGroups).forEach((bid) => {
+        const bItems = batchGroups[bid];
+        if (bItems.length < 2) return;
+        const bRow = feed.querySelector('[data-upload-batch="' + bid + '"]');
+        if (bRow) syncHostUploadBatchRow(bRow, bItems, t);
+      });
+    } else {
+      feed.innerHTML = '';
+    }
+    renderEntries.forEach((entry) => {
       const entryTs = Number(entry.ts || 0);
       const isMine = entry.kind === 'upload_batch' || entry.kind === 'upload'
         || (entry.kind === 'text' && entry.item && entry.item.sender !== 'host');
@@ -4087,6 +4189,10 @@ WEB_HUB_JS = r"""(function(){
       }
       _applyRowGap();
     });
+    feed._renderedEnvSig = envSig;
+    feed._renderedKeys = entryKeys;
+    feed._prevHostTs = prevHostTs;
+    feed._prevHostMine = prevHostMine;
     if (shouldScroll) feed.scrollTop = feed.scrollHeight;
     else feed.scrollTop = prevTop;
   }
@@ -4547,11 +4653,17 @@ WEB_HUB_JS = r"""(function(){
     updateRelayInDom(relayId);
     if (window.ZclGuest && window.ZclGuest.syncKeepAwake) window.ZclGuest.syncKeepAwake();
     const payload = await (r._blobPromise || materializeRelayBlob(r));
-    if (r.status === 'canceled' || r.status === 'error') return;
+    if (r.status === 'canceled' || r.status === 'error') {
+      r._blob = null; r._blobPromise = null;
+      return;
+    }
     let retried = false;
+    const clearRelayMem = () => { r.xhr = null; r._blob = null; r._blobPromise = null; };
     const sendAttempt = () => {
-      if (r.status === 'canceled') return;
+      if (r.status === 'canceled') { clearRelayMem(); return; }
       const xhr = new XMLHttpRequest();
+      r.xhr = xhr;
+      xhr.timeout = 60000;
       xhr.upload.onprogress = (ev) => {
         if (ev.lengthComputable && r.status === 'uploading') {
           r.pct = ev.total > 0 ? Math.round((ev.loaded / ev.total) * 100) : 100;
@@ -4559,13 +4671,12 @@ WEB_HUB_JS = r"""(function(){
         }
       };
       xhr.onload = () => {
+        clearRelayMem();
         if (xhr.status >= 200 && xhr.status < 300) {
           r.pct = 100;
-          r._blob = null;
-          r._blobPromise = null;
           if (r.mode === 'buffer' && r.status === 'uploading') r.status = 'ready';
           sfx('done');
-        } else if (r.status !== 'error') {
+        } else if (r.status !== 'error' && r.status !== 'canceled') {
           r.status = 'error';
           try { const d = JSON.parse(xhr.responseText || ''); if (d && d.error) r.reason = d.error; } catch (_) {}
           sfx('err');
@@ -4573,14 +4684,23 @@ WEB_HUB_JS = r"""(function(){
         updateRelayInDom(relayId);
         if (window.ZclGuest && window.ZclGuest.syncKeepAwake) window.ZclGuest.syncKeepAwake();
       };
-      xhr.onerror = () => {
+      const onFail = () => {
+        r.xhr = null;
         if (r.status !== 'canceled' && !retried && r.mode !== 'stream') {
           retried = true;
           r.pct = 0;
           setTimeout(sendAttempt, 350);
           return;
         }
-        if (r.status !== 'error') { r.status = 'error'; sfx('err'); }
+        clearRelayMem();
+        if (r.status !== 'error' && r.status !== 'canceled') { r.status = 'error'; sfx('err'); }
+        updateRelayInDom(relayId);
+        if (window.ZclGuest && window.ZclGuest.syncKeepAwake) window.ZclGuest.syncKeepAwake();
+      };
+      xhr.onerror = onFail;
+      xhr.ontimeout = onFail;
+      xhr.onabort = () => {
+        clearRelayMem();
         updateRelayInDom(relayId);
         if (window.ZclGuest && window.ZclGuest.syncKeepAwake) window.ZclGuest.syncKeepAwake();
       };
@@ -4657,7 +4777,7 @@ WEB_HUB_JS = r"""(function(){
       const t = tr();
       const prevFocus = document.activeElement;
       const old = document.getElementById('hubGroupPickerModal');
-      if (old) old.remove();
+      if (old) { if (typeof old._cleanup === 'function') old._cleanup(); else old.remove(); }
       const bg = document.createElement('div');
       bg.id = 'hubGroupPickerModal';
       bg.className = 'hub-modal-backdrop';
@@ -4672,6 +4792,7 @@ WEB_HUB_JS = r"""(function(){
         if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
         resolve(val);
       };
+      bg._cleanup = () => finish(null);
       const onEsc = (e) => { if (e.key === 'Escape') finish(null); };
       document.addEventListener('keydown', onEsc);
       const hd = document.createElement('div');
@@ -5095,6 +5216,7 @@ WEB_HUB_JS = r"""(function(){
       if (entry.status === 'canceled' || entry.status === 'paused') { resolve({ aborted: true }); return; }
       const xhr = new XMLHttpRequest();
       entry.xhr = xhr;
+      xhr.timeout = 60000;
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable && entry.status === 'uploading') {
           g.updateEntrySpeed(entry, baseOffset + e.loaded);
@@ -5108,6 +5230,7 @@ WEB_HUB_JS = r"""(function(){
         resolve({ status: xhr.status, data, xhr });
       };
       xhr.onerror = () => { entry.xhr = null; resolve({ networkError: true }); };
+      xhr.ontimeout = () => { entry.xhr = null; resolve({ networkError: true }); };
       xhr.onabort = () => { entry.xhr = null; resolve({ aborted: true }); };
       xhr.open('POST', url, true);
       xhr.setRequestHeader('Content-Type', 'application/octet-stream');
@@ -5121,6 +5244,8 @@ WEB_HUB_JS = r"""(function(){
     const hs = g.getHostState();
     const file = entry.file;
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const ac = new AbortController();
+    entry._abortCtrl = ac;
     if (!entry.uploadId) {
       entry.status = hs.autoAccept ? 'uploading' : 'waiting_approval';
       g.updateEntryState(entry, false);
@@ -5128,6 +5253,7 @@ WEB_HUB_JS = r"""(function(){
         const resp = await fetch('/api/upload/init?token=' + encodeURIComponent(tok()), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: ac.signal,
           body: JSON.stringify({
             name: file.name,
             rel_path: (entry.relPath && entry.relPath.includes('/')) ? entry.relPath : '',
@@ -5160,7 +5286,7 @@ WEB_HUB_JS = r"""(function(){
       entry.status = 'uploading';
       g.updateEntryState(entry, false);
       try {
-        const sr = await fetch('/api/upload/status?id=' + encodeURIComponent(entry.uploadId) + '&token=' + encodeURIComponent(tok()));
+        const sr = await fetch('/api/upload/status?id=' + encodeURIComponent(entry.uploadId) + '&token=' + encodeURIComponent(tok()), { signal: ac.signal });
         if (sr.ok) {
           const sd = await sr.json();
           if (sd && sd.ok) { entry.offset = Number(sd.offset || 0); entry.loaded = entry.offset; }
@@ -5172,6 +5298,7 @@ WEB_HUB_JS = r"""(function(){
     }
 
     let netRetries = 0;
+    let conflictRetries = 0;
     while (entry.offset < entry.total) {
       if (entry.status === 'canceled' || entry.status === 'paused') return;
       const end = Math.min(entry.total, entry.offset + entry.chunkSize);
@@ -5185,7 +5312,7 @@ WEB_HUB_JS = r"""(function(){
           await sleep(Math.min(4000, 450 * Math.pow(2, netRetries - 1)));
           if (entry.status === 'canceled' || entry.status === 'paused') return;
           try {
-            const sr = await fetch('/api/upload/status?id=' + encodeURIComponent(entry.uploadId) + '&token=' + encodeURIComponent(tok()));
+            const sr = await fetch('/api/upload/status?id=' + encodeURIComponent(entry.uploadId) + '&token=' + encodeURIComponent(tok()), { signal: ac.signal });
             if (sr.ok) {
               const sd = await sr.json();
               if (sd && sd.ok) { entry.offset = Number(sd.offset || 0); entry.loaded = entry.offset; }
@@ -5198,11 +5325,20 @@ WEB_HUB_JS = r"""(function(){
         return;
       }
       if (res.status === 409 && res.data && typeof res.data.offset === 'number') {
+        conflictRetries++;
+        if (conflictRetries > 5) {
+          entry.status = 'error';
+          entry.lastErr = (res.data && res.data.error) || gt.netErr;
+          sfx('err');
+          g.updateEntryState(entry, false);
+          return;
+        }
         entry.offset = res.data.offset; entry.loaded = entry.offset;
         continue;
       }
       if (res.status >= 200 && res.status < 300 && res.data && res.data.ok) {
         netRetries = 0;
+        conflictRetries = 0;
         entry.offset = Number(res.data.offset);
         g.updateEntrySpeed(entry, entry.offset);
         g.updateEntryState(entry, true);
@@ -5217,7 +5353,8 @@ WEB_HUB_JS = r"""(function(){
     }
 
     try {
-      const fin = await fetch('/api/upload/finish?id=' + encodeURIComponent(entry.uploadId) + '&token=' + encodeURIComponent(tok()), { method: 'POST' });
+      const fin = await fetch('/api/upload/finish?id=' + encodeURIComponent(entry.uploadId) + '&token=' + encodeURIComponent(tok()), { method: 'POST', signal: ac.signal });
+      if (entry.status === 'canceled' || entry.status === 'paused') return;
       const fd = await fin.json().catch(() => null);
       if (fin.ok && fd && fd.ok) {
         entry.loaded = entry.total; entry.status = 'done'; entry.uploadId = ''; entry.eta = '';
@@ -5227,8 +5364,10 @@ WEB_HUB_JS = r"""(function(){
         entry.status = 'error'; entry.lastErr = (fd && fd.error) || gt.netErr; sfx('err');
       }
     } catch (_) {
+      if (entry.status === 'canceled' || entry.status === 'paused') return;
       entry.status = 'error'; entry.lastErr = gt.netErr; sfx('err');
     }
+    entry._abortCtrl = null;
     g.updateEntryState(entry, false);
   }
 

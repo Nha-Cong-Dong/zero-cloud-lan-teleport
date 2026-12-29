@@ -66,7 +66,7 @@ internal class WebGuestUploadManager(
         sizeBytes: Long,
         onRequest: ((String, String, String, String, Long) -> Unit)?,
     ): Boolean {
-        if (onRequest == null) return true
+        if (onRequest == null) return false
         val deferred = CompletableDeferred<Boolean>()
         pendingApprovals[uploadId] = deferred
         try {

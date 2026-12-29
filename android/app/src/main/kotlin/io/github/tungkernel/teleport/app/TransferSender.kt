@@ -171,9 +171,11 @@ internal class TransferSender(
         } catch (_: Exception) {
             conn.abort()
         } finally {
-            conn.close()
-            if (transfer.activeDataConn === conn) {
-                transfer.activeDataConn = null
+            withContext(NonCancellable) {
+                conn.close()
+                if (transfer.activeDataConn === conn) {
+                    transfer.activeDataConn = null
+                }
             }
         }
         if (sentAll) {

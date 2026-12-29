@@ -35,6 +35,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import wave
 from collections.abc import Callable
@@ -385,12 +386,14 @@ def _default_play_backend(cue: SoundCue, wav_bytes: bytes) -> None:
     if prev is not None and prev.poll() is None:
         with contextlib.suppress(Exception):
             prev.terminate()
-    _active_proc = subprocess.Popen(
+    proc = subprocess.Popen(
         [cmd, str(wav_path)],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
+    _active_proc = proc
+    threading.Thread(target=proc.wait, name="teleport-sound-reap", daemon=True).start()
 
 
 _play_backend: Callable[[SoundCue, bytes], Any] = _default_play_backend

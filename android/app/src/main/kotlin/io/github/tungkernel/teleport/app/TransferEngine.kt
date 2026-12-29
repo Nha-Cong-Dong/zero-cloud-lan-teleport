@@ -729,24 +729,34 @@ private suspend fun dispatchOutgoingOfferImpl(
                 swarm = transfer.swarmOffer,
             ),
         )
+    } catch (e: CancellationException) {
+        cleanupFailedOutgoingTransfer(transfer, transferId, deps)
+        throw e
     } catch (e: Throwable) {
-        val cleanup =
-            withContext(NonCancellable) {
-                transfer.stateMutex.withLock {
-                    if (transfer.state.status != TransferStatus.CANCELLED) {
-                        transfer.state.transitionTo(TransferStatus.FAILED)
-                    }
-                    deps.setNote(transfer, TransferNoteKey.SEND_FAILED)
-                    deps.detachLocked(transfer)
-                }
-            }
-        deps.completeCleanup(cleanup)
-        deps.publish()
-        deps.activeTransfers.remove(transferId)
-        deps.publish()
+        cleanupFailedOutgoingTransfer(transfer, transferId, deps)
         if (rethrowOnError) {
             throw e
         }
+    }
+}
+
+private suspend fun cleanupFailedOutgoingTransfer(
+    transfer: ActiveTransfer,
+    transferId: String,
+    deps: EngineHelperDeps,
+) {
+    withContext(NonCancellable) {
+        val cleanup =
+            transfer.stateMutex.withLock {
+                if (transfer.state.status != TransferStatus.CANCELLED) {
+                    transfer.state.transitionTo(TransferStatus.FAILED)
+                }
+                deps.setNote(transfer, TransferNoteKey.SEND_FAILED)
+                deps.detachLocked(transfer)
+            }
+        deps.completeCleanup(cleanup)
+        deps.activeTransfers.remove(transferId)
+        deps.publish()
     }
 }
 

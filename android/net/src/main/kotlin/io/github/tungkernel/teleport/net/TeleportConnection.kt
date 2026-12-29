@@ -57,9 +57,9 @@ class TeleportConnection internal constructor(
     private val closedFlag = AtomicBoolean(false)
 
     init {
-        if (ioTimeoutMs > 0) {
-            runCatching { socket.soTimeout = ioTimeoutMs }
-        }
+        // Kết nối CONTROL dùng Keepalive (DEAD_AFTER = 45s) để phát hiện đứt, không cắt sớm ở 30s soTimeout.
+        val effectiveTimeout = if (kind == ConnectionKind.CONTROL) 0 else ioTimeoutMs
+        runCatching { socket.soTimeout = effectiveTimeout }
     }
 
     @Volatile

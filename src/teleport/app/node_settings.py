@@ -183,12 +183,18 @@ async def start_guest_session(
             auto_accept=auto_accept,
             font_bytes=font_bytes,
         )
-    elif self._settings is not None:
-        self._guest_manager.theme = self._settings.theme or "system"
-        self._guest_manager.accent = self._settings.accent or WEB_DEFAULT_ACCENT
+    else:
+        recv_dir = self.transfers.receive_dir
+        if recv_dir is None:
+            recv_dir = paths.default_receive_dir()
+        self._guest_manager.receive_dir = recv_dir
+        self._guest_manager.device_name = self.name
         self._guest_manager.auto_accept = bool(auto_accept)
         if font_bytes is not None:
             self._guest_manager._font_bytes = font_bytes
+        if self._settings is not None:
+            self._guest_manager.theme = self._settings.theme or "system"
+            self._guest_manager.accent = self._settings.accent or WEB_DEFAULT_ACCENT
     return await self._guest_manager.start_session(
         shared_files=shared_files,
         preferred_ip=preferred_ip,

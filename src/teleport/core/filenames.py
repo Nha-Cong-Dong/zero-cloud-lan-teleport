@@ -355,12 +355,14 @@ def dedupe_offer_paths(paths: Sequence[str]) -> list[str]:
 
     Nếu đường dẫn có thư mục cha (`dir/file.txt`), việc đánh số khi trùng được áp dụng
     cho phần tên tệp cuối (`dir/file (1).txt`). Trả về danh sách các đường dẫn đã làm sạch
-    và khử trùng.
+    và khử trùng. Độ phức tạp gần tuyến tính nhờ `group_next`/`band_next`.
     """
     cleaned = [sanitize_rel_path(p) if ("/" in p or "\\" in p) else sanitize_filename(p) for p in paths]
     keys = [dedupe_key(p) for p in cleaned]
     taken = set(keys)
     seen: set[str] = set()
+    group_next: dict[str, int] = {}
+    band_next: dict[str, int] = {}
     result: list[str] = []
     for path, key in zip(cleaned, keys, strict=True):
         if key not in seen:
@@ -370,20 +372,32 @@ def dedupe_offer_paths(paths: Sequence[str]) -> list[str]:
         if "/" in path:
             dir_part, base_name = path.rsplit("/", 1)
             prefix = dir_part + "/"
+            prefix_key = dedupe_key(prefix)
         else:
             prefix = ""
+            prefix_key = ""
             base_name = path
-        n = 1
+        start = group_next.get(key, 1)
         found: str | None = None
+        digits = 1
         while found is None:
-            cand_base = numbered(base_name, n)
-            cand_path = prefix + cand_base
-            cand_key = dedupe_key(cand_path)
-            if cand_key not in taken:
-                found = cand_path
-                taken.add(cand_key)
-                break
-            n += 1
+            low, high = 10 ** (digits - 1), 10**digits
+            digits += 1
+            if high <= start:
+                continue
+            band_key = prefix_key + "\x01" + _numbering_key(base_name, digits - 1)
+            known = max(low, band_next.get(band_key, low))
+            n = max(start, known)
+            while n < high:
+                cand_path = prefix + numbered(base_name, n)
+                n += 1
+                if dedupe_key(cand_path) not in taken:
+                    found = cand_path
+                    break
+            if start <= known:
+                band_next[band_key] = n
+        group_next[key] = n
+        taken.add(dedupe_key(found))
         result.append(found)
     return result
 

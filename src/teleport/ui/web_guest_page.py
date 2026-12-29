@@ -12,13 +12,25 @@ import importlib.resources
 import logging
 import math
 import os
-import threading
 import time
+import weakref
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QObject, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
+    QMimeData,
+    QObject,
+    QRectF,
+    QRunnable,
+    QSize,
+    Qt,
+    QThreadPool,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -656,6 +668,11 @@ class WebGuestPage(QWidget):
         self._peer_info_map: dict[str, dict[str, Any]] = {}
         self._selected_peer_id: str | None = None
         self._peer_timelines: dict[str, list[tuple[str, Any]]] = {}
+        self._rendered_chat_bucket: str | None = None
+        self._rendered_chat_items: list[tuple[str, Any, float]] = []
+        self._rendered_chat_theme: Any = None
+        self._rendered_prev_ts: float | None = None
+        self._rendered_prev_side: Direction | None = None
         self._peer_unread: dict[str, int] = {}
         self._peer_receive_dirs: dict[str, Path] = {}
         self._pending_uploads: dict[str, dict[str, Any]] = {}
@@ -1832,6 +1849,20 @@ class WebGuestPage(QWidget):
                 bubble.set_available_card_width(max_w)
                 extra = bubble.side_actions_extra_width()
                 bubble.setMaximumWidth(max_w + extra if extra > 0 else max_w)
+            for frame in row.findChildren(QFrame, "webGuestTextRow"):
+                frame.setMaximumWidth(max_w)
+
+    def showEvent(self, event: Any) -> None:
+        super().showEvent(event)
+        if self._session_active and self._session_expires_mono is not None:
+            self._update_countdown_label()
+            if not self._countdown_timer.isActive():
+                self._countdown_timer.start()
+
+    def hideEvent(self, event: Any) -> None:
+        super().hideEvent(event)
+        if self._countdown_timer.isActive():
+            self._countdown_timer.stop()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -1898,9 +1929,11 @@ class WebGuestPage(QWidget):
         self.countdown_label.setText(
             texts.fill(t("WebGuest", "Còn {mm}:{ss}"), mm=f"{mins:02d}", ss=f"{secs:02d}")
         )
-        self.countdown_label.setProperty(theme.TONE_PROPERTY, "danger" if rem <= 120 else "muted")
-        self.countdown_label.style().unpolish(self.countdown_label)
-        self.countdown_label.style().polish(self.countdown_label)
+        new_tone = "danger" if rem <= 120 else "muted"
+        if self.countdown_label.property(theme.TONE_PROPERTY) != new_tone:
+            self.countdown_label.setProperty(theme.TONE_PROPERTY, new_tone)
+            self.countdown_label.style().unpolish(self.countdown_label)
+            self.countdown_label.style().polish(self.countdown_label)
 
     def _tick_countdown(self) -> None:
         if not self._session_active or self._session_expires_mono is None:
@@ -1991,30 +2024,39 @@ class WebGuestPage(QWidget):
         if path in self._folder_stats or path in self._folder_scanning:
             return
         self._folder_scanning.add(path)
+        page_ref = weakref.ref(self)
 
-        def _worker() -> None:
-            count = 0
-            total = 0
-            try:
-                for _root, _dirs, files in os.walk(path):
-                    for fn in files:
-                        count += 1
-                        with contextlib.suppress(OSError):
-                            total += os.path.getsize(os.path.join(_root, fn))
+        class _FolderScanTask(QRunnable):
+            def run(self_task) -> None:
+                count = 0
+                total = 0
+                ok = True
+                try:
+                    for _root, _dirs, files in os.walk(path):
+                        for fn in files:
+                            count += 1
+                            with contextlib.suppress(OSError):
+                                total += os.path.getsize(os.path.join(_root, fn))
+                            if count >= 5000:
+                                break
                         if count >= 5000:
                             break
-                    if count >= 5000:
-                        break
-            except OSError:
-                return
-            if isValid(self):
-                self.folder_stats_ready.emit(str(path), count, total)
+                except OSError:
+                    ok = False
+                page = page_ref()
+                if page is not None and isValid(page):
+                    with contextlib.suppress(RuntimeError):
+                        page.folder_stats_ready.emit(str(path), count if ok else -1, total)
 
-        threading.Thread(target=_worker, name="web-guest-folder-scan", daemon=True).start()
+        task = _FolderScanTask()
+        task.setAutoDelete(True)
+        QThreadPool.globalInstance().start(task)
 
     def _on_folder_stats_ready(self, path_str: str, count: int, total: int) -> None:
         p = Path(path_str)
         self._folder_scanning.discard(p)
+        if count < 0:
+            return
         self._folder_stats[p] = (count, total)
         if any(ep == p for ep, _ in self._shared_entries.values()):
             self._rebuild_chat_list()
@@ -3883,10 +3925,17 @@ class WebGuestPage(QWidget):
         self.chat_scroll.setUpdatesEnabled(False)
         self.chat_list_widget.setUpdatesEnabled(False)
         try:
-            self._clear_layout(self.chat_items_layout)
             bucket = self._selected_peer_id or ""
             items = self._peer_timelines.get(bucket, [])
+            if len(items) > 500:
+                del items[:-500]
             if not items:
+                self._clear_layout(self.chat_items_layout)
+                self._rendered_chat_bucket = bucket
+                self._rendered_chat_items = []
+                self._rendered_chat_theme = None
+                self._rendered_prev_ts = None
+                self._rendered_prev_side = None
                 self.chat_empty_container.setVisible(True)
                 self.chat_empty_label.setVisible(True)
                 self.chat_list_widget.setVisible(False)
@@ -3897,10 +3946,26 @@ class WebGuestPage(QWidget):
             self.chat_list_widget.setVisible(True)
             self._chat_bottom_spacer.setVisible(True)
             tok = theme.tokens_for(self)
+            grouped = list(self._group_timeline_items(bucket, items))
+            prev_len = len(self._rendered_chat_items)
+            can_append = (
+                prev_len > 0
+                and self._rendered_chat_bucket == bucket
+                and self._rendered_chat_theme == tok
+                and len(grouped) >= prev_len
+                and grouped[:prev_len] == self._rendered_chat_items
+            )
+            if can_append:
+                to_render = grouped[prev_len:]
+                prev_ts = self._rendered_prev_ts
+                prev_side = self._rendered_prev_side
+            else:
+                self._clear_layout(self.chat_items_layout)
+                to_render = grouped
+                prev_ts = None
+                prev_side = None
             now = time.time()
-            prev_ts: float | None = None
-            prev_side: Direction | None = None
-            for kind, payload, wall_ts in self._group_timeline_items(bucket, items):
+            for kind, payload, wall_ts in to_render:
                 if kind in ("shared", "shared_group"):
                     cur_side = Direction.OUT
                 elif kind in ("received", "received_group", "pending_upload"):
@@ -3941,6 +4006,11 @@ class WebGuestPage(QWidget):
                     sent_at = float(rest[0]) if rest else 0.0
                     widget = self._build_text_bubble(is_host, text, tok, sent_at=sent_at)
                 self.chat_items_layout.addWidget(widget)
+            self._rendered_chat_bucket = bucket
+            self._rendered_chat_items = grouped
+            self._rendered_chat_theme = tok
+            self._rendered_prev_ts = prev_ts
+            self._rendered_prev_side = prev_side
             if scroll_to_bottom:
                 self.chat_items_layout.activate()
                 QCoreApplication.sendPostedEvents(self.chat_list_widget, QEvent.Type.LayoutRequest)

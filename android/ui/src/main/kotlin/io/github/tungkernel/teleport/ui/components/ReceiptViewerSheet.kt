@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +48,9 @@ import io.github.tungkernel.teleport.ui.shortenMiddle
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
 import io.github.tungkernel.teleport.ui.theme.TeleportSheetShape
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Bottom Sheet duyệt danh sách biên lai ký số đã lưu và kiểm tra chữ ký biên lai từ file ngoài. */
@@ -62,11 +66,14 @@ fun ReceiptViewerSheet(
     onDismiss: () -> Unit,
 ) {
     val t = Teleport.tokens
+    val coroutineScope = rememberCoroutineScope()
     var selectedResult by remember(initialVerification) { mutableStateOf(initialVerification) }
     val filePicker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
-                selectedResult = onVerifyExternalUri(uri)
+                coroutineScope.launch {
+                    selectedResult = withContext(Dispatchers.IO) { onVerifyExternalUri(uri) }
+                }
             }
         }
     ModalBottomSheet(
@@ -75,45 +82,65 @@ fun ReceiptViewerSheet(
         containerColor = t.surfaceRaised,
         contentColor = t.text,
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = copy.receiptsTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = t.text,
-                    modifier = Modifier.weight(1f),
-                )
-                SecondaryButton(
-                    text = copy.verifyReceiptFileLabel,
-                    icon = R.drawable.ic_shield_checkmark,
-                    onClick = { filePicker.launch(arrayOf("application/json", "*/*")) },
-                )
-            }
-            selectedResult?.let { result ->
-                ReceiptVerificationDetailCard(result = result, language = language, copy = copy)
-                HorizontalDivider(color = t.border)
-            }
-            if (savedReceipts.isEmpty()) {
-                ToneText(text = copy.receiptsEmptyHint, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall)
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    items(savedReceipts, key = { it.file.name }) { item ->
-                        SavedReceiptRow(
-                            item = item,
-                            language = language,
-                            onClick = { selectedResult = onVerifySaved(item.file) },
-                        )
-                    }
+        ReceiptViewerSheetContent(
+            savedReceipts = savedReceipts,
+            selectedResult = selectedResult,
+            language = language,
+            copy = copy,
+            onPickExternal = { filePicker.launch(arrayOf("application/json", "*/*")) },
+            onSelectSaved = { file ->
+                coroutineScope.launch {
+                    selectedResult = withContext(Dispatchers.IO) { onVerifySaved(file) }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ReceiptViewerSheetContent(
+    savedReceipts: List<SavedReceiptInfo>,
+    selectedResult: ReceiptVerification?,
+    language: String,
+    copy: UiCopy,
+    onPickExternal: () -> Unit,
+    onSelectSaved: (File) -> Unit,
+) {
+    val t = Teleport.tokens
+    Column(
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = copy.receiptsTitle,
+                style = MaterialTheme.typography.titleMedium,
+                color = t.text,
+                modifier = Modifier.weight(1f),
+            )
+            SecondaryButton(
+                text = copy.verifyReceiptFileLabel,
+                icon = R.drawable.ic_shield_checkmark,
+                onClick = onPickExternal,
+            )
+        }
+        selectedResult?.let { result ->
+            ReceiptVerificationDetailCard(result = result, language = language, copy = copy)
+            HorizontalDivider(color = t.border)
+        }
+        if (savedReceipts.isEmpty()) {
+            ToneText(text = copy.receiptsEmptyHint, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall)
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(savedReceipts, key = { it.file.name }) { item ->
+                    SavedReceiptRow(item = item, language = language, onClick = { onSelectSaved(item.file) })
                 }
             }
-            Spacer(Modifier.height(12.dp))
         }
+        Spacer(Modifier.height(12.dp))
     }
 }
 

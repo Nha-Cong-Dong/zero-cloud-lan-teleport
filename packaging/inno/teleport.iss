@@ -5,7 +5,7 @@
 ; Ghim Inno Setup 6.7.3 (bản Unicode). Nâng bản thì đọc lại giấy phép, thay
 ; licenses/InnoSetup-<bản>-license.txt và languages/Vietnamese.isl (đúng tag mới của jrsoftware/issrc),
 ; sửa INNO_VERSION, INNO_URL, INNO_SHA256 trong .github/workflows/build-gui.yml; giấy phép đổi thì rà
-; lại docs/ke_hoach.md mục 1 (Giấy phép) và 4.1.
+; lại docs/product/ke_hoach.md mục 1 (Giấy phép) và 4.1.
 ;
 ; Ba tham số bắt buộc từ dòng lệnh ISCC (không viết cứng phiên bản ở đây; nguồn duy nhất là
 ; teleport.__version__):
@@ -13,13 +13,13 @@
 ;   /DAppVersionNumeric=<a.b.c.d>            Version(v).release đệm đủ 4 số, ví dụ 0.1.0.0
 ;   /DSourceDir=<đường dẫn tuyệt đối tới dist\teleport-gui>
 ;
-; Giấy phép (docs/ke_hoach.md mục 1, Giấy phép): stub cài đặt và unins000.exe của Inno Setup theo giấy
+; Giấy phép (docs/product/ke_hoach.md mục 1, Giấy phép): stub cài đặt và unins000.exe của Inno Setup theo giấy
 ; phép Inno Setup (kiểu zlib), là chương trình riêng gộp cùng Teleport, không liên kết với mã Teleport;
 ; văn bản giấy phép được cài vào {app}\licenses\. Thư mục dist\teleport-gui giữ nguyên bố cục --onedir
 ; (DLL Qt/PySide6 và zeroconf là file riêng người dùng thay được), kèm LICENSE, THIRD-PARTY-NOTICES.txt,
 ; SOURCE.txt; DOC-TRUOC.txt chỉ dành cho bản zip nên không cài.
 ;
-; Hai chế độ cài (docs/architecture.md mục 4, "Bộ cài Windows"):
+; Hai chế độ cài (docs/technical/architecture.md mục 4, "Bộ cài Windows"):
 ; - Mặc định: cho cả máy, cần quyền quản trị, vào {autopf}\Teleport, tạo hai rule tường lửa chỉ ở hồ sơ
 ;   Private.
 ; - /CURRENTUSER: chỉ cho người đang đăng nhập, không UAC, vào %LOCALAPPDATA%\Programs\Teleport, không
@@ -59,7 +59,7 @@ VersionInfoDescription=Bộ cài ZCL Teleport
 PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=commandline
 ; Gỡ bản admin dọn dữ liệu {userappdata}\Teleport và giá trị Run trong HKCU của tài khoản đang chạy bộ
-; gỡ (có chủ đích, docs/architecture.md mục 4), nên tắt cảnh báo lúc biên dịch về vùng của người dùng
+; gỡ (có chủ đích, docs/technical/architecture.md mục 4), nên tắt cảnh báo lúc biên dịch về vùng của người dùng
 ; trong chế độ admin.
 UsedUserAreasWarning=no
 DefaultDirName={autopf}\Teleport
@@ -143,11 +143,11 @@ Type: dirifempty; Name: "{app}"
 
 [Code]
 const
-  // Giá trị tự khởi động cùng Windows mà app ghi (hợp đồng ở docs/architecture.md mục 4).
+  // Giá trị tự khởi động cùng Windows mà app ghi (hợp đồng ở docs/technical/architecture.md mục 4).
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   StartupApprovedRunKey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run';
   RunValueName = 'Teleport';
-  // Hai rule tường lửa của bản cài admin (docs/architecture.md mục 4).
+  // Hai rule tường lửa của bản cài admin (docs/technical/architecture.md mục 4).
   RuleTcp = 'Teleport (TCP-In)';
   RuleUdp = 'Teleport (UDP-In)';
   // Khóa gỡ cài đặt Inno ghi cho AppId này (thêm '{AppId}_is1'); giá trị dưới đây là thư mục đã cài.

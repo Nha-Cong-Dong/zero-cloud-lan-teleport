@@ -25,7 +25,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.tungkernel.teleport.app.PairingPrompt
 import io.github.tungkernel.teleport.app.PeerStatus
 import io.github.tungkernel.teleport.app.TransferSnapshot
@@ -82,9 +82,9 @@ fun TeleportAppRoot(
     host: TeleportAppHost,
     onRequestNotificationPermission: () -> Unit = {},
 ) {
-    val settings by host.settings.collectAsState()
-    val startupError by host.startupError.collectAsState()
-    val notice by host.noticeMessage.collectAsState()
+    val settings by host.settings.collectAsStateWithLifecycle()
+    val startupError by host.startupError.collectAsStateWithLifecycle()
+    val notice by host.noticeMessage.collectAsStateWithLifecycle()
     val copy = remember(settings.language) { copyForLanguage(settings.language) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -164,13 +164,12 @@ private fun ActiveSession(
     host: TeleportAppHost,
     copy: UiCopy,
 ) {
-    val settings by host.settings.collectAsState()
-    val peers by host.peers.collectAsState()
-    val discovered by host.discoveredPeers.collectAsState()
-    val transfers by host.transfers.collectAsState()
-    val pairingPrompt by host.pairingPrompt.collectAsState()
-    val pendingShare by host.pendingShare.collectAsState()
-    val selectedPeerId by host.selectedPeerId.collectAsState()
+    val settings by host.settings.collectAsStateWithLifecycle()
+    val peers by host.peers.collectAsStateWithLifecycle()
+    val discovered by host.discoveredPeers.collectAsStateWithLifecycle()
+    val pairingPrompt by host.pairingPrompt.collectAsStateWithLifecycle()
+    val pendingShare by host.pendingShare.collectAsStateWithLifecycle()
+    val selectedPeerId by host.selectedPeerId.collectAsStateWithLifecycle()
     var pages by rememberSaveable { mutableStateOf(listOf<String>()) }
     var pendingSearchPeerId by remember { mutableStateOf<String?>(null) }
 
@@ -217,7 +216,7 @@ private fun ActiveSession(
             pages = listOf(Page.INFO)
         },
     )
-    SessionModals(host, pairingPrompt, transfers, activePeer?.deviceId, topPage, osById, settings, copy) { id ->
+    SessionModals(host, pairingPrompt, activePeer?.deviceId, topPage, osById, settings, copy) { id ->
         pages = emptyList()
         host.selectPeer(id)
     }
@@ -227,7 +226,6 @@ private fun ActiveSession(
 private fun SessionModals(
     host: TeleportAppHost,
     pairingPrompt: PairingPrompt?,
-    transfers: List<TransferSnapshot>,
     activePeerId: String?,
     topPage: String?,
     osById: Map<String, String>,
@@ -235,6 +233,7 @@ private fun SessionModals(
     copy: UiCopy,
     onNavigateToPeer: (String) -> Unit,
 ) {
+    val transfers by host.transfers.collectAsStateWithLifecycle()
     PairingOverlay(host = host, pairingPrompt = pairingPrompt, copy = copy)
     if (pairingPrompt == null) {
         IncomingOfferOverlay(host, transfers, activePeerId, topPage, osById, settings, copy, onNavigateToPeer)
@@ -477,15 +476,15 @@ private fun HomePane(
     modifier: Modifier,
     onPush: (String) -> Unit,
 ) {
-    val settings by host.settings.collectAsState()
-    val peers by host.peers.collectAsState()
-    val messages by host.chatMessages.collectAsState()
-    val transfers by host.transfers.collectAsState()
-    val unreadByPeer by host.unreadByPeer.collectAsState()
-    val localEndpoints by host.localEndpointsFlow.collectAsState()
-    val pendingShare by host.pendingShare.collectAsState()
-    val selectedPeerId by host.selectedPeerId.collectAsState()
-    val webGuestSession by host.webGuestSession.collectAsState()
+    val settings by host.settings.collectAsStateWithLifecycle()
+    val peers by host.peers.collectAsStateWithLifecycle()
+    val messages by host.chatMessages.collectAsStateWithLifecycle()
+    val transfers by host.transfers.collectAsStateWithLifecycle()
+    val unreadByPeer by host.unreadByPeer.collectAsStateWithLifecycle()
+    val localEndpoints by host.localEndpointsFlow.collectAsStateWithLifecycle()
+    val pendingShare by host.pendingShare.collectAsStateWithLifecycle()
+    val selectedPeerId by host.selectedPeerId.collectAsStateWithLifecycle()
+    val webGuestSession by host.webGuestSession.collectAsStateWithLifecycle()
     HomeScreen(
         peers = peers,
         osById = osById,
@@ -537,10 +536,10 @@ private fun ChatPane(
     showBack: Boolean,
     onPush: (String) -> Unit,
 ) {
-    val settings by host.settings.collectAsState()
-    val chatMessages by host.chatMessages.collectAsState()
-    val transfers by host.transfers.collectAsState()
-    val sentImageUris by host.sentImageUris.collectAsState()
+    val settings by host.settings.collectAsStateWithLifecycle()
+    val chatMessages by host.chatMessages.collectAsStateWithLifecycle()
+    val transfers by host.transfers.collectAsStateWithLifecycle()
+    val sentImageUris by host.sentImageUris.collectAsStateWithLifecycle()
     val peerMessages = remember(chatMessages, peer.deviceId) { filterMessagesForPeer(chatMessages, peer.deviceId) }
     val peerTransfers = remember(transfers, peer.deviceId) { filterTransfersForPeer(transfers, peer.deviceId) }
     ChatScreen(
@@ -598,9 +597,9 @@ private fun InfoPane(
     onClearInfo: () -> Unit,
     onJumpToChatSearch: () -> Unit,
 ) {
-    val settings by host.settings.collectAsState()
-    val allTransfers by host.transfers.collectAsState()
-    val allMessages by host.chatMessages.collectAsState()
+    val settings by host.settings.collectAsStateWithLifecycle()
+    val allTransfers by host.transfers.collectAsStateWithLifecycle()
+    val allMessages by host.chatMessages.collectAsStateWithLifecycle()
     val peerTransfers =
         remember(allTransfers, peer.deviceId) {
             allTransfers.filter { it.peerDeviceId == peer.deviceId }
@@ -629,6 +628,7 @@ private fun InfoPane(
         onToggleClipboardSync = { on -> host.setPeerClipboardSync(peer.deviceId, on) },
         onSelectPeerFolder = { uri -> host.setPeerReceiveTreeUri(peer.deviceId, uri, copy) },
         onOpenExportedFile = { exp -> host.openExportedFile(exp, copy) },
+        onShareExportedFile = { exp -> host.shareExportedFile(exp, copy) },
         onDeleteTransferItem = { txId, idx, loc -> host.deleteTransferItem(txId, idx, loc) },
         onReconnect = { host.reconnectPeer(peer, copy) },
         onConnectByIp = { ip, port -> host.connectPeer(peer.deviceId, listOf(ip), port) },
@@ -650,7 +650,7 @@ private fun PairingOverlay(
     copy: UiCopy,
 ) {
     var confirmedPrompt by remember { mutableStateOf<PairingPrompt?>(null) }
-    val pairingInProgress by host.pairingInProgress.collectAsState()
+    val pairingInProgress by host.pairingInProgress.collectAsStateWithLifecycle()
     val waiting = confirmedPrompt
     if (pairingPrompt != null) {
         PairingDialog(
@@ -735,8 +735,8 @@ private fun WebGuestPagePane(
     modifier: Modifier,
     onBack: () -> Unit,
 ) {
-    val settings by host.settings.collectAsState()
-    val session by host.webGuestSession.collectAsState()
+    val settings by host.settings.collectAsStateWithLifecycle()
+    val session by host.webGuestSession.collectAsStateWithLifecycle()
     WebGuestScreen(
         session = session,
         language = settings.language,
@@ -781,9 +781,9 @@ private fun DiscoverPagePane(
     onBack: () -> Unit,
     onOpenQrScan: () -> Unit,
 ) {
-    val settings by host.settings.collectAsState()
-    val localEndpoints by host.localEndpointsFlow.collectAsState()
-    val waitingForPairing by host.waitingForPairing.collectAsState()
+    val settings by host.settings.collectAsStateWithLifecycle()
+    val localEndpoints by host.localEndpointsFlow.collectAsStateWithLifecycle()
+    val waitingForPairing by host.waitingForPairing.collectAsStateWithLifecycle()
     var invalidTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(invalidTick) {
         if (invalidTick > 0) host.showNotice(copy.invalidAddressError)
@@ -832,14 +832,14 @@ private fun SettingsPagePane(
     onOpenSection: (String) -> Unit,
     onOpenPeerInfo: (PeerStatus) -> Unit,
 ) {
-    val settings by host.settings.collectAsState()
-    val localEndpoints by host.localEndpointsFlow.collectAsState()
-    val transfers by host.transfers.collectAsState()
+    val settings by host.settings.collectAsStateWithLifecycle()
+    val localEndpoints by host.localEndpointsFlow.collectAsStateWithLifecycle()
+    val transfers by host.transfers.collectAsStateWithLifecycle()
     val pendingReceives =
         remember(transfers) {
             transfers.filter { it.direction == Direction.RECEIVE && it.status == TransferStatus.RECONNECTING }
         }
-    val stagingBytes by host.stagingBytesFlow.collectAsState()
+    val stagingBytes by host.stagingBytesFlow.collectAsStateWithLifecycle()
     SettingsScreen(
         section = page.removePrefix(Page.SECTION_PREFIX).takeIf { page.startsWith(Page.SECTION_PREFIX) },
         wide = wide,

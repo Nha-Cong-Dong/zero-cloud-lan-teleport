@@ -548,7 +548,8 @@ def _on_offer(self: TransferEngine, peer: _Peer, msg: Offer, now: float) -> None
         if t.phase is _Phase.RUNNING and t.created:
             self._send(peer, t.make_accept())
             if (
-                not t.delta_pending
+                not t.stream_mode
+                and not t.delta_pending
                 and not t.sent_resume
                 and not t.want_resume
                 and t.resume_at is None

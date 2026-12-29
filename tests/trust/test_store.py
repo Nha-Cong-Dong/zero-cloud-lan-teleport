@@ -743,7 +743,10 @@ def test_save_uses_tmp_then_replace(cfg, peer, monkeypatch):
 
     monkeypatch.setattr(os, "replace", spy_replace)
     TrustStore.load(cfg).add(peer, "PC", now=NOW)
-    assert ("trusted.json.tmp", "trusted.json") in seen
+    assert any(
+        src.startswith("trusted.json.") and src.endswith(".tmp") and dst == "trusted.json"
+        for src, dst in seen
+    )
 
 
 def test_stores_on_same_dir_see_each_others_saved_changes(cfg, peer):

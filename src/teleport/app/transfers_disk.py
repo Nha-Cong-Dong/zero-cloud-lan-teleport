@@ -474,6 +474,10 @@ async def _lane_op(
                 elif device_id in self._device_receive_dirs:
                     dest_path = Path(self._device_receive_dirs[device_id])
                 if dest_path is not None:
+                    same_root = False
+                    with contextlib.suppress(OSError):
+                        same_root = dest_path.resolve() == rd.root.resolve()
+                if dest_path is not None and not same_root:
                     sub_dir = (rd.root / lane.subfolder) if lane.subfolder else None
                     deliver = functools.partial(
                         _deliver_routed_and_prune,
@@ -637,6 +641,10 @@ async def _lane_finalize_batch(self: TransferManager, lane: _DiskLane, actions: 
             elif device_id in self._device_receive_dirs:
                 dest_path = Path(self._device_receive_dirs[device_id])
             if dest_path is not None:
+                same_root = False
+                with contextlib.suppress(OSError):
+                    same_root = dest_path.resolve() == rd.root.resolve()
+            if dest_path is not None and not same_root:
                 sub_dir = (rd.root / lane.subfolder) if lane.subfolder else None
                 deliver = functools.partial(
                     _deliver_routed_and_prune,

@@ -860,6 +860,30 @@ class _AlbumGridTile(QWidget):
             painter.end()
 
 
+class _PreviewLoadBridge(QObject):
+    """Cầu nối nhận ảnh xem nhanh đã giải mã trên `QThreadPool` về luồng Qt chính."""
+
+    loaded = Signal(int, QImage)
+
+
+class _PreviewLoadTask(QRunnable):
+    """Tác vụ nền giải mã ảnh lớn hoặc khung hình video cho `QuickPreviewDialog`."""
+
+    def __init__(self, bridge: _PreviewLoadBridge, gen: int, path: Path) -> None:
+        super().__init__()
+        self.setAutoDelete(True)
+        self._bridge_ref = weakref.ref(bridge)
+        self._gen = gen
+        self._path = path
+
+    def run(self) -> None:
+        img = QuickPreviewDialog._decode_source_image(self._path)
+        bridge = self._bridge_ref()
+        if bridge is not None:
+            with contextlib.suppress(RuntimeError):
+                bridge.loaded.emit(self._gen, img)
+
+
 class QuickPreviewDialog(QDialog):
     """Cửa sổ xem trước ảnh nhanh theo phong cách Photos (xoay, sao chép, trượt zoom, chuyển ảnh)."""
 
@@ -895,7 +919,12 @@ class QuickPreviewDialog(QDialog):
         self._own_thumbs = thumbs is None
         self._thumbs = thumbs if thumbs is not None else ThumbnailLoader(self)
         self._grid_tiles: list[_AlbumGridTile] = []
-        self._source = self._load_source(self._path) if is_visual_media(self._path) else QPixmap()
+        self._load_gen: int = 0
+        self._preview_pool = QThreadPool.globalInstance()
+        self._preview_bridge = _PreviewLoadBridge(self)
+        self._preview_bridge.loaded.connect(self._on_async_source_loaded)
+        self._source = QPixmap()
+        self._request_source(self._path)
         self._rotation: int = 0
         self._zoom: float = 1.0
         self._pan_origin: QPoint | None = None
@@ -1160,10 +1189,15 @@ class QuickPreviewDialog(QDialog):
         return self._zoom
 
     @staticmethod
-    def _load_source(path: Path) -> QPixmap:
+    def _decode_source_image(path: Path) -> QImage:
         if is_video_thumbnailable(path):
             img = _decode_video_thumbnail(path, 960)
-            return QPixmap.fromImage(img) if img is not None and not img.isNull() else QPixmap()
+            return img if img is not None and not img.isNull() else QImage()
+        try:
+            if path.stat().st_size > THUMB_MAX_FILE_BYTES:
+                return QImage()
+        except OSError:
+            return QImage()
         reader = QImageReader(os.fspath(path))
         reader.setAutoTransform(True)
         sz = reader.size()
@@ -1173,9 +1207,41 @@ class QuickPreviewDialog(QDialog):
             if scaled.isValid():
                 reader.setScaledSize(scaled)
         img = reader.read()
-        if img.isNull():
-            return QPixmap()
-        return QPixmap.fromImage(img)
+        return img if not img.isNull() else QImage()
+
+    @staticmethod
+    def _load_source(path: Path) -> QPixmap:
+        img = QuickPreviewDialog._decode_source_image(path)
+        return QPixmap.fromImage(img) if not img.isNull() else QPixmap()
+
+    def _request_source(self, path: Path) -> None:
+        self._load_gen += 1
+        gen = self._load_gen
+        if not is_visual_media(path):
+            self._source = QPixmap()
+            return
+        # Video (COM Win32) và ảnh lớn (> 2 MiB) luôn giải mã ngoài luồng Qt chính.
+        use_async = is_video_thumbnailable(path)
+        if not use_async:
+            try:
+                use_async = path.stat().st_size > 2 * 1024 * 1024
+            except OSError:
+                self._source = QPixmap()
+                return
+        if not use_async:
+            self._source = self._load_source(path)
+            return
+        cached = self._thumbs.cached(path)
+        self._source = cached if cached is not None and not cached.isNull() else QPixmap()
+        task = _PreviewLoadTask(self._preview_bridge, gen, path)
+        self._preview_pool.start(task)
+
+    def _on_async_source_loaded(self, gen: int, img: QImage) -> None:
+        if gen != self._load_gen:
+            return
+        self._source = QPixmap.fromImage(img) if not img.isNull() else QPixmap()
+        if self._ready and self.view_stack.currentIndex() == 0:
+            self._sync_current_image()
 
     def _refresh_tool_icons(self) -> None:
         tok = theme.tokens_for(self)
@@ -1377,7 +1443,7 @@ class QuickPreviewDialog(QDialog):
             if vis:
                 self._index = vis[0]
                 self._path = self._paths[self._index]
-        self._source = self._load_source(self._path) if is_visual_media(self._path) else QPixmap()
+        self._request_source(self._path)
         self._rotation = 0
         self._zoom = 1.0
         self._grid_built = False
@@ -1424,7 +1490,7 @@ class QuickPreviewDialog(QDialog):
             return
         self._index = idx
         self._path = target
-        self._source = self._load_source(self._path)
+        self._request_source(self._path)
         self._rotation = 0
         self._zoom = 1.0
         self._set_grid_mode(False)
@@ -1464,7 +1530,7 @@ class QuickPreviewDialog(QDialog):
                 if vis:
                     self._index = vis[0]
                     self._path = self._paths[self._index]
-                    self._source = self._load_source(self._path)
+                    self._request_source(self._path)
             self.reveal_button.setVisible(self._on_reveal is not None)
             self.open_button.setVisible(self._on_open is not None)
             self.delete_button.setVisible(self._on_delete is not None)
@@ -1586,7 +1652,7 @@ class QuickPreviewDialog(QDialog):
             return False
         self._index = index
         self._path = self._paths[index]
-        self._source = self._load_source(self._path)
+        self._request_source(self._path)
         self._rotation = 0
         self._zoom = 1.0
         self._pan_origin = None

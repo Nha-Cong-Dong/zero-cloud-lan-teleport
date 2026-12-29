@@ -1,0 +1,4 @@
+ZCL Teleport Android 2.6.1:
+- Security and reliability fixes across Web Guest server (auth guard hardening, path sanitization, upload lifecycle cleanup) and transfer state handling.
+- Improved NSD mDNS re-registration stability, thumbnail cache bounds, off-main-thread SAF/media I/O, and lifecycle-aware Compose state collection.
+- Unified VI/EN UI copy strings and synchronized shared Web UI assets.

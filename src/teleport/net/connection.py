@@ -703,7 +703,9 @@ class Connection:
                         on_bytes(n)
                     written = True
                     if immutable_src is not None:
-                        chunk = immutable_src if (start == 0 and end == total) else immutable_src[start:end]
+                        chunk: bytes | memoryview = (
+                            immutable_src if (start == 0 and end == total) else view[start:end]
+                        )
                     else:
                         chunk = bytes(view[start:end])  # chép: không giữ buffer của bên gọi
                     self._put(chunk)
@@ -725,7 +727,7 @@ class Connection:
             if self._closed:
                 raise ConnectionLostError("kết nối đã đóng trong lúc gửi")
 
-    def _put(self, chunk: bytes) -> None:
+    def _put(self, chunk: bytes | memoryview) -> None:
         """Kiểm đóng (xem `write_block`) rồi đưa `chunk` xuống writer, không chờ."""
         if self._closed:
             raise ConnectionLostError("kết nối đã đóng")
@@ -853,7 +855,7 @@ class Connection:
         *,
         file_sizes: Sequence[int],
         idle_timeout: float | None = None,
-    ) -> tuple[StreamBlockHeader, bytearray] | None:
+    ) -> tuple[StreamBlockHeader, bytes | bytearray] | None:
         """Đọc một khung khối `0x04` trên luồng bền vững `DataStreamOpen`."""
         self._require_data("read_stream_block")
         sizes: Sequence[int]
@@ -887,7 +889,7 @@ class Connection:
                 log.debug("%r: giải nén khối zstd sai, cắt", self)
                 self._abort()
                 raise
-            return header, bytearray(plain)
+            return header, plain
         return header, payload
 
     async def _read_checked_block(

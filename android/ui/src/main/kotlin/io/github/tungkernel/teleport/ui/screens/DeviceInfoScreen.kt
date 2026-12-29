@@ -28,6 +28,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +76,8 @@ import io.github.tungkernel.teleport.ui.formatSafTreeLabel
 import io.github.tungkernel.teleport.ui.presenceLine
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.Locale
 
@@ -104,6 +107,7 @@ fun DeviceInfoScreen(
     onToggleClipboardSync: (Boolean) -> Unit = {},
     onSelectPeerFolder: (Uri?) -> Unit = {},
     onOpenExportedFile: (ExportedFile) -> Unit = {},
+    onShareExportedFile: (ExportedFile) -> Unit = onOpenExportedFile,
     onDeleteTransferItem: (String, Int, String?) -> Unit = { _, _, _ -> },
     onReconnect: () -> Unit,
     onConnectByIp: (ip: String, port: Int) -> Unit,
@@ -136,7 +140,8 @@ fun DeviceInfoScreen(
         onToggleClipboardSync = onToggleClipboardSync,
         onChoosePeerFolder = { folderLauncher.launch(null) },
         onResetPeerFolder = { onSelectPeerFolder(null) },
-        onOpenExportedFile = onOpenExportedFile, onDeleteTransferItem = onDeleteTransferItem,
+        onOpenExportedFile = onOpenExportedFile, onShareExportedFile = onShareExportedFile,
+        onDeleteTransferItem = onDeleteTransferItem,
         onReconnect = onReconnect,
         onCopyFingerprint = copyFingerprint, onOpenConnectIp = { showConnectIp = true },
         onRequestClearHistory = { confirmClearHistory = true },
@@ -181,6 +186,7 @@ private fun DeviceInfoContent(
     onChoosePeerFolder: () -> Unit,
     onResetPeerFolder: () -> Unit,
     onOpenExportedFile: (ExportedFile) -> Unit,
+    onShareExportedFile: (ExportedFile) -> Unit,
     onDeleteTransferItem: (String, Int, String?) -> Unit,
     onReconnect: () -> Unit,
     onCopyFingerprint: () -> Unit,
@@ -225,6 +231,7 @@ private fun DeviceInfoContent(
                 messages = peerMessages,
                 copy = copy,
                 onOpenExportedFile = onOpenExportedFile,
+                onShareExportedFile = onShareExportedFile,
                 onDeleteTransferItem = onDeleteTransferItem,
             )
             Spacer(Modifier.height(20.dp))
@@ -559,31 +566,33 @@ private fun SharedMediaSection(
     messages: List<ChatEntry>,
     copy: UiCopy,
     onOpenExportedFile: (ExportedFile) -> Unit,
+    onShareExportedFile: (ExportedFile) -> Unit,
     onDeleteTransferItem: (String, Int, String?) -> Unit,
 ) {
     val context = LocalContext.current
-    val isEn = copy.settingsTitle == "Settings"
     var selectedTab by remember { mutableIntStateOf(SHARED_TAB_PHOTOS) }
-    val photos = remember(transfers) { collectSharedPhotos(context, transfers) }
+    var photos by remember { mutableStateOf<List<SharedPhotoEntry>>(emptyList()) }
+    LaunchedEffect(context, transfers) {
+        photos = withContext(Dispatchers.IO) { collectSharedPhotos(context, transfers) }
+    }
     val docs = remember(transfers) { collectSharedDocs(transfers) }
     val links = remember(messages) { collectSharedLinks(messages) }
     val tabs =
-        if (isEn) {
-            listOf(SHARED_TAB_PHOTOS to "Photos", SHARED_TAB_FILES to "Files", SHARED_TAB_LINKS to "Links")
-        } else {
-            listOf(SHARED_TAB_PHOTOS to "Ảnh", SHARED_TAB_FILES to "File", SHARED_TAB_LINKS to "Liên kết")
-        }
+        listOf(
+            SHARED_TAB_PHOTOS to copy.sharedTabPhotos,
+            SHARED_TAB_FILES to copy.sharedTabFiles,
+            SHARED_TAB_LINKS to copy.sharedTabLinks,
+        )
     var previewPhotoIndex by remember { mutableStateOf<Int?>(null) }
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SectionHeader(text = if (isEn) "Shared media & files" else "Ảnh & file đã chia sẻ")
+        SectionHeader(text = copy.sharedMediaSectionTitle)
         SegmentedControl(options = tabs, selected = selectedTab, onSelect = { selectedTab = it })
         when (selectedTab) {
             SHARED_TAB_PHOTOS ->
-                SharedPhotosStrip(photos = photos, isEn = isEn, onClickPhoto = { previewPhotoIndex = it })
+                SharedPhotosStrip(photos = photos, copy = copy, onClickPhoto = { previewPhotoIndex = it })
             SHARED_TAB_FILES ->
                 SharedDocsList(
                     docs = docs,
-                    isEn = isEn,
                     copy = copy,
                     onOpenExportedFile = onOpenExportedFile,
                     onDeleteDoc = { doc ->
@@ -591,7 +600,7 @@ private fun SharedMediaSection(
                     },
                 )
             else ->
-                SharedLinksList(links = links, isEn = isEn)
+                SharedLinksList(links = links, copy = copy)
         }
     }
     previewPhotoIndex?.let { startIdx ->
@@ -601,6 +610,7 @@ private fun SharedMediaSection(
             copy = copy,
             onDismiss = { previewPhotoIndex = null },
             onOpenExportedFile = onOpenExportedFile,
+            onShareExportedFile = onShareExportedFile,
             onDeletePhoto = { item ->
                 onDeleteTransferItem(item.transferId, item.indexInTransfer, item.uriString)
                 if (photos.size <= 1) previewPhotoIndex = null
@@ -659,10 +669,11 @@ private fun SharedPhotosPreviewHost(
     copy: UiCopy,
     onDismiss: () -> Unit,
     onOpenExportedFile: (ExportedFile) -> Unit,
+    onShareExportedFile: (ExportedFile) -> Unit,
     onDeletePhoto: (PreviewImageItem) -> Unit,
 ) {
     if (photos.isEmpty()) {
-        onDismiss()
+        androidx.compose.runtime.LaunchedEffect(Unit) { onDismiss() }
         return
     }
     val galleryItems =
@@ -683,7 +694,7 @@ private fun SharedPhotosPreviewHost(
         copy = copy,
         onDismiss = onDismiss,
         onOpenExternal = { item -> item.exported?.let(onOpenExportedFile) },
-        onShare = { item -> item.exported?.let(onOpenExportedFile) },
+        onShare = { item -> item.exported?.let(onShareExportedFile) },
         onDelete = onDeletePhoto,
     )
 }
@@ -711,13 +722,13 @@ private fun monthHeadingLabel(
 @Composable
 private fun SharedPhotosStrip(
     photos: List<SharedPhotoEntry>,
-    isEn: Boolean,
+    copy: UiCopy,
     onClickPhoto: (Int) -> Unit,
 ) {
     val t = Teleport.tokens
     if (photos.isEmpty()) {
         ToneText(
-            text = if (isEn) "No shared photos yet." else "Chưa có ảnh nào được chia sẻ.",
+            text = copy.noSharedPhotosHint,
             tone = Tone.MUTED,
             style = MaterialTheme.typography.bodySmall,
         )
@@ -725,8 +736,8 @@ private fun SharedPhotosStrip(
     }
     val indexed = remember(photos) { photos.mapIndexed { idx, entry -> idx to entry } }
     val grouped =
-        remember(indexed, isEn) {
-            indexed.groupBy { monthHeadingLabel(it.second.timestampMs, isEn) }
+        remember(indexed, copy.isEnglish) {
+            indexed.groupBy { monthHeadingLabel(it.second.timestampMs, copy.isEnglish) }
         }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for ((label, itemsInMonth) in grouped) {
@@ -774,7 +785,6 @@ private fun SharedPhotosStrip(
 @Composable
 private fun SharedDocsList(
     docs: List<SharedDocEntry>,
-    isEn: Boolean,
     copy: UiCopy,
     onOpenExportedFile: (ExportedFile) -> Unit,
     onDeleteDoc: (SharedDocEntry) -> Unit,
@@ -782,7 +792,7 @@ private fun SharedDocsList(
     val t = Teleport.tokens
     if (docs.isEmpty()) {
         ToneText(
-            text = if (isEn) "No shared files yet." else "Chưa có file nào được chia sẻ.",
+            text = copy.noSharedFilesHint,
             tone = Tone.MUTED,
             style = MaterialTheme.typography.bodySmall,
         )
@@ -815,12 +825,12 @@ private fun SharedDocsList(
 @Composable
 private fun SharedLinksList(
     links: List<String>,
-    isEn: Boolean,
+    copy: UiCopy,
 ) {
     val context = LocalContext.current
     if (links.isEmpty()) {
         ToneText(
-            text = if (isEn) "No shared links yet." else "Chưa có liên kết nào.",
+            text = copy.noSharedLinksHint,
             tone = Tone.MUTED,
             style = MaterialTheme.typography.bodySmall,
         )

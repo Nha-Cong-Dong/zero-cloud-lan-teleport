@@ -83,7 +83,7 @@ CODE_TEXT_EXTENSIONS: frozenset[str] = frozenset(
     }
 )
 VIDEO_EXTENSIONS: frozenset[str] = frozenset(
-    {".mp4", ".mkv", ".mov", ".avi", ".webm", ".wmv", ".m4v", ".flv", ".mpg", ".mpeg", ".3gp", ".ts"}
+    {".mp4", ".mkv", ".mov", ".avi", ".webm", ".wmv", ".m4v", ".flv", ".mpg", ".mpeg", ".3gp"}
 )
 IMAGE_EXTENSIONS: frozenset[str] = frozenset(
     {
@@ -248,13 +248,17 @@ def _decode_bytes(raw: bytes) -> str:
 
 def _safe_read_zip_member(zf: zipfile.ZipFile, member: str, budget: list[int]) -> bytes:
     info = zf.getinfo(member)
-    if info.file_size > MAX_XML_UNCOMPRESSED_BYTES or info.file_size > budget[0]:
+    limit = min(MAX_XML_UNCOMPRESSED_BYTES, budget[0])
+    if limit <= 0 or info.file_size > limit:
         raise ValueError("xml_too_large")
-    data = zf.read(info)
-    if len(data) > MAX_XML_UNCOMPRESSED_BYTES or len(data) > budget[0]:
+    with zf.open(info) as zfh:
+        data = zfh.read(limit + 1)
+    if len(data) > limit:
         raise ValueError("xml_too_large")
     budget[0] -= len(data)
-    if b"<!ENTITY" in data or b"<!entity" in data:
+    # Loại byte null để chặn cả <!ENTITY / <!DOCTYPE ở XML mã hóa UTF-16LE/BE.
+    folded = data.replace(b"\x00", b"").lower()
+    if b"<!entity" in folded or b"<!doctype" in folded:
         raise ValueError("xml_entity_blocked")
     return data
 
@@ -527,6 +531,8 @@ def parse_document_preview(name: str, data: bytes) -> DocumentPreview:
     """Giải mã dữ liệu tài liệu từ `bytes` sang `DocumentPreview` thuần bộ nhớ."""
     file_kind = classify_file_kind(name)
     ext = _ext_of(name)
+    if ext in (".docx", ".xlsx", ".xlsm", ".pptx") and len(data) > MAX_PREVIEW_FILE_BYTES:
+        return DocumentPreview("unsupported", name, file_kind, error="file_too_large")
     if ext == ".docx":
         return _parse_docx_bytes(name, data)
     if ext in (".xlsx", ".xlsm"):

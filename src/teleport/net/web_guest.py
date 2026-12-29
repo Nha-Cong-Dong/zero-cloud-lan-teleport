@@ -46,6 +46,12 @@ from teleport.net.web_guest_types import (
     _HOST_CACHE_CHUNK as _HOST_CACHE_CHUNK,
 )
 from teleport.net.web_guest_types import (
+    _MAX_CONCURRENT_CLIENTS as _MAX_CONCURRENT_CLIENTS,
+)
+from teleport.net.web_guest_types import (
+    _MAX_HTTP_HEADER_BYTES as _MAX_HTTP_HEADER_BYTES,
+)
+from teleport.net.web_guest_types import (
     _MAX_HUB_JSON_BYTES as _MAX_HUB_JSON_BYTES,
 )
 from teleport.net.web_guest_types import (
@@ -137,6 +143,9 @@ from teleport.net.web_guest_types import (
 )
 from teleport.net.web_guest_types import (
     _HostChunkCache as _HostChunkCache,
+)
+from teleport.net.web_guest_types import (
+    _safe_dir_size as _safe_dir_size,
 )
 from teleport.net.web_hub import WebHubState
 
@@ -487,11 +496,7 @@ class WebGuestHttpServer:
             size = precomputed_size if precomputed_size is not None else path.stat().st_size
         elif path.is_dir():
             is_dir = True
-            size = (
-                precomputed_size
-                if precomputed_size is not None
-                else sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
-            )
+            size = precomputed_size if precomputed_size is not None else _safe_dir_size(path)
         else:
             raise FileNotFoundError(f"Tệp hoặc thư mục không tồn tại: {path}")
 
@@ -518,9 +523,7 @@ class WebGuestHttpServer:
     ) -> str:
         """Phiên bản bất đồng bộ: tính tổng dung lượng thư mục ngoài event loop."""
         if path.is_dir():
-            size = await asyncio.to_thread(
-                lambda: sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
-            )
+            size = await asyncio.to_thread(_safe_dir_size, path)
             return self.add_shared_file(path, peer_id=peer_id, precomputed_size=size, batch_id=batch_id)
         return self.add_shared_file(path, peer_id=peer_id, batch_id=batch_id)
 
@@ -588,7 +591,7 @@ class WebGuestHttpServer:
         self._port = sockets[0].getsockname()[1]
         self._last_activity = time.monotonic()
         self._watchdog_task = asyncio.create_task(self._watchdog_loop())
-        log.info("Máy chủ Web khách đã mở trên %s:%d (token=%s)", host, self._port, self.token)
+        log.info("Máy chủ Web khách đã mở trên %s:%d", host, self._port)
         return self._port
 
     def push_text(self, text: str, *, peer_id: str | None = None) -> dict[str, Any]:
@@ -797,6 +800,16 @@ class WebGuestHttpServer:
                     transport.abort()
 
     async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if len(self._active_connections) >= _MAX_CONCURRENT_CLIENTS:
+            await self._send_response(
+                writer,
+                503,
+                "text/plain; charset=utf-8",
+                b"Too Many Connections\n",
+                extra_headers={"Connection": "close"},
+            )
+            await self._close_writer(writer)
+            return
         self._active_connections.add(writer)
         peer = writer.get_extra_info("peername")
         if not peer:
@@ -850,12 +863,19 @@ class WebGuestHttpServer:
 
                         headers: dict[str, str] = {}
                         header_count = 0
+                        header_bytes = len(req_line_bytes)
+                        if header_bytes > _MAX_HTTP_HEADER_BYTES:
+                            await self._send_response(
+                                writer, 431, "text/plain", b"Request Header Too Large\n"
+                            )
+                            return
                         while True:
                             line_bytes = await reader.readline()
                             if not line_bytes or line_bytes in (b"\r\n", b"\n"):
                                 break
                             header_count += 1
-                            if header_count > _MAX_HTTP_HEADERS:
+                            header_bytes += len(line_bytes)
+                            if header_count > _MAX_HTTP_HEADERS or header_bytes > _MAX_HTTP_HEADER_BYTES:
                                 await self._send_response(writer, 431, "text/plain", b"Too Many Headers\n")
                                 return
                             line = line_bytes.decode("latin1", errors="replace").strip()

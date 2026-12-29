@@ -29,6 +29,11 @@
   </provides>
 
   <releases>
+    <release version="1.16.1" date="2026-12-29">
+      <description>
+        <p>Đợt rà soát toàn diện và khắc phục 70 điểm lỗi, bảo mật và hiệu năng trên Máy tính, Web Guest/Web Hub, Android và bộ đóng gói: gia cố máy chủ Web Guest và xác thực mã PIN, chống rò rỉ tài nguyên khi đóng phiên, tăng tốc khởi chạy CLI (--version và --help nhanh gấp nhiều lần), tối ưu ghi đĩa nguyên tử và cuộn danh sách tin nhắn, sửa lỗi bố cục/khoảng cách chat và đồng bộ toàn diện tài nguyên Web sang Android.</p>
+      </description>
+    </release>
     <release version="1.16.0" date="2026-12-27">
       <description>
         <p>Bổ sung trình đọc nhanh tài liệu tích hợp trực tiếp trong ứng dụng và trình duyệt (Word .docx, Excel .xlsx/.csv, PowerPoint .pptx, văn bản/mã nguồn, xem PDF trực tiếp) không cần cài phần mềm ngoài, ảnh thu nhỏ video kèm biểu tượng phát, biểu tượng nét đơn phân loại tệp (W, X, P, PDF, &lt;/&gt;, TXT), hộp thoại danh sách tệp thống nhất giữa trò chuyện trực tiếp và Chia sẻ qua trình duyệt, cùng lưới ảnh/video không viền đồng bộ trên WebGuestPage và Android.</p>

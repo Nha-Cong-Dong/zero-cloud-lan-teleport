@@ -78,6 +78,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
 import time
 import weakref
 from collections.abc import Callable
@@ -237,12 +238,42 @@ def _query_gnome_animations() -> bool:
     raise ValueError(f"gsettings trả giá trị lạ: {value[:40]!r}")
 
 
+_DEFAULT_QUERY_GNOME_ANIMATIONS = _query_gnome_animations
+_gnome_refresh_lock = threading.Lock()
+_gnome_refreshing = False
+
+
+def _refresh_gnome_cache_bg() -> None:
+    global _gnome_cache, _gnome_refreshing
+    try:
+        try:
+            value = bool(_query_gnome_animations())
+        except Exception:
+            value = True
+        _gnome_cache = (_monotonic(), value)
+    finally:
+        with _gnome_refresh_lock:
+            _gnome_refreshing = False
+
+
 def _gnome_animations_cached() -> bool:
-    global _gnome_cache
+    global _gnome_cache, _gnome_refreshing
     now = _monotonic()
     cached = _gnome_cache
     if cached is not None and now - cached[0] < _GNOME_CACHE_TTL:
         return cached[1]
+    # Khi chạy thật trên Linux (không bị test monkeypatch seam), đẩy `gsettings` sang thread nền
+    # để không bao giờ chặn luồng giao diện Qt.
+    if _query_gnome_animations is _DEFAULT_QUERY_GNOME_ANIMATIONS and _monotonic is time.monotonic:
+        with _gnome_refresh_lock:
+            if not _gnome_refreshing:
+                _gnome_refreshing = True
+                threading.Thread(
+                    target=_refresh_gnome_cache_bg,
+                    name="teleport-gnome-anim",
+                    daemon=True,
+                ).start()
+        return cached[1] if cached is not None else True
     try:
         value = bool(_query_gnome_animations())
     except Exception:

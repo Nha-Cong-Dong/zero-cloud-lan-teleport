@@ -10,6 +10,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from teleport.net.web_guest_types import (
+    _HTTP_BODY_READ_TIMEOUT,
     _MAX_HUB_JSON_BYTES,
     _MAX_TRACKED_AUTH_IPS,
     KEEP_ALIVE_MAX_REQUESTS,
@@ -158,8 +159,11 @@ async def _handle_post_auth(
         return
 
     try:
-        raw_body = await reader.readexactly(content_length)
-    except asyncio.IncompleteReadError:
+        raw_body = await asyncio.wait_for(
+            reader.readexactly(content_length),
+            timeout=_HTTP_BODY_READ_TIMEOUT,
+        )
+    except (asyncio.IncompleteReadError, TimeoutError):
         await self._send_response(writer, 400, "text/plain", b"Incomplete body\n")
         return
 
@@ -267,9 +271,12 @@ async def _read_json_body(
     if content_length == 0:
         return {}
     try:
-        raw = await reader.readexactly(content_length)
+        raw = await asyncio.wait_for(
+            reader.readexactly(content_length),
+            timeout=_HTTP_BODY_READ_TIMEOUT,
+        )
         data = json.loads(raw.decode("utf-8"))
-    except (asyncio.IncompleteReadError, UnicodeDecodeError, json.JSONDecodeError):
+    except (asyncio.IncompleteReadError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError):
         await self._send_json(writer, 400, {"ok": False, "error": "Invalid JSON"})
         return None
     if not isinstance(data, dict):
@@ -286,23 +293,28 @@ async def _iter_request_body(
     te = headers.get("transfer-encoding", "").lower()
     if "chunked" in te:
         while True:
-            line = await reader.readline()
+            line = await asyncio.wait_for(reader.readline(), timeout=_HTTP_BODY_READ_TIMEOUT)
             if not line:
                 raise asyncio.IncompleteReadError(b"", None)
             hex_part = line.split(b";", 1)[0].strip()
             chunk_len = int(hex_part, 16)
+            if chunk_len < 0:
+                raise ValueError("Invalid chunk size")
             if chunk_len == 0:
-                await reader.readexactly(2)
+                await asyncio.wait_for(reader.readexactly(2), timeout=_HTTP_BODY_READ_TIMEOUT)
                 break
             remaining = chunk_len
             while remaining > 0:
-                part = await reader.read(min(STREAM_CHUNK_SIZE, remaining))
+                part = await asyncio.wait_for(
+                    reader.read(min(STREAM_CHUNK_SIZE, remaining)),
+                    timeout=_HTTP_BODY_READ_TIMEOUT,
+                )
                 if not part:
                     raise asyncio.IncompleteReadError(b"", remaining)
                 remaining -= len(part)
                 self._last_activity = time.monotonic()
                 yield part
-            await reader.readexactly(2)
+            await asyncio.wait_for(reader.readexactly(2), timeout=_HTTP_BODY_READ_TIMEOUT)
         return
 
     content_length = int(headers.get("content-length", "0"))
@@ -310,7 +322,10 @@ async def _iter_request_body(
         raise ValueError("Invalid Content-Length")
     remaining = content_length
     while remaining > 0:
-        part = await reader.read(min(STREAM_CHUNK_SIZE, remaining))
+        part = await asyncio.wait_for(
+            reader.read(min(STREAM_CHUNK_SIZE, remaining)),
+            timeout=_HTTP_BODY_READ_TIMEOUT,
+        )
         if not part:
             raise asyncio.IncompleteReadError(b"", remaining)
         remaining -= len(part)

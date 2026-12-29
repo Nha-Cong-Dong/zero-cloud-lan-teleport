@@ -58,14 +58,23 @@ data class TransferSessionState(
             if (f.entry.size == 0L || f.verified) {
                 f.entry.size
             } else {
-                var sum = 0L
                 val count = f.blockCount
-                for (i in 0 until count) {
-                    if (i in f.bitfield) {
-                        sum += Blocks.blockLength(f.entry.size, i).toLong()
+                if (count == 0) {
+                    0L
+                } else {
+                    val setBlocks = f.bitfield.count()
+                    if (setBlocks == 0) {
+                        0L
+                    } else {
+                        val lastIdx = count - 1
+                        val blockSize = Blocks.BLOCK_SIZE.toLong()
+                        if (lastIdx in f.bitfield) {
+                            (setBlocks - 1).toLong() * blockSize + Blocks.blockLength(f.entry.size, lastIdx).toLong()
+                        } else {
+                            setBlocks.toLong() * blockSize
+                        }
                     }
                 }
-                sum
             }
         }
 
