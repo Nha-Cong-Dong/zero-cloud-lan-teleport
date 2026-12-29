@@ -34,9 +34,7 @@ pyinstaller --noconfirm --clean \
     --onedir \
     --collect-data "teleport" \
     --collect-submodules "zeroconf" \
-    --module-collection-mode "zeroconf:py" \
-    --module-collection-mode "PySide6:py" \
-    --module-collection-mode "shiboken6:py" \
+    --collect-data "zeroconf" \
     --exclude-module "tkinter" \
     --exclude-module "pytest" \
     --exclude-module "PySide6.QtConcurrent" \
