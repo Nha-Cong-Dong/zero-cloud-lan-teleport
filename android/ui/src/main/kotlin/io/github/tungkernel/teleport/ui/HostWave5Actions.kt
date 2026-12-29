@@ -336,6 +336,7 @@ internal suspend fun pushCurrentClipboardToPeer(
 }
 
 private const val MAX_EXTERNAL_RECEIPT_BYTES = 1_048_576
+private const val RECEIPT_READ_BUFFER_BYTES = 8192
 
 internal fun verifyExternalReceiptUri(
     context: Context,
@@ -346,7 +347,7 @@ internal fun verifyExternalReceiptUri(
         runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 val out = java.io.ByteArrayOutputStream()
-                val buf = ByteArray(8192)
+                val buf = ByteArray(RECEIPT_READ_BUFFER_BYTES)
                 var total = 0
                 while (true) {
                     val n = input.read(buf)

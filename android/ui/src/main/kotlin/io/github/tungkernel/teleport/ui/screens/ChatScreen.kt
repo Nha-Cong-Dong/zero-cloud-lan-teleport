@@ -143,6 +143,7 @@ import io.github.tungkernel.teleport.ui.shortenMiddle
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
 import io.github.tungkernel.teleport.ui.transferStatusLine
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -303,43 +304,25 @@ fun ChatScreen(
     var filesSheetSnapshot by remember { mutableStateOf<TransferSnapshot?>(null) }
     var previewImage by remember { mutableStateOf<PreviewImageItem?>(null) }
     val folderLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            if (uri != null) onChangeReceiveFolder(uri)
-        }
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(onChangeReceiveFolder) }
     LaunchedEffect(openSearchRequested) {
-        if (openSearchRequested) {
-            searchOpen = true
-            onConsumeSearch()
-        }
+        if (openSearchRequested) searchOpen = true.also { onConsumeSearch() }
     }
     ChatScreenScaffold(
         peer, displayName, peer.os ?: os, !peer.online && peer.address != null && peer.port != null,
         messages, transfers, sentImageUris, inputText, stagedAttachments, searchOpen, searchQuery,
         settings, copy, modifier, onBack,
-        onToggleSearch = {
-            searchOpen = !searchOpen
-            if (!searchOpen) searchQuery = ""
-        },
+        onToggleSearch = { searchOpen = (!searchOpen).also { if (!it) searchQuery = "" } },
         onSearchQueryChange = { searchQuery = it },
         onCloseSearch = { searchOpen = false.also { searchQuery = "" } },
         onInputChange = { inputText = it },
         onSendAction = {
-            val result = flushComposerBatch(stagedAttachments, inputText, onSendUris, onSendTreeUri, onSendChat)
-            stagedAttachments = result.first
-            inputText = result.second
+            val res = flushComposerBatch(stagedAttachments, inputText, onSendUris, onSendTreeUri, onSendChat)
+            stagedAttachments = res.first
+            inputText = res.second
         },
-        onStageUris = { uris, img ->
-            val currentExisting = stagedAttachments.mapTo(mutableSetOf()) { it.uri.toString() }
-            val newUris = uris.filter { currentExisting.add(it.toString()) }
-            if (newUris.isNotEmpty()) {
-                stagingScope.launch {
-                    val additions =
-                        withContext(Dispatchers.IO) {
-                            newUris.map { resolveStagedAttachment(context, it, forceImage = img) }
-                        }
-                    stagedAttachments = mergeStagedUris(stagedAttachments, additions)
-                }
-            }
+        onStageUris = { u, img ->
+            stageUrisAsync(stagingScope, context, stagedAttachments, u, img) { stagedAttachments = it }
         },
         onRemoveStaged = { target -> stagedAttachments = stagedAttachments.filterNot { it.uri == target } },
         onStageTreeUri = { uri -> stagedAttachments = appendStagedTree(stagedAttachments, uri) },
@@ -361,6 +344,26 @@ fun ChatScreen(
         onDismissConnectIp = { showConnectIp = false },
         onOpenExportedFile, onShareExportedFile, onDeleteTransferItem, onConnectByIp, onInvalidAddress,
     )
+}
+
+private fun stageUrisAsync(
+    scope: CoroutineScope,
+    context: Context,
+    current: List<StagedAttachment>,
+    uris: List<Uri>,
+    forceImage: Boolean,
+    onMerged: (List<StagedAttachment>) -> Unit,
+) {
+    val existing = current.mapTo(mutableSetOf()) { it.uri.toString() }
+    val newUris = uris.filter { existing.add(it.toString()) }
+    if (newUris.isEmpty()) return
+    scope.launch {
+        val additions =
+            withContext(Dispatchers.IO) {
+                newUris.map { resolveStagedAttachment(context, it, forceImage = forceImage) }
+            }
+        onMerged(mergeStagedUris(current, additions))
+    }
 }
 
 private fun flushComposerBatch(
@@ -2648,19 +2651,53 @@ private fun rememberChatAttachLaunchers(
     onCameraError: () -> Unit,
     onCameraPermissionDenied: () -> Unit,
 ): ChatAttachLaunchers {
+    val launchCamera =
+        rememberCameraCaptureLauncher(
+            onStagePhoto = { uri -> onStageUris(listOf(uri), true) },
+            onCreateCameraTarget = onCreateCameraTarget,
+            onCameraError = onCameraError,
+            onCameraPermissionDenied = onCameraPermissionDenied,
+        )
+    val photoPicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+            if (uris.isNotEmpty()) onStageUris(uris, false)
+        }
+    val filePicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isNotEmpty()) onStageUris(uris, false)
+        }
+    val folderPicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) onStageTreeUri(uri)
+        }
+    return ChatAttachLaunchers(
+        launchCamera = launchCamera,
+        launchPhotos = {
+            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+        },
+        launchFiles = { filePicker.launch(arrayOf("*/*")) },
+        launchFolder = { folderPicker.launch(null) },
+    )
+}
+
+@Composable
+private fun rememberCameraCaptureLauncher(
+    onStagePhoto: (Uri) -> Unit,
+    onCreateCameraTarget: () -> Pair<File, Uri>?,
+    onCameraError: () -> Unit,
+    onCameraPermissionDenied: () -> Unit,
+): () -> Unit {
     val context = LocalContext.current
     var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCameraUri by rememberSaveable { mutableStateOf<String?>(null) }
     val cameraLauncher =
         rememberLauncherForActivityResult(TakePictureWithGrantContract()) { captured ->
-            val path = pendingCameraPath
-            val uriStr = pendingCameraUri
+            val file = pendingCameraPath?.let(::File)
+            val uri = pendingCameraUri?.let(Uri::parse)
             pendingCameraPath = null
             pendingCameraUri = null
-            val file = path?.let(::File)
-            val uri = uriStr?.let(Uri::parse)
             if (captured && file != null && uri != null && file.isFile && file.length() > 0L) {
-                onStageUris(listOf(uri), true)
+                onStagePhoto(uri)
             } else if (file != null) {
                 runCatching { file.delete() }
             }
@@ -2680,35 +2717,16 @@ private fun rememberChatAttachLaunchers(
             }
         }
     }
-    val cameraPermissionLauncher =
+    val permissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) startCameraCapture() else onCameraPermissionDenied()
         }
-    val photoPicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
-            if (uris.isNotEmpty()) onStageUris(uris, false)
-        }
-    val filePicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-            if (uris.isNotEmpty()) onStageUris(uris, false)
-        }
-    val folderPicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            if (uri != null) onStageTreeUri(uri)
-        }
-    return ChatAttachLaunchers(
-        launchCamera = {
-            val hasPerm =
-                ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                    PackageManager.PERMISSION_GRANTED
-            if (hasPerm) startCameraCapture() else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        },
-        launchPhotos = {
-            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-        },
-        launchFiles = { filePicker.launch(arrayOf("*/*")) },
-        launchFolder = { folderPicker.launch(null) },
-    )
+    return {
+        val hasPerm =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        if (hasPerm) startCameraCapture() else permissionLauncher.launch(Manifest.permission.CAMERA)
+    }
 }
 
 @Composable

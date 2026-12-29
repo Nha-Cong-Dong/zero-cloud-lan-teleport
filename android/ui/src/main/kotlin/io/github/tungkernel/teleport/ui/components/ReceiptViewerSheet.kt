@@ -82,49 +82,65 @@ fun ReceiptViewerSheet(
         containerColor = t.surfaceRaised,
         contentColor = t.text,
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = copy.receiptsTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = t.text,
-                    modifier = Modifier.weight(1f),
-                )
-                SecondaryButton(
-                    text = copy.verifyReceiptFileLabel,
-                    icon = R.drawable.ic_shield_checkmark,
-                    onClick = { filePicker.launch(arrayOf("application/json", "*/*")) },
-                )
-            }
-            selectedResult?.let { result ->
-                ReceiptVerificationDetailCard(result = result, language = language, copy = copy)
-                HorizontalDivider(color = t.border)
-            }
-            if (savedReceipts.isEmpty()) {
-                ToneText(text = copy.receiptsEmptyHint, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall)
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    items(savedReceipts, key = { it.file.name }) { item ->
-                        SavedReceiptRow(
-                            item = item,
-                            language = language,
-                            onClick = {
-                                coroutineScope.launch {
-                                    selectedResult = withContext(Dispatchers.IO) { onVerifySaved(item.file) }
-                                }
-                            },
-                        )
-                    }
+        ReceiptViewerSheetContent(
+            savedReceipts = savedReceipts,
+            selectedResult = selectedResult,
+            language = language,
+            copy = copy,
+            onPickExternal = { filePicker.launch(arrayOf("application/json", "*/*")) },
+            onSelectSaved = { file ->
+                coroutineScope.launch {
+                    selectedResult = withContext(Dispatchers.IO) { onVerifySaved(file) }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ReceiptViewerSheetContent(
+    savedReceipts: List<SavedReceiptInfo>,
+    selectedResult: ReceiptVerification?,
+    language: String,
+    copy: UiCopy,
+    onPickExternal: () -> Unit,
+    onSelectSaved: (File) -> Unit,
+) {
+    val t = Teleport.tokens
+    Column(
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = copy.receiptsTitle,
+                style = MaterialTheme.typography.titleMedium,
+                color = t.text,
+                modifier = Modifier.weight(1f),
+            )
+            SecondaryButton(
+                text = copy.verifyReceiptFileLabel,
+                icon = R.drawable.ic_shield_checkmark,
+                onClick = onPickExternal,
+            )
+        }
+        selectedResult?.let { result ->
+            ReceiptVerificationDetailCard(result = result, language = language, copy = copy)
+            HorizontalDivider(color = t.border)
+        }
+        if (savedReceipts.isEmpty()) {
+            ToneText(text = copy.receiptsEmptyHint, tone = Tone.MUTED, style = MaterialTheme.typography.bodySmall)
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(savedReceipts, key = { it.file.name }) { item ->
+                    SavedReceiptRow(item = item, language = language, onClick = { onSelectSaved(item.file) })
                 }
             }
-            Spacer(Modifier.height(12.dp))
         }
+        Spacer(Modifier.height(12.dp))
     }
 }
 
