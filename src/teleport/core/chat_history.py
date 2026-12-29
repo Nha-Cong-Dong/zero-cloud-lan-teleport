@@ -227,7 +227,7 @@ def decode_chat_history(data: bytes) -> list[ChatMessageEntry]:
         raise ChatHistoryError("chat_history.json vượt trần kích thước")
     try:
         obj = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as e:
         raise ChatHistoryError("chat_history.json không phải JSON hợp lệ") from e
     if not isinstance(obj, dict) or obj.get("version") != CHAT_HISTORY_VERSION:
         raise ChatHistoryError("phiên bản chat_history.json không hỗ trợ")

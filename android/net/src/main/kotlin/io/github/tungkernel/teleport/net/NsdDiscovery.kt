@@ -16,6 +16,8 @@ import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
+private const val MAX_RESOLVE_QUEUE = 64
+
 /** Tầng khám phá thiết bị LAN qua mDNS/DNS-SD. */
 interface DiscoveryService {
     fun startAdvertising(
@@ -96,6 +98,8 @@ class AndroidNsdDiscovery(
 
     private var multicastLock: WifiManager.MulticastLock? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
+    private var unregisteringListener: NsdManager.RegistrationListener? = null
+    private var pendingAdvertiseInfo: NsdServiceInfo? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
     private var serviceInfoCallbacks = LinkedHashMap<String, Any>()
     private var peersCallback: ((List<DiscoveredDevice>) -> Unit)? = null
@@ -110,16 +114,6 @@ class AndroidNsdDiscovery(
         port: Int,
         stealth: Boolean,
     ) {
-        val oldReg: NsdManager.RegistrationListener?
-        synchronized(lock) {
-            selfDeviceId = deviceId
-            oldReg = registrationListener
-            registrationListener = null
-            advertising = false
-        }
-        if (oldReg != null) {
-            runCatching { nsdManager.unregisterService(oldReg) }
-        }
         val txt = Discovery.buildTxt(deviceId = deviceId, name = deviceName, os = ANDROID_OS, stealth = stealth)
         val info =
             NsdServiceInfo().apply {
@@ -130,6 +124,43 @@ class AndroidNsdDiscovery(
                     setAttribute(key, value)
                 }
             }
+        val oldReg: NsdManager.RegistrationListener?
+        synchronized(lock) {
+            selfDeviceId = deviceId
+            oldReg = registrationListener
+            if (oldReg != null) {
+                registrationListener = null
+                advertising = false
+                unregisteringListener = oldReg
+                pendingAdvertiseInfo = info
+            } else if (unregisteringListener != null) {
+                pendingAdvertiseInfo = info
+                return
+            } else {
+                pendingAdvertiseInfo = null
+            }
+        }
+        if (oldReg != null) {
+            runCatching { nsdManager.unregisterService(oldReg) }.onFailure {
+                val pending =
+                    synchronized(lock) {
+                        if (unregisteringListener === oldReg) {
+                            unregisteringListener = null
+                        }
+                        val next = pendingAdvertiseInfo
+                        pendingAdvertiseInfo = null
+                        next
+                    }
+                if (pending != null) {
+                    registerServiceNow(pending)
+                }
+            }
+            return
+        }
+        registerServiceNow(info)
+    }
+
+    private fun registerServiceNow(info: NsdServiceInfo) {
         val regListener =
             object : NsdManager.RegistrationListener {
                 override fun onServiceRegistered(serviceInfo: NsdServiceInfo) = Unit
@@ -137,14 +168,25 @@ class AndroidNsdDiscovery(
                 override fun onRegistrationFailed(
                     serviceInfo: NsdServiceInfo,
                     errorCode: Int,
-                ) = Unit
+                ) {
+                    synchronized(lock) {
+                        if (registrationListener === this) {
+                            registrationListener = null
+                            advertising = false
+                        }
+                    }
+                }
 
-                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) = Unit
+                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
+                    flushPendingAdvertise(this)
+                }
 
                 override fun onUnregistrationFailed(
                     serviceInfo: NsdServiceInfo,
                     errorCode: Int,
-                ) = Unit
+                ) {
+                    flushPendingAdvertise(this)
+                }
             }
         synchronized(lock) {
             registrationListener = regListener
@@ -162,18 +204,43 @@ class AndroidNsdDiscovery(
         }
     }
 
+    private fun flushPendingAdvertise(listener: NsdManager.RegistrationListener) {
+        val next =
+            synchronized(lock) {
+                if (unregisteringListener === listener) {
+                    unregisteringListener = null
+                }
+                val pending = pendingAdvertiseInfo
+                pendingAdvertiseInfo = null
+                pending
+            }
+        if (next != null) {
+            registerServiceNow(next)
+        }
+    }
+
     override fun stopAdvertising() {
         val reg: NsdManager.RegistrationListener?
         synchronized(lock) {
+            pendingAdvertiseInfo = null
             if (!advertising && registrationListener == null) {
                 return
             }
             advertising = false
             reg = registrationListener
             registrationListener = null
+            if (reg != null) {
+                unregisteringListener = reg
+            }
         }
         if (reg != null) {
-            runCatching { nsdManager.unregisterService(reg) }
+            runCatching { nsdManager.unregisterService(reg) }.onFailure {
+                synchronized(lock) {
+                    if (unregisteringListener === reg) {
+                        unregisteringListener = null
+                    }
+                }
+            }
         }
     }
 
@@ -336,7 +403,11 @@ class AndroidNsdDiscovery(
                 }
             serviceInfoCallbacks[key] = cb
             val executor = ensureCallbackExecutorLocked()
-            nsdManager.registerServiceInfoCallback(serviceInfo, executor, cb)
+            runCatching {
+                nsdManager.registerServiceInfoCallback(serviceInfo, executor, cb)
+            }.onFailure {
+                serviceInfoCallbacks.remove(key)
+            }
         }
     }
 
@@ -352,6 +423,9 @@ class AndroidNsdDiscovery(
         synchronized(lock) {
             if (!scanning) {
                 return
+            }
+            if (resolveQueue.size >= MAX_RESOLVE_QUEUE) {
+                resolveQueue.removeFirstOrNull()
             }
             resolveQueue.addLast(serviceInfo)
             if (!isResolving) {

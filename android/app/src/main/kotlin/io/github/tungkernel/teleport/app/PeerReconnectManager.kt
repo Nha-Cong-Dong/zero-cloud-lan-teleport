@@ -5,6 +5,7 @@ import io.github.tungkernel.teleport.core.Links
 import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.net.TeleportClient
 import io.github.tungkernel.teleport.trust.TrustStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -83,9 +84,14 @@ internal class PeerReconnectManager(
         }
         val target = resolveTargetEndpoint(deviceId) ?: return true
         val connected =
-            runCatching {
+            try {
                 dialPeer(deviceId, target.first, target.second)
-            }.isSuccess
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
         return !connected
     }
 

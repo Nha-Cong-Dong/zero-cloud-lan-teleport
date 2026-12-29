@@ -55,14 +55,14 @@ jobs:
       - name: Khôi phục appimagetool từ cache
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/appimagetool-x86_64.AppImage
-          key: appimagetool-x86_64-continuous
+          path: ${{ runner.temp }}/appimagetool-1.9.1-x86_64.AppImage
+          key: appimagetool-x86_64-1.9.1
       - name: Build AppImage
         shell: bash
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           SKIP_PIP_INSTALL: "1"
-          APPIMAGETOOL: ${{ runner.temp }}/appimagetool-x86_64.AppImage
+          APPIMAGETOOL: ${{ runner.temp }}/appimagetool-1.9.1-x86_64.AppImage
         run: |
           bash packaging/linux/build-appimage.sh
       - name: Kiểm tra file AppImage đã tạo

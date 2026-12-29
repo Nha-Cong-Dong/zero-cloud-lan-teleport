@@ -522,8 +522,10 @@ internal class TransferReceiver(
                     finishExportedFileLocked(transfer, session, fileIndex, exported)
                 }
             } catch (e: CancellationException) {
-                val cleanup = failAfterSaving(transfer)
-                cleanup?.let { callbacks.completeCleanup(it) }
+                withContext(NonCancellable) {
+                    val cleanup = failAfterSaving(transfer)
+                    cleanup?.let { callbacks.completeCleanup(it) }
+                }
                 throw e
             } catch (_: Throwable) {
                 failAfterSaving(transfer)

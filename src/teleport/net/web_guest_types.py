@@ -23,6 +23,9 @@ WEB_WRITE_HIGH = 512 * 1024
 WEB_WRITE_LOW = 128 * 1024
 KEEP_ALIVE_TIMEOUT = 15.0
 KEEP_ALIVE_MAX_REQUESTS = 100
+_MAX_CONCURRENT_CLIENTS = 64
+_MAX_HTTP_HEADER_BYTES = 16 * 1024
+_HTTP_BODY_READ_TIMEOUT = 30.0
 UPLOAD_PROGRESS_MIN_INTERVAL = 0.2  # 200 ms tối thiểu giữa hai callback tiến độ upload
 UPLOAD_PROGRESS_MIN_BYTES = 1024 * 1024  # hoặc tối đa mỗi 1 MiB
 DOWNLOAD_PROGRESS_MIN_INTERVAL = 0.2  # 200 ms tối thiểu giữa hai callback tiến độ tải xuống
@@ -133,6 +136,27 @@ def _dos_timestamp(mtime: float) -> tuple[int, int]:
     return dos_time, dos_date
 
 
+def _safe_dir_size(path: Path) -> int:
+    """Tính tổng dung lượng các tệp thường nằm trong `path`, bỏ qua symlink."""
+    try:
+        root_resolved = path.resolve()
+    except OSError:
+        return 0
+    total = 0
+    for root, _dirs, files in os.walk(path, followlinks=False):
+        for fname in files:
+            fpath = Path(root) / fname
+            try:
+                if fpath.is_symlink() or not fpath.is_file():
+                    continue
+                if not fpath.resolve().is_relative_to(root_resolved):
+                    continue
+                total += fpath.stat().st_size
+            except OSError:
+                continue
+    return total
+
+
 def _collect_zip_files(items: list[tuple[str, Path, bool]]) -> list[tuple[str, Path]]:
     """Thu thập danh sách cặp `(arcname, file_path)` không trùng lặp từ tệp và thư mục chia sẻ."""
     entries: list[tuple[str, Path]] = []
@@ -166,12 +190,21 @@ def _collect_zip_files(items: list[tuple[str, Path, bool]]) -> list[tuple[str, P
             continue
         if not path.is_dir():
             continue
+        try:
+            root_resolved = path.resolve()
+        except OSError:
+            continue
         for root, dirs, files in os.walk(path, followlinks=False):
             dirs.sort()
             files.sort()
             for fname in files:
                 fpath = Path(root) / fname
-                if not fpath.is_file():
+                try:
+                    if fpath.is_symlink() or not fpath.is_file():
+                        continue
+                    if not fpath.resolve().is_relative_to(root_resolved):
+                        continue
+                except OSError:
                     continue
                 rel = os.path.relpath(fpath, path).replace("\\", "/")
                 clean_rel = sanitize_rel_path(f"{clean_root}/{rel}")

@@ -117,11 +117,17 @@ private fun QrCameraViewport(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val handled = remember { AtomicBoolean(false) }
+    val disposed = remember { AtomicBoolean(false) }
+    val cameraProviderRef = remember { java.util.concurrent.atomic.AtomicReference<ProcessCameraProvider?>(null) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
 
     DisposableEffect(Unit) {
-        onDispose { executor.shutdown() }
+        onDispose {
+            disposed.set(true)
+            runCatching { cameraProviderRef.getAndSet(null)?.unbindAll() }
+            executor.shutdown()
+        }
     }
 
     Box(modifier = modifier.background(Color.Black)) {
@@ -129,7 +135,7 @@ private fun QrCameraViewport(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 PreviewView(ctx).also { view ->
-                    bindQrCamera(view, lifecycleOwner, executor, mainExecutor) { raw ->
+                    bindQrCamera(view, lifecycleOwner, executor, mainExecutor, disposed, cameraProviderRef) { raw ->
                         val parsed = parseTeleportQrPayload(raw)
                         if (parsed != null && handled.compareAndSet(false, true)) {
                             mainExecutor.execute { onDetected(parsed) }
@@ -147,12 +153,19 @@ private fun bindQrCamera(
     lifecycleOwner: androidx.lifecycle.LifecycleOwner,
     analysisExecutor: Executor,
     mainExecutor: Executor,
+    disposed: AtomicBoolean,
+    cameraProviderRef: java.util.concurrent.atomic.AtomicReference<ProcessCameraProvider?>,
     onRawText: (String) -> Unit,
 ) {
     val future = ProcessCameraProvider.getInstance(previewView.context)
     future.addListener(
         {
             val provider = runCatching { future.get() }.getOrNull() ?: return@addListener
+            if (disposed.get()) {
+                runCatching { provider.unbindAll() }
+                return@addListener
+            }
+            cameraProviderRef.set(provider)
             val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
             val resolution =
                 ResolutionSelector.Builder()
@@ -211,15 +224,20 @@ private class ZxingQrAnalyzer(
             setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
         }
 
+    private var yuvBuffer = ByteArray(0)
+
     override fun analyze(image: ImageProxy) {
         try {
             val plane = image.planes.firstOrNull() ?: return
             val buf = plane.buffer
-            val data = ByteArray(buf.remaining())
-            buf.get(data)
+            val needed = buf.remaining()
+            if (yuvBuffer.size < needed) {
+                yuvBuffer = ByteArray(needed)
+            }
+            buf.get(yuvBuffer, 0, needed)
             val source =
                 PlanarYUVLuminanceSource(
-                    data,
+                    yuvBuffer,
                     plane.rowStride,
                     image.height,
                     0,

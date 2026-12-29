@@ -48,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -468,22 +469,24 @@ private fun RadarLifecycleEffect(
     onStopRadar: () -> Unit,
     onLeaveScreen: () -> Unit,
 ) {
+    val currentStart by rememberUpdatedState(onStartRadar)
+    val currentStop by rememberUpdatedState(onStopRadar)
+    val currentLeave by rememberUpdatedState(onLeaveScreen)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val observer =
             LifecycleEventObserver { _, event ->
                 when (event) {
-                    Lifecycle.Event.ON_START -> onStartRadar()
-                    Lifecycle.Event.ON_STOP -> onStopRadar()
+                    Lifecycle.Event.ON_START -> currentStart()
+                    Lifecycle.Event.ON_STOP -> currentStop()
                     else -> Unit
                 }
             }
         lifecycle.addObserver(observer)
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) onStartRadar()
         onDispose {
             lifecycle.removeObserver(observer)
-            onStopRadar()
-            onLeaveScreen()
+            currentStop()
+            currentLeave()
         }
     }
 }

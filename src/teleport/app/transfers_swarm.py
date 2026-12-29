@@ -664,7 +664,14 @@ async def _fetch_swarm_block_from_disk(
             for pid, tid in peer_items:
                 self._call(self._engine.source_failed, pid, tid, file_index, True)
             return None
-        except Exception:
+        except Exception as e:
+            log.debug(
+                "đọc khối swarm từ nguồn %s file %d khối %d lỗi: %s",
+                group_id[:8],
+                file_index,
+                block_index,
+                _error_label(e),
+            )
             return None
         if digest != expected_digest:
             peer_items = list(og.peer_transfers.items())
@@ -705,7 +712,14 @@ async def _fetch_swarm_block_from_disk(
             expected_digest,
         )
         verified = await _job_result(fjob, _transfers.DISK_OP_TIMEOUT)
-    except Exception:
+    except Exception as e:
+        log.debug(
+            "đọc khối swarm từ tệp đích %s file %d khối %d lỗi: %s",
+            group_id[:8],
+            file_index,
+            block_index,
+            _error_label(e),
+        )
         return None
     if verified is not None:
         self._swarm_cache.set_max_blocks(SWARM_CACHE_MAX_BLOCKS)

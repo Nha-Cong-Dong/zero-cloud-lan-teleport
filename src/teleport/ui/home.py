@@ -63,11 +63,22 @@ from __future__ import annotations
 
 import contextlib
 import shutil
+import weakref
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRect, Qt, Signal
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
+    QObject,
+    QPoint,
+    QRect,
+    QRunnable,
+    Qt,
+    QThreadPool,
+    Signal,
+)
 from PySide6.QtGui import (
     QAccessible,
     QAccessibleEvent,
@@ -358,6 +369,31 @@ def _home_qr_pixmap(address: str, *, target_px: int = 148) -> QPixmap:
     )
 
 
+class _DiskUsageBridge(QObject):
+    """Cầu tín hiệu từ luồng nền trả dung lượng trống thư mục nhận về luồng Qt."""
+
+    ready = Signal(int, object)  # (generation, free_bytes | None)
+
+
+class _DiskUsageTask(QRunnable):
+    """Đọc `shutil.disk_usage` ngoài luồng giao diện chính để tránh khựng trên HDD/USB/SMB."""
+
+    def __init__(self, target: Path, gen: int, bridge: _DiskUsageBridge) -> None:
+        super().__init__()
+        self._target = target
+        self._gen = gen
+        self._bridge_ref = weakref.ref(bridge)
+
+    def run(self) -> None:
+        free_bytes: int | None = None
+        with contextlib.suppress(OSError):
+            free_bytes = shutil.disk_usage(self._target).free
+        bridge = self._bridge_ref()
+        if bridge is not None:
+            with contextlib.suppress(RuntimeError):
+                bridge.ready.emit(self._gen, free_bytes)
+
+
 class ThisDevicePopover(QFrame):
     """Popover nổi gắn vào thẻ Máy này: QR ghép đôi, IP, dung lượng trống, lượt truyền và thao tác nhanh."""
 
@@ -451,6 +487,21 @@ class ThisDevicePopover(QFrame):
         self.open_folder_requested.emit()
         self.close()
 
+    def _on_disk_usage_ready(self, gen: int, free_bytes: object) -> None:
+        if gen != getattr(self, "_disk_usage_gen", 0):
+            return
+        if isinstance(free_bytes, int) and free_bytes >= 0:
+            t = QCoreApplication.translate
+            disk_text = texts.fill(
+                t("Home", "Thư mục nhận còn trống {size}"),
+                size=texts.format_size(free_bytes),
+            )
+            self.disk_label.setText(disk_text)
+            self.disk_label.setVisible(True)
+        else:
+            self.disk_label.setText("")
+            self.disk_label.setVisible(False)
+
     def populate(
         self,
         *,
@@ -486,16 +537,17 @@ class ThisDevicePopover(QFrame):
             self.qr_label.setVisible(False)
             self.qr_hint.setVisible(False)
 
-        disk_text = ""
+        self.disk_label.setText("")
+        self.disk_label.setVisible(False)
+        if not hasattr(self, "_disk_usage_bridge"):
+            self._disk_usage_gen = 0
+            self._disk_usage_bridge = _DiskUsageBridge(self)
+            self._disk_usage_bridge.ready.connect(self._on_disk_usage_ready)
+        self._disk_usage_gen += 1
         if receive_dir is not None:
-            with contextlib.suppress(OSError):
-                free_bytes = shutil.disk_usage(receive_dir).free
-                disk_text = texts.fill(
-                    t("Home", "Thư mục nhận còn trống {size}"),
-                    size=texts.format_size(free_bytes),
-                )
-        self.disk_label.setText(disk_text)
-        self.disk_label.setVisible(bool(disk_text))
+            QThreadPool.globalInstance().start(
+                _DiskUsageTask(receive_dir, self._disk_usage_gen, self._disk_usage_bridge)
+            )
 
         while self._queue_layout.count():
             item = self._queue_layout.takeAt(0)

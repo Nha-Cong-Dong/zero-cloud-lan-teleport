@@ -226,7 +226,7 @@ class WebGuestManager:
             receive_dir=self.receive_dir,
         )
 
-        log.info("Khởi tạo thành công phiên khách: %s", url)
+        log.info("Khởi tạo thành công phiên khách: %s", short_url)
         return self._session_info
 
     async def stop_session(self) -> None:

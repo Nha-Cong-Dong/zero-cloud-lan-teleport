@@ -335,22 +335,50 @@ internal suspend fun pushCurrentClipboardToPeer(
     return if (sent) copy.clipboardSentNotice else copy.clipboardEmptyNotice
 }
 
+private const val MAX_EXTERNAL_RECEIPT_BYTES = 1_048_576
+
 internal fun verifyExternalReceiptUri(
     context: Context,
     node: TeleportNode,
     uri: Uri,
 ): ReceiptVerification {
-    val bytes =
+    val readResult =
         runCatching {
-            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_EXTERNAL_RECEIPT_BYTES) {
+                        return@use null to true
+                    }
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray() to false
+            }
         }.getOrNull()
-            ?: return ReceiptVerification(
-                valid = false,
-                receipt = null,
-                signatureOk = false,
-                trustedSigner = null,
-                errors = listOf("Không đọc được file biên lai"),
-            )
+    if (readResult == null) {
+        return ReceiptVerification(
+            valid = false,
+            receipt = null,
+            signatureOk = false,
+            trustedSigner = null,
+            errors = listOf("Không đọc được file biên lai"),
+        )
+    }
+    val (bytes, tooLarge) = readResult
+    if (tooLarge || bytes == null) {
+        return ReceiptVerification(
+            valid = false,
+            receipt = null,
+            signatureOk = false,
+            trustedSigner = null,
+            errors = listOf("File biên lai vượt quá giới hạn 1 MiB"),
+        )
+    }
     return node.verifyReceiptBytes(bytes)
 }
 

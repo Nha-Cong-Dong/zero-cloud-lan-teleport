@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,9 @@ import io.github.tungkernel.teleport.trust.DeviceIdentity
 import io.github.tungkernel.teleport.ui.R
 import io.github.tungkernel.teleport.ui.UiCopy
 import io.github.tungkernel.teleport.ui.formatByteSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import io.github.tungkernel.teleport.ui.shortenMiddle
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
@@ -62,11 +66,14 @@ fun ReceiptViewerSheet(
     onDismiss: () -> Unit,
 ) {
     val t = Teleport.tokens
+    val coroutineScope = rememberCoroutineScope()
     var selectedResult by remember(initialVerification) { mutableStateOf(initialVerification) }
     val filePicker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
-                selectedResult = onVerifyExternalUri(uri)
+                coroutineScope.launch {
+                    selectedResult = withContext(Dispatchers.IO) { onVerifyExternalUri(uri) }
+                }
             }
         }
     ModalBottomSheet(
@@ -107,7 +114,11 @@ fun ReceiptViewerSheet(
                         SavedReceiptRow(
                             item = item,
                             language = language,
-                            onClick = { selectedResult = onVerifySaved(item.file) },
+                            onClick = {
+                                coroutineScope.launch {
+                                    selectedResult = withContext(Dispatchers.IO) { onVerifySaved(item.file) }
+                                }
+                            },
                         )
                     }
                 }

@@ -32,6 +32,7 @@ phòng thủ: không có thuộc tính hay lỗi thì chỉ ghi DEBUG và đi ti
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import logging
 import math
@@ -297,11 +298,12 @@ class MdnsDiscovery:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            if self._aiozc is not None:
-                try:
-                    await self._unregister()
-                except Exception:
-                    log.exception("gửi goodbye mDNS thất bại")
+            async with self._advertise_lock:
+                if self._aiozc is not None:
+                    try:
+                        await self._unregister()
+                    except Exception:
+                        log.exception("gửi goodbye mDNS thất bại")
         finally:
             try:
                 if self._browser is not None:
@@ -389,6 +391,10 @@ class MdnsDiscovery:
             else:
                 await (await aiozc.async_update_service(info))
             self._info = info
+            if self._closed:
+                with contextlib.suppress(Exception):
+                    await self._unregister()
+                raise RuntimeError("MdnsDiscovery chưa start hoặc đã close")
             log.debug("quảng bá %s cổng %d, địa chỉ %s", info.name, port, ", ".join(selected))
 
     async def stop_advertising(self) -> None:

@@ -57,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -402,7 +403,8 @@ private fun ImagePreviewPagerBody(
     }
     val activeItem = items[pagerState.currentPage.coerceIn(0, items.lastIndex)]
     var showInfoSheet by remember { mutableStateOf(false) }
-    var activeDimensions by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val dimensionsByPage = remember(items) { mutableStateMapOf<Int, Pair<Int, Int>>() }
+    val activeDimensions = dimensionsByPage[pagerState.currentPage]
     Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.94f))) {
         HorizontalPager(
             state = pagerState,
@@ -414,8 +416,8 @@ private fun ImagePreviewPagerBody(
                 item = items[page],
                 isCurrentPage = page == pagerState.currentPage,
                 onDimensionsLoaded = { dims ->
-                    if (page == pagerState.currentPage) {
-                        activeDimensions = dims
+                    if (dims != null) {
+                        dimensionsByPage[page] = dims
                     }
                 },
                 onZoomChanged = { zoomed ->

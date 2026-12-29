@@ -298,6 +298,15 @@ class UiCopy internal constructor(
     val errPeerRejectedTrust: String = extra.errPeerRejectedTrust
     val errProtocolVersionMismatch: String = extra.errProtocolVersionMismatch
     val errWifiIsolation: String = extra.errWifiIsolation
+    val isEnglish: Boolean = extra.isEnglish
+    val fileDetailsLabel: String = extra.fileDetailsLabel
+    val sharedMediaSectionTitle: String = extra.sharedMediaSectionTitle
+    val sharedTabPhotos: String = extra.sharedTabPhotos
+    val sharedTabFiles: String = extra.sharedTabFiles
+    val sharedTabLinks: String = extra.sharedTabLinks
+    val noSharedPhotosHint: String = extra.noSharedPhotosHint
+    val noSharedFilesHint: String = extra.noSharedFilesHint
+    val noSharedLinksHint: String = extra.noSharedLinksHint
 }
 
 internal data class UiCopyBase(
@@ -587,6 +596,15 @@ internal data class UiCopyExtra(
     val errPeerRejectedTrust: String,
     val errProtocolVersionMismatch: String,
     val errWifiIsolation: String,
+    val isEnglish: Boolean,
+    val fileDetailsLabel: String,
+    val sharedMediaSectionTitle: String,
+    val sharedTabPhotos: String,
+    val sharedTabFiles: String,
+    val sharedTabLinks: String,
+    val noSharedPhotosHint: String,
+    val noSharedFilesHint: String,
+    val noSharedLinksHint: String,
 )
 
 private val VietnameseCopy =
@@ -904,6 +922,15 @@ private val VietnameseCopy =
                     "Phiên bản ZCL Teleport trên hai máy không tương thích. Hãy cập nhật lên bản mới nhất.",
                 errWifiIsolation =
                     "Không nối được tới máy kia. Hãy kiểm tra hai máy cùng mạng Wi-Fi và tắt chế độ cô lập máy khách.",
+                isEnglish = false,
+                fileDetailsLabel = "Chi tiết tệp",
+                sharedMediaSectionTitle = "Ảnh & file đã chia sẻ",
+                sharedTabPhotos = "Ảnh",
+                sharedTabFiles = "File",
+                sharedTabLinks = "Liên kết",
+                noSharedPhotosHint = "Chưa có ảnh nào được chia sẻ.",
+                noSharedFilesHint = "Chưa có file nào được chia sẻ.",
+                noSharedLinksHint = "Chưa có liên kết nào.",
             ),
     )
 
@@ -1225,6 +1252,15 @@ private val EnglishCopy =
                 errWifiIsolation =
                     "Could not reach the other device. " +
                         "Check that both share the same Wi-Fi and AP Isolation is disabled.",
+                isEnglish = true,
+                fileDetailsLabel = "File details",
+                sharedMediaSectionTitle = "Shared media & files",
+                sharedTabPhotos = "Photos",
+                sharedTabFiles = "Files",
+                sharedTabLinks = "Links",
+                noSharedPhotosHint = "No shared photos yet.",
+                noSharedFilesHint = "No shared files yet.",
+                noSharedLinksHint = "No shared links yet.",
             ),
     )
 

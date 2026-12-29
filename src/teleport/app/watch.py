@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from teleport.app.diskio import DiskExecutor
+from teleport.app.diskio import DiskExecutor, DiskJob
 from teleport.app.sources import SourceError, SourceErrorKind
 from teleport.atomic import write_atomic
 from teleport.core.watch import STABILITY_SECONDS, WatchPortalRule, WatchTracker, is_ignored_watch_name
@@ -113,6 +113,7 @@ class WatchPortalService:
         self._send_accepts_base_dir = self._check_base_dir_param(send_files)
         self._on_event = on_event
         self._stability = stability
+        self._last_save_job: DiskJob[None] | None = None
         self._state_path = Path(state_path) if state_path is not None else None
         self._last_saved_state: bytes = b""
         self._rules: tuple[WatchPortalRule, ...] = ()
@@ -189,11 +190,19 @@ class WatchPortalService:
         raw = json.dumps(exported, ensure_ascii=False, sort_keys=True).encode("utf-8")
         if raw == self._last_saved_state:
             return
+        self._last_saved_state = raw
+        state_path = self._state_path
+
+        def _persist() -> None:
+            try:
+                write_atomic(state_path, raw)
+            except OSError as e:
+                log.debug("không lưu được watch_state.json: %s", type(e).__name__)
+
         try:
-            write_atomic(self._state_path, raw)
-            self._last_saved_state = raw
-        except OSError as e:
-            log.debug("không lưu được watch_state.json: %s", type(e).__name__)
+            self._last_save_job = self._executor.submit(_persist)
+        except RuntimeError:
+            _persist()
 
     def on_peer_connected(self, device_id: str) -> None:
         """Đẩy ngay các tệp đã sẵn sàng đang chờ `device_id` khi kết nối điều khiển lên."""
@@ -243,6 +252,9 @@ class WatchPortalService:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
         self._save_persisted_state()
+        job, self._last_save_job = self._last_save_job, None
+        if job is not None:
+            await job.settled()
         self._pending.clear()
 
     def _sync_task(self) -> None:
@@ -295,7 +307,8 @@ class WatchPortalService:
                 except SourceError as e:
                     if len(batch) > 1:
                         # Cô lập từng tệp hỏng để không làm rơi các tệp hợp lệ còn lại trong lô.
-                        for single in batch:
+                        failed_net = False
+                        for idx, single in enumerate(batch):
                             if self._closed:
                                 break
                             try:
@@ -307,12 +320,17 @@ class WatchPortalService:
                                     WatchPortalEvent(rule.id, rule.device_id, (single,), None, se.kind.value)
                                 )
                             except Exception:
-                                q.appendleft(single)
+                                for rem in reversed(batch[idx:]):
+                                    q.appendleft(rem)
+                                self._retry_after[key] = now + 2.0
+                                failed_net = True
                                 break
                             else:
                                 self._retry_counts.pop((rule.id, rule.device_id, single), None)
                                 single_tid = getattr(single_res, "transfer_id", None)
                                 self._emit(WatchPortalEvent(rule.id, rule.device_id, (single,), single_tid))
+                        if failed_net:
+                            break
                         continue
                     if e.kind is SourceErrorKind.NOT_FOUND:
                         continue

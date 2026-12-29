@@ -236,13 +236,17 @@ async def _handle_relay_upload(
         if group.mode == "buffer":
             buf = bytearray()
             cap = self._hub._effective_ram_cap()
+            reserved = 0
             try:
                 async for chunk in self._iter_request_body(headers, reader):
-                    if len(buf) + len(chunk) > cap:
+                    if len(buf) + len(chunk) > cap or not self._hub.reserve_buffer_bytes(len(chunk)):
                         self._hub.cancel_relay(relay_id, actor_peer=peer_id, reason="Vượt ngưỡng bộ đệm RAM")
                         await self._send_json(writer, 507, {"ok": False, "error": "Bộ đệm RAM đã đầy"})
                         return
+                    reserved += len(chunk)
                     buf.extend(chunk)
+                self._hub.release_buffer_bytes(reserved)
+                reserved = 0
                 self._hub.store_group_buffered_upload(relay_id, peer_id, bytes(buf))
             except MemoryError as e:
                 await self._send_json(writer, 507, {"ok": False, "error": str(e)})
@@ -253,6 +257,9 @@ async def _handle_relay_upload(
             except KeyError as e:
                 await self._send_json(writer, 404, {"ok": False, "error": str(e)})
                 return
+            finally:
+                if reserved > 0:
+                    self._hub.release_buffer_bytes(reserved)
             await self._send_json(
                 writer, 200, {"ok": True, "size": len(buf), "mode": "buffer", "group_id": relay_id}
             )
@@ -288,13 +295,17 @@ async def _handle_relay_upload(
     if entry.mode == "buffer":
         buf = bytearray()
         cap = self._hub._effective_ram_cap()
+        reserved = 0
         try:
             async for chunk in self._iter_request_body(headers, reader):
-                if len(buf) + len(chunk) > cap:
+                if len(buf) + len(chunk) > cap or not self._hub.reserve_buffer_bytes(len(chunk)):
                     self._hub.cancel_relay(relay_id, actor_peer=peer_id, reason="Vượt ngưỡng bộ đệm RAM")
                     await self._send_json(writer, 507, {"ok": False, "error": "Bộ đệm RAM đã đầy"})
                     return
+                reserved += len(chunk)
                 buf.extend(chunk)
+            self._hub.release_buffer_bytes(reserved)
+            reserved = 0
             self._hub.store_buffered_upload(relay_id, peer_id, bytes(buf))
         except MemoryError as e:
             await self._send_json(writer, 507, {"ok": False, "error": str(e)})
@@ -305,6 +316,9 @@ async def _handle_relay_upload(
         except KeyError as e:
             await self._send_json(writer, 404, {"ok": False, "error": str(e)})
             return
+        finally:
+            if reserved > 0:
+                self._hub.release_buffer_bytes(reserved)
         await self._send_json(writer, 200, {"ok": True, "size": len(buf), "mode": "buffer"})
         return
 

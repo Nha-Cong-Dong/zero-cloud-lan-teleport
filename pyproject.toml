@@ -10,7 +10,7 @@ description = "Zero-Cloud LAN Teleport — chuyển file và clipboard trực ti
 readme = "README.md"
 authors = [{ name = "Nguyễn Hoàng Tùng" }]
 # PEP 639: wheel chứa cả icon Fluent UI System Icons (MIT) và font Bricolage Grotesque (OFL-1.1, đóng
-# nguyên dạng file dữ liệu riêng) trong teleport/ui/assets/; docs/ke_hoach.md mục 1 (Giấy phép).
+# nguyên dạng file dữ liệu riêng) trong teleport/ui/assets/; docs/product/ke_hoach.md mục 1 (Giấy phép).
 license = "GPL-3.0-or-later AND MIT AND OFL-1.1"
 license-files = ["LICENSE", "src/teleport/ui/assets/icons/LICENSE", "src/teleport/ui/assets/fonts/OFL.txt"]
 requires-python = ">=3.12"
@@ -41,7 +41,7 @@ dev = [
 # Giao diện đồ họa (`teleport-gui`, tầng `ui`). Chỉ `ui` import PySide6.
 gui = [
     # PySide6-Essentials và shiboken6: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only; dùng theo LGPL-3.0
-    # (docs/ke_hoach.md mục 1, Giấy phép: đóng gói --onedir để người dùng thay được).
+    # (docs/product/ke_hoach.md mục 1, Giấy phép: đóng gói --onedir để người dùng thay được).
     # Sàn 6.10.1: bản thấp nhất có wheel cho Python 3.14 (6.10.0 ghi requires-python <3.14).
     "PySide6-Essentials>=6.10.1,<7",
 ]
@@ -118,6 +118,6 @@ markers = [
     "gui: test tầng ui, cần PySide6 và chạy với QT_QPA_PLATFORM=offscreen",
     "real_notify_delay: không ép hằng gộp bóng thoại “Đã nhận…” của teleport.ui.notify về 0 (fixture tự động notify_immediate của tests/ui/conftest.py)",
     "mdns: mDNS thật trên 127.0.0.1 (bỏ qua bằng TELEPORT_SKIP_MDNS=1; khi chạy song song dồn vào một worker)",
-    "demo: test có sẵn chứng minh tiêu chí demo H1–H5 của docs/mvp.md mục 4.1 (bảng H → test ở docs/architecture.md mục 6); chạy pytest -m demo trước mỗi bản zip",
+    "demo: test có sẵn chứng minh tiêu chí demo H1–H5 của docs/product/mvp.md mục 4.1 (bảng H → test ở docs/technical/architecture.md mục 6); chạy pytest -m demo trước mỗi bản zip",
     "frozen: chạy bản build PyInstaller trỏ bởi TELEPORT_FROZEN_EXE (CLI) / TELEPORT_FROZEN_GUI_EXE (GUI), hoặc bộ cài trỏ bởi TELEPORT_INSTALLER_EXE; không có thì bỏ qua",
 ]

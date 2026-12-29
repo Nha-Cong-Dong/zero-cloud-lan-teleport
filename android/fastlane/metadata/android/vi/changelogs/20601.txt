@@ -1,0 +1,4 @@
+ZCL Teleport Android 2.6.1:
+- Vá lỗi bảo mật và rò rỉ tài nguyên trên máy chủ Chia sẻ qua trình duyệt (cắt vòng đời luồng nền, làm sạch đường dẫn, khóa chống brute-force theo thiết bị).
+- Cải thiện độ ổn định NSD mDNS, giải phóng bộ nhớ đệm ảnh, di chuyển thao tác đọc tệp khỏi luồng chính và chuyển sang collectAsStateWithLifecycle().
+- Đồng bộ đầy đủ chuỗi song ngữ VI/EN và sửa lỗi đồng bộ giao diện Web UI dùng chung.

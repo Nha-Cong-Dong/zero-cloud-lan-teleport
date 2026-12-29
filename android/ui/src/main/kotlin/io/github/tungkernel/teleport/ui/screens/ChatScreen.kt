@@ -143,8 +143,10 @@ import io.github.tungkernel.teleport.ui.shortenMiddle
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
 import io.github.tungkernel.teleport.ui.transferStatusLine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Calendar
 import java.util.Locale
@@ -292,6 +294,7 @@ fun ChatScreen(
     onClipboardEmpty: () -> Unit,
 ) {
     val context = LocalContext.current
+    val stagingScope = rememberCoroutineScope()
     var inputText by rememberSaveable(peer.deviceId) { mutableStateOf("") }
     var stagedAttachments by remember(peer.deviceId) { mutableStateOf<List<StagedAttachment>>(emptyList()) }
     var searchOpen by rememberSaveable(peer.deviceId) { mutableStateOf(false) }
@@ -325,7 +328,19 @@ fun ChatScreen(
             stagedAttachments = result.first
             inputText = result.second
         },
-        onStageUris = { uris, img -> stagedAttachments = appendStagedUris(context, stagedAttachments, uris, img) },
+        onStageUris = { uris, img ->
+            val currentExisting = stagedAttachments.mapTo(mutableSetOf()) { it.uri.toString() }
+            val newUris = uris.filter { currentExisting.add(it.toString()) }
+            if (newUris.isNotEmpty()) {
+                stagingScope.launch {
+                    val additions =
+                        withContext(Dispatchers.IO) {
+                            newUris.map { resolveStagedAttachment(context, it, forceImage = img) }
+                        }
+                    stagedAttachments = mergeStagedUris(stagedAttachments, additions)
+                }
+            }
+        },
         onRemoveStaged = { target -> stagedAttachments = stagedAttachments.filterNot { it.uri == target } },
         onStageTreeUri = { uri -> stagedAttachments = appendStagedTree(stagedAttachments, uri) },
         onCreateCameraTarget, onCameraError, onCameraPermissionDenied, onPushClipboard,
@@ -364,17 +379,13 @@ private fun flushComposerBatch(
     return emptyList<StagedAttachment>() to nextText
 }
 
-private fun appendStagedUris(
-    context: android.content.Context,
+private fun mergeStagedUris(
     current: List<StagedAttachment>,
-    uris: List<Uri>,
-    forceImage: Boolean,
+    additions: List<StagedAttachment>,
 ): List<StagedAttachment> {
     val existing = current.mapTo(mutableSetOf()) { it.uri.toString() }
-    val additions =
-        uris.filter { existing.add(it.toString()) }
-            .map { resolveStagedAttachment(context, it, forceImage = forceImage) }
-    return if (additions.isEmpty()) current else current + additions
+    val unique = additions.filter { existing.add(it.uri.toString()) }
+    return if (unique.isEmpty()) current else current + unique
 }
 
 private fun appendStagedTree(
@@ -944,8 +955,14 @@ private fun ChatTimelineList(
                 key = { row -> row.item.key },
                 contentType = { row -> timelineContentType(row.item) },
             ) { row ->
+                val itemNowMs =
+                    if (row.item is ChatTimelineItem.Transfer && hasActiveTransfer(listOf(row.item.snapshot))) {
+                        nowMs
+                    } else {
+                        0L
+                    }
                 TimelineRow(
-                    peerOs, row, nowMs, estimator, sentImageUris, thumbIndexReady,
+                    peerOs, row, itemNowMs, estimator, sentImageUris, thumbIndexReady,
                     settings, copy, bubbleMax, onAccept, onReject, onCancel, onPause, onResume, onResend, canResend,
                     onOpenFile, onShareFile, onViewAllFiles, onPreviewImage, onChangeFolder,
                     onDeleteChat, onDeleteTransfer, onCopiedText,
@@ -1251,7 +1268,7 @@ private fun TextBubble(
         if (showMeta || !queuedLabel.isNullOrBlank()) {
             TextBubbleMetaRow(
                 outgoing = entry.outgoing,
-                timestampText = fullTimestampLabel(entry.timestampMs, copy.settingsTitle == "Settings"),
+                timestampText = fullTimestampLabel(entry.timestampMs, copy.isEnglish),
                 queuedLabel = queuedLabel,
             )
         }
@@ -1627,7 +1644,7 @@ private fun TransferBubbleCard(
     var showMenu by remember(snapshot.transferId) { mutableStateOf(false) }
     val timestampLabel =
         remember(snapshot.timestampMs, copy.settingsTitle) {
-            fullTimestampLabel(snapshot.timestampMs, copy.settingsTitle == "Settings")
+            fullTimestampLabel(snapshot.timestampMs, copy.isEnglish)
         }
 
     val sideIcons: @Composable () -> Unit = {
@@ -1666,7 +1683,7 @@ private fun TransferBubbleCard(
             }
             if (!outgoing && side.visible) sideIcons()
         }
-        if (showTimestamp) TransferBubbleTimestamp(snapshot.timestampMs, copy.settingsTitle == "Settings")
+        if (showTimestamp) TransferBubbleTimestamp(snapshot.timestampMs, copy.isEnglish)
     }
 }
 
@@ -1755,10 +1772,9 @@ private fun TransferSideIcons(
     onShareFile: (ExportedFile) -> Unit,
     onViewAllFiles: () -> Unit,
 ) {
-    val isEn = copy.settingsTitle == "Settings"
     val detailDesc =
         if (totalFiles <= 1) {
-            if (isEn) "File details" else "Chi tiết tệp"
+            copy.fileDetailsLabel
         } else {
             String.format(Locale.US, copy.viewAllFilesTemplate, totalFiles)
         }
@@ -2007,7 +2023,7 @@ private fun CleanPhotoTransferRow(
 ) {
     val timestampLabel =
         remember(snapshot.timestampMs, copy.settingsTitle) {
-            fullTimestampLabel(snapshot.timestampMs, copy.settingsTitle == "Settings")
+            fullTimestampLabel(snapshot.timestampMs, copy.isEnglish)
         }
     val canDelete = isTransferDeletable(snapshot.status)
     Box(
@@ -2633,15 +2649,20 @@ private fun rememberChatAttachLaunchers(
     onCameraPermissionDenied: () -> Unit,
 ): ChatAttachLaunchers {
     val context = LocalContext.current
-    var pendingCameraTarget by remember { mutableStateOf<Pair<File, Uri>?>(null) }
+    var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCameraUri by rememberSaveable { mutableStateOf<String?>(null) }
     val cameraLauncher =
         rememberLauncherForActivityResult(TakePictureWithGrantContract()) { captured ->
-            val target = pendingCameraTarget
-            pendingCameraTarget = null
-            if (captured && target != null && target.first.isFile && target.first.length() > 0L) {
-                onStageUris(listOf(target.second), true)
-            } else if (target != null) {
-                runCatching { target.first.delete() }
+            val path = pendingCameraPath
+            val uriStr = pendingCameraUri
+            pendingCameraPath = null
+            pendingCameraUri = null
+            val file = path?.let(::File)
+            val uri = uriStr?.let(Uri::parse)
+            if (captured && file != null && uri != null && file.isFile && file.length() > 0L) {
+                onStageUris(listOf(uri), true)
+            } else if (file != null) {
+                runCatching { file.delete() }
             }
         }
     val startCameraCapture = {
@@ -2649,9 +2670,11 @@ private fun rememberChatAttachLaunchers(
         if (target == null) {
             onCameraError()
         } else {
-            pendingCameraTarget = target
+            pendingCameraPath = target.first.absolutePath
+            pendingCameraUri = target.second.toString()
             runCatching { cameraLauncher.launch(target.second) }.onFailure {
-                pendingCameraTarget = null
+                pendingCameraPath = null
+                pendingCameraUri = null
                 runCatching { target.first.delete() }
                 onCameraError()
             }

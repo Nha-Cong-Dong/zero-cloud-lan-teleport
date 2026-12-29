@@ -467,12 +467,26 @@ class WebGuestServer(
         keepAlive: Boolean,
     ): Boolean {
         if (publicHandlers.tryHandlePublicRoute(clientIp, req, input, output, keepAlive)) return false
-        if (!authGuard.isRequestAuthorized(req.headers, req.query)) {
+        val authResult = authGuard.verifyRequest(clientIp, req.headers, req.query)
+        if (!authResult.ok) {
+            val extra =
+                if (authResult.statusCode == HttpStatus.TOO_MANY_REQUESTS) {
+                    mapOf("Retry-After" to authResult.retryAfterSec.coerceAtLeast(1L).toString())
+                } else {
+                    emptyMap()
+                }
+            val msg =
+                if (authResult.statusCode == HttpStatus.TOO_MANY_REQUESTS) {
+                    "Too Many Requests\n"
+                } else {
+                    "Forbidden\n"
+                }
             WebGuestHttpHelpers.writeResponse(
                 output,
-                HttpStatus.FORBIDDEN,
+                authResult.statusCode,
                 "text/plain; charset=utf-8",
-                "Forbidden\n".toByteArray(StandardCharsets.UTF_8),
+                msg.toByteArray(StandardCharsets.UTF_8),
+                extraHeaders = extra,
             )
             return false
         }

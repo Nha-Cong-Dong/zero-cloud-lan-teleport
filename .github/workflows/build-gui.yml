@@ -34,7 +34,7 @@ jobs:
       zip-artifact: teleport-gui-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha7 }}-windows
       setup-artifact: teleport-gui-setup-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha7 }}-windows
     env:
-      # Inno Setup ghim đúng bản đã duyệt giấy phép (docs/ke_hoach.md mục 1, Giấy phép; văn bản ở
+      # Inno Setup ghim đúng bản đã duyệt giấy phép (docs/product/ke_hoach.md mục 1, Giấy phép; văn bản ở
       # packaging/inno/licenses/). Tải từ GitHub Release chính thức của jrsoftware/issrc và kiểm SHA-256
       # trước khi chạy. Nâng bản: đọc lại giấy phép, thay license và Vietnamese.isl đúng tag mới, sửa
       # ba dòng này cùng lúc.

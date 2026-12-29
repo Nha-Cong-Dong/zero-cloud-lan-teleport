@@ -70,6 +70,37 @@ def _apply_mtime(path: Path, mtime_ms: int) -> None:
         os.utime(path, ns=(ns, ns))
 
 
+def _replace_with_retry(src: Path, dst: Path) -> None:
+    """`os.replace` có thử lại khi antivirus/Explorer giữ khóa tạm trên Windows."""
+    import time
+
+    for attempt in range(5):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.05)
+
+
+def _fsync_dir(directory: Path) -> None:
+    """Đồng bộ mục thư mục xuống đĩa trên POSIX trước khi xóa tệp nguồn ở phân vùng khác."""
+    if os.name == "nt":
+        return
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | _O_CLOEXEC
+    try:
+        fd = os.open(directory, flags)
+    except OSError:
+        return
+    try:
+        with contextlib.suppress(OSError):
+            os.fsync(fd)
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
 def _stream_copy_replace(src_path: Path, target: Path, mtime_ms: int) -> None:
     """Sao chép theo luồng 64 KiB sang tệp tạm cạnh `target`, `fsync` rồi `os.replace`."""
     tmp_path = target.parent / f".{target.name}.{secrets.token_hex(6)}.tmp"
@@ -96,7 +127,7 @@ def _stream_copy_replace(src_path: Path, target: Path, mtime_ms: int) -> None:
         dst_fd = None
         os.close(src_fd)
         src_fd = -1
-        os.replace(tmp_path, target)
+        _replace_with_retry(tmp_path, target)
         _apply_mtime(target, mtime_ms)
     except BaseException:
         if dst_fd is not None:
@@ -149,12 +180,13 @@ def deliver_to_routed_dir(
     target = _reserve_unique(target_parent, leaf_name)
     try:
         try:
-            os.replace(src_path, target)
+            _replace_with_retry(src_path, target)
             _apply_mtime(target, mtime_ms)
         except OSError as e:
             if e.errno != errno.EXDEV:
                 raise
             _stream_copy_replace(src_path, target, mtime_ms)
+            _fsync_dir(target.parent)
             src_path.unlink()
     except BaseException:
         with contextlib.suppress(OSError):

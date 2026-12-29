@@ -67,583 +67,12 @@ và `result` với `result: "suspended"` cho lượt tạm dừng khi Ctrl+C; `p
 
 from __future__ import annotations
 
+import importlib
 import logging
 import sys
+from typing import Any
 
 from teleport import __version__ as __version__
-from teleport.app.ipc import (
-    IpcClientError as IpcClientError,
-)
-from teleport.app.ipc import (
-    IpcProtocolError as IpcProtocolError,
-)
-from teleport.app.ipc import (
-    try_connect_ipc as try_connect_ipc,
-)
-from teleport.app.node import (
-    DeviceOffline as DeviceOffline,
-)
-from teleport.app.node import (
-    DeviceOnline as DeviceOnline,
-)
-from teleport.app.node import (
-    Node as Node,
-)
-from teleport.app.storage import (
-    PathTooLongError as PathTooLongError,
-)
-from teleport.app.storage import (
-    UnsafeReceiveDirError as UnsafeReceiveDirError,
-)
-from teleport.cli.commands import (
-    _TRANSFER_QUERY_RE as _TRANSFER_QUERY_RE,
-)
-from teleport.cli.commands import (
-    _TRANSFER_STATE_LABELS as _TRANSFER_STATE_LABELS,
-)
-from teleport.cli.commands import (
-    _cli_syntax_error as _cli_syntax_error,
-)
-from teleport.cli.commands import (
-    _collect_cli_patterns as _collect_cli_patterns,
-)
-from teleport.cli.commands import (
-    _dirs_match as _dirs_match,
-)
-from teleport.cli.commands import (
-    _pending_to_dict as _pending_to_dict,
-)
-from teleport.cli.commands import (
-    _remove_by_prefix as _remove_by_prefix,
-)
-from teleport.cli.commands import (
-    _render_transfers_cancelled as _render_transfers_cancelled,
-)
-from teleport.cli.commands import (
-    _render_transfers_list as _render_transfers_list,
-)
-from teleport.cli.commands import (
-    _transfers_cancel_ipc as _transfers_cancel_ipc,
-)
-from teleport.cli.commands import (
-    _transfers_list_ipc as _transfers_list_ipc,
-)
-from teleport.cli.commands import (
-    cmd_chat_send as cmd_chat_send,
-)
-from teleport.cli.commands import (
-    cmd_clipboard_push as cmd_clipboard_push,
-)
-from teleport.cli.commands import (
-    cmd_guest as cmd_guest,
-)
-from teleport.cli.commands import (
-    cmd_history_clear as cmd_history_clear,
-)
-from teleport.cli.commands import (
-    cmd_history_list as cmd_history_list,
-)
-from teleport.cli.commands import (
-    cmd_receipt_list as cmd_receipt_list,
-)
-from teleport.cli.commands import (
-    cmd_receipt_verify as cmd_receipt_verify,
-)
-from teleport.cli.commands import (
-    cmd_routing_add as cmd_routing_add,
-)
-from teleport.cli.commands import (
-    cmd_routing_list as cmd_routing_list,
-)
-from teleport.cli.commands import (
-    cmd_routing_remove as cmd_routing_remove,
-)
-from teleport.cli.commands import (
-    cmd_routing_test as cmd_routing_test,
-)
-from teleport.cli.commands import (
-    cmd_transfers_cancel as cmd_transfers_cancel,
-)
-from teleport.cli.commands import (
-    cmd_transfers_list as cmd_transfers_list,
-)
-from teleport.cli.commands import (
-    cmd_transfers_pause as cmd_transfers_pause,
-)
-from teleport.cli.commands import (
-    cmd_transfers_resume as cmd_transfers_resume,
-)
-from teleport.cli.commands import (
-    cmd_watch_add as cmd_watch_add,
-)
-from teleport.cli.commands import (
-    cmd_watch_list as cmd_watch_list,
-)
-from teleport.cli.commands import (
-    cmd_watch_remove as cmd_watch_remove,
-)
-from teleport.cli.commands import (
-    run_guest as run_guest,
-)
-from teleport.cli.list_cmd import (
-    _NO_DEVICES as _NO_DEVICES,
-)
-from teleport.cli.list_cmd import (
-    _fold as _fold,
-)
-from teleport.cli.list_cmd import (
-    _list_main as _list_main,
-)
-from teleport.cli.list_cmd import (
-    _render_list_output as _render_list_output,
-)
-from teleport.cli.list_cmd import (
-    cmd_identity as cmd_identity,
-)
-from teleport.cli.list_cmd import (
-    cmd_list as cmd_list,
-)
-from teleport.cli.list_cmd import (
-    cmd_unpair as cmd_unpair,
-)
-from teleport.cli.list_cmd import (
-    run_list as run_list,
-)
-from teleport.cli.messages import (
-    _ANY_HOST as _ANY_HOST,
-)
-from teleport.cli.messages import (
-    _ASK_RECEIVE as _ASK_RECEIVE,
-)
-from teleport.cli.messages import (
-    _CANCELLED as _CANCELLED,
-)
-from teleport.cli.messages import (
-    _GLOB_CHARS as _GLOB_CHARS,
-)
-from teleport.cli.messages import (
-    _HOTSPOT_HINT as _HOTSPOT_HINT,
-)
-from teleport.cli.messages import (
-    _KEPT as _KEPT,
-)
-from teleport.cli.messages import (
-    _MAX_RATE as _MAX_RATE,
-)
-from teleport.cli.messages import (
-    _MAX_RATE_TEXT as _MAX_RATE_TEXT,
-)
-from teleport.cli.messages import (
-    _NODE_LOCKED_HINT as _NODE_LOCKED_HINT,
-)
-from teleport.cli.messages import (
-    _OS_LABELS as _OS_LABELS,
-)
-from teleport.cli.messages import (
-    _PAIR_STDIN_CLOSED as _PAIR_STDIN_CLOSED,
-)
-from teleport.cli.messages import (
-    _PAIRED as _PAIRED,
-)
-from teleport.cli.messages import (
-    _PROMPT_HEADER_LISTEN as _PROMPT_HEADER_LISTEN,
-)
-from teleport.cli.messages import (
-    _PROMPT_HEADER_PAIR as _PROMPT_HEADER_PAIR,
-)
-from teleport.cli.messages import (
-    _RATE_RE as _RATE_RE,
-)
-from teleport.cli.messages import (
-    _RATE_UNITS as _RATE_UNITS,
-)
-from teleport.cli.messages import (
-    _RECEIVE_REJECTED as _RECEIVE_REJECTED,
-)
-from teleport.cli.messages import (
-    _RECEIVE_SILENT as _RECEIVE_SILENT,
-)
-from teleport.cli.messages import (
-    _RECONNECTING as _RECONNECTING,
-)
-from teleport.cli.messages import (
-    _REJECTED as _REJECTED,
-)
-from teleport.cli.messages import (
-    _REPLACEMENT as _REPLACEMENT,
-)
-from teleport.cli.messages import (
-    _STDIN_CLOSED as _STDIN_CLOSED,
-)
-from teleport.cli.messages import (
-    _STOPPING as _STOPPING,
-)
-from teleport.cli.messages import (
-    _UNFINISHED as _UNFINISHED,
-)
-from teleport.cli.messages import (
-    _candidates as _candidates,
-)
-from teleport.cli.messages import (
-    _code_warning as _code_warning,
-)
-from teleport.cli.messages import (
-    _config as _config,
-)
-from teleport.cli.messages import (
-    _config_dir_error as _config_dir_error,
-)
-from teleport.cli.messages import (
-    _cut as _cut,
-)
-from teleport.cli.messages import (
-    _dir_label as _dir_label,
-)
-from teleport.cli.messages import (
-    _drive_label as _drive_label,
-)
-from teleport.cli.messages import (
-    _duplicate_error as _duplicate_error,
-)
-from teleport.cli.messages import (
-    _emit_result as _emit_result,
-)
-from teleport.cli.messages import (
-    _error_text as _error_text,
-)
-from teleport.cli.messages import (
-    _file_at as _file_at,
-)
-from teleport.cli.messages import (
-    _file_label as _file_label,
-)
-from teleport.cli.messages import (
-    _json_line as _json_line,
-)
-from teleport.cli.messages import (
-    _name_label as _name_label,
-)
-from teleport.cli.messages import (
-    _no_discovery_message as _no_discovery_message,
-)
-from teleport.cli.messages import (
-    _os_label as _os_label,
-)
-from teleport.cli.messages import (
-    _Output as _Output,
-)
-from teleport.cli.messages import (
-    _paired_label as _paired_label,
-)
-from teleport.cli.messages import (
-    _peer_label as _peer_label,
-)
-from teleport.cli.messages import (
-    _percent_tenths as _percent_tenths,
-)
-from teleport.cli.messages import (
-    _print_event as _print_event,
-)
-from teleport.cli.messages import (
-    _printable as _printable,
-)
-from teleport.cli.messages import (
-    _prompt_lines as _prompt_lines,
-)
-from teleport.cli.messages import (
-    _protocol_error as _protocol_error,
-)
-from teleport.cli.messages import (
-    _receive_result as _receive_result,
-)
-from teleport.cli.messages import (
-    _reconnect_unreachable_message as _reconnect_unreachable_message,
-)
-from teleport.cli.messages import (
-    _rejected_no_answer as _rejected_no_answer,
-)
-from teleport.cli.messages import (
-    _rejected_stopping as _rejected_stopping,
-)
-from teleport.cli.messages import (
-    _send_result as _send_result,
-)
-from teleport.cli.messages import (
-    _source_error as _source_error,
-)
-from teleport.cli.messages import (
-    _stream_isatty as _stream_isatty,
-)
-from teleport.cli.messages import (
-    _target as _target,
-)
-from teleport.cli.messages import (
-    _trusted_lookup_error as _trusted_lookup_error,
-)
-from teleport.cli.messages import (
-    _unreachable_data_message as _unreachable_data_message,
-)
-from teleport.cli.messages import (
-    _unreachable_seen as _unreachable_seen,
-)
-from teleport.cli.messages import (
-    _utc_now as _utc_now,
-)
-from teleport.cli.messages import (
-    _valid_host as _valid_host,
-)
-from teleport.cli.messages import (
-    _view_dict as _view_dict,
-)
-from teleport.cli.messages import (
-    connect_failed_message as connect_failed_message,
-)
-from teleport.cli.messages import (
-    outcome_message as outcome_message,
-)
-from teleport.cli.messages import (
-    parse_rate as parse_rate,
-)
-from teleport.cli.messages import (
-    receive_dir_error_message as receive_dir_error_message,
-)
-from teleport.cli.messages import (
-    source_error_message as source_error_message,
-)
-from teleport.cli.messages import (
-    transfer_result_message as transfer_result_message,
-)
-from teleport.cli.messages import (
-    transfer_resumed_message as transfer_resumed_message,
-)
-from teleport.cli.pair import (
-    _ADDRESS_LIKE_RE as _ADDRESS_LIKE_RE,
-)
-from teleport.cli.pair import (
-    _BROWSE_POLL as _BROWSE_POLL,
-)
-from teleport.cli.pair import (
-    _DOTTED_LIKE_RE as _DOTTED_LIKE_RE,
-)
-from teleport.cli.pair import (
-    _FULL_ID_RE as _FULL_ID_RE,
-)
-from teleport.cli.pair import (
-    _HIDDEN_LISTEN as _HIDDEN_LISTEN,
-)
-from teleport.cli.pair import (
-    _HIDDEN_WARNING as _HIDDEN_WARNING,
-)
-from teleport.cli.pair import (
-    _IP_HINT as _IP_HINT,
-)
-from teleport.cli.pair import (
-    _PAIR_USAGE as _PAIR_USAGE,
-)
-from teleport.cli.pair import (
-    _bad_address_message as _bad_address_message,
-)
-from teleport.cli.pair import (
-    _browse as _browse,
-)
-from teleport.cli.pair import (
-    _choose_device as _choose_device,
-)
-from teleport.cli.pair import (
-    _feed_lines as _feed_lines,
-)
-from teleport.cli.pair import (
-    _looks_like_address as _looks_like_address,
-)
-from teleport.cli.pair import (
-    _pair_by_address as _pair_by_address,
-)
-from teleport.cli.pair import (
-    _pair_by_name as _pair_by_name,
-)
-from teleport.cli.pair import (
-    _pair_target as _pair_target,
-)
-from teleport.cli.pair import (
-    _pair_with as _pair_with,
-)
-from teleport.cli.pair import (
-    _PairState as _PairState,
-)
-from teleport.cli.pair import (
-    _Prompter as _Prompter,
-)
-from teleport.cli.pair import (
-    _same_name_key as _same_name_key,
-)
-from teleport.cli.pair import (
-    _warn_same_name_peers as _warn_same_name_peers,
-)
-from teleport.cli.pair import (
-    cmd_listen as cmd_listen,
-)
-from teleport.cli.pair import (
-    cmd_pair as cmd_pair,
-)
-from teleport.cli.pair import (
-    run_listen as run_listen,
-)
-from teleport.cli.pair import (
-    run_pair as run_pair,
-)
-from teleport.cli.parser import (
-    _add_node_options as _add_node_options,
-)
-from teleport.cli.parser import (
-    _ipv4_type as _ipv4_type,
-)
-from teleport.cli.parser import (
-    _port_type as _port_type,
-)
-from teleport.cli.parser import (
-    _timeout_type as _timeout_type,
-)
-from teleport.cli.parser import (
-    build_parser as build_parser,
-)
-from teleport.cli.receive import (
-    _receive_main as _receive_main,
-)
-from teleport.cli.receive import (
-    _ReceiveSession as _ReceiveSession,
-)
-from teleport.cli.receive import (
-    cmd_receive as cmd_receive,
-)
-from teleport.cli.receive import (
-    run_receive as run_receive,
-)
-from teleport.cli.runtime import (
-    _MAX_LINE_BYTES as _MAX_LINE_BYTES,
-)
-from teleport.cli.runtime import (
-    _MAX_QUEUED_LINES as _MAX_QUEUED_LINES,
-)
-from teleport.cli.runtime import (
-    _NO as _NO,
-)
-from teleport.cli.runtime import (
-    _TTY_EOF_DELAY as _TTY_EOF_DELAY,
-)
-from teleport.cli.runtime import (
-    _YES as _YES,
-)
-from teleport.cli.runtime import (
-    Interrupts as Interrupts,
-)
-from teleport.cli.runtime import (
-    Lines as Lines,
-)
-from teleport.cli.runtime import (
-    RunFn as RunFn,
-)
-from teleport.cli.runtime import (
-    StdinReader as StdinReader,
-)
-from teleport.cli.runtime import (
-    TransferRunFn as TransferRunFn,
-)
-from teleport.cli.runtime import (
-    _check_node_args as _check_node_args,
-)
-from teleport.cli.runtime import (
-    _close_node as _close_node,
-)
-from teleport.cli.runtime import (
-    _EventPrinter as _EventPrinter,
-)
-from teleport.cli.runtime import (
-    _handle_ctrl_break as _handle_ctrl_break,
-)
-from teleport.cli.runtime import (
-    _install_interrupts as _install_interrupts,
-)
-from teleport.cli.runtime import (
-    _isatty as _isatty,
-)
-from teleport.cli.runtime import (
-    _main as _main,
-)
-from teleport.cli.runtime import (
-    _make_node as _make_node,
-)
-from teleport.cli.runtime import (
-    _mdns_options as _mdns_options,
-)
-from teleport.cli.runtime import (
-    _no_restore as _no_restore,
-)
-from teleport.cli.runtime import (
-    _run_async as _run_async,
-)
-from teleport.cli.runtime import (
-    _run_transfer_command as _run_transfer_command,
-)
-from teleport.cli.runtime import (
-    _Session as _Session,
-)
-from teleport.cli.runtime import (
-    _start as _start,
-)
-from teleport.cli.runtime import (
-    _start_transfer_node as _start_transfer_node,
-)
-from teleport.cli.runtime import (
-    _supervise as _supervise,
-)
-from teleport.cli.runtime import (
-    _transfer_main as _transfer_main,
-)
-from teleport.cli.send import (
-    _expand_sources as _expand_sources,
-)
-from teleport.cli.send import (
-    _has_saved_address as _has_saved_address,
-)
-from teleport.cli.send import (
-    _run_send_ipc as _run_send_ipc,
-)
-from teleport.cli.send import (
-    _send_main as _send_main,
-)
-from teleport.cli.send import (
-    _SendSession as _SendSession,
-)
-from teleport.cli.send import (
-    _wait_connected as _wait_connected,
-)
-from teleport.cli.send import (
-    cmd_send as cmd_send,
-)
-from teleport.cli.send import (
-    run_send as run_send,
-)
-from teleport.cli.transfer_ui import (
-    _key_of as _key_of,
-)
-from teleport.cli.transfer_ui import (
-    _terminal_width as _terminal_width,
-)
-from teleport.cli.transfer_ui import (
-    _transfer_fields as _transfer_fields,
-)
-from teleport.cli.transfer_ui import (
-    _TransferPrinter as _TransferPrinter,
-)
-from teleport.cli.transfer_ui import (
-    offer_prompt_lines as offer_prompt_lines,
-)
-from teleport.cli.transfer_ui import (
-    progress_line as progress_line,
-)
-from teleport.core.display import display_filename as display_filename
-from teleport.core.pairing_code import format_code as format_code
-from teleport.trust.identity import IdentityError
 
 # Hằng thời gian/giới hạn CLI (seam cho test monkeypatch trực tiếp trên `teleport.cli`).
 _PAIR_BROWSE_TIMEOUT = 3.0  # giây duyệt mDNS trước khi chọn thiết bị theo tên (đọc lúc dùng)
@@ -653,19 +82,238 @@ _OFFER_LIST_MAX = 10  # lời hỏi nhận file: số file liệt kê tối đa,
 
 log = logging.getLogger(__name__)
 
+# Bảng re-export trì hoãn (PEP 562): tránh nạp `teleport.app.node` / `cryptography` / `zeroconf`
+# khi chỉ chạy `--version`, `--help` hoặc lệnh nhẹ.
+_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "IpcClientError": ("teleport.app.ipc", "IpcClientError"),
+    "IpcProtocolError": ("teleport.app.ipc", "IpcProtocolError"),
+    "try_connect_ipc": ("teleport.app.ipc", "try_connect_ipc"),
+    "DeviceOffline": ("teleport.app.node", "DeviceOffline"),
+    "DeviceOnline": ("teleport.app.node", "DeviceOnline"),
+    "Node": ("teleport.app.node", "Node"),
+    "PathTooLongError": ("teleport.app.storage", "PathTooLongError"),
+    "UnsafeReceiveDirError": ("teleport.app.storage", "UnsafeReceiveDirError"),
+    "_TRANSFER_QUERY_RE": ("teleport.cli.commands", "_TRANSFER_QUERY_RE"),
+    "_TRANSFER_STATE_LABELS": ("teleport.cli.commands", "_TRANSFER_STATE_LABELS"),
+    "_cli_syntax_error": ("teleport.cli.commands", "_cli_syntax_error"),
+    "_collect_cli_patterns": ("teleport.cli.commands", "_collect_cli_patterns"),
+    "_dirs_match": ("teleport.cli.commands", "_dirs_match"),
+    "_pending_to_dict": ("teleport.cli.commands", "_pending_to_dict"),
+    "_remove_by_prefix": ("teleport.cli.commands", "_remove_by_prefix"),
+    "_render_transfers_cancelled": ("teleport.cli.commands", "_render_transfers_cancelled"),
+    "_render_transfers_list": ("teleport.cli.commands", "_render_transfers_list"),
+    "_transfers_cancel_ipc": ("teleport.cli.commands", "_transfers_cancel_ipc"),
+    "_transfers_list_ipc": ("teleport.cli.commands", "_transfers_list_ipc"),
+    "cmd_chat_send": ("teleport.cli.commands", "cmd_chat_send"),
+    "cmd_clipboard_push": ("teleport.cli.commands", "cmd_clipboard_push"),
+    "cmd_guest": ("teleport.cli.commands", "cmd_guest"),
+    "cmd_history_clear": ("teleport.cli.commands", "cmd_history_clear"),
+    "cmd_history_list": ("teleport.cli.commands", "cmd_history_list"),
+    "cmd_receipt_list": ("teleport.cli.commands", "cmd_receipt_list"),
+    "cmd_receipt_verify": ("teleport.cli.commands", "cmd_receipt_verify"),
+    "cmd_routing_add": ("teleport.cli.commands", "cmd_routing_add"),
+    "cmd_routing_list": ("teleport.cli.commands", "cmd_routing_list"),
+    "cmd_routing_remove": ("teleport.cli.commands", "cmd_routing_remove"),
+    "cmd_routing_test": ("teleport.cli.commands", "cmd_routing_test"),
+    "cmd_transfers_cancel": ("teleport.cli.commands", "cmd_transfers_cancel"),
+    "cmd_transfers_list": ("teleport.cli.commands", "cmd_transfers_list"),
+    "cmd_transfers_pause": ("teleport.cli.commands", "cmd_transfers_pause"),
+    "cmd_transfers_resume": ("teleport.cli.commands", "cmd_transfers_resume"),
+    "cmd_watch_add": ("teleport.cli.commands", "cmd_watch_add"),
+    "cmd_watch_list": ("teleport.cli.commands", "cmd_watch_list"),
+    "cmd_watch_remove": ("teleport.cli.commands", "cmd_watch_remove"),
+    "run_guest": ("teleport.cli.commands", "run_guest"),
+    "_NO_DEVICES": ("teleport.cli.list_cmd", "_NO_DEVICES"),
+    "_fold": ("teleport.cli.list_cmd", "_fold"),
+    "_list_main": ("teleport.cli.list_cmd", "_list_main"),
+    "_render_list_output": ("teleport.cli.list_cmd", "_render_list_output"),
+    "cmd_identity": ("teleport.cli.list_cmd", "cmd_identity"),
+    "cmd_list": ("teleport.cli.list_cmd", "cmd_list"),
+    "cmd_unpair": ("teleport.cli.list_cmd", "cmd_unpair"),
+    "run_list": ("teleport.cli.list_cmd", "run_list"),
+    "_ANY_HOST": ("teleport.cli.messages", "_ANY_HOST"),
+    "_ASK_RECEIVE": ("teleport.cli.messages", "_ASK_RECEIVE"),
+    "_CANCELLED": ("teleport.cli.messages", "_CANCELLED"),
+    "_GLOB_CHARS": ("teleport.cli.messages", "_GLOB_CHARS"),
+    "_HOTSPOT_HINT": ("teleport.cli.messages", "_HOTSPOT_HINT"),
+    "_KEPT": ("teleport.cli.messages", "_KEPT"),
+    "_MAX_RATE": ("teleport.cli.messages", "_MAX_RATE"),
+    "_MAX_RATE_TEXT": ("teleport.cli.messages", "_MAX_RATE_TEXT"),
+    "_NODE_LOCKED_HINT": ("teleport.cli.messages", "_NODE_LOCKED_HINT"),
+    "_OS_LABELS": ("teleport.cli.messages", "_OS_LABELS"),
+    "_PAIR_STDIN_CLOSED": ("teleport.cli.messages", "_PAIR_STDIN_CLOSED"),
+    "_PAIRED": ("teleport.cli.messages", "_PAIRED"),
+    "_PROMPT_HEADER_LISTEN": ("teleport.cli.messages", "_PROMPT_HEADER_LISTEN"),
+    "_PROMPT_HEADER_PAIR": ("teleport.cli.messages", "_PROMPT_HEADER_PAIR"),
+    "_RATE_RE": ("teleport.cli.messages", "_RATE_RE"),
+    "_RATE_UNITS": ("teleport.cli.messages", "_RATE_UNITS"),
+    "_RECEIVE_REJECTED": ("teleport.cli.messages", "_RECEIVE_REJECTED"),
+    "_RECEIVE_SILENT": ("teleport.cli.messages", "_RECEIVE_SILENT"),
+    "_RECONNECTING": ("teleport.cli.messages", "_RECONNECTING"),
+    "_REJECTED": ("teleport.cli.messages", "_REJECTED"),
+    "_REPLACEMENT": ("teleport.cli.messages", "_REPLACEMENT"),
+    "_STDIN_CLOSED": ("teleport.cli.messages", "_STDIN_CLOSED"),
+    "_STOPPING": ("teleport.cli.messages", "_STOPPING"),
+    "_UNFINISHED": ("teleport.cli.messages", "_UNFINISHED"),
+    "_candidates": ("teleport.cli.messages", "_candidates"),
+    "_code_warning": ("teleport.cli.messages", "_code_warning"),
+    "_config": ("teleport.cli.messages", "_config"),
+    "_config_dir_error": ("teleport.cli.messages", "_config_dir_error"),
+    "_cut": ("teleport.cli.messages", "_cut"),
+    "_dir_label": ("teleport.cli.messages", "_dir_label"),
+    "_drive_label": ("teleport.cli.messages", "_drive_label"),
+    "_duplicate_error": ("teleport.cli.messages", "_duplicate_error"),
+    "_emit_result": ("teleport.cli.messages", "_emit_result"),
+    "_error_text": ("teleport.cli.messages", "_error_text"),
+    "_file_at": ("teleport.cli.messages", "_file_at"),
+    "_file_label": ("teleport.cli.messages", "_file_label"),
+    "_json_line": ("teleport.cli.messages", "_json_line"),
+    "_name_label": ("teleport.cli.messages", "_name_label"),
+    "_no_discovery_message": ("teleport.cli.messages", "_no_discovery_message"),
+    "_os_label": ("teleport.cli.messages", "_os_label"),
+    "_Output": ("teleport.cli.messages", "_Output"),
+    "_paired_label": ("teleport.cli.messages", "_paired_label"),
+    "_peer_label": ("teleport.cli.messages", "_peer_label"),
+    "_percent_tenths": ("teleport.cli.messages", "_percent_tenths"),
+    "_print_event": ("teleport.cli.messages", "_print_event"),
+    "_printable": ("teleport.cli.messages", "_printable"),
+    "_prompt_lines": ("teleport.cli.messages", "_prompt_lines"),
+    "_protocol_error": ("teleport.cli.messages", "_protocol_error"),
+    "_receive_result": ("teleport.cli.messages", "_receive_result"),
+    "_reconnect_unreachable_message": ("teleport.cli.messages", "_reconnect_unreachable_message"),
+    "_rejected_no_answer": ("teleport.cli.messages", "_rejected_no_answer"),
+    "_rejected_stopping": ("teleport.cli.messages", "_rejected_stopping"),
+    "_send_result": ("teleport.cli.messages", "_send_result"),
+    "_source_error": ("teleport.cli.messages", "_source_error"),
+    "_stream_isatty": ("teleport.cli.messages", "_stream_isatty"),
+    "_target": ("teleport.cli.messages", "_target"),
+    "_trusted_lookup_error": ("teleport.cli.messages", "_trusted_lookup_error"),
+    "_unreachable_data_message": ("teleport.cli.messages", "_unreachable_data_message"),
+    "_unreachable_seen": ("teleport.cli.messages", "_unreachable_seen"),
+    "_utc_now": ("teleport.cli.messages", "_utc_now"),
+    "_valid_host": ("teleport.cli.messages", "_valid_host"),
+    "_view_dict": ("teleport.cli.messages", "_view_dict"),
+    "connect_failed_message": ("teleport.cli.messages", "connect_failed_message"),
+    "outcome_message": ("teleport.cli.messages", "outcome_message"),
+    "parse_rate": ("teleport.cli.messages", "parse_rate"),
+    "receive_dir_error_message": ("teleport.cli.messages", "receive_dir_error_message"),
+    "source_error_message": ("teleport.cli.messages", "source_error_message"),
+    "transfer_result_message": ("teleport.cli.messages", "transfer_result_message"),
+    "transfer_resumed_message": ("teleport.cli.messages", "transfer_resumed_message"),
+    "_ADDRESS_LIKE_RE": ("teleport.cli.pair", "_ADDRESS_LIKE_RE"),
+    "_BROWSE_POLL": ("teleport.cli.pair", "_BROWSE_POLL"),
+    "_DOTTED_LIKE_RE": ("teleport.cli.pair", "_DOTTED_LIKE_RE"),
+    "_FULL_ID_RE": ("teleport.cli.pair", "_FULL_ID_RE"),
+    "_HIDDEN_LISTEN": ("teleport.cli.pair", "_HIDDEN_LISTEN"),
+    "_HIDDEN_WARNING": ("teleport.cli.pair", "_HIDDEN_WARNING"),
+    "_IP_HINT": ("teleport.cli.pair", "_IP_HINT"),
+    "_PAIR_USAGE": ("teleport.cli.pair", "_PAIR_USAGE"),
+    "_bad_address_message": ("teleport.cli.pair", "_bad_address_message"),
+    "_browse": ("teleport.cli.pair", "_browse"),
+    "_choose_device": ("teleport.cli.pair", "_choose_device"),
+    "_feed_lines": ("teleport.cli.pair", "_feed_lines"),
+    "_looks_like_address": ("teleport.cli.pair", "_looks_like_address"),
+    "_pair_by_address": ("teleport.cli.pair", "_pair_by_address"),
+    "_pair_by_name": ("teleport.cli.pair", "_pair_by_name"),
+    "_pair_target": ("teleport.cli.pair", "_pair_target"),
+    "_pair_with": ("teleport.cli.pair", "_pair_with"),
+    "_PairState": ("teleport.cli.pair", "_PairState"),
+    "_Prompter": ("teleport.cli.pair", "_Prompter"),
+    "_same_name_key": ("teleport.cli.pair", "_same_name_key"),
+    "_warn_same_name_peers": ("teleport.cli.pair", "_warn_same_name_peers"),
+    "cmd_listen": ("teleport.cli.pair", "cmd_listen"),
+    "cmd_pair": ("teleport.cli.pair", "cmd_pair"),
+    "run_listen": ("teleport.cli.pair", "run_listen"),
+    "run_pair": ("teleport.cli.pair", "run_pair"),
+    "_add_node_options": ("teleport.cli.parser", "_add_node_options"),
+    "_ipv4_type": ("teleport.cli.parser", "_ipv4_type"),
+    "_port_type": ("teleport.cli.parser", "_port_type"),
+    "_timeout_type": ("teleport.cli.parser", "_timeout_type"),
+    "build_parser": ("teleport.cli.parser", "build_parser"),
+    "_receive_main": ("teleport.cli.receive", "_receive_main"),
+    "_ReceiveSession": ("teleport.cli.receive", "_ReceiveSession"),
+    "cmd_receive": ("teleport.cli.receive", "cmd_receive"),
+    "run_receive": ("teleport.cli.receive", "run_receive"),
+    "_MAX_LINE_BYTES": ("teleport.cli.runtime", "_MAX_LINE_BYTES"),
+    "_MAX_QUEUED_LINES": ("teleport.cli.runtime", "_MAX_QUEUED_LINES"),
+    "_NO": ("teleport.cli.runtime", "_NO"),
+    "_TTY_EOF_DELAY": ("teleport.cli.runtime", "_TTY_EOF_DELAY"),
+    "_YES": ("teleport.cli.runtime", "_YES"),
+    "Interrupts": ("teleport.cli.runtime", "Interrupts"),
+    "Lines": ("teleport.cli.runtime", "Lines"),
+    "RunFn": ("teleport.cli.runtime", "RunFn"),
+    "StdinReader": ("teleport.cli.runtime", "StdinReader"),
+    "TransferRunFn": ("teleport.cli.runtime", "TransferRunFn"),
+    "_check_node_args": ("teleport.cli.runtime", "_check_node_args"),
+    "_close_node": ("teleport.cli.runtime", "_close_node"),
+    "_EventPrinter": ("teleport.cli.runtime", "_EventPrinter"),
+    "_handle_ctrl_break": ("teleport.cli.runtime", "_handle_ctrl_break"),
+    "_install_interrupts": ("teleport.cli.runtime", "_install_interrupts"),
+    "_isatty": ("teleport.cli.runtime", "_isatty"),
+    "_main": ("teleport.cli.runtime", "_main"),
+    "_make_node": ("teleport.cli.runtime", "_make_node"),
+    "_mdns_options": ("teleport.cli.runtime", "_mdns_options"),
+    "_no_restore": ("teleport.cli.runtime", "_no_restore"),
+    "_run_async": ("teleport.cli.runtime", "_run_async"),
+    "_run_transfer_command": ("teleport.cli.runtime", "_run_transfer_command"),
+    "_Session": ("teleport.cli.runtime", "_Session"),
+    "_start": ("teleport.cli.runtime", "_start"),
+    "_start_transfer_node": ("teleport.cli.runtime", "_start_transfer_node"),
+    "_supervise": ("teleport.cli.runtime", "_supervise"),
+    "_transfer_main": ("teleport.cli.runtime", "_transfer_main"),
+    "_expand_sources": ("teleport.cli.send", "_expand_sources"),
+    "_has_saved_address": ("teleport.cli.send", "_has_saved_address"),
+    "_run_send_ipc": ("teleport.cli.send", "_run_send_ipc"),
+    "_send_main": ("teleport.cli.send", "_send_main"),
+    "_SendSession": ("teleport.cli.send", "_SendSession"),
+    "_wait_connected": ("teleport.cli.send", "_wait_connected"),
+    "cmd_send": ("teleport.cli.send", "cmd_send"),
+    "run_send": ("teleport.cli.send", "run_send"),
+    "_key_of": ("teleport.cli.transfer_ui", "_key_of"),
+    "_terminal_width": ("teleport.cli.transfer_ui", "_terminal_width"),
+    "_transfer_fields": ("teleport.cli.transfer_ui", "_transfer_fields"),
+    "_TransferPrinter": ("teleport.cli.transfer_ui", "_TransferPrinter"),
+    "offer_prompt_lines": ("teleport.cli.transfer_ui", "offer_prompt_lines"),
+    "progress_line": ("teleport.cli.transfer_ui", "progress_line"),
+    "display_filename": ("teleport.core.display", "display_filename"),
+    "format_code": ("teleport.core.pairing_code", "format_code"),
+    "IdentityError": ("teleport.trust.identity", "IdentityError"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr_name = target
+    val = getattr(importlib.import_module(module_name), attr_name)
+    globals()[name] = val
+    return val
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_LAZY_EXPORTS))
+
 
 def main(argv: list[str] | None = None) -> int:
     # Ép UTF-8 để tiếng Việt hiển thị đúng cả khi đầu ra bị chuyển hướng (pipe).
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
+    raw = sys.argv[1:] if argv is None else argv
+    if raw in (["--version"], ["-V"]):
+        print(f"teleport {__version__}")
+        raise SystemExit(0)
     logging.basicConfig(
         level=logging.WARNING, stream=sys.stderr, format="%(levelname)s %(name)s: %(message)s"
     )
-    args = build_parser().parse_args(argv)
+    args = __getattr__("build_parser")().parse_args(argv)
     try:
-        return args.handler(args)
-    except IdentityError as e:
-        # Lỗi người dùng tự xử lý được: in thông báo, không in traceback.
-        print(f"Lỗi: {e}", file=sys.stderr)
-        return 1
+        return int(args.handler(args))
+    except Exception as e:
+        id_mod = sys.modules.get("teleport.trust.identity")
+        if id_mod is not None and isinstance(e, id_mod.IdentityError):
+            # Lỗi người dùng tự xử lý được: in thông báo, không in traceback.
+            print(f"Lỗi: {e}", file=sys.stderr)
+            return 1
+        raise

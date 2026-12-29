@@ -109,6 +109,18 @@ object AndroidClipboardBridge {
         uri: Uri,
     ): ByteArray? =
         runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            } ?: return@runCatching null
+            if (
+                bounds.outWidth <= 0 ||
+                bounds.outHeight <= 0 ||
+                bounds.outWidth > ClipboardCodec.MAX_IMAGE_SIDE ||
+                bounds.outHeight > ClipboardCodec.MAX_IMAGE_SIDE
+            ) {
+                return@runCatching null
+            }
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 val bmp = BitmapFactory.decodeStream(stream) ?: return@use null
                 try {

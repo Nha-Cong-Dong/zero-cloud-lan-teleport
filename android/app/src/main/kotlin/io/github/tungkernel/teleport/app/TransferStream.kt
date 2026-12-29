@@ -97,6 +97,8 @@ internal suspend fun openStreamDataWithFallback(
                     opening = opening,
                     socketBinder = config.socketBinder,
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 null
             }

@@ -738,6 +738,10 @@ function pauseUploadEntry(entry) {
   if (entry.status === 'uploading' || entry.status === 'queued') {
     entry.status = 'paused';
     entry._emaBps = 0; entry._lastSpdT = 0; entry.speed = ''; entry.eta = '';
+    if (entry._abortCtrl) {
+      try { entry._abortCtrl.abort(); } catch (_) {}
+      entry._abortCtrl = null;
+    }
     if (entry.xhr) {
       try { entry.xhr.abort(); } catch (_) {}
       entry.xhr = null;
@@ -766,6 +770,10 @@ function cancelUploadEntry(entry) {
   entry.uploadId = '';
   if (entry.status === 'uploading' || entry.status === 'waiting_approval') {
     entry.status = 'canceled';
+    if (entry._abortCtrl) {
+      try { entry._abortCtrl.abort(); } catch (_) {}
+      entry._abortCtrl = null;
+    }
     if (entry.xhr) {
       try { entry.xhr.abort(); } catch (_) {}
       entry.xhr = null;

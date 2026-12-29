@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import secrets
 import sys
 import time
 from pathlib import Path
@@ -29,7 +30,7 @@ def write_atomic(path: Path, content: bytes) -> None:
     raise OSError nguyên trạng. File đích hoặc còn nguyên bản cũ, hoặc đã là bản mới; không bao
     giờ ghi dở.
     """
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         # 0o600: chỉ chủ sở hữu đọc/ghi (có tác dụng trên POSIX).

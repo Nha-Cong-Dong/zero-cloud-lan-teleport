@@ -266,6 +266,10 @@ class _RemotePeer:
     contiguous: dict[int, int] = field(default_factory=dict)
     # file_index -> các khối rời rạc >= contiguous
     extra: dict[int, set[int]] = field(default_factory=dict)
+    # file_index -> các khối peer đã báo `unavailable` (kể cả < contiguous)
+    unavailable: dict[int, set[int]] = field(default_factory=dict)
+    # (file_index, block_index) -> mốc hết backoff sau khi pull bị timeout từ peer này
+    pull_backoff: dict[tuple[int, int], float] = field(default_factory=dict)
     # Trạng thái kênh dữ liệu hướng provider -> self (để nhận khối từ peer này)
     recv_data_open: bool = False
     recv_data_seq: int = 0
@@ -277,6 +281,8 @@ class _RemotePeer:
     pull_seq_seen: int = 0
 
     def has_block(self, file_index: int, block_index: int) -> bool:
+        if block_index in self.unavailable.get(file_index, ()):
+            return False
         if block_index < self.contiguous.get(file_index, 0):
             return True
         return block_index in self.extra.get(file_index, ())
@@ -1340,8 +1346,9 @@ class SwarmCoordinator:
             for b in msg.blocks:
                 rg.origin_backoff[b] = until
         elif msg.reason == "unavailable" and device_id in rg.trusted_peers:
-            # Peer không còn khối này (ví dụ bị routing_rules dời đi): gỡ khỏi quảng cáo của peer
+            # Peer không còn khối này (ví dụ bị routing_rules dời đi): loại khỏi quảng cáo của peer
             rp = rg.trusted_peers[device_id]
+            rp.unavailable.setdefault(msg.file_index, set()).update(msg.blocks)
             extra = rp.extra.get(msg.file_index)
             if extra is not None:
                 extra.difference_update(msg.blocks)
@@ -1616,16 +1623,24 @@ class SwarmCoordinator:
             providers = avail_peers[b]
             chosen: str | None = None
             is_urgent = False
-            if providers:
-                # Chọn peer ít tải nhất trong các peer đang giữ khối `b`
-                eligible = [rp for rp in providers if load.get(rp.device_id, 0) < SWARM_MAX_INFLIGHT_PER_PEER]
-                if eligible:
-                    eligible.sort(key=lambda rp: (load.get(rp.device_id, 0), rp.device_id))
-                    chosen = eligible[0].device_id
-            elif origin_online:
-                # Chưa có peer tin cậy nào giữ `b`: kéo từ A nếu A còn slot.
+            eligible = [
+                rp
+                for rp in providers
+                if load.get(rp.device_id, 0) < SWARM_MAX_INFLIGHT_PER_PEER
+                and rp.pull_backoff.get((fidx, b), 0.0) <= now
+            ]
+            if eligible:
+                # Chọn peer ít tải nhất trong các peer khả dụng đang giữ khối `b`
+                eligible.sort(key=lambda rp: (load.get(rp.device_id, 0), rp.device_id))
+                chosen = eligible[0].device_id
+            elif origin_online and (
+                not providers
+                or (b == rg.disk_cursor and urgent_hole)
+                or all(rp.pull_backoff.get((fidx, b), 0.0) > now for rp in providers)
+            ):
+                # Chưa có peer tin cậy nào khả dụng giữ `b` (hoặc lỗ đang kẹt): kéo từ A nếu A còn slot.
                 # Nếu `active_paired` rỗng (không có peer trung gian tin cậy) hoặc lỗ đang kẹt -> urgent.
-                is_urgent = (b == rg.disk_cursor and urgent_hole) or (not active_paired)
+                is_urgent = (b == rg.disk_cursor and urgent_hole) or (not active_paired) or bool(providers)
                 if not is_urgent and b in rg.origin_backoff:
                     continue
                 # Không gửi quá SWARM_MAX_INFLIGHT_PER_PEER khối đồng thời tới A
@@ -1696,7 +1711,15 @@ class SwarmCoordinator:
                 b for b, pull in rg.in_flight.items() if now >= pull.requested_at + SWARM_PULL_TIMEOUT
             ]
             for b in timed_out:
-                del rg.in_flight[b]
+                pull = rg.in_flight.pop(b)
+                rp = rg.trusted_peers.get(pull.provider_id)
+                if rp is not None:
+                    rp.pull_backoff[(rg.active_file, b)] = now + SWARM_PULL_TIMEOUT * 2.0
+            for rp in rg.trusted_peers.values():
+                if rp.pull_backoff:
+                    expired_bk = [bk for bk, until in rp.pull_backoff.items() if now >= until]
+                    for bk in expired_bk:
+                        del rp.pull_backoff[bk]
             if timed_out and rg.disk_cursor in timed_out and rg.cursor_waiting_since is None:
                 rg.cursor_waiting_since = now
                 rg.cursor_urgent_checked = False

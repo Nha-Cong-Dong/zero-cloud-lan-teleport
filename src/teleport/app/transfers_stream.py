@@ -72,7 +72,7 @@ class _FileReorder:
     size: int
     missing: deque[int]
     missing_set: set[int]
-    buf: dict[int, tuple[bytearray, bytes]] = field(default_factory=dict)
+    buf: dict[int, tuple[bytes | bytearray, bytes]] = field(default_factory=dict)
 
 
 @dataclass(slots=True, eq=False)
@@ -804,7 +804,7 @@ def _commit_stream_block(
     session: _StreamRecvSession,
     file_index: int,
     index: int,
-    payload: bytearray,
+    payload: bytes | bytearray,
     digest: bytes,
 ) -> None:
     if session.closed:
@@ -829,7 +829,7 @@ async def _deliver_verified_stream_block(
     session: _StreamRecvSession,
     conn: Connection,
     header: StreamBlockHeader,
-    payload: bytearray,
+    payload: bytes | bytearray,
     digest: bytes,
 ) -> bool:
     """Đưa khối đã kiểm hash vào bộ đệm sắp thứ tự và xả tuần tự cho `TransferEngine`."""
@@ -890,8 +890,8 @@ async def _recv_stream_worker(
     pair = (session.device_id, session.transfer_id)
     bad_file: int | None = None
     hit_bad = False
-    pending_hash: tuple[StreamBlockHeader, bytearray, asyncio.Task[bytes]] | None = None
-    read_task: asyncio.Task[tuple[StreamBlockHeader, bytearray] | None] | None = None
+    pending_hash: tuple[StreamBlockHeader, bytes | bytearray, asyncio.Task[bytes]] | None = None
+    read_task: asyncio.Task[tuple[StreamBlockHeader, bytes | bytearray] | None] | None = None
     try:
         while not session.closed and not conn.closed:
             if pending_hash is None:

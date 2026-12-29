@@ -185,6 +185,7 @@ class WebHubState:
         self._groups: dict[str, SwarmRelayGroup] = {}
         self._text_rate: dict[str, list[float]] = {}
         self._text_seq: int = 0
+        self._inflight_buffer_bytes: int = 0
         self._closed: bool = False
 
     def _effective_threshold(self) -> int:
@@ -548,6 +549,20 @@ class WebHubState:
         for gid, grp in list(self._groups.items()):
             if grp.mode == "buffer" and grp.pending_peers and (now - grp.created_at) >= ttl:
                 self._discard_group(gid)
+
+    def reserve_buffer_bytes(self, n: int) -> bool:
+        """Đặt chỗ `n` byte bộ đệm đang tải lên để tránh nhiều upload đồng thời vượt trần RAM."""
+        if n <= 0:
+            return True
+        if self.current_buffered_bytes() + self._inflight_buffer_bytes + n > self._effective_ram_cap():
+            return False
+        self._inflight_buffer_bytes += n
+        return True
+
+    def release_buffer_bytes(self, n: int) -> None:
+        """Trả lại số byte bộ đệm đã đặt chỗ khi upload kết thúc hoặc bị hủy."""
+        if n > 0:
+            self._inflight_buffer_bytes = max(0, self._inflight_buffer_bytes - n)
 
     def current_buffered_bytes(self) -> int:
         """Tổng dung lượng RAM đang giữ hoặc đặt chỗ cho bộ đệm tệp nhỏ và vòng đệm nhóm."""
@@ -1131,12 +1146,8 @@ class WebHubState:
         if entry.mode != "buffer":
             raise ValueError("Phiên này dùng chế độ truyền luồng trực tiếp")
 
-        other_bytes = sum(
-            (len(e.data) if e.data is not None else e.size)
-            for rid, e in self._relays.items()
-            if rid != relay_id and e.mode == "buffer" and not e.cancelled and not e.downloaded
-        )
-        if (other_bytes + len(data)) > self._effective_ram_cap():
+        existing = len(entry.data) if entry.data is not None else entry.size
+        if (self.current_buffered_bytes() - existing + len(data)) > self._effective_ram_cap():
             self._discard_relay(relay_id)
             raise MemoryError("Máy chủ đang bận, hãy thử gửi lại sau vài giây")
 

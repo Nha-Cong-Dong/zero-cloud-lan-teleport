@@ -730,8 +730,8 @@ private suspend fun dispatchOutgoingOfferImpl(
             ),
         )
     } catch (e: Throwable) {
-        val cleanup =
-            withContext(NonCancellable) {
+        withContext(NonCancellable) {
+            val cleanup =
                 transfer.stateMutex.withLock {
                     if (transfer.state.status != TransferStatus.CANCELLED) {
                         transfer.state.transitionTo(TransferStatus.FAILED)
@@ -739,12 +739,11 @@ private suspend fun dispatchOutgoingOfferImpl(
                     deps.setNote(transfer, TransferNoteKey.SEND_FAILED)
                     deps.detachLocked(transfer)
                 }
-            }
-        deps.completeCleanup(cleanup)
-        deps.publish()
-        deps.activeTransfers.remove(transferId)
-        deps.publish()
-        if (rethrowOnError) {
+            deps.completeCleanup(cleanup)
+            deps.activeTransfers.remove(transferId)
+            deps.publish()
+        }
+        if (e is CancellationException || rethrowOnError) {
             throw e
         }
     }

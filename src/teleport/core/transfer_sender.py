@@ -527,6 +527,8 @@ def _on_resume(self: TransferEngine, peer: _Peer, msg: Resume, now: float) -> No
 
 def _resume_send_now(self: TransferEngine, peer: _Peer, t: _Send) -> None:
     """Nối lại phục vụ ngay cho lượt gửi vừa gỡ `paused` (dùng khi peer không hỗ trợ `pause-v1`)."""
+    if t.stream_mode:
+        return
     latest = t.latest
     if latest is None or peer.control is None:
         return

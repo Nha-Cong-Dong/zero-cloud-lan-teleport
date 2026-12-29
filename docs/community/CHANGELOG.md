@@ -5,7 +5,20 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [android-v2.6.1] - 2026-12-29
+
 ### Fixed
+- **Gia cố bảo mật và vòng đời máy chủ Chia sẻ qua trình duyệt (`WebGuestAuthGuard.kt`, `WebGuestServer.kt`, `WebGuestPublicHandlers.kt`, `WebGuestUploadManager.kt`):** siết giới hạn chống dò mã PIN, làm sạch đường dẫn/tên tệp chặt hơn, giải phóng đầy đủ phiên tải lên khi đóng máy chủ và đồng bộ tài nguyên Web UI (`guest.html`, `hub.js`).
+- **Ổn định mạng mDNS, truyền tệp và lưu trữ (`NsdDiscovery.kt`, `TeleportConnection.kt`, `Transfer.kt`, `TransferEngine.kt`, `TransferReceiver.kt`, `TransferSender.kt`, `TransferStream.kt`, `PeerReconnectManager.kt`, `FileStorage.kt`):** chờ hủy đăng ký dịch vụ NSD hoàn tất trước khi đăng ký lại, giới hạn hàng đợi phân giải, đồng bộ trạng thái truyền và đóng kết nối sạch hơn.
+- **Tối ưu giao diện Compose và thống nhất song ngữ (`TeleportAppRoot.kt`, `ChatScreen.kt`, `DeviceInfoScreen.kt`, `DiscoverScreen.kt`, `QrScanScreen.kt`, `WebGuestComponents.kt`, `ThumbnailCache.kt`, `TransferSheets.kt`, `ReceiptViewerSheet.kt`, `UiCopy.kt`, `AndroidClipboardBridge.kt`, `HostWave5Actions.kt`):** chuyển toàn bộ luồng theo dõi trạng thái sang `collectAsStateWithLifecycle()`, đẩy thao tác đọc tệp SAF/ảnh chia sẻ sang `Dispatchers.IO`, giới hạn bộ nhớ đệm ảnh thu nhỏ và gom toàn bộ chuỗi giao diện về `UiCopy.kt`.
+
+## [1.16.1] - 2026-12-29
+
+### Fixed
+- **Đợt rà soát toàn diện 70 điểm lỗi, bảo mật và hiệu năng trên Lõi, Mạng, Ứng dụng, Giao diện, Web Guest và Đóng gói (`core/*`, `net/*`, `app/*`, `cli/*`, `ui/*`, `atomic.py`, `packaging/*`):**
+  - **Bảo mật & độ tin cậy lõi/mạng:** gia cố kiểm tra tên tệp, bảo vệ đọc tài liệu xem nhanh (`doc_preview.py`), siết xác thực/phạm vi truy cập tệp và xử lý tải lên/SSE trên Web Guest & Web LAN Hub, tránh rò rỉ tài nguyên socket/mDNS/swarm và đồng bộ cơ chế ghi tệp nguyên tử (`atomic.py`) kèm tên tệp tạm duy nhất theo tiến trình/luồng.
+  - **Hiệu năng CLI, đĩa và giao diện:** rút ngắn thời gian khởi chạy `teleport --version` và `teleport --help` nhờ nạp trễ (PEP 562), đưa thao tác ghi `watch_state.json` sang `DiskExecutor` bất đồng bộ (chờ hoàn tất sạch khi đóng), tối ưu cập nhật tăng dần trên `WebGuestPage` và Web Hub (`hub.js`), tự dừng bộ đếm thời gian khi ẩn trang và dọn sạch bộ nhớ `ObjectURL`/sự kiện bàn phím.
+  - **Đóng gói & CI:** đồng bộ đường dẫn, kiểm tra điều kiện xây dựng bộ cài Linux AppImage, macOS DMG và Windows Inno Setup.
 - **Sửa lỗi bố cục, nhập liệu và điều chỉnh khoảng cách tin nhắn theo thời gian (`ui/chat_*.py`, `ui/clipboard_history.py`, `ui/first_run.py`, `ui/home.py`, `ui/wait_pairing.py`, `ui/web_guest_page.py`, `ui/app_actions.py`, `ui/theme.py`, `net/web_*_assets.py`):**
   - Khoảng cách dọc giữa các bong bóng chat trên Desktop, Web Guest và trình duyệt tự co sát khi cùng người gửi trong 2 phút, giãn vừa khi đổi người hoặc cách 2–15 phút, và giãn rộng khi cách trên 15 phút.
   - Sửa cắt dòng thẻ lịch sử bảng tạm khi xuống nhiều dòng, bổ sung đệm lề ngang cho ô nhập liệu, đồng bộ nút "Thử lại" dạng viên thuốc, ẩn khung minh họa lặp ở Web Guest khi chưa bật phiên, bỏ dải cảnh báo trùng lặp khi thư mục nhận không mở được, và thu gọn màn hình Chào mừng / Chờ ghép đôi cho cửa sổ thấp (`720×460`).

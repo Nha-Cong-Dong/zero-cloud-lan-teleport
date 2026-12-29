@@ -882,7 +882,14 @@ class AndroidDeltaBasisOpener(
             val pfd = resolver.openFileDescriptor(uri, "r") ?: return null
             val stream = FileInputStream(pfd.fileDescriptor)
             val channel = stream.channel
-            val totalSize = channel.size()
+            val totalSize =
+                try {
+                    channel.size()
+                } catch (e: Exception) {
+                    runCatching { stream.close() }
+                    runCatching { pfd.close() }
+                    throw e
+                }
             object : DeltaBasisHandle {
                 override val size: Long = totalSize
 
@@ -940,7 +947,13 @@ private fun copyStreamWithFallback(
     if (tryKernelCopy(input.fd, outFd)) {
         return
     }
+    // Reset vị trí đọc và cắt sạch đầu ra nếu kernel copy thất bại giữa chừng
+    runCatching { input.channel.position(0L) }
     FileOutputStream(outFd).use { output ->
+        runCatching {
+            output.channel.truncate(0L)
+            output.channel.position(0L)
+        }
         copyInputToOutput(input, output)
         output.flush()
     }
@@ -955,7 +968,11 @@ private fun writeFileViaDescriptor(
     pfd.use { desc ->
         FileInputStream(src).use { input ->
             copyStreamWithFallback(input, desc.fileDescriptor)
-            desc.fileDescriptor.sync()
+            try {
+                desc.fileDescriptor.sync()
+            } catch (_: java.io.SyncFailedException) {
+                // Một số SAF DocumentsProvider (SMB/SD ảo/cloud) không hỗ trợ fsync trên fd
+            }
         }
     }
     return true

@@ -102,14 +102,6 @@ internal fun WebGuestSessionPanel(
 ) {
     val t = Teleport.tokens
     val clipboard = LocalClipboardManager.current
-    var nowMs by remember(session.expiresAtMs) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(session.expiresAtMs) {
-        if (session.expiresAtMs == Long.MAX_VALUE) return@LaunchedEffect
-        while (true) {
-            nowMs = System.currentTimeMillis()
-            delay(MS_PER_SEC)
-        }
-    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -148,7 +140,7 @@ internal fun WebGuestSessionPanel(
             if (session.availableIps.size > 1) {
                 WebGuestIpSelector(session.availableIps, session.localIp, wgCopy, onSelectIp)
             }
-            WebGuestCountdownRow(session.expiresAtMs, nowMs, wgCopy, onExtend)
+            WebGuestCountdownRow(session.expiresAtMs, wgCopy, onExtend)
             WebGuestPanelActionsRow(wgCopy, onOpenOptions, onStop)
         }
     }
@@ -273,11 +265,20 @@ private fun WebGuestIpSelector(
 @Composable
 private fun WebGuestCountdownRow(
     expiresAtMs: Long,
-    nowMs: Long,
     wgCopy: WebGuestCopy,
     onExtend: () -> Unit,
 ) {
     val t = Teleport.tokens
+    var nowMs by remember(expiresAtMs) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(expiresAtMs) {
+        if (expiresAtMs == Long.MAX_VALUE) return@LaunchedEffect
+        while (true) {
+            val current = System.currentTimeMillis()
+            nowMs = current
+            if (current >= expiresAtMs) break
+            delay(MS_PER_SEC)
+        }
+    }
     val remainingSec =
         if (expiresAtMs == Long.MAX_VALUE) {
             null

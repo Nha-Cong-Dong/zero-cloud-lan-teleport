@@ -84,7 +84,7 @@ internal class WebGuestPublicHandlers(
                 true
             }
             req.method == "GET" && req.path.startsWith("/g/") -> {
-                handleLegacyTokenPath(req, output)
+                handleLegacyTokenPath(clientIp, req, output)
                 true
             }
             req.method == "GET" && (req.path == "/" || req.path == "/index.html") -> {
@@ -161,16 +161,37 @@ internal class WebGuestPublicHandlers(
     }
 
     private fun handleLegacyTokenPath(
+        clientIp: String,
         req: ParsedHttpRequest,
         output: OutputStream,
     ) {
-        val candidate = req.path.removePrefix("/g/").trim('/')
-        if (!authGuard.tokenMatches(candidate)) {
+        val lockedSec = authGuard.isIpLocked(clientIp)
+        if (lockedSec > 0L) {
             WebGuestHttpHelpers.writeResponse(
                 output,
-                HttpStatus.FORBIDDEN,
+                HttpStatus.TOO_MANY_REQUESTS,
+                "text/plain; charset=utf-8",
+                "Too Many Requests\n".toByteArray(StandardCharsets.UTF_8),
+                extraHeaders = mapOf("Retry-After" to lockedSec.toString()),
+            )
+            return
+        }
+        val candidate = req.path.removePrefix("/g/").trim('/')
+        if (!authGuard.tokenMatches(candidate)) {
+            val fail = authGuard.recordFailure(clientIp)
+            val extra =
+                if (fail.statusCode == HttpStatus.TOO_MANY_REQUESTS) {
+                    mapOf("Retry-After" to fail.retryAfterSec.coerceAtLeast(1L).toString())
+                } else {
+                    emptyMap()
+                }
+            val msg = if (fail.statusCode == HttpStatus.TOO_MANY_REQUESTS) "Too Many Requests\n" else "Forbidden\n"
+            WebGuestHttpHelpers.writeResponse(
+                output,
+                fail.statusCode,
                 "text/plain",
-                "Forbidden\n".toByteArray(StandardCharsets.UTF_8),
+                msg.toByteArray(StandardCharsets.UTF_8),
+                extraHeaders = extra,
             )
             return
         }
@@ -191,7 +212,18 @@ internal class WebGuestPublicHandlers(
         output: OutputStream,
         keepAlive: Boolean,
     ) {
-        val authorized = authGuard.isRequestAuthorized(req.headers, req.query)
+        val authResult = authGuard.verifyRequest(clientIp, req.headers, req.query)
+        if (!authResult.ok && authResult.statusCode == HttpStatus.TOO_MANY_REQUESTS) {
+            WebGuestHttpHelpers.writeResponse(
+                output,
+                HttpStatus.TOO_MANY_REQUESTS,
+                "text/plain; charset=utf-8",
+                "Too Many Requests\n".toByteArray(StandardCharsets.UTF_8),
+                extraHeaders = mapOf("Retry-After" to authResult.retryAfterSec.coerceAtLeast(1L).toString()),
+            )
+            return
+        }
+        val authorized = authResult.ok
         val resourceName = if (authorized) "guest.html" else "pin.html"
         val htmlText = assets.loadText(resourceName)
         if (htmlText.isEmpty()) {

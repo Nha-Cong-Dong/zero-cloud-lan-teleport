@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import json
 import logging
 import os
@@ -41,6 +42,8 @@ IPC_COMMAND_TIMEOUT = 10.0
 IPC_TRANSFER_CANCEL_TIMEOUT = 65.0
 IPC_CLOSE_TIMEOUT = 1.0
 IPC_MAX_LINE_BYTES = 131_072  # 128 KiB trần cho một thông điệp JSON
+IPC_MAX_CONCURRENT_CLIENTS = 32
+IPC_IDLE_TIMEOUT = 300.0
 _TRANSFER_QUERY_RE = re.compile(r"^[0-9a-f]{4,32}$")
 
 
@@ -123,6 +126,7 @@ class IpcServer:
             self._handle_client,
             host="127.0.0.1",
             port=0,
+            limit=IPC_MAX_LINE_BYTES,
         )
         port = self.port
         assert port is not None, "Server socket must have a valid port"
@@ -175,6 +179,10 @@ class IpcServer:
 
     async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Xử lý một kết nối client từ tiến trình CLI."""
+        if len(self._active_writers) >= IPC_MAX_CONCURRENT_CLIENTS:
+            with contextlib.suppress(Exception):
+                writer.close()
+            return
         task = asyncio.current_task()
         if task is not None:
             self._active_connections.add(task)
@@ -189,10 +197,12 @@ class IpcServer:
 
             try:
                 auth_data = json.loads(line.decode("utf-8").strip())
-            except Exception:
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                log.debug("Tu choi ket noi IPC: du lieu auth khong hop le (%s)", type(exc).__name__)
                 return
 
-            if auth_data.get("auth") != self._token:
+            auth_token = auth_data.get("auth") if isinstance(auth_data, dict) else None
+            if not isinstance(auth_token, str) or not hmac.compare_digest(auth_token, self._token):
                 log.warning("Tu choi ket noi IPC: sai auth token")
                 return
 
@@ -201,7 +211,10 @@ class IpcServer:
 
             # 2. Vòng lặp nhận và xử lý lệnh
             while not self._closing:
-                line = await reader.readline()
+                try:
+                    line = await asyncio.wait_for(reader.readline(), timeout=IPC_IDLE_TIMEOUT)
+                except TimeoutError:
+                    break
                 if not line:
                     break
                 if len(line) > IPC_MAX_LINE_BYTES:
@@ -958,7 +971,7 @@ class IpcClient:
     async def connect(self) -> None:
         """Kết nối tới máy chủ IPC và thực hiện xác thực handshake."""
         reader, writer = await asyncio.wait_for(
-            asyncio.open_connection("127.0.0.1", self._info.port),
+            asyncio.open_connection("127.0.0.1", self._info.port, limit=IPC_MAX_LINE_BYTES),
             timeout=IPC_HANDSHAKE_TIMEOUT,
         )
         self._reader = reader
@@ -1139,7 +1152,9 @@ async def try_connect_ipc(config_dir: Path) -> IpcClient | None:
     except Exception as e:
         log.debug("Khong the ket noi toi IPC daemon (port %d, PID %d): %s", info.port, info.pid, e)
         await client.close()
-        # Dọn dẹp tệp ipc.json mồ côi
-        with contextlib.suppress(OSError):
-            (Path(config_dir) / IPC_INFO_FILE).unlink(missing_ok=True)
+        # Chỉ dọn tệp ipc.json mồ côi khi lỗi từ chối kết nối (tránh xóa nhầm khi daemon chỉ tạm bận/timeout)
+        # và nội dung tệp vẫn khớp bản vừa đọc.
+        if isinstance(e, ConnectionRefusedError) and read_ipc_info(config_dir) == info:
+            with contextlib.suppress(OSError):
+                (Path(config_dir) / IPC_INFO_FILE).unlink(missing_ok=True)
         return None

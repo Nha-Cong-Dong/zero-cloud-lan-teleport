@@ -70,7 +70,7 @@ def test_leftover_tmp_from_previous_run_is_truncated(tmp_path):
     tmp_of(path).write_bytes(b"X" * 4096)
     write_atomic(path, b"ngan")
     assert path.read_bytes() == b"ngan"
-    assert not tmp_of(path).exists()
+    assert not list(tmp_path.glob("f.json.*.tmp"))
 
 
 def test_binary_content_is_not_translated(tmp_path):
@@ -102,10 +102,13 @@ def test_replace_permission_error_twice_then_succeeds(tmp_path, monkeypatch, qui
     monkeypatch.undo()
 
     assert len(calls) == 3
-    assert all(os.path.basename(src) == "f.json.tmp" for src, _ in calls)
+    assert all(
+        os.path.basename(src).startswith("f.json.") and os.path.basename(src).endswith(".tmp")
+        for src, _ in calls
+    )
     assert all(os.path.basename(dst) == "f.json" for _, dst in calls)
     assert path.read_bytes() == b"moi"
-    assert not tmp_of(path).exists()
+    assert not list(tmp_path.glob("f.json.*.tmp"))
 
 
 def test_replace_permission_error_forever_raises_and_keeps_old_file(tmp_path, monkeypatch, quick_retry):

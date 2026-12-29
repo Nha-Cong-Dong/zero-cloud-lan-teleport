@@ -3,14 +3,30 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import math
+from collections.abc import Callable
 from pathlib import Path
 
 from teleport import __version__
-from teleport.app.node import MAX_SCAN_TIMEOUT, SCAN_TIMEOUT
-from teleport.cli.messages import _ANY_HOST, _valid_host
 from teleport.core.messages import MAX_OFFER_FILES
 from teleport.paths import ENV_HOME
+
+_ANY_HOST = "0.0.0.0"
+_SCAN_TIMEOUT = 3.0
+_MAX_SCAN_TIMEOUT = 60.0
+
+
+def _lazy_handler(name: str) -> Callable[[argparse.Namespace], int]:
+    """Trì hoãn import module lệnh CLI cho tới khi lệnh đó thực sự được gọi."""
+
+    def _dispatch(args: argparse.Namespace) -> int:
+        import teleport.cli as _cli
+
+        return int(getattr(_cli, name)(args))
+
+    _dispatch.__name__ = name
+    return _dispatch
 
 
 def _port_type(text: str) -> int:
@@ -41,9 +57,12 @@ def _add_node_options(parser: argparse.ArgumentParser) -> None:
 
 
 def _ipv4_type(text: str) -> str:
-    if not _valid_host(text):
-        raise argparse.ArgumentTypeError(f"phải là địa chỉ IPv4 dạng chấm: {text!r}")
-    return text
+    try:
+        if str(ipaddress.IPv4Address(text)) == text:
+            return text
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(f"phải là địa chỉ IPv4 dạng chấm: {text!r}")
 
 
 def _timeout_type(text: str) -> float:
@@ -51,16 +70,14 @@ def _timeout_type(text: str) -> float:
         value = float(text)
     except ValueError:
         raise argparse.ArgumentTypeError(f"thời gian phải là số giây: {text!r}") from None
-    if not math.isfinite(value) or not 0 < value <= MAX_SCAN_TIMEOUT:
+    if not math.isfinite(value) or not 0 < value <= _MAX_SCAN_TIMEOUT:
         raise argparse.ArgumentTypeError(
-            f"thời gian phải trong khoảng (0, {MAX_SCAN_TIMEOUT:g}] giây: {text!r}"
+            f"thời gian phải trong khoảng (0, {_MAX_SCAN_TIMEOUT:g}] giây: {text!r}"
         )
     return value
 
 
 def build_parser() -> argparse.ArgumentParser:
-    import teleport.cli as _cli
-
     parser = argparse.ArgumentParser(
         prog="teleport",
         description="Chuyển file và clipboard trong mạng LAN, không qua cloud.",
@@ -77,26 +94,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="<lệnh>")
     sub.add_parser("identity", help="hiện mã thiết bị và fingerprint của máy này").set_defaults(
-        handler=_cli.cmd_identity
+        handler=_lazy_handler("cmd_identity")
     )
 
     list_ = sub.add_parser("list", help="liệt kê các máy Teleport trong mạng")
     list_.add_argument(
         "--timeout",
         type=_timeout_type,
-        default=SCAN_TIMEOUT,
+        default=_SCAN_TIMEOUT,
         metavar="GIÂY",
-        help=f"thời gian tìm (mặc định {SCAN_TIMEOUT:g} giây)",
+        help=f"thời gian tìm (mặc định {_SCAN_TIMEOUT:g} giây)",
     )
     list_.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
     list_.add_argument("--mdns-interface", action="append", type=_ipv4_type, help=argparse.SUPPRESS)
-    list_.set_defaults(handler=_cli.cmd_list)
+    list_.set_defaults(handler=_lazy_handler("cmd_list"))
 
     listen = sub.add_parser("listen", help="chờ ghép đôi và giữ kết nối với các máy đã ghép đôi")
     _add_node_options(listen)
     # Ẩn: địa chỉ quảng bá cố định (test), không theo dõi đổi địa chỉ.
     listen.add_argument("--advertise-address", action="append", type=_ipv4_type, help=argparse.SUPPRESS)
-    listen.set_defaults(handler=_cli.cmd_listen)
+    listen.set_defaults(handler=_lazy_handler("cmd_listen"))
 
     pair = sub.add_parser("pair", help="ghép đôi với máy khác theo tên, mã thiết bị hoặc địa chỉ IP")
     pair.add_argument(
@@ -105,7 +122,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="máy kia như `teleport list` hiện, hoặc địa chỉ IP, ví dụ 192.168.1.5",
     )
     _add_node_options(pair)
-    pair.set_defaults(handler=_cli.cmd_pair)
+    pair.set_defaults(handler=_lazy_handler("cmd_pair"))
 
     send = sub.add_parser("send", help="gửi file hoặc thư mục tới một thiết bị đã ghép đôi")
     send.add_argument(
@@ -143,7 +160,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="tắt Chuyền tay nội bộ khi gửi nhiều máy (gửi thẳng từng máy từ nguồn)",
     )
     _add_node_options(send)
-    send.set_defaults(handler=_cli.cmd_send)
+    send.set_defaults(handler=_lazy_handler("cmd_send"))
 
     receive = sub.add_parser("receive", help="nhận file từ các thiết bị đã ghép đôi")
     receive.add_argument(
@@ -169,12 +186,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_node_options(receive)
     receive.add_argument("--advertise-address", action="append", type=_ipv4_type, help=argparse.SUPPRESS)
-    receive.set_defaults(handler=_cli.cmd_receive)
+    receive.set_defaults(handler=_lazy_handler("cmd_receive"))
 
     unpair = sub.add_parser("unpair", help="hủy ghép đôi với một thiết bị (khi Teleport không chạy)")
     unpair.add_argument("device", metavar="<thiết bị>", help="tên hoặc tiền tố mã thiết bị (≥ 4 ký tự)")
     unpair.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    unpair.set_defaults(handler=_cli.cmd_unpair)
+    unpair.set_defaults(handler=_lazy_handler("cmd_unpair"))
 
     transfers = sub.add_parser("transfers", help="xem và hủy các lượt truyền file đang dở")
     transfers_sub = transfers.add_subparsers(dest="transfers_command", required=True, metavar="<thao tác>")
@@ -186,7 +203,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="thư mục nhận cần kiểm tra (khi Teleport không chạy)",
     )
     transfers_list.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    transfers_list.set_defaults(handler=_cli.cmd_transfers_list, _parser=transfers_list)
+    transfers_list.set_defaults(handler=_lazy_handler("cmd_transfers_list"), _parser=transfers_list)
 
     transfers_cancel = transfers_sub.add_parser("cancel", help="hủy một hoặc toàn bộ lượt truyền đang dở")
     transfers_cancel.add_argument(
@@ -207,21 +224,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="thư mục nhận cần xử lý (khi Teleport không chạy)",
     )
     transfers_cancel.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    transfers_cancel.set_defaults(handler=_cli.cmd_transfers_cancel, _parser=transfers_cancel)
+    transfers_cancel.set_defaults(handler=_lazy_handler("cmd_transfers_cancel"), _parser=transfers_cancel)
 
     transfers_pause = transfers_sub.add_parser("pause", help="tạm dừng một lượt truyền đang chạy")
     transfers_pause.add_argument(
         "transfer", metavar="<mã lượt>", help="tiền tố mã lượt truyền (≥ 4 ký tự hex)"
     )
     transfers_pause.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    transfers_pause.set_defaults(handler=_cli.cmd_transfers_pause, _parser=transfers_pause)
+    transfers_pause.set_defaults(handler=_lazy_handler("cmd_transfers_pause"), _parser=transfers_pause)
 
     transfers_resume = transfers_sub.add_parser("resume", help="tiếp tục một lượt truyền đang tạm dừng")
     transfers_resume.add_argument(
         "transfer", metavar="<mã lượt>", help="tiền tố mã lượt truyền (≥ 4 ký tự hex)"
     )
     transfers_resume.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    transfers_resume.set_defaults(handler=_cli.cmd_transfers_resume, _parser=transfers_resume)
+    transfers_resume.set_defaults(handler=_lazy_handler("cmd_transfers_resume"), _parser=transfers_resume)
 
     guest = sub.add_parser("guest", help="mở chế độ khách chia sẻ tệp qua trình duyệt (Web QR)")
     guest.add_argument(
@@ -271,7 +288,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="kiểu bảo mật Wi-Fi (WPA, WEP, nopass; mặc định WPA)",
     )
     guest.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    guest.set_defaults(handler=_cli.cmd_guest)
+    guest.set_defaults(handler=_lazy_handler("cmd_guest"))
 
     receipt = sub.add_parser("receipt", help="liệt kê và xác minh biên lai truyền tệp có chữ ký")
     receipt_sub = receipt.add_subparsers(dest="receipt_command", required=True, metavar="<thao tác>")
@@ -280,18 +297,18 @@ def build_parser() -> argparse.ArgumentParser:
     receipt_verify.add_argument("path", metavar="<file>", help="đường dẫn tới tệp .teleport-receipt.json")
     receipt_verify.add_argument("--dir", metavar="<thư mục>", help="thư mục chứa tệp để đối chiếu nội dung")
     receipt_verify.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    receipt_verify.set_defaults(handler=_cli.cmd_receipt_verify, _parser=receipt_verify)
+    receipt_verify.set_defaults(handler=_lazy_handler("cmd_receipt_verify"), _parser=receipt_verify)
 
     receipt_list = receipt_sub.add_parser("list", help="liệt kê các biên lai đã lưu")
     receipt_list.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    receipt_list.set_defaults(handler=_cli.cmd_receipt_list, _parser=receipt_list)
+    receipt_list.set_defaults(handler=_lazy_handler("cmd_receipt_list"), _parser=receipt_list)
 
     routing_p = sub.add_parser("routing", help="quản lý quy tắc phân loại thư mục nhận tự động")
     routing_sub = routing_p.add_subparsers(dest="routing_command", required=True, metavar="<thao tác>")
 
     routing_list = routing_sub.add_parser("list", help="liệt kê quy tắc phân loại thư mục nhận")
     routing_list.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    routing_list.set_defaults(handler=_cli.cmd_routing_list)
+    routing_list.set_defaults(handler=_lazy_handler("cmd_routing_list"))
 
     routing_add = routing_sub.add_parser("add", help="thêm quy tắc phân loại thư mục nhận mới")
     routing_add.add_argument("--name", required=True, metavar="<tên>", help="tên gợi nhớ cho quy tắc")
@@ -318,25 +335,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="mẫu tên tệp cần loại trừ (ví dụ *.tmp, *.bak)",
     )
     routing_add.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    routing_add.set_defaults(handler=_cli.cmd_routing_add)
+    routing_add.set_defaults(handler=_lazy_handler("cmd_routing_add"))
 
     routing_test = routing_sub.add_parser("test", help="chạy thử quy tắc phân loại cho một tên file")
     routing_test.add_argument("filename", metavar="<tên file>", help="tên file mẫu cần kiểm tra")
     routing_test.add_argument("--from", dest="from_device", default=None, metavar="<thiết bị>")
     routing_test.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    routing_test.set_defaults(handler=_cli.cmd_routing_test)
+    routing_test.set_defaults(handler=_lazy_handler("cmd_routing_test"))
 
     routing_remove = routing_sub.add_parser("remove", help="xóa một quy tắc phân loại theo mã")
     routing_remove.add_argument("rule_id", metavar="<mã>", help="mã hoặc tiền tố mã quy tắc")
     routing_remove.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    routing_remove.set_defaults(handler=_cli.cmd_routing_remove)
+    routing_remove.set_defaults(handler=_lazy_handler("cmd_routing_remove"))
 
     watch_p = sub.add_parser("watch", help="quản lý cổng thư mục đẩy tự động một chiều")
     watch_sub = watch_p.add_subparsers(dest="watch_command", required=True, metavar="<thao tác>")
 
     watch_list = watch_sub.add_parser("list", help="liệt kê các cổng đẩy tự động")
     watch_list.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    watch_list.set_defaults(handler=_cli.cmd_watch_list)
+    watch_list.set_defaults(handler=_lazy_handler("cmd_watch_list"))
 
     watch_add = watch_sub.add_parser("add", help="thêm cổng thư mục đẩy tự động mới")
     watch_add.add_argument("--name", required=True, metavar="<tên>", help="tên gợi nhớ cho cổng đẩy")
@@ -361,12 +378,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="lưu danh sách tệp đã gửi vào watch_state.json để nhớ qua lần mở lại",
     )
     watch_add.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    watch_add.set_defaults(handler=_cli.cmd_watch_add)
+    watch_add.set_defaults(handler=_lazy_handler("cmd_watch_add"))
 
     watch_remove = watch_sub.add_parser("remove", help="xóa một cổng đẩy tự động theo mã")
     watch_remove.add_argument("portal_id", metavar="<mã>", help="mã hoặc tiền tố mã cổng đẩy")
     watch_remove.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    watch_remove.set_defaults(handler=_cli.cmd_watch_remove)
+    watch_remove.set_defaults(handler=_lazy_handler("cmd_watch_remove"))
 
     chat_p = sub.add_parser("chat", help="gửi tin nhắn văn bản nhanh qua Teleport đang chạy")
     chat_sub = chat_p.add_subparsers(dest="chat_command", required=True, metavar="<thao tác>")
@@ -374,7 +391,7 @@ def build_parser() -> argparse.ArgumentParser:
     chat_send.add_argument("--to", required=True, metavar="<thiết bị>", help="tên hoặc tiền tố mã thiết bị")
     chat_send.add_argument("text", metavar="<nội dung>", help="nội dung tin nhắn cần gửi")
     chat_send.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    chat_send.set_defaults(handler=_cli.cmd_chat_send)
+    chat_send.set_defaults(handler=_lazy_handler("cmd_chat_send"))
 
     history_p = sub.add_parser("history", help="xem hoặc xóa lịch sử truyền file")
     history_sub = history_p.add_subparsers(dest="history_command", required=True, metavar="<thao tác>")
@@ -383,16 +400,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--limit", type=int, default=30, metavar="N", help="số mục tối đa (mặc định 30)"
     )
     history_list.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    history_list.set_defaults(handler=_cli.cmd_history_list)
+    history_list.set_defaults(handler=_lazy_handler("cmd_history_list"))
     history_clear = history_sub.add_parser("clear", help="xóa toàn bộ lịch sử truyền và tin nhắn")
     history_clear.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    history_clear.set_defaults(handler=_cli.cmd_history_clear)
+    history_clear.set_defaults(handler=_lazy_handler("cmd_history_clear"))
 
     clip_p = sub.add_parser("clipboard", help="đẩy nội dung clipboard sang thiết bị đang kết nối")
     clip_sub = clip_p.add_subparsers(dest="clipboard_command", required=True, metavar="<thao tác>")
     clip_push = clip_sub.add_parser("push", help="gửi ngay clipboard hiện tại tới thiết bị đã ghép đôi")
     clip_push.add_argument("--to", required=True, metavar="<thiết bị>", help="tên hoặc tiền tố mã thiết bị")
     clip_push.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
-    clip_push.set_defaults(handler=_cli.cmd_clipboard_push)
+    clip_push.set_defaults(handler=_lazy_handler("cmd_clipboard_push"))
 
     return parser
