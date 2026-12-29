@@ -153,6 +153,7 @@ from teleport.ui.conversations_delegate import (
     _event_urls,
     _has_local_files,
 )
+from teleport.ui.conversations_delegate import _row_cell as _row_cell
 from teleport.ui.radar import (
     DEVICE_ID_ROLE,
     DEVICE_ROLE,

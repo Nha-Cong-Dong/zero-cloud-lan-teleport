@@ -1,3 +1,5 @@
+@file:Suppress("MatchingDeclarationName")
+
 package io.github.tungkernel.teleport.ui.screens
 
 import android.Manifest
