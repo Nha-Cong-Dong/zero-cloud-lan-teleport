@@ -28,10 +28,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -571,8 +571,9 @@ private fun SharedMediaSection(
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(SHARED_TAB_PHOTOS) }
-    val photos by produceState(initialValue = emptyList<SharedPhotoEntry>(), context, transfers) {
-        value = withContext(Dispatchers.IO) { collectSharedPhotos(context, transfers) }
+    var photos by remember { mutableStateOf<List<SharedPhotoEntry>>(emptyList()) }
+    LaunchedEffect(context, transfers) {
+        photos = withContext(Dispatchers.IO) { collectSharedPhotos(context, transfers) }
     }
     val docs = remember(transfers) { collectSharedDocs(transfers) }
     val links = remember(messages) { collectSharedLinks(messages) }
