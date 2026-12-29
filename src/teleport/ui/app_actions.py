@@ -309,16 +309,10 @@ def _on_receive_dir_failed(self: GuiApp, code: str, text: str) -> None:
 
 
 def _show_receive_dir_unavailable(self: GuiApp, path: Path) -> None:
-    """Lúc `started`, thư mục nhận đã lưu không mở được: dải thông báo, và bóng thoại khi chạy nền."""
+    """Lúc `started`, thư mục nhận đã lưu không mở được: thanh chân cửa sổ đã cảnh báo, chỉ thêm bóng
+    thoại khay khi cửa sổ đang ẩn."""
     if self._quitting:
         return
-
-    # Trạng thái kéo dài (tới khi chọn được thư mục): câu dựng bằng hàm để đổi ngôn ngữ thì dịch lại.
-    def text() -> str:
-        return receive_dir.unavailable_text(path)
-
-    self.transfers.view.show_notice(text, receive_dir.choose_action_text, self._choose_receive_dir)
-    self._receive_dir_notice = text
     if not self.window.isVisible():
         self.tray.show_message(receive_dir.unavailable_tray_text(), critical=True)
 

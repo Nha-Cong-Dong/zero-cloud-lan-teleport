@@ -253,9 +253,32 @@ class StartPanel(QWidget):
         QWidget.setTabOrder(self.hint_label, self.first_run.name_edit)
         QWidget.setTabOrder(self.first_run.autostart_switch, self.retry_button)
         QWidget.setTabOrder(self.retry_button, self.start_button)
+        self._card_layout = column
+        self._outer_layout = outer
+        self._compact = False
         self.refresh_icon()
         self.status_icon.setVisible(False)
         self.retranslate()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        compact = self.height() <= 520
+        if compact == self._compact:
+            return
+        self._compact = compact
+        if compact:
+            self._outer_layout.setContentsMargins(
+                theme.SPACING[3], theme.SPACING[1], theme.SPACING[3], theme.SPACING[1]
+            )
+            self._card_layout.setContentsMargins(
+                theme.SPACING[3], theme.SPACING[2], theme.SPACING[3], theme.SPACING[2]
+            )
+            self._card_layout.setSpacing(theme.SPACING[1])
+        else:
+            self._outer_layout.setContentsMargins(*(theme.SPACING[3],) * 4)
+            self._card_layout.setContentsMargins(*(theme.SPACING[4],) * 4)
+            self._card_layout.setSpacing(theme.SPACING[2])
+        self.first_run.set_compact(compact)
 
     def set_error_icon(self, shown: bool) -> None:
         """Hiện/ẩn icon lỗi (màu `danger`, tô lại theo chế độ hiện tại)."""

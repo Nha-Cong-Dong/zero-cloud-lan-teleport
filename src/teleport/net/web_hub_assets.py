@@ -649,7 +649,7 @@ header .brand h1{font-size:1.06rem;font-weight:700;letter-spacing:-0.015em;displ
 .hub-pair-title{font-size:1.12rem;font-weight:700;}
 .hub-pair-desc{font-size:0.9rem;color:var(--muted);line-height:1.45;}
 .hub-code{font-family:ui-monospace,Consolas,monospace;font-size:1.85rem;font-weight:700;letter-spacing:0.18em;padding:10px 20px;border-radius:var(--radius-card);background:var(--surface);border:1px solid var(--border-strong);color:var(--accent-strong);}
-.hub-feed{flex:1;min-height:0;overflow-y:auto;padding:18px 24px 28px;display:flex;flex-direction:column;gap:10px;}
+.hub-feed{flex:1;min-height:0;overflow-y:auto;padding:18px 24px 28px;display:flex;flex-direction:column;gap:0;}
 .hub-feed .empty-state{margin:auto;}
 .hub-time-sep{align-self:center;text-align:center;font-size:0.78rem;color:var(--muted);padding:6px 8px 4px;line-height:1.3;user-select:none;}
 .hub-text-row{display:flex;align-items:center;gap:6px;max-width:min(calc(62% + 34px),100%);}
@@ -799,14 +799,15 @@ header .brand h1{font-size:1.06rem;font-weight:700;letter-spacing:-0.015em;displ
   header .brand h1{font-size:1rem;}
   .hub-sidebar{position:fixed;top:0;bottom:0;left:0;width:280px;z-index:120;padding-top:env(safe-area-inset-top,0px);border:none;border-right:1px solid var(--border);border-radius:0 var(--radius-bubble) var(--radius-bubble) 0;box-shadow:8px 0 28px rgba(0,0,0,0.24);transform:translateX(-108%);transition:transform 0.2s ease;}
   .hub-sidebar.open{transform:translateX(0);}
-  .hub-feed{padding:12px 12px 24px;gap:8px;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;}
+  .hub-feed{padding:12px 12px 24px;gap:0;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;}
   .hub-text-bubble{max-width:78%;padding:9px 12px;font-size:0.94rem;line-height:1.4;}
   .hub-text-row{max-width:88%;}
   .hub-text-row .hub-text-bubble{max-width:none;}
   .hub-bubble-file,.hub-bubble-group{max-width:84%;padding:10px 12px;}
-  .hub-msg-row,.hub-photo-block{max-width:94%;}
+  .hub-msg-row,.hub-photo-block{max-width:100%;flex-wrap:wrap;}
+  .hub-side-acts,.hub-photo-side-acts{flex-wrap:wrap;flex-shrink:1;min-width:0;}
   .hub-bubble-file .file-details{flex:1 1 120px;min-width:110px;}
-  .hub-photo-single{width:236px;height:158px;max-width:min(236px,72vw);}
+  .hub-photo-single{width:216px;height:146px;max-width:min(216px,64vw);}
   .hub-photo-circle-btn{width:32px;height:32px;}
   .hub-copy-ico{width:32px;height:32px;opacity:0.78;pointer-events:auto;}
   .hub-icon-mini{width:36px;height:36px;}
@@ -2054,6 +2055,8 @@ WEB_HUB_JS = r"""(function(){
   }
 
   const SEP_GAP_MS = 3600000;
+  const CLUSTER_GAP_MS = 120000;
+  const WIDE_GAP_MS = 900000;
   function pad2(n){ return n < 10 ? ('0' + n) : String(n); }
   function sameLocalDay(a, b){
     return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -2065,6 +2068,14 @@ WEB_HUB_JS = r"""(function(){
     const db = new Date(atMs);
     if (!sameLocalDay(da, db)) return true;
     return (atMs - prevMs) >= SEP_GAP_MS;
+  }
+  function messageGapPx(prevMs, prevMine, atMs, isMine){
+    if (prevMs == null || prevMs <= 0 || !atMs || atMs <= 0) return 0;
+    if (needsSeparator(prevMs, atMs)) return 16;
+    const dt = atMs - prevMs;
+    if (dt < 0 || dt >= WIDE_GAP_MS) return 20;
+    if (prevMine !== null && prevMine === isMine && dt <= CLUSTER_GAP_MS) return 3;
+    return 12;
   }
   function formatSeparatorText(atMs, t){
     if (!atMs || atMs <= 0) return '';
@@ -2912,15 +2923,31 @@ WEB_HUB_JS = r"""(function(){
       return;
     }
     let prevTs = null;
+    let prevMine = null;
     items.forEach((it) => {
       const itemTs = Number(it.ts || 0);
-      if (itemTs > 0 && needsSeparator(prevTs, itemTs)) {
+      const isMine = it.kind === 'text' ? (it.from_id === st.myId) : ((st.relays[it.relay_id] || it).from_id === st.myId);
+      const hasSep = itemTs > 0 && needsSeparator(prevTs, itemTs);
+      const gapPx = messageGapPx(prevTs, prevMine, itemTs, isMine);
+      if (hasSep) {
         const sep = buildTimeSeparator(itemTs, t);
-        if (sep) feed.appendChild(sep);
+        if (sep) {
+          if (gapPx > 0) sep.style.marginTop = gapPx + 'px';
+          feed.appendChild(sep);
+        }
       }
-      if (itemTs > 0) prevTs = itemTs;
-      if (it.kind === 'text') feed.appendChild(buildTextBubble(it.text || '', it.from_id === st.myId, t, itemTs));
-      else if (it.kind === 'relay') feed.appendChild(buildRelayCard(st.relays[it.relay_id] || it));
+      let node = null;
+      if (it.kind === 'text') node = buildTextBubble(it.text || '', isMine, t, itemTs);
+      else if (it.kind === 'relay') node = buildRelayCard(st.relays[it.relay_id] || it);
+      if (node) {
+        if (!hasSep && gapPx > 0) node.style.marginTop = gapPx + 'px';
+        else if (hasSep) node.style.marginTop = '6px';
+        feed.appendChild(node);
+      }
+      if (itemTs > 0) {
+        prevTs = itemTs;
+        prevMine = isMine;
+      }
     });
     if (wasPinned) feed.scrollTop = feed.scrollHeight;
     else feed.scrollTop = prevTop;
@@ -3461,13 +3488,35 @@ WEB_HUB_JS = r"""(function(){
     }
 
     let prevHostTs = null;
+    let prevHostMine = null;
     renderTimeline.forEach((entry) => {
       const entryTs = Number(entry.ts || 0);
-      if (entryTs > 0 && needsSeparator(prevHostTs, entryTs)) {
+      const isMine = entry.kind === 'upload_batch' || entry.kind === 'upload'
+        || (entry.kind === 'text' && entry.item && entry.item.sender !== 'host');
+      const hasSep = entryTs > 0 && needsSeparator(prevHostTs, entryTs);
+      const gapPx = messageGapPx(prevHostTs, prevHostMine, entryTs, isMine);
+      const beforeCount = feed.children.length;
+      if (hasSep) {
         const sep = buildTimeSeparator(entryTs, t);
-        if (sep) feed.appendChild(sep);
+        if (sep) {
+          if (gapPx > 0) sep.style.marginTop = gapPx + 'px';
+          feed.appendChild(sep);
+        }
       }
-      if (entryTs > 0) prevHostTs = entryTs;
+      const afterSepCount = feed.children.length;
+      if (entryTs > 0) {
+        prevHostTs = entryTs;
+        prevHostMine = isMine;
+      }
+      const _applyRowGap = () => {
+        if (feed.children.length > afterSepCount) {
+          const added = feed.children[afterSepCount];
+          if (added) {
+            if (!hasSep && gapPx > 0) added.style.marginTop = gapPx + 'px';
+            else if (hasSep && afterSepCount > beforeCount) added.style.marginTop = '6px';
+          }
+        }
+      };
       if (entry.kind === 'photo_group') {
         const imgs = entry.items;
         const block = document.createElement('div');
@@ -4036,6 +4085,7 @@ WEB_HUB_JS = r"""(function(){
         syncHostUploadRow(wrap, u);
         feed.appendChild(wrap);
       }
+      _applyRowGap();
     });
     if (shouldScroll) feed.scrollTop = feed.scrollHeight;
     else feed.scrollTop = prevTop;

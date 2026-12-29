@@ -93,6 +93,7 @@ from PySide6.QtGui import (
     QImage,
     QPainter,
     QPixmap,
+    QResizeEvent,
     QShowEvent,
 )
 from PySide6.QtWidgets import (
@@ -355,8 +356,39 @@ class WaitPairingPage(QWidget):
         outer.addWidget(self.header)
         outer.addWidget(scroll, 1)
 
+        self._qr_col = qr_col
+        self._column = column
+        self._body = body
+        self._compact = False
         self.retranslate()
         self._update_tab_order()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        compact = self.height() <= 520
+        if compact == self._compact:
+            return
+        self._compact = compact
+        if compact:
+            self._body.setContentsMargins(
+                theme.SPACING[3], theme.SPACING[1], theme.SPACING[3], theme.SPACING[1]
+            )
+            self._column.setSpacing(theme.SPACING[1])
+            self._qr_col.setContentsMargins(
+                theme.SPACING[3], theme.SPACING[2], theme.SPACING[3], theme.SPACING[2]
+            )
+            self._qr_col.setSpacing(theme.SPACING[1])
+            self.qr_label.setFixedSize(116, 116)
+        else:
+            margin = theme.SPACING[3]
+            self._body.setContentsMargins(margin, margin, margin, margin)
+            self._column.setSpacing(theme.SPACING[3])
+            self._qr_col.setContentsMargins(
+                theme.SPACING[4], theme.SPACING[3], theme.SPACING[4], theme.SPACING[3]
+            )
+            self._qr_col.setSpacing(theme.SPACING[3])
+            self.qr_label.setFixedSize(164, 164)
+        self._update_qr()
 
     # ---- API -----------------------------------------------------------------------------------
 
@@ -514,8 +546,9 @@ class WaitPairingPage(QWidget):
             self.qr_card.setVisible(False)
             self.qr_label.clear()
             return
+        target_px = 112 if self._compact else 160
         try:
-            pix = _pairing_qr_pixmap(first, target_px=160)
+            pix = _pairing_qr_pixmap(first, target_px=target_px)
         except Exception:
             self.qr_card.setVisible(False)
             return

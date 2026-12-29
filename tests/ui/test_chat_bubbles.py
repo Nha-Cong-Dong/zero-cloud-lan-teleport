@@ -271,6 +271,33 @@ def test_b1_needs_separator(prev, at, expected):
     assert needs_separator(prev, at) is expected
 
 
+def test_b1_message_gap_by_time_and_sender():
+    from teleport.ui.chat_bubbles import (
+        MESSAGE_GAP_NORMAL,
+        MESSAGE_GAP_SEPARATOR,
+        MESSAGE_GAP_TIGHT,
+        MESSAGE_GAP_WIDE,
+        message_gap,
+    )
+    from teleport.ui.widgets import Direction
+
+    t0 = _local(2026, 10, 31, 10, 0)
+    # Tin đầu tiên → 0
+    assert message_gap(None, None, t0, Direction.OUT) == 0
+    # Cùng phía gửi sát nhau (≤ 2 phút) → dính gần
+    assert message_gap(t0, Direction.OUT, t0 + 30.0, Direction.OUT) == MESSAGE_GAP_TIGHT
+    assert message_gap(t0, Direction.OUT, t0 + 120.0, Direction.OUT) == MESSAGE_GAP_TIGHT
+    # Đổi người gửi trong 2 phút → khoảng cách vừa
+    assert message_gap(t0, Direction.OUT, t0 + 30.0, Direction.IN) == MESSAGE_GAP_NORMAL
+    # Cùng phía nhưng cách 2–15 phút → khoảng cách vừa
+    assert message_gap(t0, Direction.OUT, t0 + 300.0, Direction.OUT) == MESSAGE_GAP_NORMAL
+    # Cách nhau ≥ 15 phút (dưới 1 giờ) → tách xa
+    assert message_gap(t0, Direction.OUT, t0 + 900.0, Direction.OUT) == MESSAGE_GAP_WIDE
+    assert message_gap(t0, Direction.OUT, t0 + 1800.0, Direction.IN) == MESSAGE_GAP_WIDE
+    # Cách ≥ 1 giờ (có mốc thời gian) → khoảng đệm trước mốc
+    assert message_gap(t0, Direction.OUT, t0 + 3600.0, Direction.OUT) == MESSAGE_GAP_SEPARATOR
+
+
 @pytest.mark.parametrize(
     ("at", "expected"),
     [

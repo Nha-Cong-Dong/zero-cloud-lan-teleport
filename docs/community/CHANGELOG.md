@@ -6,6 +6,10 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 ## [Unreleased]
 
 ### Fixed
+- **Sửa lỗi bố cục, nhập liệu và điều chỉnh khoảng cách tin nhắn theo thời gian (`ui/chat_*.py`, `ui/clipboard_history.py`, `ui/first_run.py`, `ui/home.py`, `ui/wait_pairing.py`, `ui/web_guest_page.py`, `ui/app_actions.py`, `ui/theme.py`, `net/web_*_assets.py`):**
+  - Khoảng cách dọc giữa các bong bóng chat trên Desktop, Web Guest và trình duyệt tự co sát khi cùng người gửi trong 2 phút, giãn vừa khi đổi người hoặc cách 2–15 phút, và giãn rộng khi cách trên 15 phút.
+  - Sửa cắt dòng thẻ lịch sử bảng tạm khi xuống nhiều dòng, bổ sung đệm lề ngang cho ô nhập liệu, đồng bộ nút "Thử lại" dạng viên thuốc, ẩn khung minh họa lặp ở Web Guest khi chưa bật phiên, bỏ dải cảnh báo trùng lặp khi thư mục nhận không mở được, và thu gọn màn hình Chào mừng / Chờ ghép đôi cho cửa sổ thấp (`720×460`).
+  - Giữ lại và bôi đen mã PIN vừa nhập sai trên trang Web Guest (tránh gửi lặp yêu cầu đăng nhập), sửa tràn nhãn trạng thái tải trên màn hình điện thoại hẹp, và đồng bộ tài nguyên Web sang Android.
 - **Hiển thị đầy đủ ảnh `.jpg`/`.webp`/`.gif`/`.ico` và chống giật ảnh trong khung chat (`packaging/pyinstaller/teleport-gui.spec`, `third_party.py`, `ui/thumbnails.py`, `ui/chat_bubbles*.py`, `ui/web_guest_page.py`):**
   - Đóng gói kèm 4 plugin giải mã ảnh cần thiết của Qt (`qjpeg.dll`, `qwebp.dll`, `qgif.dll`, `qico.dll`, kèm kiểm duyệt giấy phép `LibJPEG-turbo` và `libwebp` và kiểm tra tự động trong `--selftest`) giúp bản cài Windows / Microsoft Store hiển thị đầy đủ ảnh thu nhỏ và xem trước mọi định dạng phổ biến.
   - Sửa ảnh đại diện video Windows (`Format_RGB32` tránh khung đen alpha=0), dựng lưới ảnh trong 1 lần bố trí duy nhất, giữ ổn định 8 ảnh đầu khi nhận quá 32 tệp, tăng bộ nhớ đệm LRU lên 160 mục kèm negative cache, nâng cỡ giải mã lưới ảnh Web Guest lên `180 px`, và sửa lỗi HiDPI/nạp lưới bất đồng bộ/chặn xoay video/chỉ số xóa trên `QuickPreviewDialog`.

@@ -859,7 +859,7 @@ class TextBubble(_Bubble):
         self.status_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.status_label.setVisible(False)
         meta.addWidget(self.status_label, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.retry_button = _button(self)
+        self.retry_button = _button(self, accent=True)
         self.retry_button.setText(QCoreApplication.translate("Chat", "Thử lại"))
         self.retry_button.setObjectName("textBubbleRetryButton")
         self.retry_button.setFocusPolicy(Qt.FocusPolicy.ClickFocus)

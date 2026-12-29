@@ -63,10 +63,15 @@ en:{btn:'VI',title:'Enter 6-digit PIN',sub:'Check the PIN shown in ZCL Teleport 
 };
 const pinEl=document.getElementById('pinInput');
 let autoSubmitting=false;
+let lastFailedPin='';
 pinEl.addEventListener('input',()=>{
 const d=(pinEl.value||'').replace(/\D/g,'').slice(0,6);
 pinEl.value=d.length>3?(d.slice(0,3)+' '+d.slice(3)):d;
-if(d.length===6&&!autoSubmitting){autoSubmitting=true;submitPin();}
+if(d!==lastFailedPin){
+lastFailedPin='';
+document.getElementById('errText').innerText='';
+}
+if(d.length===6&&!autoSubmitting&&d!==lastFailedPin){autoSubmitting=true;submitPin();}
 });
 function renderTexts(){
 const t=T[lang];document.documentElement.lang=lang;
@@ -83,6 +88,7 @@ if(btn.disabled)return false;
 const t=T[lang],err=document.getElementById('errText');
 const raw=(pinEl.value||'').replace(/\D/g,'');
 if(raw.length<6){autoSubmitting=false;err.innerText=t.empty;return false;}
+if(raw===lastFailedPin){autoSubmitting=false;pinEl.focus();pinEl.select();return false;}
 err.innerText='';btn.disabled=true;
 try{
 const resp=await fetch('/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:raw})});
@@ -94,7 +100,8 @@ else{
 const rem=data&&typeof data.remaining_attempts==='number'?data.remaining_attempts:null;
 err.innerText=rem!==null&&rem>0?(t.wrong+' ('+rem+')'):t.wrong;
 }
-pinEl.value='';pinEl.focus();
+lastFailedPin=raw;
+pinEl.focus();pinEl.select();
 }catch(_){err.innerText=t.net;}
 finally{btn.disabled=false;autoSubmitting=false;}
 return false;

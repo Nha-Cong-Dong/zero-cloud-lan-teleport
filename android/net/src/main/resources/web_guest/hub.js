@@ -1147,6 +1147,8 @@
   }
 
   const SEP_GAP_MS = 3600000;
+  const CLUSTER_GAP_MS = 120000;
+  const WIDE_GAP_MS = 900000;
   function pad2(n){ return n < 10 ? ('0' + n) : String(n); }
   function sameLocalDay(a, b){
     return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -1158,6 +1160,14 @@
     const db = new Date(atMs);
     if (!sameLocalDay(da, db)) return true;
     return (atMs - prevMs) >= SEP_GAP_MS;
+  }
+  function messageGapPx(prevMs, prevMine, atMs, isMine){
+    if (prevMs == null || prevMs <= 0 || !atMs || atMs <= 0) return 0;
+    if (needsSeparator(prevMs, atMs)) return 16;
+    const dt = atMs - prevMs;
+    if (dt < 0 || dt >= WIDE_GAP_MS) return 20;
+    if (prevMine !== null && prevMine === isMine && dt <= CLUSTER_GAP_MS) return 3;
+    return 12;
   }
   function formatSeparatorText(atMs, t){
     if (!atMs || atMs <= 0) return '';
@@ -2005,15 +2015,31 @@
       return;
     }
     let prevTs = null;
+    let prevMine = null;
     items.forEach((it) => {
       const itemTs = Number(it.ts || 0);
-      if (itemTs > 0 && needsSeparator(prevTs, itemTs)) {
+      const isMine = it.kind === 'text' ? (it.from_id === st.myId) : ((st.relays[it.relay_id] || it).from_id === st.myId);
+      const hasSep = itemTs > 0 && needsSeparator(prevTs, itemTs);
+      const gapPx = messageGapPx(prevTs, prevMine, itemTs, isMine);
+      if (hasSep) {
         const sep = buildTimeSeparator(itemTs, t);
-        if (sep) feed.appendChild(sep);
+        if (sep) {
+          if (gapPx > 0) sep.style.marginTop = gapPx + 'px';
+          feed.appendChild(sep);
+        }
       }
-      if (itemTs > 0) prevTs = itemTs;
-      if (it.kind === 'text') feed.appendChild(buildTextBubble(it.text || '', it.from_id === st.myId, t, itemTs));
-      else if (it.kind === 'relay') feed.appendChild(buildRelayCard(st.relays[it.relay_id] || it));
+      let node = null;
+      if (it.kind === 'text') node = buildTextBubble(it.text || '', isMine, t, itemTs);
+      else if (it.kind === 'relay') node = buildRelayCard(st.relays[it.relay_id] || it);
+      if (node) {
+        if (!hasSep && gapPx > 0) node.style.marginTop = gapPx + 'px';
+        else if (hasSep) node.style.marginTop = '6px';
+        feed.appendChild(node);
+      }
+      if (itemTs > 0) {
+        prevTs = itemTs;
+        prevMine = isMine;
+      }
     });
     if (wasPinned) feed.scrollTop = feed.scrollHeight;
     else feed.scrollTop = prevTop;
@@ -2554,13 +2580,35 @@
     }
 
     let prevHostTs = null;
+    let prevHostMine = null;
     renderTimeline.forEach((entry) => {
       const entryTs = Number(entry.ts || 0);
-      if (entryTs > 0 && needsSeparator(prevHostTs, entryTs)) {
+      const isMine = entry.kind === 'upload_batch' || entry.kind === 'upload'
+        || (entry.kind === 'text' && entry.item && entry.item.sender !== 'host');
+      const hasSep = entryTs > 0 && needsSeparator(prevHostTs, entryTs);
+      const gapPx = messageGapPx(prevHostTs, prevHostMine, entryTs, isMine);
+      const beforeCount = feed.children.length;
+      if (hasSep) {
         const sep = buildTimeSeparator(entryTs, t);
-        if (sep) feed.appendChild(sep);
+        if (sep) {
+          if (gapPx > 0) sep.style.marginTop = gapPx + 'px';
+          feed.appendChild(sep);
+        }
       }
-      if (entryTs > 0) prevHostTs = entryTs;
+      const afterSepCount = feed.children.length;
+      if (entryTs > 0) {
+        prevHostTs = entryTs;
+        prevHostMine = isMine;
+      }
+      const _applyRowGap = () => {
+        if (feed.children.length > afterSepCount) {
+          const added = feed.children[afterSepCount];
+          if (added) {
+            if (!hasSep && gapPx > 0) added.style.marginTop = gapPx + 'px';
+            else if (hasSep && afterSepCount > beforeCount) added.style.marginTop = '6px';
+          }
+        }
+      };
       if (entry.kind === 'photo_group') {
         const imgs = entry.items;
         const block = document.createElement('div');
@@ -3129,6 +3177,7 @@
         syncHostUploadRow(wrap, u);
         feed.appendChild(wrap);
       }
+      _applyRowGap();
     });
     if (shouldScroll) feed.scrollTop = feed.scrollHeight;
     else feed.scrollTop = prevTop;

@@ -332,7 +332,7 @@ def test_gui_saved_dir_is_a_file_runs_not_receiving_and_change_fixes_it(
         c = app.receive_dir_controller
         w = run.window
         view = app.transfers.view
-        yield gui_wait(lambda: view.notice_text() != "", 5, "dải thông báo thư mục hỏng")
+        yield gui_wait(lambda: w.save_bar.isVisibleTo(w), 5, "thanh cảnh báo thư mục hỏng")
         seen["host"] = (run.host.receive_dir, run.host.receive_dir_error)
         seen["ctl"] = (c.receive_dir, c.unavailable)
         seen["badge"] = (w.badge.text, w.badge.tone)
@@ -342,9 +342,9 @@ def test_gui_saved_dir_is_a_file_runs_not_receiving_and_change_fixes_it(
             w.save_bar.open_button.isVisibleTo(w),
             w.save_bar.change_button.isVisibleTo(w),
         )
-        seen["notice"] = (view.notice_text(), view.notice_action_text())
+        seen["notice"] = (view.notice_text() or None, view.notice_action_text() or None)
         seen["tray_before"] = [m for _, m in run.messages]
-        pick_with_notice_action(app, dialogs, good)
+        pick_with_button(run, dialogs, good)
         yield gui_wait(lambda: not c.changing and c.receive_dir is not None, 10, "đổi sang thư mục tốt")
         seen["after_ctl"] = (c.receive_dir, c.unavailable)
         seen["after_badge"] = (w.badge.text, w.badge.tone)
@@ -367,8 +367,7 @@ def test_gui_saved_dir_is_a_file_runs_not_receiving_and_change_fixes_it(
     assert bar_visible and change_visible and not open_visible, seen["bar"]
     assert bar_text == NOT_RECEIVING_BAR.format(path=shown(unavailable))
     notice, action = seen["notice"]
-    assert notice == STARTED_UNAVAILABLE_TEXT.format(path=shown(unavailable))
-    assert action == CHOOSE_RECEIVE_DIR
+    assert notice is None and action is None, seen["notice"]
     assert TRAY_TEXT not in seen["tray_before"], "cửa sổ đang hiện: không cần bóng thoại khay"
     rd, unavailable = seen["after_ctl"]
     assert same(rd, good) and unavailable is None
@@ -380,7 +379,7 @@ def test_gui_saved_dir_is_a_file_runs_not_receiving_and_change_fixes_it(
 
 
 def test_success_hides_unavailable_notice(gui, gui_wait, config_dir, dialogs, tmp_path):
-    """Spec-b1b 11.1: đổi thẳng bằng nút Đổi… (không qua nút của dải) cũng gỡ dải lúc started."""
+    """Đổi thẳng bằng nút Đổi… gỡ thanh cảnh báo ở chân cửa sổ khi thư mục nhận đã dùng được."""
     a = config_dir("A")
     _save_broken_dir(a, tmp_path)
     good = tmp_path / "nhan-tot"
@@ -391,17 +390,21 @@ def test_success_hides_unavailable_notice(gui, gui_wait, config_dir, dialogs, tm
         yield from wait_running(run, gui_wait)
         app = app_of(run)
         c = app.receive_dir_controller
-        view = app.transfers.view
-        yield gui_wait(lambda: view.notice_text() != "", 5, "dải thông báo thư mục hỏng")
-        seen["before"] = view.notice_text() or None
+        w = app.window
+        yield gui_wait(lambda: w.save_bar.isVisibleTo(w), 5, "thanh cảnh báo thư mục hỏng")
+        seen["before_bar"] = w.save_bar.isVisibleTo(w)
+        seen["before_notice"] = app.transfers.view.notice_text() or None
         pick_with_button(run, dialogs, good)
         yield gui_wait(lambda: not c.changing and c.receive_dir is not None, 10, "đổi xong")
-        seen["after"] = view.notice_text() or None
+        seen["after_bar"] = w.save_bar.isVisibleTo(w)
+        seen["after_notice"] = app.transfers.view.notice_text() or None
         run.tray.quit_requested.emit()
 
     gui(["--config-dir", str(a)], script, keep_receive_dir=True)
-    assert seen["before"] is not None and seen["before"].startswith("Teleport đang không nhận file")
-    assert seen["after"] is None
+    assert seen["before_bar"] is True
+    assert seen["before_notice"] is None
+    assert seen["after_bar"] is False
+    assert seen["after_notice"] is None
 
 
 def test_success_hides_previous_change_error_notice(gui, gui_wait, config_dir, dialogs, tmp_path):
@@ -469,11 +472,13 @@ def test_saved_dir_broken_in_background_shows_tray_message(gui, gui_wait, config
         yield gui_wait(lambda: any(m == TRAY_TEXT for _, m in run.messages), 5, "bóng thoại khay")
         seen["visible"] = run.window.isVisible()
         seen["notice"] = app_of(run).transfers.view.notice_text() or None
+        seen["bar_text"] = run.window.save_bar.full_text
         run.tray.quit_requested.emit()
 
     run = gui(["--config-dir", str(a), "--background"], script, keep_receive_dir=True)
     assert seen["visible"] is False
-    assert seen["notice"] is not None and seen["notice"].startswith("Teleport đang không nhận file")
+    assert seen["notice"] is None
+    assert seen["bar_text"].startswith("Không nhận file: không mở được ")
     assert [m for _, m in run.messages].count(TRAY_TEXT) == 1
 
 

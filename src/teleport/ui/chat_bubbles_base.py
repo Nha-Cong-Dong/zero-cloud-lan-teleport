@@ -74,6 +74,12 @@ from teleport.ui.widgets import BubbleEmphasis, ChatBubble, IconButton, bubble_p
 from teleport.ui.widgets import Direction as Side
 
 SEPARATOR_GAP = 3600.0  # giây; cách bong bóng trước ≥ mức này thì có dòng mốc
+CLUSTER_GAP_SECONDS = 120.0  # giây; cùng phía gửi/nhận cách ≤ 2 phút thì dính gần nhau
+WIDE_GAP_SECONDS = 900.0  # giây; cách ≥ 15 phút thì tách xa rõ ràng trước mốc 1 giờ
+MESSAGE_GAP_TIGHT = 3  # px: hai tin liên tiếp cùng phía gửi gần nhau
+MESSAGE_GAP_NORMAL = 12  # px: đổi người gửi hoặc cách 2–15 phút
+MESSAGE_GAP_WIDE = 20  # px: cách nhau ≥ 15 phút
+MESSAGE_GAP_SEPARATOR = 16  # px: khoảng đệm phía trên dòng mốc thời gian
 BUBBLE_MIN_WIDTH = 216  # px
 _ICON = 20  # px, icon loại file
 _STATUS_ICON = 16  # px, icon trạng thái (pixmap 20 thu vào)
@@ -153,6 +159,32 @@ def needs_separator(prev_at: float | None, at: float) -> bool:
     except (OverflowError, OSError, ValueError):
         return True
     return at - prev_at >= SEPARATOR_GAP
+
+
+def message_gap(
+    prev_at: float | None,
+    prev_side: Side | None,
+    at: float,
+    side: Side | None,
+) -> int:
+    """Khoảng cách dọc (px) phía trên tin nhắn hiện tại dựa vào thời gian gửi và chiều gửi/nhận.
+
+    - Tin đầu tiên trong luồng → 0.
+    - Có dòng mốc thời gian (`needs_separator`) → `MESSAGE_GAP_SEPARATOR` (16 px).
+    - Cùng phía và gửi sát nhau (≤ `CLUSTER_GAP_SECONDS`) → `MESSAGE_GAP_TIGHT` (3 px).
+    - Cách nhau xa (≥ `WIDE_GAP_SECONDS`, hoặc thời gian lùi) → `MESSAGE_GAP_WIDE` (20 px).
+    - Còn lại (đổi phía gửi/nhận hoặc cùng phía cách 2–15 phút) → `MESSAGE_GAP_NORMAL` (12 px).
+    """
+    if prev_at is None:
+        return 0
+    if needs_separator(prev_at, at):
+        return MESSAGE_GAP_SEPARATOR
+    dt = at - prev_at
+    if dt < 0 or dt >= WIDE_GAP_SECONDS:
+        return MESSAGE_GAP_WIDE
+    if prev_side is not None and prev_side is side and dt <= CLUSTER_GAP_SECONDS:
+        return MESSAGE_GAP_TIGHT
+    return MESSAGE_GAP_NORMAL
 
 
 def separator_text(at: float, now: float) -> str:

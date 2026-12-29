@@ -45,6 +45,7 @@ from teleport.ui.chat_bubbles import (
     TextBubble,
     TimeSeparator,
     TransferBubble,
+    message_gap,
     needs_separator,
     separator_text,
 )
@@ -53,6 +54,7 @@ from teleport.ui.widgets import (
     BubbleRow,
     ChatBubble,
 )
+from teleport.ui.widgets import Direction as Side
 
 _PAGE_STEP = 5  # bong bóng mỗi lần PageUp / PageDown
 _MARGIN = theme.SPACING[3]
@@ -103,10 +105,14 @@ def _event_paths(event: QDragEnterEvent | QDragMoveEvent | QDropEvent) -> list[P
     return send.local_paths(mime.urls())
 
 
+def _item_side(bubble: Bubble) -> Side:
+    return bubble.direction if isinstance(bubble, ChatBubble) else Side.IN
+
+
 class _Item:
     """Một bong bóng trong luồng: dòng mốc (ẩn khi không cần) + hàng của bong bóng."""
 
-    __slots__ = ("at", "bubble", "separator", "seq", "wrapper")
+    __slots__ = ("at", "bubble", "layout", "separator", "seq", "wrapper")
 
     def __init__(self, bubble: Bubble, at: float, seq: int, parent: QWidget) -> None:
         self.bubble = bubble
@@ -116,6 +122,7 @@ class _Item:
         layout = QVBoxLayout(self.wrapper)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(theme.SPACING[1])
+        self.layout = layout
         self.separator = TimeSeparator(self.wrapper)
         self.separator.setVisible(False)
         layout.addWidget(self.separator)
@@ -169,7 +176,7 @@ class ChatThread(QWidget):
         self._container.setAutoFillBackground(False)
         self._layout = QVBoxLayout(self._container)
         self._layout.setContentsMargins(_MARGIN, theme.SPACING[2], _MARGIN, theme.SPACING[2])
-        self._layout.setSpacing(theme.SPACING[1])
+        self._layout.setSpacing(0)
         self.history_note = TimeSeparator(self._container)
         self.history_note.setVisible(False)
         self._layout.addWidget(self.history_note)
@@ -422,15 +429,21 @@ class ChatThread(QWidget):
 
         now = _chat._wall_now()
         prev_at: float | None = None
+        prev_side: Side | None = None
         for item in self._items:
             if not self._matches_search(item.bubble):
                 item.separator.setVisible(False)
+                item.layout.setContentsMargins(0, 0, 0, 0)
                 continue
+            side = _item_side(item.bubble)
             shown = needs_separator(prev_at, item.at)
             if shown:
                 item.separator.setText(separator_text(item.at, now))
             item.separator.setVisible(shown)
+            top_gap = message_gap(prev_at, prev_side, item.at, side)
+            item.layout.setContentsMargins(0, top_gap, 0, 0)
             prev_at = item.at
+            prev_side = side
         if self.history_state is HistoryState.FAILED:
             self.history_note.setText(
                 QCoreApplication.translate("Chat", "Không đọc được lịch sử với máy này.")
@@ -483,21 +496,26 @@ class ChatThread(QWidget):
         for item in self._items:
             if item.bubble is widget:
                 separator = item.separator
-                layout = item.wrapper.layout()
-                spacing = layout.spacing() if layout is not None else 0
-                top = 0 if separator.isHidden() else separator.height() + max(0, spacing)
-                return item.wrapper, top
+                layout = item.layout
+                top_margin = layout.contentsMargins().top()
+                spacing = layout.spacing()
+                sep_h = 0 if separator.isHidden() else separator.height() + max(0, spacing)
+                return item.wrapper, top_margin + sep_h
         return None
 
     def _fix_separator(self, index: int, now: float) -> None:
         if not 0 <= index < len(self._items):
             return
         item = self._items[index]
-        prev = self._items[index - 1].at if index > 0 else None
-        shown = needs_separator(prev, item.at)
+        prev_item = self._items[index - 1] if index > 0 else None
+        prev_at = prev_item.at if prev_item is not None else None
+        prev_side = _item_side(prev_item.bubble) if prev_item is not None else None
+        side = _item_side(item.bubble)
+        shown = needs_separator(prev_at, item.at)
         if shown:
             item.separator.setText(separator_text(item.at, now))
         item.separator.setVisible(shown)
+        item.layout.setContentsMargins(0, message_gap(prev_at, prev_side, item.at, side), 0, 0)
 
     def _set_unseen(self, count: int) -> None:
         count = max(count, 0)
