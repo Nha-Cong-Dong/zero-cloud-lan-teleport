@@ -1253,4 +1253,3 @@ private fun statusTone(status: TransferStatus): Tone =
         TransferStatus.SAVING, TransferStatus.RECONNECTING, TransferStatus.PAUSED -> Tone.WARNING
         else -> Tone.ACCENT
     }
-

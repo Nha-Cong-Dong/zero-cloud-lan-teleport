@@ -1428,4 +1428,3 @@ private fun TextBubbleMetaRow(
         }
     }
 }
-
