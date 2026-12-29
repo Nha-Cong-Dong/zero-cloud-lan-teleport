@@ -34,9 +34,9 @@ _init_spec.loader.exec_module(_init_mod)
 APP_VERSION = _init_mod.__version__
 _release = (tuple(Version(APP_VERSION).release) + (0, 0, 0, 0))[:4]
 
-# Module Cython của zeroconf (.pyd) import lẫn nhau từ mã máy nên PyInstaller không dò được;
-# gom mọi module con cho chắc.
-hiddenimports = collect_submodules("zeroconf")
+# Module Cython của zeroconf (.pyd) và các submodule nạp trễ PEP 562 của teleport.cli
+# không được PyInstaller tự dò tĩnh; gom đủ toàn bộ module con cho chắc.
+hiddenimports = collect_submodules("zeroconf") + collect_submodules("teleport.cli")
 
 a = Analysis(
     [str(SPEC_DIR / "launcher.py")],

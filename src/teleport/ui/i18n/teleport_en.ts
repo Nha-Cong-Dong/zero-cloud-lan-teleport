@@ -360,7 +360,7 @@
         <location filename="../chat_bubbles_transfer.py"/>
         <location filename="../device_panel.py"/>
         <location filename="../file_preview.py"/>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Hiện trong thư mục</source>
         <translation>Show in folder</translation>
     </message>
@@ -390,12 +390,12 @@
         <translation>Cannot preview this file format directly.</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Không xem trước được video.</source>
         <translation>Unable to preview video.</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Không xem trước được ảnh.</source>
         <translation>Unable to preview image.</translation>
     </message>
@@ -455,7 +455,7 @@
         <location filename="../chat_bubbles_items.py"/>
         <location filename="../chat_bubbles_transfer.py"/>
         <location filename="../file_preview.py"/>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Mở file</source>
         <translation>Open file</translation>
     </message>
@@ -494,17 +494,17 @@
     </message>
     <message>
         <location filename="../file_preview.py"/>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Phát video</source>
         <translation>Play video</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Phóng to</source>
         <translation>Zoom in</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Quay lại</source>
         <translation>Back</translation>
     </message>
@@ -515,7 +515,7 @@
         <translation>Copy</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Sao chép ảnh</source>
         <translation>Copy image</translation>
     </message>
@@ -530,12 +530,12 @@
         <translation>Device actions</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Thoát toàn màn hình</source>
         <translation>Exit full screen</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Thu nhỏ</source>
         <translation>Zoom out</translation>
     </message>
@@ -550,7 +550,7 @@
         <translation>Notification</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Thông số</source>
         <translation>Details</translation>
     </message>
@@ -565,12 +565,12 @@
         <translation>File details…</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Thông số ảnh</source>
         <translation>Photo details</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Thông số ảnh…</source>
         <translation>Photo details…</translation>
     </message>
@@ -624,7 +624,7 @@
         <translation>Resume</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Toàn màn hình</source>
         <translation>Full screen</translation>
     </message>
@@ -649,7 +649,7 @@
         <translation>Name</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Tên file</source>
         <translation>File name</translation>
     </message>
@@ -675,12 +675,12 @@
         <translation>Pause</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Tất cả file</source>
         <translation>All files</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Tất cả ảnh</source>
         <translation>All photos</translation>
     </message>
@@ -690,7 +690,7 @@
         <translation>Text · {size}</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Vừa khung</source>
         <translation>Fit to window</translation>
     </message>
@@ -710,7 +710,7 @@
         <translation>View file details</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Xem video</source>
         <translation>View video</translation>
     </message>
@@ -718,12 +718,12 @@
         <location filename="../chat_bubbles_base.py"/>
         <location filename="../device_panel.py"/>
         <location filename="../file_preview.py"/>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Xem ảnh</source>
         <translation>View photo</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Xoay phải</source>
         <translation>Rotate right</translation>
     </message>
@@ -741,7 +741,7 @@
     <message>
         <location filename="../chat_bubbles_base.py"/>
         <location filename="../device_panel.py"/>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Xóa file</source>
         <translation>Delete file</translation>
     </message>
@@ -763,7 +763,7 @@
     <message>
         <location filename="../chat_bubbles_base.py"/>
         <location filename="../device_panel.py"/>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Xóa ảnh</source>
         <translation>Delete photo</translation>
     </message>
@@ -836,7 +836,7 @@
         <translation>Saved</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Đã sao chép</source>
         <translation>Copied</translation>
     </message>
@@ -853,7 +853,7 @@
     </message>
     <message>
         <location filename="../chat_bubbles_base.py"/>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Đường dẫn</source>
         <translation>Path</translation>
     </message>
@@ -878,12 +878,12 @@
         <translation>Send first</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Ảnh sau</source>
         <translation>Next image</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Ảnh trước</source>
         <translation>Previous image</translation>
     </message>
@@ -904,7 +904,7 @@
         <translation>Hide list</translation>
     </message>
     <message>
-        <location filename="../thumbnails.py"/>
+        <location filename="../quick_preview.py"/>
         <source>Ẩn thông số ảnh</source>
         <translation>Hide photo details</translation>
     </message>
@@ -5027,7 +5027,7 @@
 <context>
     <name>WebGuest</name>
     <message numerus="yes">
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>%n mục</source>
         <translation>
             <numerusform>%n item</numerusform>
@@ -5055,42 +5055,42 @@
         <translation>Start new session</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Bỏ</source>
         <translation>Remove</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Bỏ tất cả</source>
         <translation>Remove all</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Bỏ tệp</source>
         <translation>Remove file</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Bỏ {name} khỏi danh sách chia sẻ</source>
         <translation>Remove {name} from shared list</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Chi tiết tệp chia sẻ</source>
         <translation>Shared file details</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Chi tiết tệp đã nhận</source>
         <translation>Received file details</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Chia sẻ chung</source>
         <translation>Shared broadcast</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Chia sẻ file và tin nhắn chung cho mọi máy khách</source>
         <translation>Share files and messages to all connected browsers</translation>
     </message>
@@ -5115,7 +5115,7 @@
         <translation>No devices</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Chấp nhận</source>
         <translation>Accept</translation>
     </message>
@@ -5145,7 +5145,7 @@
         <translation>Choose files to share via browser</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Chọn thiết bị để đặt riêng</source>
         <translation>Select a device to customize</translation>
     </message>
@@ -5155,7 +5155,7 @@
         <translation>Choose folder to share via browser</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Chọn thư mục nhận cho máy này</source>
         <translation>Choose receive folder for this device</translation>
     </message>
@@ -5170,7 +5170,7 @@
         <translation>Select LAN network address</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Chờ xác nhận</source>
         <translation>Waiting for approval</translation>
     </message>
@@ -5180,7 +5180,7 @@
         <translation>{mm}:{ss} left</translation>
     </message>
     <message numerus="yes">
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Danh sách tệp chia sẻ (%n)</source>
         <translation>
             <numerusform>Shared file (%n)</numerusform>
@@ -5188,7 +5188,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Danh sách tệp đã nhận (%n)</source>
         <translation>
             <numerusform>Received file (%n)</numerusform>
@@ -5236,7 +5236,7 @@
         <translation>Show password</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Hiện trong thư mục</source>
         <translation>Show in folder</translation>
     </message>
@@ -5286,7 +5286,7 @@
         <translation>Default</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Mở file</source>
         <translation>Open file</translation>
     </message>
@@ -5296,7 +5296,7 @@
         <translation>Open receive folder</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Ngoại tuyến</source>
         <translation>Offline</translation>
     </message>
@@ -5316,7 +5316,7 @@
         <translation>Session stopped. Click Start new session to generate a new code.</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Phát video</source>
         <translation>Play video</translation>
     </message>
@@ -5358,7 +5358,7 @@ sau đó thả file hoặc nhập tin nhắn bên dưới</source>
 then drop files or type a message below</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Sao chép</source>
         <translation>Copy</translation>
     </message>
@@ -5373,12 +5373,12 @@ then drop files or type a message below</translation>
         <translation>Copy address</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Theo mặc định chung</source>
         <translation>Follow global default</translation>
     </message>
     <message numerus="yes">
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Thiết bị (%n)</source>
         <translation>
             <numerusform>Device (%n)</numerusform>
@@ -5386,7 +5386,7 @@ then drop files or type a message below</translation>
         </translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Thư mục</source>
         <translation>Folder</translation>
     </message>
@@ -5429,7 +5429,7 @@ then drop files or type a message below</translation>
         <translation>Browser downloading {filename}: {percent}% {size_info}</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Trực tuyến</source>
         <translation>Online</translation>
     </message>
@@ -5459,12 +5459,12 @@ then drop files or type a message below</translation>
         <translation>Generate QR</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Tất cả trình duyệt</source>
         <translation>All browsers</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Từ chối</source>
         <translation>Decline</translation>
     </message>
@@ -5484,12 +5484,12 @@ then drop files or type a message below</translation>
         <translation>Text sent to browser</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Xem chi tiết tệp</source>
         <translation>View file details</translation>
     </message>
     <message numerus="yes">
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Xem danh sách (%n)</source>
         <translation>
             <numerusform>Show list (%n)</numerusform>
@@ -5515,12 +5515,12 @@ then drop files or type a message below</translation>
         <translation>Receiving {filename}: {percent}% {size_info}</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Đang nhận…</source>
         <translation>Receiving…</translation>
     </message>
     <message numerus="yes">
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Đã chia sẻ %n file</source>
         <translation>
             <numerusform>Shared %n file</numerusform>
@@ -5528,7 +5528,7 @@ then drop files or type a message below</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Đã chia sẻ %n ảnh</source>
         <translation>
             <numerusform>Shared %n photo</numerusform>
@@ -5537,6 +5537,7 @@ then drop files or type a message below</translation>
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Đã chép</source>
         <translation>Copied</translation>
     </message>
@@ -5546,7 +5547,7 @@ then drop files or type a message below</translation>
         <translation>Link copied</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Đã hủy</source>
         <translation>Canceled</translation>
     </message>
@@ -5559,7 +5560,7 @@ then drop files or type a message below</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Đã nhận %n file</source>
         <translation>
             <numerusform>Received %n file</numerusform>
@@ -5567,7 +5568,7 @@ then drop files or type a message below</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Đã nhận %n ảnh</source>
         <translation>
             <numerusform>Received %n photo</numerusform>
@@ -5575,7 +5576,7 @@ then drop files or type a message below</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Đã tải %n lượt</source>
         <translation>
             <numerusform>Downloaded %n time</numerusform>
@@ -5583,7 +5584,7 @@ then drop files or type a message below</translation>
         </translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Đã từ chối</source>
         <translation>Declined</translation>
     </message>
@@ -5603,7 +5604,7 @@ then drop files or type a message below</translation>
         <translation>Close &amp; open folder</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Đọc tệp</source>
         <translation>Read file</translation>
     </message>
