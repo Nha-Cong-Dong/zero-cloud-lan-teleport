@@ -923,7 +923,7 @@ private val VietnameseCopy =
                 errWifiIsolation =
                     "Không nối được tới máy kia. Hãy kiểm tra hai máy cùng mạng Wi-Fi và tắt chế độ cô lập máy khách.",
                 isEnglish = false,
-                fileDetailsLabel = "Chi tiết tệp",
+                fileDetailsLabel = "Chi tiết file",
                 sharedMediaSectionTitle = "Ảnh & file đã chia sẻ",
                 sharedTabPhotos = "Ảnh",
                 sharedTabFiles = "File",
