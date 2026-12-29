@@ -145,7 +145,7 @@ chmod +x "${APP_DIR}/AppRun"
 
 # 4. Tải appimagetool phiên bản cố định kèm xác minh SHA-256 bắt buộc và đóng gói
 APPIMAGETOOL_VERSION="${APPIMAGETOOL_VERSION:-1.9.1}"
-APPIMAGETOOL_SHA256="${APPIMAGETOOL_SHA256:-e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03}"
+APPIMAGETOOL_SHA256="${APPIMAGETOOL_SHA256:-ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0}"
 APPIMAGETOOL="${APPIMAGETOOL:-${BUILD_DIR}/appimagetool-${APPIMAGETOOL_VERSION}}"
 if [ ! -f "${APPIMAGETOOL}" ]; then
     echo "[*] Đang tải appimagetool ${APPIMAGETOOL_VERSION}..."
