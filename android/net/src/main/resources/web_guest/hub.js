@@ -1722,6 +1722,55 @@
     return { rows: [4, 4], width: 540, rowH: 114 };
   }
 
+  function fileCardMeta(name, isDir){
+    if (isDir) return { cat: 'other', badge: 'DIR' };
+    const dot = String(name || '').lastIndexOf('.');
+    const ext = dot > 0 ? String(name).slice(dot + 1).toLowerCase() : '';
+    const badge = (ext ? ext.toUpperCase().slice(0, 5) : 'FILE');
+    if (ext === 'pdf') return { cat: 'pdf', badge };
+    if (ext === 'doc' || ext === 'docx' || ext === 'rtf' || ext === 'odt') return { cat: 'doc', badge };
+    if (ext === 'xls' || ext === 'xlsx' || ext === 'csv' || ext === 'ods') return { cat: 'sheet', badge };
+    if (ext === 'ppt' || ext === 'pptx' || ext === 'odp') return { cat: 'slide', badge };
+    if (ext === 'zip' || ext === 'rar' || ext === '7z' || ext === 'tar' || ext === 'gz' || ext === 'bz2' || ext === 'xz') return { cat: 'archive', badge };
+    if (ext === 'mp3' || ext === 'wav' || ext === 'flac' || ext === 'ogg' || ext === 'm4a' || ext === 'aac' || ext === 'opus') return { cat: 'audio', badge };
+    if (ext === 'svg') return { cat: 'svg', badge };
+    if (ext === 'txt' || ext === 'md' || ext === 'json' || ext === 'xml' || ext === 'yaml' || ext === 'yml' || ext === 'py' || ext === 'js' || ext === 'ts' || ext === 'html' || ext === 'css' || ext === 'kt' || ext === 'java' || ext === 'c' || ext === 'cpp' || ext === 'rs' || ext === 'go' || ext === 'sh' || ext === 'ps1' || ext === 'bat' || ext === 'log' || ext === 'ini' || ext === 'toml' || ext === 'sql') return { cat: 'code', badge };
+    return { cat: 'other', badge };
+  }
+
+  function populateFileCardEl(el, name, isDir, subtitle){
+    const info = fileCardMeta(name, isDir);
+    el.dataset.cat = info.cat;
+    const badge = document.createElement('span');
+    badge.className = 'hub-fc-badge';
+    badge.innerText = info.badge;
+    const ico = document.createElement('span');
+    ico.className = 'hub-fc-ico';
+    ico.innerHTML = fileIcon(!!isDir, name);
+    const nm = document.createElement('span');
+    nm.className = 'hub-fc-name';
+    nm.innerText = name || '';
+    el.append(badge, ico, nm);
+    if (subtitle) {
+      const sub = document.createElement('span');
+      sub.className = 'hub-fc-sub';
+      sub.innerText = subtitle;
+      el.appendChild(sub);
+    }
+  }
+
+  function buildSingleFileCard(name, isDir, subtitle, onClick){
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'hub-file-card';
+    btn.title = subtitle ? (name + ' · ' + subtitle) : (name || '');
+    btn.setAttribute('aria-label', subtitle ? (name + ' (' + subtitle + ')') : (name || ''));
+    populateFileCardEl(btn, name, isDir, subtitle);
+    if (onClick) btn.onclick = onClick;
+    else btn.style.cursor = 'default';
+    return btn;
+  }
+
   function buildBalancedPhotoGrid(items, onOpenIndex){
     const t = tr();
     const showMax = Math.min(8, items.length);
@@ -1742,7 +1791,11 @@
         tile.className = 'hub-photo-tile';
         tile.style.height = spec.rowH + 'px';
         tile.setAttribute('aria-label', it.name || t.previewAlt);
-        if (it.isVideo || isVideoName(it.name)) {
+        if (it.isFileCard || !it.url) {
+          tile.classList.add('is-file-tile');
+          tile.title = it.name || '';
+          populateFileCardEl(tile, it.name, !!it.isDir, '');
+        } else if (it.isVideo || isVideoName(it.name)) {
           const v = document.createElement('video');
           v.src = it.url + '#t=0.1';
           v.muted = true;
@@ -1787,21 +1840,25 @@
       }
       thumbUrl = st.thumbUrls[tk] || '';
     }
-    if (thumbUrl && r.status === 'done') {
+    if (r.status === 'done') {
       const block = document.createElement('div');
       block.className = 'hub-photo-block ' + (isMine ? 'mine' : 'theirs');
       block.dataset.relayId = r.relay_id;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'hub-photo-single';
-      btn.setAttribute('aria-label', r.filename || t.previewAlt);
-      const im = document.createElement('img');
-      im.src = thumbUrl;
-      im.alt = r.filename || t.previewAlt;
-      im.loading = 'lazy';
-      btn.onclick = () => openGalleryLightbox([{ url: thumbUrl, dlUrl: thumbUrl, name: r.filename }], 0);
-      btn.appendChild(im);
-      block.appendChild(btn);
+      if (thumbUrl) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'hub-photo-single';
+        btn.setAttribute('aria-label', r.filename || t.previewAlt);
+        const im = document.createElement('img');
+        im.src = thumbUrl;
+        im.alt = r.filename || t.previewAlt;
+        im.loading = 'lazy';
+        btn.onclick = () => openGalleryLightbox([{ url: thumbUrl, dlUrl: thumbUrl, name: r.filename }], 0);
+        btn.appendChild(im);
+        block.appendChild(btn);
+      } else {
+        block.appendChild(buildSingleFileCard(r.filename, false, fmtB(r.size || 0), null));
+      }
       return block;
     }
 
@@ -2612,40 +2669,35 @@
       } else if (entry.kind === 'file_group') {
         const grp = entry.items;
         const groupIds = grp.map((x) => x.id);
-        const totalSz = grp.reduce((acc, x) => acc + Number(x.size || 0), 0);
         const zipUrl = '/api/download-zip?ids=' + encodeURIComponent(groupIds.join(',')) + '&token=' + encodeURIComponent(tok());
-        const wrap = document.createElement('div');
-        wrap.className = 'hub-msg-row theirs';
-        const row = document.createElement('div');
-        row.className = 'hub-bubble-group theirs';
-
-        const head = document.createElement('div');
-        head.className = 'hub-group-head';
-        const ico = document.createElement('div');
-        ico.className = 'hub-file-ico';
-        ico.innerHTML = ICO.document;
-        const det = document.createElement('div');
-        det.className = 'file-details';
-        const fn = document.createElement('div');
-        fn.className = 'file-name';
-        fn.innerText = t.sharedFilesTitle.replace('{n}', String(grp.length));
-        const meta = document.createElement('div');
-        meta.className = 'file-meta';
-        meta.innerText = fmtB(totalSz);
-        det.append(fn, meta);
-        head.append(ico, det);
-        row.appendChild(head);
-
-        let previewNames = grp.slice(0, 3).map((x) => x.name).join(', ');
-        if (grp.length > 3) previewNames += ', ' + t.andMoreFiles.replace('{n}', String(grp.length - 3));
-        const sumEl = document.createElement('div');
-        sumEl.className = 'hub-group-summary';
-        sumEl.innerText = previewNames;
-        sumEl.title = grp.map((x) => x.name).join('\n');
-        row.appendChild(sumEl);
+        const block = document.createElement('div');
+        block.className = 'hub-photo-block theirs';
+        const groupItems = grp.map((f) => {
+          const visual = isVisualHostFile(f);
+          return {
+            id: f.id,
+            name: f.name,
+            isDir: !!f.is_dir,
+            isFileCard: !visual,
+            isVideo: !!(f.is_video || isVideoName(f.name)),
+            url: visual ? ('/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()) + '&inline=1') : '',
+            dlUrl: '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()),
+          };
+        });
+        const visualGal = groupItems.filter((x) => !x.isFileCard);
+        const grid = buildBalancedPhotoGrid(groupItems, (idx) => {
+          const picked = groupItems[idx];
+          if (picked && !picked.isFileCard && visualGal.length > 0) {
+            const gi = visualGal.findIndex((x) => x.id === picked.id);
+            openGalleryLightbox(visualGal, gi >= 0 ? gi : 0, { startInGrid: visualGal.length >= 2, zipUrl, zipName: 'teleport-files.zip' });
+          } else {
+            openHostFilesModal(grp, zipUrl, 'teleport-files.zip');
+          }
+        });
+        block.appendChild(grid);
 
         const sideActs = document.createElement('div');
-        sideActs.className = 'hub-side-acts';
+        sideActs.className = 'hub-photo-side-acts';
         sideActs.appendChild(buildSideCircleBtn({
           href: zipUrl,
           download: 'teleport-files.zip',
@@ -2660,40 +2712,27 @@
           ariaLabel: t.showList.replace('{n}', String(grp.length)),
           onClick: () => openHostFilesModal(grp, zipUrl, 'teleport-files.zip'),
         }));
-        wrap.append(row, sideActs);
-        feed.appendChild(wrap);
+        block.appendChild(sideActs);
+        feed.appendChild(block);
       } else if (entry.kind === 'file') {
         const f = entry.item;
-        const wrap = document.createElement('div');
-        wrap.className = 'hub-msg-row theirs';
-        const row = document.createElement('div');
-        row.className = 'hub-bubble-file theirs';
+        const block = document.createElement('div');
+        block.className = 'hub-photo-block theirs';
         const inlineUrl = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()) + '&inline=1';
-        const ico = document.createElement('div');
-        ico.className = 'hub-file-ico';
-        ico.innerHTML = fileIcon(f.is_dir, f.name);
-        row.appendChild(ico);
-
-        const det = document.createElement('div');
-        det.className = 'file-details';
-        const fn = document.createElement('div');
-        fn.className = 'file-name';
-        fn.title = f.name;
-        fn.innerText = f.name;
-        const meta = document.createElement('div');
-        meta.className = 'file-meta';
-        meta.innerText = f.is_dir ? ((gt.folderTag || 'Folder') + ' · ' + fmtB(f.size)) : fmtB(f.size);
-        if (st.downloadedIds[f.id]) {
-          const tag = document.createElement('span');
-          tag.className = 'hub-dl-tag';
-          tag.innerText = t.downloadedTag;
-          meta.appendChild(tag);
+        const dlUrl = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok());
+        const metaText = f.is_dir ? ((gt.folderTag || 'Folder') + ' · ' + fmtB(f.size)) : fmtB(f.size);
+        let onCardClick = () => openHostFilesModal([f], '', f.name);
+        if (f.is_dir) {
+          onCardClick = () => openFolderModal(f.id, f.name);
+        } else if (f.is_media) {
+          onCardClick = () => openGalleryLightbox([{ url: inlineUrl, dlUrl, name: f.name, isVideo: !!(f.is_video || isVideoName(f.name)) }], 0);
+        } else if (f.is_pdf || f.is_doc_preview) {
+          onCardClick = () => openDocPreviewModal(f.id, f.name, dlUrl, !!f.is_pdf);
         }
-        det.append(fn, meta);
-        row.appendChild(det);
+        block.appendChild(buildSingleFileCard(f.name, !!f.is_dir, metaText, onCardClick));
 
         const sideActs = document.createElement('div');
-        sideActs.className = 'hub-side-acts';
+        sideActs.className = 'hub-photo-side-acts';
         if (f.is_dir) {
           sideActs.appendChild(buildSideCircleBtn({
             icon: ICO.folder_open,
@@ -2706,25 +2745,18 @@
             icon: ICO.play,
             title: t.previewBtn,
             ariaLabel: t.previewBtn + ': ' + f.name,
-            onClick: () => openGalleryLightbox([{ url: inlineUrl, dlUrl: '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()), name: f.name, isVideo: !!(f.is_video || isVideoName(f.name)) }], 0),
+            onClick: onCardClick,
           }));
         } else if (f.is_pdf || f.is_doc_preview) {
-          const dlUrlDoc = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok());
-          const openDoc = () => openDocPreviewModal(f.id, f.name, dlUrlDoc, !!f.is_pdf);
-          row.style.cursor = 'pointer';
-          row.onclick = openDoc;
           sideActs.appendChild(buildSideCircleBtn({
             icon: ICO.document,
             title: t.readFileBtn,
             ariaLabel: t.readFileBtn + ': ' + f.name,
-            onClick: openDoc,
+            onClick: onCardClick,
           }));
-        } else {
-          row.style.cursor = 'pointer';
-          row.onclick = () => openHostFilesModal([f], '', f.name);
         }
         sideActs.appendChild(buildSideCircleBtn({
-          href: '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok()),
+          href: dlUrl,
           download: f.is_dir ? (f.name + '.zip') : f.name,
           icon: ICO.arrow_download,
           title: f.is_dir ? (t.dlBtn + ' (.zip)') : t.dlBtn,
@@ -2750,8 +2782,14 @@
           };
           sideActs.appendChild(chk);
         }
-        wrap.append(row, sideActs);
-        feed.appendChild(wrap);
+        if (st.downloadedIds[f.id]) {
+          const tag = document.createElement('span');
+          tag.className = 'hub-photo-dl-dot';
+          tag.innerText = t.downloadedTag;
+          sideActs.appendChild(tag);
+        }
+        block.appendChild(sideActs);
+        feed.appendChild(block);
       } else if (entry.kind === 'text') {
         const m = entry.item;
         feed.appendChild(buildTextBubble(m.text || '', m.sender !== 'host', t, entryTs));
@@ -2804,18 +2842,33 @@
             rows: modalRows,
           });
         };
-        const allDoneImages = imgItems.length === items.length && items.every((u) => u.status === 'done');
-        if (allDoneImages) {
+        const allDoneBatch = items.every((u) => u.status === 'done');
+        if (allDoneBatch) {
           const block = document.createElement('div');
           block.className = 'hub-photo-block mine';
           block.dataset.uploadBatch = bid;
-          const batchGal = imgItems.map((x) => ({
-            url: x.url,
-            dlUrl: x.url,
-            name: (x.u.file && x.u.file.name) || '',
-            isVideo: isVideoUpload(x.u),
-          }));
-          const grid = buildBalancedPhotoGrid(batchGal, (idx) => openGalleryLightbox(batchGal, idx, { startInGrid: batchGal.length >= 2 }));
+          const batchItems = items.map((u) => {
+            const url = getUploadThumbUrl(u);
+            const nm = u.relPath || (u.file && u.file.name) || '';
+            return {
+              uid: u.uid,
+              url: url || '',
+              dlUrl: url || '',
+              name: nm,
+              isFileCard: !url,
+              isVideo: isVideoUpload(u),
+            };
+          });
+          const batchGal = batchItems.filter((x) => !x.isFileCard);
+          const grid = buildBalancedPhotoGrid(batchItems, (idx) => {
+            const picked = batchItems[idx];
+            if (picked && !picked.isFileCard && batchGal.length > 0) {
+              const gi = batchGal.findIndex((x) => x.uid === picked.uid);
+              openGalleryLightbox(batchGal, gi >= 0 ? gi : 0, { startInGrid: batchGal.length >= 2 });
+            } else {
+              openUploadBatchModal();
+            }
+          });
           const sideActs = document.createElement('div');
           sideActs.className = 'hub-photo-side-acts';
           sideActs.appendChild(buildSideCircleBtn({
@@ -2938,34 +2991,40 @@
             rows: [{ name: fname, thumbUrl: isVidUp ? '' : (thumbUrl || ''), meta: stTxt, onPreview, actions: acts }],
           });
         };
-        if (thumbUrl && u.status === 'done') {
+        if (u.status === 'done') {
           const block = document.createElement('div');
           block.className = 'hub-photo-block mine';
           block.dataset.uploadUid = String(u.uid);
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'hub-photo-single';
-          btn.setAttribute('aria-label', fname || t.previewAlt);
-          if (isVidUp) {
-            const v = document.createElement('video');
-            v.src = thumbUrl + '#t=0.1';
-            v.muted = true;
-            v.playsInline = true;
-            v.preload = 'metadata';
-            btn.appendChild(v);
-            const playOv = document.createElement('span');
-            playOv.className = 'hub-video-play-badge';
-            playOv.innerHTML = PLAY_TRI_SVG;
-            btn.appendChild(playOv);
+          if (thumbUrl) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'hub-photo-single';
+            btn.setAttribute('aria-label', fname || t.previewAlt);
+            if (isVidUp) {
+              const v = document.createElement('video');
+              v.src = thumbUrl + '#t=0.1';
+              v.muted = true;
+              v.playsInline = true;
+              v.preload = 'metadata';
+              btn.appendChild(v);
+              const playOv = document.createElement('span');
+              playOv.className = 'hub-video-play-badge';
+              playOv.innerHTML = PLAY_TRI_SVG;
+              btn.appendChild(playOv);
+            } else {
+              const im = document.createElement('img');
+              im.src = thumbUrl;
+              im.alt = fname || t.previewAlt;
+              im.loading = 'lazy';
+              btn.appendChild(im);
+            }
+            const uIdx = uploadImgGallery.findIndex((x) => x.uid === u.uid);
+            btn.onclick = () => openGalleryLightbox(uploadImgGallery, uIdx >= 0 ? uIdx : 0);
+            block.appendChild(btn);
           } else {
-            const im = document.createElement('img');
-            im.src = thumbUrl;
-            im.alt = fname || t.previewAlt;
-            im.loading = 'lazy';
-            btn.appendChild(im);
+            const sz = fmtB((u.file && u.file.size) || 0);
+            block.appendChild(buildSingleFileCard(fname, false, sz, openSingleUploadModal));
           }
-          const uIdx = uploadImgGallery.findIndex((x) => x.uid === u.uid);
-          btn.onclick = () => openGalleryLightbox(uploadImgGallery, uIdx >= 0 ? uIdx : 0);
           const sideActs = document.createElement('div');
           sideActs.className = 'hub-photo-side-acts';
           sideActs.appendChild(buildSideCircleBtn({
@@ -2974,7 +3033,7 @@
             ariaLabel: t.fileDetailTip + ': ' + fname,
             onClick: openSingleUploadModal,
           }));
-          block.append(btn, sideActs);
+          block.appendChild(sideActs);
           feed.appendChild(block);
           return;
         }

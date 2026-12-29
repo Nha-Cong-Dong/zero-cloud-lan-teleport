@@ -355,6 +355,7 @@
     </message>
     <message>
         <location filename="../chat_actions.py"/>
+        <location filename="../chat_bubbles_base.py"/>
         <location filename="../chat_bubbles_items.py"/>
         <location filename="../chat_bubbles_transfer.py"/>
         <location filename="../device_panel.py"/>
@@ -450,6 +451,7 @@
         <translation>Open with default app</translation>
     </message>
     <message>
+        <location filename="../chat_bubbles_base.py"/>
         <location filename="../chat_bubbles_items.py"/>
         <location filename="../chat_bubbles_transfer.py"/>
         <location filename="../file_preview.py"/>
@@ -500,6 +502,11 @@
         <location filename="../thumbnails.py"/>
         <source>Phóng to</source>
         <translation>Zoom in</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
+        <source>Quay lại</source>
+        <translation>Back</translation>
     </message>
     <message>
         <location filename="../chat_bubbles_items.py"/>
@@ -669,6 +676,11 @@
     </message>
     <message>
         <location filename="../thumbnails.py"/>
+        <source>Tất cả file</source>
+        <translation>All files</translation>
+    </message>
+    <message>
+        <location filename="../thumbnails.py"/>
         <source>Tất cả ảnh</source>
         <translation>All photos</translation>
     </message>
@@ -729,6 +741,7 @@
     <message>
         <location filename="../chat_bubbles_base.py"/>
         <location filename="../device_panel.py"/>
+        <location filename="../thumbnails.py"/>
         <source>Xóa file</source>
         <translation>Delete file</translation>
     </message>
@@ -5481,22 +5494,6 @@ then drop files or type a message below</translation>
         <translation>
             <numerusform>Show list (%n)</numerusform>
             <numerusform>Show list (%n)</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location filename="../web_guest_page.py"/>
-        <source>và %n file khác</source>
-        <translation>
-            <numerusform>and %n more file</numerusform>
-            <numerusform>and %n more files</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location filename="../web_guest_page.py"/>
-        <source>và %n mục khác</source>
-        <translation>
-            <numerusform>and %n more item</numerusform>
-            <numerusform>and %n more items</numerusform>
         </translation>
     </message>
     <message>

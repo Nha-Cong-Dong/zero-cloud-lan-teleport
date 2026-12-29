@@ -574,3 +574,151 @@ class MicaBackdrop(QObject):
 def _app_is_dark() -> bool:
     """Ứng dụng đang ở chế độ tối (theo bảng màu của ứng dụng, như `theme.tokens_for`)."""
     return theme.is_dark_palette(QApplication.palette())
+
+
+# ---- Chống giật khung khi thoát toàn màn hình về phóng to (Windows) -----------------------------
+
+_DWMWA_TRANSITIONS_FORCEDISABLED = 3
+_WM_WINDOWPOSCHANGING = 0x0046
+_SWP_NOSIZE = 0x0001
+_SWP_NOMOVE = 0x0002
+_SWP_NOREDRAW = 0x0008
+_SWP_FRAMECHANGED = 0x0020
+_SW_SHOWMAXIMIZED = 3
+DWM_RESTORE_DELAY_MS = 50
+NATIVE_EVENT_TYPE = _NATIVE_EVENT_TYPE
+
+if sys.platform == "win32":
+    from ctypes import wintypes as _wintypes
+
+    class _WinMSG(ctypes.Structure):
+        _fields_ = [
+            ("hwnd", _wintypes.HWND),
+            ("message", _wintypes.UINT),
+            ("wParam", _wintypes.WPARAM),
+            ("lParam", _wintypes.LPARAM),
+            ("time", _wintypes.DWORD),
+            ("pt", _wintypes.POINT),
+        ]
+
+    class _WinWINDOWPOS(ctypes.Structure):
+        _fields_ = [
+            ("hwnd", _wintypes.HWND),
+            ("hwndInsertAfter", _wintypes.HWND),
+            ("x", ctypes.c_int),
+            ("y", ctypes.c_int),
+            ("cx", ctypes.c_int),
+            ("cy", ctypes.c_int),
+            ("flags", _wintypes.UINT),
+        ]
+
+    class _WinWINDOWPLACEMENT(ctypes.Structure):
+        _fields_ = [
+            ("length", _wintypes.UINT),
+            ("flags", _wintypes.UINT),
+            ("showCmd", _wintypes.UINT),
+            ("ptMinPosition", _wintypes.POINT),
+            ("ptMaxPosition", _wintypes.POINT),
+            ("rcNormalPosition", _wintypes.RECT),
+        ]
+
+
+@functools.cache
+def _fs_user32() -> Any:
+    """user32 riêng cho chuyển trạng thái toàn màn hình (chỉ gọi trên Windows)."""
+    if sys.platform == "win32":
+        from ctypes import POINTER, wintypes
+
+        user32 = ctypes.WinDLL("user32")
+        user32.IsZoomed.argtypes = [wintypes.HWND]
+        user32.IsZoomed.restype = wintypes.BOOL
+        user32.GetWindowPlacement.argtypes = [wintypes.HWND, POINTER(_WinWINDOWPLACEMENT)]
+        user32.GetWindowPlacement.restype = wintypes.BOOL
+        user32.SetWindowPlacement.argtypes = [wintypes.HWND, POINTER(_WinWINDOWPLACEMENT)]
+        user32.SetWindowPlacement.restype = wintypes.BOOL
+        return user32
+    raise OSError("chỉ có trên Windows")
+
+
+@functools.cache
+def _fs_dwmapi() -> Any:
+    """dwmapi riêng cho chuyển trạng thái toàn màn hình (chỉ gọi trên Windows)."""
+    if sys.platform == "win32":
+        from ctypes import c_long, c_uint32, c_void_p
+
+        dwmapi = ctypes.WinDLL("dwmapi")
+        dwmapi.DwmSetWindowAttribute.argtypes = [c_void_p, c_uint32, c_void_p, c_uint32]
+        dwmapi.DwmSetWindowAttribute.restype = c_long
+        return dwmapi
+    raise OSError("chỉ có trên Windows")
+
+
+def is_windows_native_window(window: QWidget) -> bool:
+    """True khi cửa sổ đã tạo HWND thật trên nền tảng Windows (không phải `offscreen`)."""
+    return (
+        sys.platform == "win32"
+        and QGuiApplication.platformName() == "windows"
+        and window.testAttribute(Qt.WidgetAttribute.WA_WState_Created)
+    )
+
+
+def win32_get_normal_rect(hwnd: int) -> tuple[int, int, int, int] | None:
+    """Lấy `rcNormalPosition` hiện tại của cửa sổ Windows trước khi vào toàn màn hình."""
+    if sys.platform == "win32":
+        try:
+            wp = _WinWINDOWPLACEMENT()
+            wp.length = ctypes.sizeof(_WinWINDOWPLACEMENT)
+            if not _fs_user32().GetWindowPlacement(hwnd, ctypes.byref(wp)):
+                return None
+            r = wp.rcNormalPosition
+            return (int(r.left), int(r.top), int(r.right), int(r.bottom))
+        except Exception:
+            log.debug("Không đọc được WindowPlacement trước toàn màn hình", exc_info=True)
+            return None
+    return None
+
+
+def win32_restore_normal_rect_maximized(hwnd: int, rect: tuple[int, int, int, int]) -> None:
+    """Khôi phục `rcNormalPosition` gốc khi cửa sổ đang phóng to để bấm nút Khôi phục vẫn đúng cỡ cũ."""
+    if sys.platform == "win32":
+        try:
+            from ctypes import wintypes
+
+            user32 = _fs_user32()
+            wp = _WinWINDOWPLACEMENT()
+            wp.length = ctypes.sizeof(_WinWINDOWPLACEMENT)
+            if not user32.GetWindowPlacement(hwnd, ctypes.byref(wp)):
+                return
+            wp.rcNormalPosition = wintypes.RECT(*rect)
+            wp.showCmd = _SW_SHOWMAXIMIZED
+            user32.SetWindowPlacement(hwnd, ctypes.byref(wp))
+        except Exception:
+            log.debug("Không khôi phục được rcNormalPosition sau toàn màn hình", exc_info=True)
+
+
+def win32_set_dwm_transitions_disabled(hwnd: int, disabled: bool) -> None:
+    """Bật/tắt hiệu ứng chuyển cảnh DWM khi thoát toàn màn hình về phóng to để tránh giật khung."""
+    if sys.platform == "win32":
+        try:
+            val = ctypes.c_int(1 if disabled else 0)
+            _fs_dwmapi().DwmSetWindowAttribute(
+                hwnd,
+                _DWMWA_TRANSITIONS_FORCEDISABLED,
+                ctypes.byref(val),
+                ctypes.sizeof(val),
+            )
+        except Exception:
+            log.debug("Không đặt được DWMWA_TRANSITIONS_FORCEDISABLED", exc_info=True)
+
+
+def win32_suppress_unmaximize_pos_change(message: int) -> None:
+    """Chặn bước `SetWindowPos` thu nhỏ tạm khi Qt chuyển từ toàn màn hình về phóng to."""
+    if sys.platform == "win32":
+        try:
+            msg = _WinMSG.from_address(int(message))
+            if msg.message != _WM_WINDOWPOSCHANGING or _fs_user32().IsZoomed(msg.hwnd):
+                return
+            wp = _WinWINDOWPOS.from_address(msg.lParam)
+            wp.flags = (wp.flags | _SWP_NOSIZE | _SWP_NOMOVE | _SWP_NOREDRAW) & ~_SWP_FRAMECHANGED
+        except Exception:
+            log.debug("Không thể chặn WM_WINDOWPOSCHANGING trung gian", exc_info=True)

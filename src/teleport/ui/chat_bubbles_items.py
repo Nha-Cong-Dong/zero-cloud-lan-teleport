@@ -58,6 +58,7 @@ from teleport.ui.chat_bubbles_base import (
 )
 from teleport.ui.chat_motion import ThreadMotion, clipboard_glow_alpha
 from teleport.ui.send import printable
+from teleport.ui.thumbnails import is_visual_media
 from teleport.ui.transfers_view import Kind, result_kind, result_status
 from teleport.ui.widgets import BubbleEmphasis, IconButton
 from teleport.ui.widgets import Direction as Side
@@ -128,6 +129,9 @@ class HistoryBubble(_Bubble):
         self.delete_button = _icon_action("delete", self, danger=True)
         self.delete_button.setObjectName("deleteHistoryBubbleButton")
         self.delete_button.clicked.connect(self.delete_clicked)
+        del_sp = self.delete_button.sizePolicy()
+        del_sp.setRetainSizeWhenHidden(True)
+        self.delete_button.setSizePolicy(del_sp)
         self.delete_button.setVisible(False)
         self._actions_bar = QWidget(self)
         self._actions_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -156,17 +160,10 @@ class HistoryBubble(_Bubble):
         return True
 
     def _on_hover_changed(self) -> None:
-        if self._hovered:
-            if not self.delete_button.isHidden():
-                return
-            self.notify_side_actions_changed(assume_visible=True, extra_widgets=(self.delete_button,))
-            self.delete_button.setVisible(True)
-            self._sync_actions_bar()
-        else:
-            if self.delete_button.isHidden():
-                return
-            self.delete_button.setVisible(False)
-            self._sync_actions_bar()
+        show = self._hovered
+        if (not self.delete_button.isHidden()) == show:
+            return
+        self.delete_button.setVisible(show)
 
     def apply_updated_entry(self, entry: HistoryEntry) -> None:
         """Cập nhật lại mục lịch sử sau khi xóa bớt một ảnh/file bên trong nhóm."""
@@ -179,11 +176,12 @@ class HistoryBubble(_Bubble):
         self.thumb_label.clear()
         self.thumb_label.setVisible(False)
         self.thumb_grid.clear_grid()
+        self._reset_size_inline()
         self.set_receive_dir(self._receive_dir)
         self._render()
 
     def _sync_actions_bar(self) -> None:
-        any_btn = any(
+        any_btn = self._can_delete() or any(
             not btn.isHidden()
             for btn in (
                 self.open_file_button,
@@ -404,6 +402,12 @@ class HistoryBubble(_Bubble):
         self._update_resend()
         self._update_file_list()
         self._update_receipt()
+        if entry.file_count == 1 and (not self._has_thumb or self.thumb_label.is_file_card()):
+            raw_single = entry.saved_path or (entry.source_paths[0] if entry.source_paths else None)
+            single_path = Path(raw_single) if raw_single else None
+            card_name = single_name or (single_path.name if single_path is not None else title)
+            if card_name and not is_visual_media(single_path or Path(card_name)):
+                self.set_file_card(single_path, card_name, size)
         self._sync_thumb_header()
         self._sync_warm_mono_palette()
         peer = self._peer if self._peer is not None else texts.peer_label(entry.device_name, entry.device_id)

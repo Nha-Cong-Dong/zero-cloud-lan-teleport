@@ -519,7 +519,7 @@ def test_transfer_result_has_exactly_planned_members(T):
     ("cls", "fields"),
     [
         ("OfferReceived", ["key", "device_name", "files", "names", "total_bytes", "auto_accepted"]),
-        ("TransferStatusChanged", ["info"]),
+        ("TransferStatusChanged", ["info", "source_paths"]),
         ("TransferProgress", ["info", "bytes_per_second", "eta", "shown_bytes", "idle_seconds"]),
         ("FileDone", ["key", "file_index", "name", "path"]),
         (
@@ -533,6 +533,7 @@ def test_transfer_result_has_exactly_planned_members(T):
                 "reject",
                 "payload_sent",
                 "delta_reused_bytes",
+                "source_paths",
             ],
         ),
         ("TransferResumed", ["info"]),

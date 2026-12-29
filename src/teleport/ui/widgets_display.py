@@ -786,7 +786,9 @@ class ChatBubble(QFrame):
         for i in range(lay.count()):
             item = lay.itemAt(i)
             w = item.widget() if item is not None else None
-            if w is not None and (not w.isHidden() or w in extra_set):
+            if w is not None and (
+                not w.isHidden() or w in extra_set or w.sizePolicy().retainSizeWhenHidden()
+            ):
                 clamped = max(w.minimumWidth(), min(w.maximumWidth(), w.sizeHint().width()))
                 widths.append(max(0, clamped))
         if not widths:

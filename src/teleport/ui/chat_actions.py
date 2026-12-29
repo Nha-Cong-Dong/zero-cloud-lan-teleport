@@ -292,17 +292,34 @@ def _open_history_file(self: ChatView, bubble: HistoryBubble) -> None:
 def _open_single_file(self: ChatView, path: Path, root: Path | None) -> None:
     import teleport.ui.chat as _chat
 
+    if not shell.is_safe_to_open(path):
+        # Đuôi thực thi/kịch bản (.jar, .exe, .bat, ...): không tự chạy, chỉ hiện trong thư mục chứa.
+        reveal_root = root
+        if reveal_root is None and not str(path).startswith(("\\\\", "//")):
+            reveal_root = (
+                self._receive_dir
+                if self._receive_dir is not None and shell.is_within(path, self._receive_dir)
+                else path.parent
+            )
+        self._reveal((path,), reveal_root)
+        return
     if shell.open_file_in_os(path, root, open_url=lambda url: _chat.open_url(url)):
         return
     self._folder_warning(path.parent)
 
 
-def _bubble_target_card_width(self: ChatView) -> int | None:
-    """Ước lượng bề ngang thẻ bong bóng theo khung luồng hiện tại để lưới ảnh không nhảy cỡ khi hiện."""
+def _bubble_target_card_width(
+    self: ChatView, bubble: HistoryBubble | TransferBubble | None = None
+) -> int | None:
+    """Ước lượng bề ngang thẻ bong bóng theo khung luồng đích để lưới ảnh không nhảy cỡ khi hiện."""
     from teleport.ui.widgets import BUBBLE_MAX_RATIO
 
     vp_w = 0
-    thread = self._current_thread()
+    thread = None
+    if bubble is not None:
+        thread = self._threads.get(bubble.key.device_id)
+    if thread is None:
+        thread = self._current_thread()
     if thread is not None:
         vp = thread.scroll_area.viewport()
         if vp is not None:
@@ -317,7 +334,7 @@ def _bubble_target_card_width(self: ChatView) -> int | None:
 
 def _request_bubble_thumb(self: ChatView, bubble: TransferBubble | HistoryBubble, path: Path) -> None:
     dpr = float(self.devicePixelRatioF() or 1.0)
-    card_w = _bubble_target_card_width(self)
+    card_w = _bubble_target_card_width(self, bubble)
     if card_w is not None:
         bubble.set_available_card_width(card_w)
     if (
@@ -346,28 +363,28 @@ def _request_bubble_grid_thumbs(
     *,
     total_hint: int | None = None,
 ) -> None:
-    imgs = [p for p in paths if p.is_absolute() and is_visual_media(p)]
-    if len(imgs) < 2:
+    items = list(paths)
+    if len(items) < 2:
         return
+    if bubble._has_thumb:
+        bubble.set_thumbnail(None)
     dpr = float(self.devicePixelRatioF() or 1.0)
-    total = (
-        total_hint
-        if total_hint is not None and total_hint > len(imgs) and len(imgs) == len(paths)
-        else len(imgs)
-    )
-    card_w = _bubble_target_card_width(self)
+    total = total_hint if total_hint is not None and total_hint > len(items) else len(items)
+    card_w = _bubble_target_card_width(self, bubble)
     if card_w is not None:
         bubble.set_available_card_width(card_w)
-    bubble.reserve_grid_thumbnails(imgs, total)
-    for idx, img_path in enumerate(imgs[:THUMB_GRID_MAX_TILES]):
+    bubble.reserve_grid_thumbnails(items, total)
+    for idx, item_path in enumerate(items[:THUMB_GRID_MAX_TILES]):
+        if not (item_path.is_absolute() and is_visual_media(item_path)):
+            continue
         if bubble.thumb_grid.slot_has_pixmap(idx):
             continue
 
-        def _on_tile(pix: QPixmap | None, p: Path = img_path, tot: int = total, s: int = idx) -> None:
+        def _on_tile(pix: QPixmap | None, p: Path = item_path, tot: int = total, s: int = idx) -> None:
             if isValid(bubble):
                 bubble.add_grid_thumbnail(pix, p, tot, slot=s)
 
-        self._thumbs.request(img_path, _on_tile, size=180, dpr=dpr)
+        self._thumbs.request(item_path, _on_tile, size=180, dpr=dpr)
 
 
 def _collect_preview_gallery(self: ChatView) -> list[Path]:
@@ -396,19 +413,29 @@ def _collect_preview_gallery(self: ChatView) -> list[Path]:
     return gallery
 
 
-def _find_batch_images(self: ChatView, path: Path) -> list[Path]:
-    """Nếu `path` thuộc một bong bóng nhiều ảnh/video, trả danh sách toàn bộ mục của lô đó."""
+def _bubble_batch_paths(bubble: HistoryBubble | TransferBubble) -> list[Path]:
+    """Trả toàn bộ đường dẫn tệp hiện có trên đĩa của một bong bóng theo đúng thứ tự."""
+    if isinstance(bubble, HistoryBubble):
+        raw = bubble.entry.saved_paths or bubble.entry.source_paths
+        return [Path(s) for s in raw if Path(s).is_file()]
+    raw_t = bubble.saved_paths or bubble.source_paths or bubble.thumb_grid.paths()
+    return [p for p in raw_t if p.is_file()]
+
+
+def _find_batch_images(
+    self: ChatView, path: Path, *, source_bubble: HistoryBubble | TransferBubble | None = None
+) -> list[Path]:
+    """Nếu `path` thuộc bong bóng nhiều mục, trả toàn bộ mục của lô đó (ảnh/video và tệp khác)."""
+    if source_bubble is not None and isValid(source_bubble):
+        cands = _bubble_batch_paths(source_bubble)
+        if len(cands) >= 2 and path in cands:
+            return cands
     thread = self._threads.get(self._device_id) if self._device_id is not None else None
     source_bubbles = thread.bubbles() if thread is not None else self.rows()
     for b in source_bubbles:
-        if isinstance(b, HistoryBubble):
-            raw = b.entry.saved_paths or b.entry.source_paths
-            cands = [Path(s) for s in raw if is_visual_media(Path(s)) and Path(s).is_file()]
-        elif isinstance(b, TransferBubble):
-            raw_t = b.saved_paths or b.source_paths or b.thumb_grid.paths()
-            cands = [p for p in raw_t if is_visual_media(p) and p.is_file()]
-        else:
+        if not isinstance(b, HistoryBubble | TransferBubble):
             continue
+        cands = _bubble_batch_paths(b)
         if len(cands) >= 2 and path in cands:
             return cands
     return []
@@ -451,7 +478,11 @@ def _find_bubble_for_path(
     return None
 
 
-def _delete_preview_path(self: ChatView, path: Path) -> bool:
+def _delete_preview_path(
+    self: ChatView, path: Path, *, source_bubble: HistoryBubble | TransferBubble | None = None
+) -> bool:
+    if source_bubble is not None and isValid(source_bubble):
+        return self._delete_transfer_item(source_bubble, path, -1)
     found = _find_bubble_for_path(self, path)
     if found is None:
         return False
@@ -459,10 +490,36 @@ def _delete_preview_path(self: ChatView, path: Path) -> bool:
     return self._delete_transfer_item(bubble, matched_path, idx)
 
 
+def _open_non_visual_file(self: ChatView, path: Path) -> None:
+    if not path.is_file():
+        return
+    from teleport.core.doc_preview import is_readable_document
+
+    if is_readable_document(path.name):
+        self._open_document_preview(path)
+    else:
+        self._open_single_file(path, None)
+
+
 def _open_thumb_preview(
-    self: ChatView, path: Path, *, batch_override: list[Path] | None = None, start_in_grid: bool | None = None
+    self: ChatView,
+    path: Path,
+    *,
+    batch_override: list[Path] | None = None,
+    start_in_grid: bool | None = None,
+    source_bubble: HistoryBubble | TransferBubble | None = None,
 ) -> None:
-    batch = batch_override if batch_override is not None else _find_batch_images(self, path)
+    batch = (
+        batch_override
+        if batch_override is not None
+        else _find_batch_images(self, path, source_bubble=source_bubble)
+    )
+    if not batch and not is_visual_media(path):
+        if path.is_file():
+            _open_non_visual_file(self, path)
+        elif source_bubble is not None and isValid(source_bubble):
+            self._open_bubble_files_dialog(source_bubble)
+        return
     if is_video_thumbnailable(path) and not batch and shell.is_safe_to_open(path) and path.is_file():
         self._open_single_file(path, None)
         return
@@ -471,13 +528,21 @@ def _open_thumb_preview(
         old.close()
     gallery = batch if batch else _collect_preview_gallery(self)
     open_grid = bool(batch) if start_in_grid is None else bool(start_in_grid)
+    initial_path = path
+    if not is_visual_media(initial_path):
+        initial_path = next((p for p in gallery if is_visual_media(p)), path)
+
+    def _on_delete(p: Path) -> bool:
+        return _delete_preview_path(self, p, source_bubble=source_bubble)
+
     dlg = QuickPreviewDialog(
-        path,
+        initial_path,
         self,
         paths=gallery,
         on_open=lambda p: self._open_single_file(p, None),
+        on_open_file=lambda p: _open_non_visual_file(self, p),
         on_reveal=lambda p: self._reveal((p,), self._receive_dir),
-        on_delete=lambda p: _delete_preview_path(self, p),
+        on_delete=_on_delete,
         thumbs=self._thumbs,
         start_in_grid=open_grid,
     )

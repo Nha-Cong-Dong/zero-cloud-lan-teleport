@@ -204,6 +204,47 @@ fun formatFileCount(
     count: Int,
 ): String = String.format(Locale.US, copy.fileCountTemplate, count.coerceAtLeast(0))
 
+/** Chuỗi tóm tắt một lượt truyền đã kết thúc cho dòng phụ ở sảnh ngoài (đồng bộ với bản máy tính). */
+fun formatTransferActivityPreview(
+    tx: TransferSnapshot,
+    copy: UiCopy,
+): String {
+    val fileCount = maxOf(tx.totalFiles, tx.files.size, tx.exportedFiles.size)
+    val singleName =
+        if (fileCount == 1) {
+            tx.files.firstOrNull()?.name?.takeIf { it.isNotBlank() }
+                ?: tx.exportedFiles.firstOrNull()?.displayName?.takeIf { it.isNotBlank() }
+                ?: tx.currentFileName.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+    val what = singleName ?: formatFileCount(copy, fileCount)
+    return when (tx.status) {
+        TransferStatus.COMPLETED -> {
+            val tpl = if (tx.direction == Direction.SEND) copy.previewSentTemplate else copy.previewReceivedTemplate
+            String.format(Locale.US, tpl, what)
+        }
+        else -> "${transferStatusLabel(copy, tx.direction, tx.status)} · $what"
+    }
+}
+
+/** Dòng xem trước mới nhất cho một máy ở sảnh ngoài: ưu tiên hoạt động (tin nhắn hoặc file) có thời điểm mới nhất. */
+fun peerLatestPreviewLine(
+    peerTransfers: List<TransferSnapshot>,
+    latestMessage: ChatEntry?,
+    copy: UiCopy,
+    maxMsgChars: Int = 40,
+): String? {
+    val latestTransfer = peerTransfers.maxByOrNull { it.timestampMs }
+    val msgTs = latestMessage?.timestampMs ?: Long.MIN_VALUE
+    return when {
+        latestTransfer != null && latestTransfer.timestampMs >= msgTs ->
+            formatTransferActivityPreview(latestTransfer, copy)
+        latestMessage != null -> latestMessage.text.replace('\n', ' ').take(maxMsgChars)
+        else -> null
+    }
+}
+
 /**
  * Rút gọn tên file dài bằng `…` ở giữa, giữ đầu tên và phần đuôi (gồm phần mở rộng) để vẫn nhận ra loại file.
  * Chuỗi không quá [maxChars] ký tự giữ nguyên.

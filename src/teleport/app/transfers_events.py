@@ -187,7 +187,12 @@ def _report(self: TransferManager, event: TransferEvent) -> None:
         self._progress_wake.set()
         info = self._engine.info(event.key)
         if info is not None:
-            self._emit(TransferStatusChanged(info))
+            src_paths = (
+                tuple(src.path for src in self._sources.get((event.key.device_id, event.key.transfer_id), ()))
+                if event.key.direction is Direction.SEND
+                else ()
+            )
+            self._emit(TransferStatusChanged(info, source_paths=src_paths))
     elif isinstance(event, FileVerified):
         key = event.key
         path = None
@@ -226,6 +231,11 @@ def _report(self: TransferManager, event: TransferEvent) -> None:
                     reason,
                     notify=notify,
                 )
+        src_paths = (
+            tuple(src.path for src in self._sources.get((event.key.device_id, event.key.transfer_id), ()))
+            if event.key.direction is Direction.SEND
+            else ()
+        )
         if result is not TransferResult.SUSPENDED:
             if result is TransferResult.DONE:
                 self._record_receipt(event.info)
@@ -241,6 +251,7 @@ def _report(self: TransferManager, event: TransferEvent) -> None:
             event.reject,
             sent,
             event.delta_reused_bytes,
+            source_paths=src_paths,
         )
         self._emit(ended)
     elif isinstance(event, DataUnreachable):

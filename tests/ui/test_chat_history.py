@@ -159,6 +159,9 @@ def bubbles_for(view, k, device_id: str = PEER_ID) -> list:
 
 def texts_of(widget) -> str:
     parts = [lb.text() for lb in widget.findChildren(QLabel) if lb.isVisibleTo(widget) and lb.text()]
+    thumb = getattr(widget, "thumb_label", None)
+    if thumb is not None and thumb.isVisibleTo(widget) and thumb.accessibleName():
+        parts.append(thumb.accessibleName())
     title = getattr(widget, "title_label", None)
     if title is not None and title.accessibleName():
         parts.append(title.accessibleName())

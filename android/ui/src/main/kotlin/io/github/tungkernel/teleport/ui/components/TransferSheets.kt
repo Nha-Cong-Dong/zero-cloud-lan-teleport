@@ -159,7 +159,13 @@ fun PhotoBatchAlbumDialog(
     onDeleteItem: ((PreviewImageItem) -> Unit)? = null,
 ) {
     if (items.isEmpty()) return
-    var zoomedIndex by remember(items.size) { mutableStateOf<Int?>(null) }
+    var zoomedIndex by remember { mutableStateOf<Int?>(null) }
+    androidx.compose.runtime.LaunchedEffect(items.size) {
+        val cur = zoomedIndex
+        if (cur != null && cur > items.lastIndex) {
+            zoomedIndex = items.lastIndex.takeIf { it >= 0 }
+        }
+    }
     val isEn = copy.settingsTitle == "Settings"
     val title = if (isEn) "${items.size} photos" else "${items.size} ảnh"
     Dialog(
@@ -798,7 +804,21 @@ fun TransferFilesSheet(
         } else {
             "${copy.filesListTitle} (${snapshot.totalFiles})"
         }
-    val exportedByRel = remember(snapshot.exportedFiles) { snapshot.exportedFiles.associateBy { it.relPath } }
+    val exportedByRel =
+        remember(snapshot.exportedFiles) {
+            buildMap {
+                for (exp in snapshot.exportedFiles) {
+                    put(exp.relPath, exp)
+                    val stripped = exp.relPath.substringAfter('/', exp.relPath)
+                    if (stripped != exp.relPath) {
+                        putIfAbsent(stripped, exp)
+                    }
+                    if (exp.displayName.isNotBlank()) {
+                        putIfAbsent(exp.displayName, exp)
+                    }
+                }
+            }
+        }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         shape = TeleportSheetShape,
@@ -853,7 +873,12 @@ private fun TransferFilesList(
         when {
             snapshot.files.isNotEmpty() ->
                 itemsIndexed(snapshot.files, key = { idx, e -> "$idx:${e.relPath}" }) { idx, entry ->
-                    val openable = exportedByRel[entry.relPath]?.takeIf { it.location.startsWith(CONTENT_URI_PREFIX) }
+                    val matchedExported =
+                        exportedByRel[entry.relPath]
+                            ?: exportedByRel[entry.name]
+                            ?: snapshot.exportedFiles.getOrNull(idx)
+                                ?.takeIf { snapshot.exportedFiles.size == snapshot.files.size }
+                    val openable = matchedExported?.takeIf { it.location.startsWith(CONTENT_URI_PREFIX) }
                     val title = entry.relPath.ifBlank { entry.name }
                     FileListRow(
                         title = title,

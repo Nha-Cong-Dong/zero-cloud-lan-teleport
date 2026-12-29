@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -66,6 +67,7 @@ import io.github.tungkernel.teleport.ui.fileTypeBadgeCode
 import io.github.tungkernel.teleport.ui.formatSafTreeLabel
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
+import kotlinx.coroutines.delay
 
 /**
  * Hợp đồng chụp ảnh gắn rõ `FLAG_GRANT_READ/WRITE_URI_PERMISSION` và `ClipData` cho FileProvider
@@ -225,6 +227,16 @@ fun FileTypeBadgeIcon(
 }
 
 /** Một ô ảnh/video thu nhỏ vuông bo góc cắt giữa (`52.dp`), hỗ trợ lớp phủ `+N` và nút phát video. */
+private suspend fun loadThumbnailWithRetry(
+    context: Context,
+    uriString: String,
+): androidx.compose.ui.graphics.ImageBitmap? {
+    val loaded = ThumbnailCache.loadThumbnail(context, uriString)
+    if (loaded != null) return loaded
+    delay(THUMB_RETRY_DELAY_MS)
+    return ThumbnailCache.loadThumbnail(context, uriString, forceRetry = true)
+}
+
 @Composable
 fun CompactImageThumb(
     uriString: String,
@@ -241,7 +253,7 @@ fun CompactImageThumb(
     }
     LaunchedEffect(uriString) {
         if (bitmap == null && uriString.isNotBlank()) {
-            bitmap = ThumbnailCache.loadThumbnail(context, uriString)
+            bitmap = loadThumbnailWithRetry(context, uriString)
         }
     }
     val shape = RoundedCornerShape(TeleportDimens.MobileRadiusThumb)
@@ -323,7 +335,7 @@ fun CleanPhotoBubble(
     var showTimestamp by remember(uriString) { mutableStateOf(false) }
     LaunchedEffect(uriString) {
         if (bitmap == null && uriString.isNotBlank()) {
-            bitmap = ThumbnailCache.loadThumbnail(context, uriString)
+            bitmap = loadThumbnailWithRetry(context, uriString)
         }
     }
     val shape = RoundedCornerShape(CLEAN_PHOTO_RADIUS)
@@ -344,6 +356,102 @@ fun CleanPhotoBubble(
             PhotoProgressOverlayBar(overlay = progressOverlay, modifier = Modifier.align(Alignment.BottomCenter))
         } else if (showTimestamp && timestampLabel.isNotBlank()) {
             PhotoTimestampPill(label = timestampLabel, modifier = Modifier.align(Alignment.BottomEnd))
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun CleanSingleFileBubble(
+    fileName: String,
+    sizeLabel: String,
+    timestampLabel: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    progressOverlay: PhotoTransferOverlay? = null,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val t = Teleport.tokens
+    val accent = fileCardAccentColor(fileName, t.accentStrong)
+    val extLabel = remember(fileName) { fileCardExtLabel(fileName) }
+    val bgTint = accent.copy(alpha = if (t.isDark) 0.16f else 0.09f)
+    val pillBg = accent.copy(alpha = if (t.isDark) 0.28f else 0.16f)
+    val borderColor = accent.copy(alpha = if (t.isDark) 0.26f else 0.20f)
+    val shape = RoundedCornerShape(CLEAN_FILE_CARD_RADIUS)
+    var showTimestamp by remember(fileName) { mutableStateOf(false) }
+
+    Box(
+        modifier =
+            modifier
+                .size(width = CLEAN_FILE_CARD_WIDTH, height = CLEAN_FILE_CARD_HEIGHT)
+                .clip(shape)
+                .background(t.surfaceRaised)
+                .background(bgTint)
+                .border(1.dp, borderColor, shape)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = onClick,
+                    onLongClick = { onLongClick?.invoke() ?: run { showTimestamp = !showTimestamp } },
+                ),
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(7.dp)
+                    .background(pillBg, RoundedCornerShape(5.dp))
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+        ) {
+            Text(
+                text = extLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                color = if (t.isDark) t.text else accent,
+                maxLines = 1,
+            )
+        }
+        CleanSingleFileCardBody(
+            fileName = fileName,
+            sizeLabel = sizeLabel,
+            modifier = Modifier.align(Alignment.Center),
+        )
+        if (progressOverlay != null) {
+            PhotoProgressOverlayBar(overlay = progressOverlay, modifier = Modifier.align(Alignment.BottomCenter))
+        } else if (showTimestamp && timestampLabel.isNotBlank()) {
+            PhotoTimestampPill(label = timestampLabel, modifier = Modifier.align(Alignment.BottomEnd))
+        }
+    }
+}
+
+@Composable
+private fun CleanSingleFileCardBody(
+    fileName: String,
+    sizeLabel: String,
+    modifier: Modifier = Modifier,
+) {
+    val t = Teleport.tokens
+    Column(
+        modifier = modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        FileTypeBadgeIcon(fileName = fileName, isDir = false, tint = t.text, size = 28.dp)
+        Text(
+            text = fileName,
+            style = MaterialTheme.typography.labelMedium,
+            color = t.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+        if (sizeLabel.isNotBlank()) {
+            Text(
+                text = sizeLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = t.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
@@ -372,11 +480,19 @@ private fun CleanMediaBoxContent(
     if (isVideo) VideoPlayBadge(compact = false)
 }
 
-/**
- * Thẻ lưới nhiều ảnh tối giản đồng bộ với [CleanPhotoBubble]: không khung bọc thẻ, không tiêu đề “N file”,
- * ghép ảnh bo góc liền mạch (2 ảnh cạnh nhau, 3 ảnh kiểu 1+2, 4+ ảnh lưới 2×2 kèm `+N`), giữ lâu hiện giờ.
- */
-@OptIn(ExperimentalFoundationApi::class)
+/** Một ô trong lưới không viền: có thể là ảnh/video hoặc ô thẻ tệp cho file thường trong lô hỗn hợp. */
+sealed interface GridTileItem {
+    data class Media(
+        val uriString: String,
+        val isVideo: Boolean = false,
+    ) : GridTileItem
+
+    data class FileCard(
+        val fileName: String,
+    ) : GridTileItem
+}
+
+/** Overload tiện lợi cho nơi chỉ có danh sách URI ảnh (vd. phòng Web khách). */
 @Composable
 fun CleanPhotoGridBubble(
     uriStrings: List<String>,
@@ -387,9 +503,36 @@ fun CleanPhotoGridBubble(
     progressOverlay: PhotoTransferOverlay? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
-    val visible = uriStrings.take(MAX_THUMB_STRIP)
-    val overflow = (totalPhotoCount.coerceAtLeast(uriStrings.size) - MAX_THUMB_STRIP).coerceAtLeast(0)
-    var showTimestamp by remember(uriStrings) { mutableStateOf(false) }
+    val tiles = remember(uriStrings) { uriStrings.map { GridTileItem.Media(it) } }
+    CleanMixedGridBubble(
+        tiles = tiles,
+        totalItemCount = totalPhotoCount,
+        timestampLabel = timestampLabel,
+        onClickIndex = onClickIndex,
+        modifier = modifier,
+        progressOverlay = progressOverlay,
+        onLongClick = onLongClick,
+    )
+}
+
+/**
+ * Thẻ lưới nhiều mục tối giản đồng bộ với [CleanPhotoBubble]: không khung bọc thẻ, không tiêu đề “N file”,
+ * ghép ảnh và ô tệp bo góc liền mạch (2 ô cạnh nhau, 3 ô kiểu 1+2, 4+ ô lưới 2×2 kèm `+N`), giữ lâu hiện giờ.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun CleanMixedGridBubble(
+    tiles: List<GridTileItem>,
+    totalItemCount: Int,
+    timestampLabel: String,
+    onClickIndex: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    progressOverlay: PhotoTransferOverlay? = null,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val visible = tiles.take(MAX_THUMB_STRIP)
+    val overflow = (totalItemCount.coerceAtLeast(tiles.size) - MAX_THUMB_STRIP).coerceAtLeast(0)
+    var showTimestamp by remember(tiles) { mutableStateOf(false) }
     val shape = RoundedCornerShape(CLEAN_PHOTO_RADIUS)
     val gridHeight =
         when (visible.size) {
@@ -432,7 +575,7 @@ fun CleanPhotoGridBubble(
 
 @Composable
 private fun CleanMosaicLayout(
-    visible: List<String>,
+    visible: List<GridTileItem>,
     overflow: Int,
     onClickIndex: (Int) -> Unit,
     onLongClick: () -> Unit,
@@ -446,14 +589,14 @@ private fun CleanMosaicLayout(
 
 @Composable
 private fun CleanTwoPhotoRow(
-    visible: List<String>,
+    visible: List<GridTileItem>,
     onClickIndex: (Int) -> Unit,
     onLongClick: () -> Unit,
 ) {
     Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
-        visible.forEachIndexed { idx, uri ->
-            MosaicPhotoTile(
-                uriString = uri,
+        visible.forEachIndexed { idx, tile ->
+            MosaicGridTile(
+                item = tile,
                 extraCount = 0,
                 onClick = { onClickIndex(idx) },
                 onLongClick = onLongClick,
@@ -465,13 +608,13 @@ private fun CleanTwoPhotoRow(
 
 @Composable
 private fun CleanThreePhotoMosaic(
-    visible: List<String>,
+    visible: List<GridTileItem>,
     onClickIndex: (Int) -> Unit,
     onLongClick: () -> Unit,
 ) {
     Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(MOSAIC_GAP)) {
-        MosaicPhotoTile(
-            uriString = visible[0],
+        MosaicGridTile(
+            item = visible[0],
             extraCount = 0,
             onClick = { onClickIndex(0) },
             onLongClick = onLongClick,
@@ -481,15 +624,15 @@ private fun CleanThreePhotoMosaic(
             modifier = Modifier.weight(1f).fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(MOSAIC_GAP),
         ) {
-            MosaicPhotoTile(
-                uriString = visible[1],
+            MosaicGridTile(
+                item = visible[1],
                 extraCount = 0,
                 onClick = { onClickIndex(1) },
                 onLongClick = onLongClick,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
-            MosaicPhotoTile(
-                uriString = visible[2],
+            MosaicGridTile(
+                item = visible[2],
                 extraCount = 0,
                 onClick = { onClickIndex(2) },
                 onLongClick = onLongClick,
@@ -501,7 +644,7 @@ private fun CleanThreePhotoMosaic(
 
 @Composable
 private fun CleanFourPhotoGrid(
-    visible: List<String>,
+    visible: List<GridTileItem>,
     overflow: Int,
     onClickIndex: (Int) -> Unit,
     onLongClick: () -> Unit,
@@ -511,9 +654,9 @@ private fun CleanFourPhotoGrid(
             modifier = Modifier.fillMaxWidth().weight(1f),
             horizontalArrangement = Arrangement.spacedBy(MOSAIC_GAP),
         ) {
-            visible.take(2).forEachIndexed { idx, uri ->
-                MosaicPhotoTile(
-                    uriString = uri,
+            visible.take(2).forEachIndexed { idx, tile ->
+                MosaicGridTile(
+                    item = tile,
                     extraCount = 0,
                     onClick = { onClickIndex(idx) },
                     onLongClick = onLongClick,
@@ -525,10 +668,10 @@ private fun CleanFourPhotoGrid(
             modifier = Modifier.fillMaxWidth().weight(1f),
             horizontalArrangement = Arrangement.spacedBy(MOSAIC_GAP),
         ) {
-            visible.drop(2).forEachIndexed { offset, uri ->
+            visible.drop(2).forEachIndexed { offset, tile ->
                 val realIdx = offset + 2
-                MosaicPhotoTile(
-                    uriString = uri,
+                MosaicGridTile(
+                    item = tile,
                     extraCount = if (realIdx == MAX_THUMB_STRIP - 1) overflow else 0,
                     onClick = { onClickIndex(realIdx) },
                     onLongClick = onLongClick,
@@ -538,6 +681,155 @@ private fun CleanFourPhotoGrid(
         }
     }
 }
+
+@Composable
+private fun MosaicGridTile(
+    item: GridTileItem,
+    extraCount: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when (item) {
+        is GridTileItem.Media ->
+            MosaicPhotoTile(
+                uriString = item.uriString,
+                extraCount = extraCount,
+                onClick = onClick,
+                onLongClick = onLongClick,
+                modifier = modifier,
+            )
+        is GridTileItem.FileCard ->
+            MosaicFileTile(
+                fileName = item.fileName,
+                extraCount = extraCount,
+                onClick = onClick,
+                onLongClick = onLongClick,
+                modifier = modifier,
+            )
+    }
+}
+
+private fun fileCardAccentColor(
+    fileName: String,
+    fallback: Color,
+): Color {
+    val badge = fileTypeBadgeCode(fileName)
+    return when {
+        badge == "PDF" -> Color(FILE_ACCENT_PDF)
+        badge == "W" -> Color(FILE_ACCENT_WORD)
+        badge == "X" -> Color(FILE_ACCENT_EXCEL)
+        badge == "P" -> Color(FILE_ACCENT_PPT)
+        badge == "</>" -> Color(FILE_ACCENT_CODE)
+        badge == "TXT" -> Color(FILE_ACCENT_TEXT)
+        else ->
+            when (fileKindFor(fileName, 1)) {
+                FileKind.ARCHIVE -> Color(FILE_ACCENT_ARCHIVE)
+                FileKind.AUDIO -> Color(FILE_ACCENT_AUDIO)
+                FileKind.IMAGE -> Color(FILE_ACCENT_VECTOR)
+                else -> fallback
+            }
+    }
+}
+
+private fun fileCardExtLabel(fileName: String): String {
+    val dot = fileName.lastIndexOf('.')
+    if (dot >= 0 && dot < fileName.lastIndex) {
+        return fileName.substring(dot + 1).uppercase(java.util.Locale.ROOT).take(MAX_EXT_LABEL_CHARS)
+    }
+    return fileTypeBadgeCode(fileName) ?: "FILE"
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MosaicFileTile(
+    fileName: String,
+    extraCount: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val t = Teleport.tokens
+    val accent = fileCardAccentColor(fileName, t.accentStrong)
+    val extLabel = remember(fileName) { fileCardExtLabel(fileName) }
+    val bgTint = accent.copy(alpha = if (t.isDark) 0.16f else 0.09f)
+    val pillBg = accent.copy(alpha = if (t.isDark) 0.28f else 0.16f)
+    Box(
+        modifier =
+            modifier
+                .background(t.surfaceRaised)
+                .background(bgTint)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                ),
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .background(pillBg, RoundedCornerShape(5.dp))
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+        ) {
+            Text(
+                text = extLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                color = if (t.isDark) t.text else accent,
+                maxLines = 1,
+            )
+        }
+        Column(
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            FileTypeBadgeIcon(
+                fileName = fileName,
+                isDir = false,
+                tint = t.text,
+                size = 26.dp,
+            )
+            Text(
+                text = fileName,
+                style = MaterialTheme.typography.labelSmall,
+                color = t.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
+        if (extraCount > 0) {
+            MosaicExtraOverlay(extraCount = extraCount)
+        }
+    }
+}
+
+@Composable
+private fun MosaicExtraOverlay(extraCount: Int) {
+    Box(
+        modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "+$extraCount",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = Color.White,
+        )
+    }
+}
+
+private const val MAX_EXT_LABEL_CHARS = 5
+private const val FILE_ACCENT_PDF = 0xFFD94B4BL
+private const val FILE_ACCENT_WORD = 0xFF2F6FEDL
+private const val FILE_ACCENT_EXCEL = 0xFF218752L
+private const val FILE_ACCENT_PPT = 0xFFD96B27L
+private const val FILE_ACCENT_ARCHIVE = 0xFFB88214L
+private const val FILE_ACCENT_AUDIO = 0xFFA64AC9L
+private const val FILE_ACCENT_CODE = 0xFF0F8B8DL
+private const val FILE_ACCENT_VECTOR = 0xFF6B5CE7L
+private const val FILE_ACCENT_TEXT = 0xFF4C6B8AL
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -553,7 +845,7 @@ private fun MosaicPhotoTile(
     var bitmap by remember(uriString) { mutableStateOf(ThumbnailCache.getCachedThumbnail(uriString)) }
     LaunchedEffect(uriString) {
         if (bitmap == null) {
-            bitmap = ThumbnailCache.loadThumbnail(context, uriString)
+            bitmap = loadThumbnailWithRetry(context, uriString)
         }
     }
     Box(
@@ -693,7 +985,7 @@ fun ImageMediaGrid(
     modifier: Modifier = Modifier,
 ) {
     val visible = uriStrings.take(MAX_THUMB_STRIP)
-    val overflow = (totalPhotoCount.coerceAtLeast(uriStrings.size) - MAX_THUMB_STRIP).coerceAtLeast(0)
+    val overflow = (totalPhotoCount.coerceAtLeast(uriStrings.size) - visible.size).coerceAtLeast(0)
     val tileSize = if (visible.size <= 2) 108.dp else 104.dp
     Column(
         modifier = modifier,
@@ -701,9 +993,11 @@ fun ImageMediaGrid(
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             visible.take(2).forEachIndexed { idx, uri ->
+                val isLast = visible.size <= 2 && idx == visible.lastIndex
                 CompactImageThumb(
                     uriString = uri,
                     size = tileSize,
+                    extraCount = if (isLast) overflow else 0,
                     onClick = { onClickIndex(idx) },
                 )
             }
@@ -715,7 +1009,7 @@ fun ImageMediaGrid(
                     CompactImageThumb(
                         uriString = uri,
                         size = tileSize,
-                        extraCount = if (realIdx == MAX_THUMB_STRIP - 1) overflow else 0,
+                        extraCount = if (realIdx == visible.lastIndex) overflow else 0,
                         onClick = { onClickIndex(realIdx) },
                     )
                 }
@@ -959,8 +1253,12 @@ fun BubbleActionChip(
 }
 
 private const val MAX_THUMB_STRIP = 4
+private const val THUMB_RETRY_DELAY_MS = 1_500L
 private val CLEAN_PHOTO_WIDTH = 244.dp
 private val CLEAN_PHOTO_HEIGHT = 204.dp
+private val CLEAN_FILE_CARD_WIDTH = 168.dp
+private val CLEAN_FILE_CARD_HEIGHT = 132.dp
+private val CLEAN_FILE_CARD_RADIUS = 14.dp
 private val CLEAN_GRID_TWO_HEIGHT = 152.dp
 private val CLEAN_GRID_FOUR_HEIGHT = 224.dp
 private val CLEAN_PHOTO_RADIUS = 22.dp

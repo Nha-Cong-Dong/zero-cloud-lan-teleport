@@ -262,7 +262,10 @@ class DocumentPreviewDialog(QDialog):
         self.setObjectName("documentPreviewDialog")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
+        self.setWindowFlags(
+            (self.windowFlags() & ~Qt.WindowType.WindowMinimizeButtonHint)
+            | Qt.WindowType.WindowMaximizeButtonHint
+        )
         self.resize(780, 580)
         self.setMinimumSize(460, 340)
 

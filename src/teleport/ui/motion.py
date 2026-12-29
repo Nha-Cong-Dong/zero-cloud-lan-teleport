@@ -1220,6 +1220,8 @@ class DialogScrim(QWidget):
         for ref in reversed(self._dialogs):
             dlg = ref()
             if dlg is not None and isValid(dlg) and dlg.isVisible():
+                if dlg.isMinimized():
+                    dlg.showNormal()
                 dlg.raise_()
                 dlg.activateWindow()
                 break
@@ -1278,7 +1280,13 @@ class _DialogScrimWatcher(QObject):
             return False
         kind = event.type()
         if kind == QEvent.Type.Show and not event.spontaneous() and dialog.isWindow():
-            scrim.add_dialog(dialog)
+            if not dialog.isMinimized():
+                scrim.add_dialog(dialog)
+        elif kind == QEvent.Type.WindowStateChange:
+            if dialog.isMinimized():
+                scrim.remove_dialog(dialog)
+            elif dialog.isVisible() and dialog.isWindow():
+                scrim.add_dialog(dialog)
         elif kind == QEvent.Type.Close or (kind == QEvent.Type.Hide and not event.spontaneous()):
             scrim.remove_dialog(dialog)
         return False

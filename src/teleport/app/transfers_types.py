@@ -210,6 +210,7 @@ class OfferReceived:
 @dataclass(frozen=True, slots=True)
 class TransferStatusChanged:
     info: TransferInfo
+    source_paths: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,6 +268,7 @@ class TransferFinished:
     reject: Reject | None
     payload_sent: int = 0
     delta_reused_bytes: int = 0
+    source_paths: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

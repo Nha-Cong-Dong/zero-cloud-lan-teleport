@@ -19,6 +19,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from PySide6.QtCore import (
+    QByteArray,
     QCoreApplication,
     QEvent,
     QObject,
@@ -33,9 +34,11 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAction,
+    QCloseEvent,
     QColor,
     QContextMenuEvent,
     QEnterEvent,
+    QFontMetrics,
     QIcon,
     QImage,
     QImageReader,
@@ -70,7 +73,8 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from teleport.core.doc_preview import VIDEO_EXTENSIONS as VIDEO_THUMB_EXTENSIONS
-from teleport.ui import icons, motion, texts, theme
+from teleport.core.doc_preview import FileKind, classify_file_kind
+from teleport.ui import backdrop, icons, texts, theme
 from teleport.ui.buttons import AnimatedButton
 from teleport.ui.widgets import IconButton, safe_tooltip
 
@@ -364,16 +368,30 @@ def _decode_scaled(path: Path, pixel_size: int) -> QImage | None:
     return image
 
 
+def _file_stat_sig(path: Path) -> tuple[int, int] | None:
+    """Chữ ký (mtime_ns, st_size) để phát hiện tệp bị ghi đè; bỏ qua đường dẫn mạng UNC."""
+    raw = os.fspath(path)
+    if raw.startswith(("\\\\", "//")):
+        return None
+    try:
+        st = os.stat(raw)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
 class _ThumbTask(QRunnable):
     def __init__(
         self,
         bridge: _ThumbBridge,
+        generation: int,
         path: Path,
         size: int,
         dpr: float,
     ) -> None:
         super().__init__()
         self._bridge_ref = weakref.ref(bridge)
+        self._generation = generation
         self._path = path
         self._size = size
         self._dpr = dpr
@@ -391,11 +409,11 @@ class _ThumbTask(QRunnable):
         if bridge is None or not isValid(bridge) or bridge.closing:
             return
         with contextlib.suppress(RuntimeError):
-            bridge.decoded.emit(os.fspath(self._path), self._size, self._dpr, image)
+            bridge.decoded.emit(self._generation, os.fspath(self._path), self._size, self._dpr, image)
 
 
 class _ThumbBridge(QObject):
-    decoded = Signal(str, int, float, object)
+    decoded = Signal(int, str, int, float, object)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -414,7 +432,9 @@ class ThumbnailLoader(QObject):
     def __init__(self, parent: QObject | None = None, *, limit: int = THUMB_CACHE_LIMIT) -> None:
         super().__init__(parent)
         self._limit = max(1, int(limit))
+        self._generation = 0
         self._cache: OrderedDict[tuple[str, int, float], QPixmap] = OrderedDict()
+        self._cache_sigs: dict[tuple[str, int, float], tuple[int, int]] = {}
         self._failed: OrderedDict[tuple[str, int, float], float] = OrderedDict()
         self._pending: dict[tuple[str, int, float], list[Callable[[QPixmap | None], None]]] = {}
         self._bridge = _ThumbBridge(self)
@@ -429,8 +449,25 @@ class ThumbnailLoader(QObject):
         key = (os.fspath(path), size, round(max(1.0, dpr), 2))
         pix = self._cache.get(key)
         if pix is not None:
+            sig = _file_stat_sig(path)
+            cached_sig = self._cache_sigs.get(key)
+            if sig is not None and cached_sig is not None and sig != cached_sig:
+                self._cache.pop(key, None)
+                self._cache_sigs.pop(key, None)
+                return None
             self._cache.move_to_end(key)
         return pix
+
+    def cached_any(self, path: Path) -> QPixmap | None:
+        """Lấy ảnh thu nhỏ lớn nhất đã có sẵn trong đệm cho `path` (mọi kích thước), không nạp đĩa."""
+        target = os.path.normcase(os.fspath(path))
+        best_size = -1
+        best_pix: QPixmap | None = None
+        for key, pix in self._cache.items():
+            if os.path.normcase(key[0]) == target and key[1] > best_size and not pix.isNull():
+                best_size = key[1]
+                best_pix = pix
+        return best_pix
 
     def invalidate(self, path: Path) -> None:
         """Xóa mọi mục đệm (cả thành công lẫn thất bại) ứng với `path`."""
@@ -439,6 +476,7 @@ class ThumbnailLoader(QObject):
             stale = [k for k in store if os.path.normcase(k[0]) == target]
             for k in stale:
                 store.pop(k, None)
+                self._cache_sigs.pop(k, None)
 
     def request(
         self,
@@ -455,9 +493,14 @@ class ThumbnailLoader(QObject):
         key = (os.fspath(path), size, norm_dpr)
         hit = self._cache.get(key)
         if hit is not None:
-            self._cache.move_to_end(key)
-            callback(hit)
-            return
+            sig = _file_stat_sig(path)
+            cached_sig = self._cache_sigs.get(key)
+            if sig is None or cached_sig is None or sig == cached_sig:
+                self._cache.move_to_end(key)
+                callback(hit)
+                return
+            self._cache.pop(key, None)
+            self._cache_sigs.pop(key, None)
         failed_at = self._failed.get(key)
         if failed_at is not None:
             if (time.monotonic() - failed_at) < _FAILED_CACHE_TTL_S:
@@ -469,9 +512,11 @@ class ThumbnailLoader(QObject):
             waiters.append(callback)
             return
         self._pending[key] = [callback]
-        self._pool.start(_ThumbTask(self._bridge, path, size, norm_dpr))
+        self._pool.start(_ThumbTask(self._bridge, self._generation, path, size, norm_dpr))
 
-    def _on_decoded(self, path_str: str, size: int, dpr: float, image: object) -> None:
+    def _on_decoded(self, generation: int, path_str: str, size: int, dpr: float, image: object) -> None:
+        if generation != self._generation:
+            return
         key = (path_str, size, dpr)
         waiters = self._pending.pop(key, None)
         if self._bridge.closing or waiters is None:
@@ -482,9 +527,13 @@ class ThumbnailLoader(QObject):
             pixmap = QPixmap.fromImage(image)
             pixmap.setDevicePixelRatio(dpr)
             self._cache[key] = pixmap
+            sig = _file_stat_sig(Path(path_str))
+            if sig is not None:
+                self._cache_sigs[key] = sig
             self._cache.move_to_end(key)
             while len(self._cache) > self._limit:
-                self._cache.popitem(last=False)
+                evicted_key, _ = self._cache.popitem(last=False)
+                self._cache_sigs.pop(evicted_key, None)
         else:
             self._failed[key] = time.monotonic()
             self._failed.move_to_end(key)
@@ -495,17 +544,21 @@ class ThumbnailLoader(QObject):
 
     def clear_cache(self) -> None:
         """Xóa toàn bộ ảnh thu nhỏ đang giữ trong bộ nhớ."""
+        self._generation += 1
         self._cache.clear()
+        self._cache_sigs.clear()
         self._failed.clear()
         self._pending.clear()
 
     def shutdown(self) -> None:
         """Hủy mọi yêu cầu chờ và đợi thread pool kết thúc gọn khi đóng ứng dụng."""
         self._bridge.closing = True
+        self._generation += 1
         self._pool.clear()
         self._pool.waitForDone(500)
         self._pending.clear()
         self._cache.clear()
+        self._cache_sigs.clear()
         self._failed.clear()
 
 
@@ -560,8 +613,136 @@ def _normalize_gallery(path: Path, paths: Sequence[Path] | None) -> tuple[list[P
     return result, idx
 
 
+def _file_card_ext_badge(file_name: str, kind: FileKind) -> str:
+    ext = Path(file_name).suffix.lstrip(".").upper()
+    if ext:
+        return ext[:5]
+    return {
+        "folder": "DIR",
+        "archive": "ZIP",
+        "audio": "AUDIO",
+        "video": "VIDEO",
+        "image": "IMG",
+        "pdf": "PDF",
+        "word": "DOC",
+        "excel": "XLS",
+        "ppt": "PPT",
+        "code": "CODE",
+        "text": "TXT",
+    }.get(kind, "FILE")
+
+
+def paint_file_card_tile(
+    painter: QPainter,
+    rect: QRectF,
+    file_name: str,
+    tokens: theme.Tokens,
+    *,
+    radius: float = 12.0,
+    extra_count: int = 0,
+    dpr: float = 1.0,
+    subtitle: str = "",
+) -> None:
+    """Vẽ ô thẻ tệp đồng bộ kích thước/bo góc với ô ảnh trong lưới hỗn hợp không viền."""
+    from teleport.ui.file_preview import file_type_pixmap
+
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+
+    kind = classify_file_kind(file_name)
+    is_dark = tokens.surface.lightness() < 128
+    accent_hex = theme.FILE_CARD_ACCENTS.get(kind)
+    accent = QColor(accent_hex) if accent_hex is not None else QColor(tokens.accent_strong)
+
+    clip = QPainterPath()
+    clip.addRoundedRect(rect, radius, radius)
+    painter.fillPath(clip, tokens.surface_raised)
+
+    tint = QColor(accent)
+    tint.setAlpha(34 if is_dark else 20)
+    painter.fillPath(clip, tint)
+
+    painter.save()
+    painter.setClipPath(clip)
+
+    badge_text = _file_card_ext_badge(file_name, kind)
+    badge_font = theme.font_for(theme.TextStyle.CAPTION, painter.font())
+    badge_font.setBold(True)
+    badge_font.setPointSizeF(max(7.5, min(8.5, badge_font.pointSizeF() - 0.5)))
+    painter.setFont(badge_font)
+    bfm = QFontMetrics(badge_font)
+    bw = bfm.horizontalAdvance(badge_text) + 10.0
+    bh = max(16.0, float(bfm.height()) + 3.0)
+    if rect.width() >= 76.0 and rect.height() >= 76.0:
+        badge_rect = QRectF(rect.right() - bw - 7.0, rect.top() + 7.0, bw, bh)
+        badge_path = QPainterPath()
+        badge_path.addRoundedRect(badge_rect, 5.0, 5.0)
+        pill_bg = QColor(accent)
+        pill_bg.setAlpha(68 if is_dark else 36)
+        painter.fillPath(badge_path, pill_bg)
+        pill_fg = accent.lighter(145) if is_dark else accent.darker(125)
+        painter.setPen(pill_fg)
+        painter.drawText(badge_rect, int(Qt.AlignmentFlag.AlignCenter), badge_text)
+
+    show_sub = bool(subtitle) and rect.height() >= 116.0
+    ico_sz = 28 if rect.height() >= 96.0 else 22
+    ico_pix = file_type_pixmap(file_name, size=ico_sz, tokens=tokens, dpr=dpr)
+    ico_cx = rect.x() + (rect.width() - ico_sz) / 2.0
+    ico_ratio = 0.27 if show_sub else 0.34
+    ico_top = rect.y() + max(14.0, (rect.height() - ico_sz) * ico_ratio)
+    painter.drawPixmap(round(ico_cx), round(ico_top), ico_pix)
+
+    name_font = theme.font_for(theme.TextStyle.CAPTION, painter.font())
+    if rect.width() < 115.0:
+        name_font.setPointSizeF(max(8.0, name_font.pointSizeF() - 0.5))
+    painter.setFont(name_font)
+    nfm = QFontMetrics(name_font)
+    label_y = ico_top + ico_sz + 5.0
+    avail_w = max(16.0, rect.width() - 14.0)
+    name_h = float(nfm.height()) + 2.0
+    avail_h = name_h if show_sub else max(14.0, rect.bottom() - label_y - 6.0)
+    label_rect = QRectF(rect.x() + 7.0, label_y, avail_w, avail_h)
+    elided = nfm.elidedText(file_name, Qt.TextElideMode.ElideMiddle, int(avail_w))
+    painter.setPen(tokens.text)
+    painter.drawText(label_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop), elided)
+
+    if show_sub:
+        sub_font = theme.font_for(theme.TextStyle.CAPTION, painter.font())
+        sub_font.setPointSizeF(max(8.0, sub_font.pointSizeF() - 0.5))
+        painter.setFont(sub_font)
+        sfm = QFontMetrics(sub_font)
+        sub_y = label_y + name_h + 1.0
+        sub_h = max(12.0, rect.bottom() - sub_y - 5.0)
+        sub_rect = QRectF(rect.x() + 7.0, sub_y, avail_w, sub_h)
+        sub_elided = sfm.elidedText(subtitle, Qt.TextElideMode.ElideRight, int(avail_w))
+        painter.setPen(tokens.text_muted)
+        painter.drawText(sub_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop), sub_elided)
+    painter.restore()
+
+    if extra_count > 0:
+        painter.save()
+        painter.setClipPath(clip)
+        overlay = theme.tokens(dark=True)
+        scrim = QColor(overlay.surface)
+        scrim.setAlpha(172)
+        painter.fillRect(rect, scrim)
+        painter.setPen(overlay.text)
+        font = painter.font()
+        font.setBold(True)
+        font.setPointSizeF(max(11.0, font.pointSizeF() + 2.0))
+        painter.setFont(font)
+        painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), f"+{extra_count}")
+        painter.restore()
+
+    hairline = QColor(accent)
+    hairline.setAlpha(66 if is_dark else 52)
+    painter.setPen(QPen(hairline, 1.0))
+    painter.drawPath(clip)
+
+
 class _AlbumGridTile(QWidget):
-    """Ô ảnh bo góc không viền thô cho tab lưới tất cả ảnh trong `QuickPreviewDialog`."""
+    """Ô ảnh hoặc thẻ tệp bo góc cho tab lưới trong `QuickPreviewDialog`."""
 
     clicked = Signal()
     delete_requested = Signal()
@@ -580,8 +761,10 @@ class _AlbumGridTile(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setToolTip(safe_tooltip(path.name))
         self.setAccessibleName(path.name)
+        self._path = path
         self._pixmap = pixmap if not pixmap.isNull() else None
         self._is_video = is_video_thumbnailable(path)
+        self._is_file_card = not is_visual_media(path)
         self._hovered = False
         self._deletable = deletable
 
@@ -601,11 +784,13 @@ class _AlbumGridTile(QWidget):
         menu.setObjectName("quickPreviewGridContextMenu")
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         theme.style_menu(menu)
-        menu.addAction(t("Chat", "Xem ảnh"), self.clicked.emit)
+        open_label = t("Chat", "Mở file") if self._is_file_card else t("Chat", "Xem ảnh")
+        menu.addAction(open_label, self.clicked.emit)
         menu.addSeparator()
+        del_label = t("Chat", "Xóa file") if self._is_file_card else t("Chat", "Xóa ảnh")
         del_act = QAction(
             icons.icon("delete", 20, tok.danger, tok.text_muted),
-            t("Chat", "Xóa ảnh"),
+            del_label,
             menu,
         )
         del_act.triggered.connect(self.delete_requested)
@@ -637,6 +822,13 @@ class _AlbumGridTile(QWidget):
             rect = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
             clip = QPainterPath()
             clip.addRoundedRect(rect, 12.0, 12.0)
+            if self._is_file_card:
+                dpr = max(1.0, float(self.devicePixelRatioF()))
+                paint_file_card_tile(painter, rect, self._path.name, t, radius=12.0, dpr=dpr)
+                if self._hovered:
+                    painter.setPen(QPen(t.accent_strong, 2.0))
+                    painter.drawPath(clip)
+                return
             painter.fillPath(clip, t.surface)
             if self._pixmap is not None:
                 painter.save()
@@ -678,6 +870,7 @@ class QuickPreviewDialog(QDialog):
         *,
         paths: Sequence[Path] | None = None,
         on_open: Callable[[Path], None] | None = None,
+        on_open_file: Callable[[Path], None] | None = None,
         on_reveal: Callable[[Path], None] | None = None,
         on_delete: Callable[[Path], bool] | None = None,
         thumbs: ThumbnailLoader | None = None,
@@ -685,24 +878,34 @@ class QuickPreviewDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self._ready = False
-        motion.dim_parent_on_show(self)
         self.setObjectName("quickPreviewDialog")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
+        self.setWindowFlags(
+            (self.windowFlags() & ~Qt.WindowType.WindowMinimizeButtonHint)
+            | Qt.WindowType.WindowMaximizeButtonHint
+        )
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._paths, self._index = _normalize_gallery(path, paths)
         self._path = self._paths[self._index]
         self._on_open = on_open
+        self._on_open_file = on_open_file
         self._on_reveal = on_reveal
         self._on_delete = on_delete
         self._own_thumbs = thumbs is None
         self._thumbs = thumbs if thumbs is not None else ThumbnailLoader(self)
         self._grid_tiles: list[_AlbumGridTile] = []
-        self._source = self._load_source(self._path)
+        self._source = self._load_source(self._path) if is_visual_media(self._path) else QPixmap()
         self._rotation: int = 0
         self._zoom: float = 1.0
         self._pan_origin: QPoint | None = None
         self._pan_scroll_origin: tuple[int, int] = (0, 0)
+        self._pre_fullscreen_normal_rc: tuple[int, int, int, int] | None = None
+        self._suppress_unmaximize_resize = False
+        self._dwm_transitions_suppressed = False
+        self._dwm_restore_timer = QTimer(self)
+        self._dwm_restore_timer.setSingleShot(True)
+        self._dwm_restore_timer.timeout.connect(self._restore_dwm_transitions)
 
         t = QCoreApplication.translate
         self.setMinimumSize(480, 360)
@@ -712,6 +915,10 @@ class QuickPreviewDialog(QDialog):
         self._copy_reset_timer = QTimer(self)
         self._copy_reset_timer.setSingleShot(True)
         self._copy_reset_timer.timeout.connect(self._reset_copy_label)
+
+        self.back_button = IconButton("chevron_left", t("Chat", "Quay lại"), self, show_text=True)
+        self.back_button.setObjectName("quickPreviewBackBtn")
+        self.back_button.clicked.connect(self.close)
 
         self.rotate_button = IconButton("arrow_clockwise", t("Chat", "Xoay phải"), self, show_text=False)
         self.rotate_button.setObjectName("quickPreviewRotateBtn")
@@ -730,7 +937,7 @@ class QuickPreviewDialog(QDialog):
         self.info_button.setCheckable(True)
         self.info_button.toggled.connect(self._set_info_visible)
 
-        self.grid_button = IconButton("image", t("Chat", "Tất cả ảnh"), self, show_text=True)
+        self.grid_button = IconButton("image", self._grid_label(), self, show_text=True)
         self.grid_button.setObjectName("quickPreviewGridBtn")
         self.grid_button.setCheckable(True)
         self.grid_button.toggled.connect(self._set_grid_mode)
@@ -758,6 +965,7 @@ class QuickPreviewDialog(QDialog):
         top_bar = QHBoxLayout()
         top_bar.setContentsMargins(0, 0, 0, 0)
         top_bar.setSpacing(theme.SPACING[1])
+        top_bar.addWidget(self.back_button)
         top_bar.addWidget(self.rotate_button)
         top_bar.addWidget(self.copy_button)
         top_bar.addWidget(self.reveal_button)
@@ -930,6 +1138,9 @@ class QuickPreviewDialog(QDialog):
         root.addLayout(bottom_bar)
 
         self._ready = True
+        for btn in (self.open_button, self.play_video_button):
+            btn.setAutoDefault(False)
+            btn.setDefault(False)
         self._refresh_tool_icons()
         self._sync_current_image()
         self._position_nav_buttons()
@@ -955,6 +1166,12 @@ class QuickPreviewDialog(QDialog):
             return QPixmap.fromImage(img) if img is not None and not img.isNull() else QPixmap()
         reader = QImageReader(os.fspath(path))
         reader.setAutoTransform(True)
+        sz = reader.size()
+        max_edge = 2560
+        if sz.isValid() and max(sz.width(), sz.height()) > max_edge:
+            scaled = sz.scaled(max_edge, max_edge, Qt.AspectRatioMode.KeepAspectRatio)
+            if scaled.isValid():
+                reader.setScaledSize(scaled)
         img = reader.read()
         if img.isNull():
             return QPixmap()
@@ -1010,11 +1227,25 @@ class QuickPreviewDialog(QDialog):
         self.fullscreen_button.setAccessibleName(tip)
         self.fullscreen_button.setToolTip(safe_tooltip(tip))
 
+    def _has_non_visual(self) -> bool:
+        return any(not is_visual_media(p) for p in self._paths)
+
+    def _grid_label(self) -> str:
+        t = QCoreApplication.translate
+        return t("Chat", "Tất cả file") if self._has_non_visual() else t("Chat", "Tất cả ảnh")
+
+    def _visual_indices(self) -> list[int]:
+        return [i for i, p in enumerate(self._paths) if is_visual_media(p)]
+
     def _sync_current_image(self) -> None:
         t = QCoreApplication.translate
         is_vid = is_video_thumbnailable(self._path)
         base_title = t("Chat", "Xem video") if is_vid else t("Chat", "Xem ảnh")
-        if len(self._paths) > 1:
+        vis = self._visual_indices()
+        if len(vis) > 1 and self._index in vis:
+            pos = vis.index(self._index) + 1
+            self.setWindowTitle(f"{base_title} ({pos} / {len(vis)})")
+        elif len(self._paths) > 1 and not self._has_non_visual():
             self.setWindowTitle(f"{base_title} ({self._index + 1} / {len(self._paths)})")
         else:
             self.setWindowTitle(base_title)
@@ -1038,9 +1269,9 @@ class QuickPreviewDialog(QDialog):
             self.zoom_out_button,
             self.zoom_slider,
             self.zoom_in_button,
-            self.fullscreen_button,
         ):
             ctrl.setVisible(has_image)
+        self.fullscreen_button.setVisible(True)
         self.play_video_button.setVisible(is_vid and self._on_open is not None)
         if is_vid:
             tok = theme.tokens_for(self)
@@ -1049,11 +1280,12 @@ class QuickPreviewDialog(QDialog):
         self.reveal_button.setVisible(self._on_reveal is not None)
         self.open_button.setVisible(self._on_open is not None)
 
-        has_gallery = len(self._paths) > 1
+        has_gallery = len(vis) > 1
         self.prev_button.setVisible(has_gallery)
         self.next_button.setVisible(has_gallery)
-        self.prev_button.setEnabled(has_gallery and self._index > 0)
-        self.next_button.setEnabled(has_gallery and self._index < len(self._paths) - 1)
+        vis_pos = vis.index(self._index) if self._index in vis else -1
+        self.prev_button.setEnabled(has_gallery and vis_pos > 0)
+        self.next_button.setEnabled(has_gallery and 0 <= vis_pos < len(vis) - 1)
 
         self._update_meta()
         self.set_zoom(self._zoom) if has_image else None
@@ -1091,17 +1323,22 @@ class QuickPreviewDialog(QDialog):
             deletable = self._on_delete is not None
             dpr = float(self.devicePixelRatioF() or 1.0)
             for idx, p in enumerate(self._paths):
+                is_vis = is_visual_media(p)
                 req = p if p.is_absolute() else p.resolve()
-                cached = self._thumbs.cached(req, size=220, dpr=dpr)
+                cached = self._thumbs.cached(req, size=220, dpr=dpr) if is_vis else None
+                initial = cached if cached is not None else (self._thumbs.cached_any(req) if is_vis else None)
                 tile = _AlbumGridTile(
-                    p, cached if cached is not None else QPixmap(), self._grid_container, deletable=deletable
+                    p,
+                    initial if initial is not None else QPixmap(),
+                    self._grid_container,
+                    deletable=deletable,
                 )
                 tile.setFixedSize(tile_w, tile_h)
                 tile.clicked.connect(lambda i=idx: self._open_from_grid(i))
                 if deletable:
                     tile.delete_requested.connect(lambda path=p: self._delete_path(path))
                 self._grid_tiles.append(tile)
-                if cached is None:
+                if is_vis and cached is None:
 
                     def _on_tile_ready(pix: QPixmap | None, target: _AlbumGridTile = tile) -> None:
                         if isValid(target):
@@ -1135,16 +1372,24 @@ class QuickPreviewDialog(QDialog):
             self._index -= 1
         self._index = min(self._index, len(self._paths) - 1)
         self._path = self._paths[self._index]
-        self._source = self._load_source(self._path)
+        if not is_visual_media(self._path):
+            vis = self._visual_indices()
+            if vis:
+                self._index = vis[0]
+                self._path = self._paths[self._index]
+        self._source = self._load_source(self._path) if is_visual_media(self._path) else QPixmap()
         self._rotation = 0
         self._zoom = 1.0
         self._grid_built = False
+        self.grid_button.set_label(self._grid_label())
         self.grid_button.setVisible(len(self._paths) > 1)
         if self.view_stack.currentIndex() == 1 and len(self._paths) > 1:
             self._populate_album_grid(force=True)
-            t = QCoreApplication.translate
-            self.setWindowTitle(f"{t('Chat', 'Tất cả ảnh')} ({len(self._paths)})")
+            self.setWindowTitle(f"{self._grid_label()} ({len(self._paths)})")
         else:
+            if not is_visual_media(self._path):
+                self.close()
+                return
             self._set_grid_mode(False)
             self._sync_current_image()
 
@@ -1169,8 +1414,16 @@ class QuickPreviewDialog(QDialog):
         return QPixmap.fromImage(img)
 
     def _open_from_grid(self, index: int) -> None:
-        self._index = max(0, min(len(self._paths) - 1, index))
-        self._path = self._paths[self._index]
+        idx = max(0, min(len(self._paths) - 1, index))
+        target = self._paths[idx]
+        if not is_visual_media(target):
+            if self._on_open_file is not None:
+                self._on_open_file(target)
+            elif self._on_open is not None:
+                self._on_open(target)
+            return
+        self._index = idx
+        self._path = target
         self._source = self._load_source(self._path)
         self._rotation = 0
         self._zoom = 1.0
@@ -1179,16 +1432,16 @@ class QuickPreviewDialog(QDialog):
 
     def _set_grid_mode(self, enabled: bool) -> None:
         show_grid = bool(enabled) and len(self._paths) > 1
-        if show_grid:
+        if show_grid and self.isVisible():
             self._populate_album_grid()
         self.view_stack.setCurrentIndex(1 if show_grid else 0)
+        self.grid_button.set_label(self._grid_label())
         if self.grid_button.isChecked() != show_grid:
             self.grid_button.blockSignals(True)
             self.grid_button.setChecked(show_grid)
             self.grid_button.blockSignals(False)
-        t = QCoreApplication.translate
         if show_grid:
-            self.setWindowTitle(f"{t('Chat', 'Tất cả ảnh')} ({len(self._paths)})")
+            self.setWindowTitle(f"{self._grid_label()} ({len(self._paths)})")
             self._set_info_visible(False)
             for w in (
                 self.rotate_button,
@@ -1201,11 +1454,17 @@ class QuickPreviewDialog(QDialog):
                 self.zoom_out_button,
                 self.zoom_slider,
                 self.zoom_in_button,
-                self.fullscreen_button,
                 self.meta_label,
             ):
                 w.setVisible(False)
+            self.fullscreen_button.setVisible(True)
         elif self._ready:
+            if not is_visual_media(self._path):
+                vis = self._visual_indices()
+                if vis:
+                    self._index = vis[0]
+                    self._path = self._paths[self._index]
+                    self._source = self._load_source(self._path)
             self.reveal_button.setVisible(self._on_reveal is not None)
             self.open_button.setVisible(self._on_open is not None)
             self.delete_button.setVisible(self._on_delete is not None)
@@ -1256,7 +1515,10 @@ class QuickPreviewDialog(QDialog):
     def _update_meta(self) -> None:
         t = QCoreApplication.translate
         # Thanh đáy giữ gọn: chỉ hiện số thứ tự khi xem nhiều ảnh.
-        if len(self._paths) > 1:
+        vis = self._visual_indices()
+        if len(vis) > 1 and self._index in vis:
+            self.meta_label.setText(f"{vis.index(self._index) + 1} / {len(vis)}")
+        elif len(self._paths) > 1 and not self._has_non_visual():
             self.meta_label.setText(f"{self._index + 1} / {len(self._paths)}")
         else:
             self.meta_label.setText("")
@@ -1334,9 +1596,21 @@ class QuickPreviewDialog(QDialog):
         return True
 
     def show_prev(self) -> bool:
+        vis = self._visual_indices()
+        if self._index in vis:
+            pos = vis.index(self._index)
+            if pos > 0:
+                return self.show_index(vis[pos - 1])
+            return False
         return self.show_index(self._index - 1)
 
     def show_next(self) -> bool:
+        vis = self._visual_indices()
+        if self._index in vis:
+            pos = vis.index(self._index)
+            if pos + 1 < len(vis):
+                return self.show_index(vis[pos + 1])
+            return False
         return self.show_index(self._index + 1)
 
     def copy_image(self) -> bool:
@@ -1385,19 +1659,60 @@ class QuickPreviewDialog(QDialog):
     def reset_zoom(self) -> None:
         self.set_zoom(1.0)
 
+    def _restore_dwm_transitions(self) -> None:
+        if not isValid(self) or not self._dwm_transitions_suppressed or self._suppress_unmaximize_resize:
+            return
+        self._dwm_transitions_suppressed = False
+        if backdrop.is_windows_native_window(self):
+            backdrop.win32_set_dwm_transitions_disabled(int(self.winId()), False)
+
+    def nativeEvent(self, event_type: QByteArray | bytes | bytearray | memoryview, message: int, /) -> object:
+        if self._suppress_unmaximize_resize:
+            raw = event_type.data() if isinstance(event_type, QByteArray) else bytes(event_type)
+            if raw == backdrop.NATIVE_EVENT_TYPE:
+                backdrop.win32_suppress_unmaximize_pos_change(message)
+        return super().nativeEvent(event_type, message)
+
     def toggle_fullscreen(self) -> None:
         """Chuyển đổi qua lại giữa chế độ thường và toàn màn hình."""
         if self.isFullScreen():
             if self._was_maximized:
-                self.showMaximized()
+                if backdrop.is_windows_native_window(self):
+                    hwnd = int(self.winId())
+                    self._dwm_restore_timer.stop()
+                    backdrop.win32_set_dwm_transitions_disabled(hwnd, True)
+                    self._dwm_transitions_suppressed = True
+                    self.setUpdatesEnabled(False)
+                    try:
+                        self._suppress_unmaximize_resize = True
+                        try:
+                            self.showMaximized()
+                        finally:
+                            self._suppress_unmaximize_resize = False
+                        if self._pre_fullscreen_normal_rc is not None:
+                            backdrop.win32_restore_normal_rect_maximized(hwnd, self._pre_fullscreen_normal_rc)
+                            self._pre_fullscreen_normal_rc = None
+                    finally:
+                        self.setUpdatesEnabled(True)
+                    self._dwm_restore_timer.start(backdrop.DWM_RESTORE_DELAY_MS)
+                else:
+                    self._pre_fullscreen_normal_rc = None
+                    self.showMaximized()
             else:
+                self._pre_fullscreen_normal_rc = None
                 self.showNormal()
         else:
             self._was_maximized = self.isMaximized()
+            if self._was_maximized and backdrop.is_windows_native_window(self):
+                self._pre_fullscreen_normal_rc = backdrop.win32_get_normal_rect(int(self.winId()))
+            else:
+                self._pre_fullscreen_normal_rc = None
             self.showFullScreen()
         self._sync_fullscreen_button()
         self._update_pixmap()
         self._position_nav_buttons()
+        if self.view_stack.currentIndex() == 1 and len(self._paths) > 1:
+            self._populate_album_grid()
 
     def _update_pixmap(self) -> None:
         if self._source.isNull():
@@ -1483,8 +1798,20 @@ class QuickPreviewDialog(QDialog):
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         if getattr(self, "_ready", False):
+            if not event.spontaneous():
+                self.setFocus(Qt.FocusReason.OtherFocusReason)
+            if self.view_stack.currentIndex() == 1 and len(self._paths) > 1:
+                self._populate_album_grid()
+            elif not self._source.isNull():
+                self._update_pixmap()
             self._position_nav_buttons()
             QTimer.singleShot(0, self._position_nav_buttons)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._dwm_restore_timer.stop()
+        if self._dwm_transitions_suppressed:
+            self._restore_dwm_transitions()
+        super().closeEvent(event)
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
@@ -1496,7 +1823,7 @@ class QuickPreviewDialog(QDialog):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        if getattr(self, "_ready", False):
+        if getattr(self, "_ready", False) and not getattr(self, "_suppress_unmaximize_resize", False):
             self._update_pixmap()
             self._position_nav_buttons()
             if self.view_stack.currentIndex() == 1 and len(self._paths) > 1:
