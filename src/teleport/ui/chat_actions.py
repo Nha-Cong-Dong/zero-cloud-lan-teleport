@@ -878,6 +878,7 @@ def _sync_info_panel(self: ChatView, *, refresh_media: bool = True) -> None:
             _refresh_shared_media(self)
     self.header.set_narrow_more_visible(narrow)
     self.header.set_info_active(shown)
+    self._apply_chrome_insets()
 
 
 def _on_header_connect_ip(self: ChatView) -> None:

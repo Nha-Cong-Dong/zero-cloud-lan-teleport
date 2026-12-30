@@ -74,6 +74,7 @@ from PySide6.QtCore import (
     QObject,
     QPoint,
     QRect,
+    QRectF,
     QRunnable,
     Qt,
     QThreadPool,
@@ -83,12 +84,14 @@ from PySide6.QtGui import (
     QAccessible,
     QAccessibleEvent,
     QBrush,
+    QColor,
     QFont,
     QFontMetrics,
     QGuiApplication,
     QImage,
     QPainter,
     QPaintEvent,
+    QPen,
     QPixmap,
     QResizeEvent,
     QShowEvent,
@@ -923,9 +926,19 @@ class MachineCard(QFrame):
         menu.popup(self.badge.mapToGlobal(QPoint(0, self.badge.height())))
 
     def paintEvent(self, event: QPaintEvent) -> None:
+        del event
+        t = theme.tokens_for(self)
         painter = QPainter(self)
         try:
-            painter.fillRect(0, 0, self.width(), 1, theme.tokens_for(self).border)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            card = QRectF(self.rect()).adjusted(8.5, 4.5, -8.5, -8.5)
+            fill = QColor(t.surface_raised)
+            fill.setAlpha(185 if theme.is_dark_palette(self.palette()) else 205)
+            edge = QColor(t.border)
+            edge.setAlpha(170)
+            painter.setBrush(fill)
+            painter.setPen(QPen(edge, 1.0))
+            painter.drawRoundedRect(card, float(theme.RADIUS_CARD), float(theme.RADIUS_CARD))
         finally:
             painter.end()
 

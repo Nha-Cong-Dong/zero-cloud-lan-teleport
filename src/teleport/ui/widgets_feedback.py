@@ -693,7 +693,15 @@ class PageHeader(QWidget):
         self._layout.setSpacing(theme.SPACING[1])
         self._layout.addWidget(self.back_button)
         self._layout.addWidget(self.title_label, 1)
+        self._chrome_right_inset = 0
         self.set_title(title)
+
+    def set_chrome_right_inset(self, inset: int) -> None:
+        """Chừa khoảng trống bên phải cho cụm nút cửa sổ khi tích hợp thanh tiêu đề."""
+        value = max(0, int(inset))
+        if self._chrome_right_inset != value:
+            self._chrome_right_inset = value
+            self._layout.setContentsMargins(theme.SPACING[3], 12, theme.SPACING[3] + value, 12)
 
     def set_title(self, title: str) -> None:
         self.title_label.setText(title)
@@ -707,9 +715,18 @@ class PageHeader(QWidget):
         self.back_button.set_label(QCoreApplication.translate("Widgets", "Quay lại"))
 
     def paintEvent(self, event: QPaintEvent) -> None:
+        del event
         painter = QPainter(self)
         try:
-            painter.fillRect(0, self.height() - 1, self.width(), 1, theme.tokens_for(self).border)
+            inset = 16
+            if self.width() > inset * 2:
+                edge = QColor(theme.tokens_for(self).border)
+                edge.setAlpha(155)
+                pen = QPen(edge, 1.0)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                painter.setPen(pen)
+                y = self.height() - 1
+                painter.drawLine(inset, y, self.width() - inset, y)
         finally:
             painter.end()
 

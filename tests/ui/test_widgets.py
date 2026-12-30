@@ -1768,8 +1768,11 @@ def test_page_header_paints_bottom_border(ui_theme, qtbot, dark):
     header = PageHeader("Tìm máy mới")
     _show(qtbot, header, 600, 60)
     img = header.grab().toImage()
-    bottom = _pixel(img, header.width() - 4, header.height() - 1)
-    assert _close(bottom, tok.border, 12), f"đường kẻ dưới {_hex(bottom)} ≠ border {_hex(tok.border)}"
+    # Đường kẻ dưới mềm thụt 16 px hai đầu (alpha 155) để không tạo góc chữ T cứng ở mép.
+    edge = _pixel(img, header.width() - 4, header.height() - 1)
+    assert _close(edge, tok.surface, 12), f"mép phải {_hex(edge)} ≠ surface {_hex(tok.surface)}"
+    mid = _pixel(img, header.width() // 2, header.height() - 1)
+    assert not _close(mid, tok.surface, 4), f"đường kẻ giữa {_hex(mid)} trùng nền surface {_hex(tok.surface)}"
 
 
 # =================================================================================================

@@ -19,6 +19,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAction,
+    QColor,
     QCursor,
     QKeyEvent,
     QPainter,
@@ -183,8 +184,17 @@ class ChatHeader(QWidget):
         layout.addWidget(self.avatar, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(column, 1)
         layout.addLayout(self.action_row)
+        self._layout = layout
+        self._chrome_right_inset = 0
         self._narrow_more = False
         self.retranslate()
+
+    def set_chrome_right_inset(self, inset: int) -> None:
+        """Chừa khoảng trống bên phải cho cụm nút cửa sổ khi tích hợp thanh tiêu đề."""
+        value = max(0, int(inset))
+        if self._chrome_right_inset != value:
+            self._chrome_right_inset = value
+            self._layout.setContentsMargins(20, 14, 20 + value, 14)
 
     def _sync_action_visibility(self) -> None:
         for btn, shown in (
@@ -288,9 +298,18 @@ class ChatHeader(QWidget):
         self.setAccessibleName(f"{name}. {status}" if status else name)
 
     def paintEvent(self, event: QPaintEvent) -> None:
+        del event
         painter = QPainter(self)
         try:
-            painter.fillRect(0, self.height() - 1, self.width(), 1, theme.tokens_for(self).border)
+            inset = 16
+            if self.width() > inset * 2:
+                edge = QColor(theme.tokens_for(self).border)
+                edge.setAlpha(155)
+                pen = QPen(edge, 1.0)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                painter.setPen(pen)
+                y = self.height() - 1
+                painter.drawLine(inset, y, self.width() - inset, y)
         finally:
             painter.end()
 
@@ -786,9 +805,17 @@ class ChatComposer(QWidget):
             self.hint_icon.setPixmap(icons.pixmap("cloud_off", _ICON, color, self.devicePixelRatioF()))
 
     def paintEvent(self, event: QPaintEvent) -> None:
+        del event
         painter = QPainter(self)
         try:
-            painter.fillRect(0, 0, self.width(), 1, theme.tokens_for(self).border)
+            inset = 16
+            if self.width() > inset * 2:
+                edge = QColor(theme.tokens_for(self).border)
+                edge.setAlpha(155)
+                pen = QPen(edge, 1.0)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                painter.setPen(pen)
+                painter.drawLine(inset, 0, self.width() - inset, 0)
         finally:
             painter.end()
 

@@ -29,6 +29,11 @@
   </provides>
 
   <releases>
+    <release version="1.17.0" date="2026-12-30">
+      <description>
+        <p>Nâng giới hạn gửi thư mục lên 100.000 tệp nhờ cơ chế chia mảnh đề nghị (Offer Chunking) kèm tùy chọn tự bỏ thư mục rác dự án, tích hợp thanh tiêu đề hiện đại trên Windows 10/11 với 4 góc cửa sổ bo tròn và đường kẻ mềm mại, thiết kế lại thao tác bong bóng chat và hộp ảnh/file đã chia sẻ, nâng cấp hệ thống âm thanh và tăng tốc chuyển đổi chế độ sáng/tối.</p>
+      </description>
+    </release>
     <release version="1.16.1" date="2026-12-29">
       <description>
         <p>Đợt rà soát toàn diện và khắc phục 70 điểm lỗi, bảo mật và hiệu năng trên Máy tính, Web Guest/Web Hub, Android và bộ đóng gói: gia cố máy chủ Web Guest và xác thực mã PIN, chống rò rỉ tài nguyên khi đóng phiên, tăng tốc khởi chạy CLI (--version và --help nhanh gấp nhiều lần), tối ưu ghi đĩa nguyên tử và cuộn danh sách tin nhắn, sửa lỗi bố cục/khoảng cách chat và đồng bộ toàn diện tài nguyên Web sang Android.</p>

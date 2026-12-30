@@ -215,11 +215,13 @@ from teleport.ui.radar import DeviceListModel, can_receive_files
 from teleport.ui.shortcuts import Shortcut
 from teleport.ui.sounds import SoundCue
 from teleport.ui.taskbar import TaskbarProgress
+from teleport.ui.titlebar import WindowChrome
 from teleport.ui.tray import Tray, make_icon
 from teleport.ui.widgets import (
     AvatarKind,
     EmptyState,
     IconButton,
+    PageHeader,
     Presence,
     paint_avatar,
     safe_tooltip,
@@ -227,7 +229,7 @@ from teleport.ui.widgets import (
 
 DEFAULT_SIZE = QSize(1120, 720)  # cỡ cửa sổ lúc mở khi màn hình đủ rộng
 MIN_SIZE = QSize(720, 460)
-SIDEBAR_WIDTH = 340  # px, cột trái (kể cả viền phải 1 px)
+SIDEBAR_WIDTH = 376  # px, cột trái (kể cả viền phải 1 px)
 SIDEBAR_COMPACT_WIDTH = 80  # px, cột trái thu gọn (chỉ còn avatar) khi cửa sổ hẹp
 COMPACT_BELOW = 820  # px: cửa sổ hẹp hơn thì cột trái thu gọn
 SETTINGS_SHORTCUT = shortcuts.portable_text(Shortcut.SETTINGS)  # mở trang Cài đặt
@@ -808,9 +810,11 @@ class MainWindow(QMainWindow):
         self._update_page_buttons()
         self.retranslate()
         self.backdrop = MicaBackdrop(self, self.sidebar)  # nền Mica cột trái (Windows 11, spec G7)
+        self.window_chrome = WindowChrome(self, on_insets_changed=self._sync_chrome_insets)
         self._taskbar = TaskbarProgress()
         self._window_drop_overlay = DropOverlay(self)
         self._window_drop_overlay.setObjectName("windowDropOverlay")
+        self._sync_chrome_insets()
 
     # ---- Trạng thái --------------------------------------------------------------------------
 
@@ -978,6 +982,22 @@ class MainWindow(QMainWindow):
         self._update_shortcuts()
         self._update_empty_content()
         self._keep_footer_last()
+        self._sync_chrome_insets()
+
+    def _sync_chrome_insets(self) -> None:
+        if "window_chrome" not in self.__dict__:
+            return
+        right = self.window_chrome.right_inset()
+        top = self.window_chrome.top_inset()
+        chat = self.transfers_area.findChild(QWidget, "chatView")
+        set_insets = getattr(chat, "set_chrome_insets", None)
+        if callable(set_insets):
+            set_insets(right=right, top=top)
+        for index in range(self.pages.count()):
+            page_widget = self.pages.widget(index)
+            header = getattr(page_widget, "header", None)
+            if isinstance(header, PageHeader):
+                header.set_chrome_right_inset(right)
 
     def open_page(self, page: Page) -> bool:
         """Mở trang `page`; trang khác HOME chỉ mở được ở RUNNING (không thì False, đứng yên)."""
@@ -1107,6 +1127,8 @@ class MainWindow(QMainWindow):
     def retranslate(self) -> None:
         """Đặt lại mọi chữ theo ngôn ngữ hiện tại và trạng thái hiện tại."""
         self.setWindowTitle(texts.window_title(self._progress))
+        if "window_chrome" in self.__dict__:
+            self.window_chrome.retranslate()
         self.title_label.setText(texts.APP_NAME)
         self.title_label.setAccessibleName(QCoreApplication.translate("MainWindow", "Tên ứng dụng"))
         self.brand_label.setText(texts.APP_NAME)
@@ -1484,15 +1506,18 @@ class MainWindow(QMainWindow):
 
     def toggle_fullscreen(self) -> bool:
         """Bật/tắt chế độ toàn màn hình (phím F11); trả True nếu đang ở toàn màn hình."""
+        has_chrome = "window_chrome" in self.__dict__
         if self.isFullScreen():
-            if self._pre_fullscreen_maximized:
-                if _is_windows_native_window(self):
-                    hwnd = int(self.winId())
-                    self._dwm_restore_timer.stop()
-                    _win32_set_dwm_transitions_disabled(hwnd, True)
-                    self._dwm_transitions_suppressed = True
-                    self.setUpdatesEnabled(False)
-                    try:
+            if _is_windows_native_window(self):
+                hwnd = int(self.winId())
+                self._dwm_restore_timer.stop()
+                _win32_set_dwm_transitions_disabled(hwnd, True)
+                self._dwm_transitions_suppressed = True
+                self.setUpdatesEnabled(False)
+                try:
+                    if has_chrome:
+                        self.window_chrome.set_fullscreen(False, sync=False)
+                    if self._pre_fullscreen_maximized:
                         self._suppress_unmaximize_resize = True
                         try:
                             self.showMaximized()
@@ -1501,23 +1526,54 @@ class MainWindow(QMainWindow):
                         if self._pre_fullscreen_normal_rc is not None:
                             _win32_restore_normal_rect_maximized(hwnd, self._pre_fullscreen_normal_rc)
                             self._pre_fullscreen_normal_rc = None
-                    finally:
-                        self.setUpdatesEnabled(True)
-                    self._apply_compact()
-                    self._dwm_restore_timer.start(_DWM_RESTORE_DELAY_MS)
-                else:
-                    self._pre_fullscreen_normal_rc = None
-                    self.showMaximized()
+                    else:
+                        self._pre_fullscreen_normal_rc = None
+                        self.showNormal()
+                finally:
+                    self.setUpdatesEnabled(True)
+                if has_chrome:
+                    self.window_chrome.refresh_frame(mica_active=self.backdrop.active)
+                    self.window_chrome.sync_layout()
+                self._apply_compact()
+                self.repaint()
+                self._dwm_restore_timer.start(_DWM_RESTORE_DELAY_MS)
             else:
+                if has_chrome:
+                    self.window_chrome.set_fullscreen(False)
                 self._pre_fullscreen_normal_rc = None
-                self.showNormal()
+                if self._pre_fullscreen_maximized:
+                    self.showMaximized()
+                else:
+                    self.showNormal()
             return False
+
         self._pre_fullscreen_maximized = self.isMaximized()
         if self._pre_fullscreen_maximized and _is_windows_native_window(self):
             self._pre_fullscreen_normal_rc = _win32_get_normal_rect(int(self.winId()))
         else:
             self._pre_fullscreen_normal_rc = None
-        self.showFullScreen()
+
+        if _is_windows_native_window(self):
+            hwnd = int(self.winId())
+            self._dwm_restore_timer.stop()
+            _win32_set_dwm_transitions_disabled(hwnd, True)
+            self._dwm_transitions_suppressed = True
+            self.setUpdatesEnabled(False)
+            try:
+                if has_chrome:
+                    self.window_chrome.set_fullscreen(True, sync=False)
+                self.showFullScreen()
+            finally:
+                self.setUpdatesEnabled(True)
+            if has_chrome:
+                self.window_chrome.sync_layout()
+            self._apply_compact()
+            self.update()
+            self._dwm_restore_timer.start(_DWM_RESTORE_DELAY_MS)
+        else:
+            if has_chrome:
+                self.window_chrome.set_fullscreen(True)
+            self.showFullScreen()
         return True
 
     # ---- Sự kiện -----------------------------------------------------------------------------
@@ -1585,12 +1641,18 @@ class MainWindow(QMainWindow):
             raw = event_type.data() if isinstance(event_type, QByteArray) else bytes(event_type)
             if raw == _NATIVE_EVENT_TYPE:
                 _win32_suppress_unmaximize_pos_change(message)
+        if "window_chrome" in self.__dict__:
+            handled = self.window_chrome.handle_native_event(event_type, message)
+            if handled is not None:
+                return handled
         return super().nativeEvent(event_type, message)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         if not self._suppress_unmaximize_resize:
             self._apply_compact()
+        if "window_chrome" in self.__dict__:
+            self.window_chrome.sync_layout()
         if "_window_drop_overlay" in self.__dict__ and not self._window_drop_overlay.isHidden():
             self._window_drop_overlay.setGeometry(self.rect())
 
@@ -1648,6 +1710,8 @@ class MainWindow(QMainWindow):
         self._shown_once = True
         self._apply_compact()
         self._sync_taskbar_progress()
+        if "window_chrome" in self.__dict__:
+            self.window_chrome.apply_on_show(mica_active=self.backdrop.active)
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
@@ -1656,6 +1720,12 @@ class MainWindow(QMainWindow):
             self.retranslate()
         elif kind in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
             self.start_view.refresh_icon()
+            if "window_chrome" in self.__dict__:
+                self.window_chrome.update_activation()
+        elif kind == QEvent.Type.WindowStateChange and "window_chrome" in self.__dict__:
+            self.window_chrome.sync_layout()
+        elif kind == QEvent.Type.ActivationChange and "window_chrome" in self.__dict__:
+            self.window_chrome.update_activation()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if "_taskbar" in self.__dict__:
