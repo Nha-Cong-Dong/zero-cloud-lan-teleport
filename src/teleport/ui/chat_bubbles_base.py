@@ -61,6 +61,8 @@ from teleport.ui import chat_motion, icons, offer, shell, texts, theme
 from teleport.ui.chat_motion import ThreadMotion, check_fraction, flash_extra, tint_alpha
 from teleport.ui.file_preview import file_type_pixmap
 from teleport.ui.thumbnails import (
+    copy_image_to_clipboard,
+    is_thumbnailable,
     is_video_thumbnailable,
     is_visual_media,
 )
@@ -692,6 +694,7 @@ class _Bubble(ChatBubble):
         self._has_thumb = False
         self._has_grid_thumb = False
         self._hovered = False
+        self._row_hovered = False
         self._menu_open = False
         self._drag_origin: QPoint | None = None
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
@@ -760,20 +763,21 @@ class _Bubble(ChatBubble):
         """True khi bong bóng nhiều mục hiển thị dạng lưới không viền (thuần ảnh hoặc hỗn hợp có ô tệp)."""
         return self._has_grid_thumb and not self.thumb_grid.isHidden()
 
-    def _is_clean_photo_bubble(self) -> bool:
-        """True khi bong bóng chỉ hiển thị ảnh đơn/lưới ảnh thuần (không vẽ khung thẻ bên ngoài)."""
+    def _is_frameless_media_bubble(self) -> bool:
+        """True khi bong bóng hiển thị thẻ tệp đơn / ảnh đơn / lưới ảnh không cần khung bọc ngoài."""
         if not (self._is_single_media_bubble() or self._is_photo_grid_only()):
-            return False
-        if self.emphasis is not BubbleEmphasis.NONE:
-            return False
-        if not self._status_bar.isHidden() or not self.detail_label.isHidden():
             return False
         if getattr(self, "_files_expanded", False):
             return False
-        if getattr(self, "offer_panel", None) is not None:
+        return getattr(self, "offer_panel", None) is None
+
+    def _is_clean_photo_bubble(self) -> bool:
+        """True khi bong bóng chỉ hiển thị ảnh đơn/lưới ảnh thuần (không vẽ khung thẻ bên ngoài)."""
+        if not self._is_frameless_media_bubble():
             return False
-        pbar = getattr(self, "progress_bar", None)
-        return not (pbar is not None and not pbar.isHidden())
+        if self.emphasis is not BubbleEmphasis.NONE:
+            return False
+        return self._status_bar.isHidden() and self.detail_label.isHidden()
 
     def _reset_size_inline(self) -> None:
         """Đưa `size_label` về cột tên và khôi phục lề chuẩn khi bong bóng đổi bố cục (vd. xóa mục)."""
@@ -785,7 +789,7 @@ class _Bubble(ChatBubble):
         self.body().setSpacing(6)
 
     def _draws_card_frame(self) -> bool:
-        return not self._is_clean_photo_bubble()
+        return not self._is_frameless_media_bubble()
 
     def set_available_card_width(self, card_width: int) -> None:
         """Cập nhật bề ngang tối đa cho dải ảnh theo bề rộng thật của hàng chat (không bị cắt)."""
@@ -891,7 +895,20 @@ class _Bubble(ChatBubble):
         return t("Chat", "Xóa file")
 
     def _on_hover_changed(self) -> None:
-        """Lớp con ghi đè để bật/tắt nút thao tác khi di chuột vào bong bóng."""
+        """Lớp con ghi đè để bật/tắt nút thao tác khi di chuột hoặc focus vào bong bóng."""
+
+    def _has_focus_within(self) -> bool:
+        if self.hasFocus():
+            return True
+        fw = QApplication.focusWidget()
+        return fw is not None and self.isAncestorOf(fw)
+
+    def set_row_hovered(self, hovered: bool) -> None:
+        """Cập nhật trạng thái di chuột từ `BubbleRow` để đưa chuột sang vùng nút `⋯` là hiện ngay."""
+        if self._row_hovered == hovered:
+            return
+        self._row_hovered = hovered
+        self._on_hover_changed()
 
     def enterEvent(self, event: object) -> None:
         if not self._hovered:
@@ -907,13 +924,13 @@ class _Bubble(ChatBubble):
 
     def _on_context_menu_closed(self) -> None:
         self._menu_open = False
-        hovered = self.underMouse()
-        if hovered != self._hovered:
-            self._hovered = hovered
-            self._on_hover_changed()
+        self._hovered = self.underMouse()
+        parent = self.parentWidget()
+        self._row_hovered = parent.underMouse() if parent is not None else False
+        self._on_hover_changed()
 
-    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
-        """Menu chuột phải trên bong bóng: xem ảnh, mở/hiện file, Thông số file và Xóa gọn gàng."""
+    def build_actions_menu(self, *, hit_tile: tuple[Path, int] | None = None) -> object:
+        """Dựng menu thao tác chung cho nút `⋯` và chuột phải trên bong bóng."""
         from PySide6.QtWidgets import QMenu
 
         t = QCoreApplication.translate
@@ -922,11 +939,6 @@ class _Bubble(ChatBubble):
         menu.setObjectName("transferBubbleContextMenu")
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         theme.style_menu(menu)
-        hit_tile = (
-            self.thumb_grid.tile_at_global(event.globalPos())
-            if self._has_grid_thumb and not self.thumb_grid.isHidden()
-            else None
-        )
         if hit_tile is not None:
             tile_path, _tile_idx = hit_tile
 
@@ -935,18 +947,42 @@ class _Bubble(ChatBubble):
 
             if is_visual_media(tile_path):
                 act_text = t("Chat", "Xem ảnh")
+                act_icon = "image"
             elif shell.is_safe_to_open(tile_path):
                 act_text = t("Chat", "Mở file")
+                act_icon = "document"
             else:
                 act_text = t("Chat", "Hiện trong thư mục")
-            menu.addAction(act_text, _open_tile)
+                act_icon = "folder_open"
+            tile_act = QAction(icons.icon(act_icon, 20, tok.text, tok.text_muted), act_text, menu)
+            tile_act.triggered.connect(_open_tile)
+            menu.addAction(tile_act)
+            if is_thumbnailable(tile_path):
+                copy_img_act = QAction(
+                    icons.icon("copy", 20, tok.text, tok.text_muted), t("Chat", "Sao chép ảnh"), menu
+                )
+                copy_img_act.triggered.connect(lambda _c=False, p=tile_path: copy_image_to_clipboard(p))
+                menu.addAction(copy_img_act)
         elif self._thumb_path is not None and not self.thumb_label.is_file_card():
-            menu.addAction(t("Chat", "Xem ảnh"), self._on_thumb_clicked)
+            view_act = QAction(icons.icon("image", 20, tok.text, tok.text_muted), t("Chat", "Xem ảnh"), menu)
+            view_act.triggered.connect(self._on_thumb_clicked)
+            menu.addAction(view_act)
+            if is_thumbnailable(self._thumb_path):
+                copy_img_act = QAction(
+                    icons.icon("copy", 20, tok.text, tok.text_muted), t("Chat", "Sao chép ảnh"), menu
+                )
+                copy_img_act.triggered.connect(
+                    lambda _c=False, p=self._thumb_path: copy_image_to_clipboard(p)
+                )
+                menu.addAction(copy_img_act)
         self._populate_context_menu(menu)
         if menu.actions():
             menu.addSeparator()
-        info_act = menu.addAction(t("Chat", "Thông số file…"))
+        info_act = QAction(
+            icons.icon("info", 20, tok.text, tok.text_muted), t("Chat", "Thông số file…"), menu
+        )
         info_act.triggered.connect(self._show_file_specs)
+        menu.addAction(info_act)
         if self._can_delete():
             menu.addSeparator()
             if hit_tile is not None and len(self.thumb_grid.paths()) >= 2:
@@ -970,9 +1006,26 @@ class _Bubble(ChatBubble):
             )
             del_act.triggered.connect(self.delete_clicked)
             menu.addAction(del_act)
+        return menu
+
+    def _popup_actions_menu(self, global_pos: QPoint, *, hit_tile: tuple[Path, int] | None = None) -> None:
+        from PySide6.QtWidgets import QMenu
+
+        menu = self.build_actions_menu(hit_tile=hit_tile)
+        if not isinstance(menu, QMenu):
+            return
         self._menu_open = True
         menu.aboutToHide.connect(self._on_context_menu_closed)
-        menu.popup(event.globalPos())
+        menu.popup(global_pos)
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        """Menu chuột phải trên bong bóng: dùng chung cấu trúc với nút `⋯`."""
+        hit_tile = (
+            self.thumb_grid.tile_at_global(event.globalPos())
+            if self._has_grid_thumb and not self.thumb_grid.isHidden()
+            else None
+        )
+        self._popup_actions_menu(event.globalPos(), hit_tile=hit_tile)
         event.accept()
 
     def _show_file_specs(self) -> None:
@@ -1021,10 +1074,26 @@ class _Bubble(ChatBubble):
             # để giữ khung ảnh sạch không viền; thông tin đầy đủ vẫn ở tooltip & Thông số file.
             if self._status_bar.isHidden() and self.emphasis is BubbleEmphasis.NONE:
                 self.detail_label.setVisible(False)
-            if self._is_clean_photo_bubble():
+            pbar = getattr(self, "progress_bar", None)
+            if self._is_frameless_media_bubble():
                 self.body().setContentsMargins(0, 0, 0, 0)
-                self.body().setSpacing(0)
-                self.detail_label.setMaximumWidth(16777215)
+                if self._is_clean_photo_bubble():
+                    self.body().setSpacing(0)
+                    self.detail_label.setMaximumWidth(16777215)
+                    if pbar is not None:
+                        pbar.setMaximumWidth(16777215)
+                else:
+                    self.body().setSpacing(6)
+                    media_w = (
+                        self.thumb_grid.width()
+                        if self._is_photo_grid_only() and self.thumb_grid.width() > 0
+                        else self.thumb_label.width()
+                    )
+                    base_w = THUMB_FILE_CARD_WIDTH if self.thumb_label.is_file_card() else THUMB_SINGLE_WIDTH
+                    max_w = max(base_w, media_w)
+                    self.detail_label.setMaximumWidth(max_w)
+                    if pbar is not None:
+                        pbar.setMaximumWidth(max_w)
             else:
                 self.body().setContentsMargins(6, 6, 6, 6)
                 self.body().setSpacing(4)
@@ -1033,7 +1102,10 @@ class _Bubble(ChatBubble):
                     if self._is_photo_grid_only() and self.thumb_grid.width() > 0
                     else self.thumb_label.width()
                 )
-                self.detail_label.setMaximumWidth(max(THUMB_SINGLE_WIDTH, media_w))
+                max_w = max(THUMB_SINGLE_WIDTH, media_w)
+                self.detail_label.setMaximumWidth(max_w)
+                if pbar is not None:
+                    pbar.setMaximumWidth(max_w)
         else:
             self._head_bar.setVisible(True)
             self.icon_label.setVisible(True)
@@ -1041,6 +1113,9 @@ class _Bubble(ChatBubble):
             self.size_label.setVisible(True)
             self._sync_media_controls(in_status_row=False)
             self.detail_label.setMaximumWidth(16777215)
+            pbar = getattr(self, "progress_bar", None)
+            if pbar is not None:
+                pbar.setMaximumWidth(16777215)
             if self._size_inline:
                 self.body().setContentsMargins(8, 8, 8, 8)
             else:
@@ -1144,6 +1219,7 @@ class _Bubble(ChatBubble):
     def _is_warm_mono_out(self) -> bool:
         return (
             self.direction is Side.OUT
+            and self._draws_card_frame()
             and self.emphasis is not BubbleEmphasis.DANGER
             and theme.is_dark_palette(QApplication.palette())
             and theme.current_accent() == "graphite"
@@ -1211,11 +1287,13 @@ class _Bubble(ChatBubble):
 
     def focusInEvent(self, event: QFocusEvent) -> None:
         super().focusInEvent(event)
+        self._on_hover_changed()
         self.update()
         self.focus_entered.emit()
 
     def focusOutEvent(self, event: QFocusEvent) -> None:
         super().focusOutEvent(event)
+        self._on_hover_changed()
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -1241,6 +1319,8 @@ class _BubbleIconAction(QPushButton):
     Vẫn là `QPushButton` giữ nguyên `.text()` và `accessibleName()` cho trình đọc màn hình;
     di chuột hiện chú giải đầy đủ để không chiếm diện tích bên trong bong bóng.
     """
+
+    focus_changed = Signal(bool)
 
     def __init__(self, icon_name: str, parent: QWidget | None = None, *, danger: bool = False) -> None:
         super().__init__(parent)
@@ -1279,6 +1359,16 @@ class _BubbleIconAction(QPushButton):
         self._hovered = False
         self.update()
         super().leaveEvent(event)
+
+    def focusInEvent(self, event: QFocusEvent) -> None:
+        super().focusInEvent(event)
+        self.focus_changed.emit(True)
+        self.update()
+
+    def focusOutEvent(self, event: QFocusEvent) -> None:
+        super().focusOutEvent(event)
+        self.focus_changed.emit(False)
+        self.update()
 
     def paintEvent(self, _event: QPaintEvent) -> None:
         t = theme.tokens_for(self)

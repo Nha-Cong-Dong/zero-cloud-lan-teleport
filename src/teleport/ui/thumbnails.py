@@ -28,6 +28,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
+    QGuiApplication,
     QImage,
     QImageReader,
     QPainter,
@@ -72,6 +73,27 @@ def is_video_thumbnailable(path: Path | str | None) -> bool:
 def is_visual_media(path: Path | str | None) -> bool:
     """True nếu là ảnh hoặc video hiển thị được dạng khung hình thu nhỏ."""
     return is_thumbnailable(path) or is_video_thumbnailable(path)
+
+
+def copy_image_to_clipboard(path: Path | None) -> bool:
+    """Đọc tệp ảnh (tôn trọng hướng xoay EXIF) và sao chép vào clipboard hệ thống."""
+    if path is None or not is_thumbnailable(path):
+        return False
+    try:
+        if not path.is_file():
+            return False
+    except OSError:
+        return False
+    reader = QImageReader(os.fspath(path))
+    reader.setAutoTransform(True)
+    img = reader.read()
+    if img.isNull():
+        return False
+    clipboard = QGuiApplication.clipboard()
+    if clipboard is None:
+        return False
+    clipboard.setImage(img)
+    return True
 
 
 def paint_video_play_badge(painter: QPainter, rect: QRectF, *, compact: bool = False) -> None:

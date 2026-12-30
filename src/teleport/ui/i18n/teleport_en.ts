@@ -361,6 +361,7 @@
         <location filename="../device_panel.py"/>
         <location filename="../file_preview.py"/>
         <location filename="../quick_preview.py"/>
+        <location filename="../shared_media_dialog.py"/>
         <source>Hiện trong thư mục</source>
         <translation>Show in folder</translation>
     </message>
@@ -456,6 +457,7 @@
         <location filename="../chat_bubbles_transfer.py"/>
         <location filename="../file_preview.py"/>
         <location filename="../quick_preview.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Mở file</source>
         <translation>Open file</translation>
     </message>
@@ -511,16 +513,25 @@
     <message>
         <location filename="../chat_bubbles_items.py"/>
         <location filename="../file_preview.py"/>
+        <location filename="../shared_media_dialog.py"/>
         <source>Sao chép</source>
         <translation>Copy</translation>
     </message>
     <message>
+        <location filename="../chat_bubbles_base.py"/>
+        <location filename="../device_panel.py"/>
+        <location filename="../file_preview.py"/>
         <location filename="../quick_preview.py"/>
+        <location filename="../shared_media_dialog.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Sao chép ảnh</source>
         <translation>Copy image</translation>
     </message>
     <message>
+        <location filename="../chat_bubbles_items.py"/>
+        <location filename="../chat_bubbles_transfer.py"/>
         <location filename="../chat_chrome.py"/>
+        <location filename="../web_guest_widgets.py"/>
         <source>Thao tác khác</source>
         <translation>More actions</translation>
     </message>
@@ -719,6 +730,8 @@
         <location filename="../device_panel.py"/>
         <location filename="../file_preview.py"/>
         <location filename="../quick_preview.py"/>
+        <location filename="../shared_media_dialog.py"/>
+        <location filename="../web_guest_timeline.py"/>
         <source>Xem ảnh</source>
         <translation>View photo</translation>
     </message>
@@ -742,6 +755,7 @@
         <location filename="../chat_bubbles_base.py"/>
         <location filename="../device_panel.py"/>
         <location filename="../quick_preview.py"/>
+        <location filename="../shared_media_dialog.py"/>
         <source>Xóa file</source>
         <translation>Delete file</translation>
     </message>
@@ -764,6 +778,7 @@
         <location filename="../chat_bubbles_base.py"/>
         <location filename="../device_panel.py"/>
         <location filename="../quick_preview.py"/>
+        <location filename="../shared_media_dialog.py"/>
         <source>Xóa ảnh</source>
         <translation>Delete photo</translation>
     </message>
@@ -1244,16 +1259,19 @@
     </message>
     <message>
         <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
         <source>Chưa có file nào.</source>
         <translation>No files yet.</translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
         <source>Chưa có liên kết nào.</source>
         <translation>No links yet.</translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
         <source>Chưa có ảnh nào.</source>
         <translation>No photos yet.</translation>
     </message>
@@ -1274,6 +1292,7 @@
     </message>
     <message>
         <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
         <source>File</source>
         <translation>Files</translation>
     </message>
@@ -1286,6 +1305,18 @@
         <location filename="../device_panel.py"/>
         <source>Hủy ghép đôi…</source>
         <translation>Unpair…</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
+        <source>Không tìm thấy file phù hợp.</source>
+        <translation>No matching files found.</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
+        <source>Không tìm thấy liên kết phù hợp.</source>
+        <translation>No matching links found.</translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>
@@ -1309,6 +1340,7 @@
     </message>
     <message>
         <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
         <source>Liên kết</source>
         <translation>Links</translation>
     </message>
@@ -1316,6 +1348,11 @@
         <location filename="../device_panel.py"/>
         <source>Mặc định</source>
         <translation>Default</translation>
+    </message>
+    <message>
+        <location filename="../shared_media_dialog.py"/>
+        <source>Mở liên kết</source>
+        <translation>Open link</translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>
@@ -1326,6 +1363,12 @@
         <location filename="../device_panel.py"/>
         <source>Tháng {month} năm {year}</source>
         <translation>{month}/{year}</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
+        <source>Tháng {month}/{year} ({count})</source>
+        <translation>Month {month}/{year} ({count})</translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>
@@ -1344,6 +1387,18 @@
     </message>
     <message>
         <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
+        <source>Tìm liên kết…</source>
+        <translation>Filter links…</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
+        <source>Tìm theo tên file…</source>
+        <translation>Filter by file name…</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
         <source>Tìm trong cuộc trò chuyện</source>
         <translation>Search in conversation</translation>
     </message>
@@ -1354,13 +1409,67 @@
     </message>
     <message>
         <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
+        <source>Tất cả tháng ({count})</source>
+        <translation>All months ({count})</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
         <source>Tự động nhận file</source>
         <translation>Auto-accept files</translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>
+        <source>Xem thêm (còn {count})</source>
+        <translation>Load more ({count} left)</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>Xem tất cả</source>
+        <translation>View all</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>Xem tất cả ({count})</source>
+        <translation>View all ({count})</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
         <source>Xóa lịch sử với máy này…</source>
         <translation>Clear history…</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
+        <source>{count} file</source>
+        <translation>{count} files</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
+        <source>{count} liên kết</source>
+        <translation>{count} links</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
+        <source>{count} ảnh</source>
+        <translation>{count} photos</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>{shown} / {total} file</source>
+        <translation>{shown} / {total} files</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>{shown} / {total} liên kết</source>
+        <translation>{shown} / {total} links</translation>
+    </message>
+    <message>
+        <location filename="../device_panel.py"/>
+        <source>{shown} / {total} ảnh</source>
+        <translation>{shown} / {total} photos</translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>
@@ -1379,11 +1488,13 @@
     </message>
     <message>
         <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
         <source>Ảnh</source>
         <translation>Photos</translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
         <source>Ảnh &amp; file đã chia sẻ</source>
         <translation>Shared media &amp; files</translation>
     </message>
@@ -5068,11 +5179,6 @@
         <location filename="../web_guest_timeline.py"/>
         <source>Bỏ tệp</source>
         <translation>Remove file</translation>
-    </message>
-    <message>
-        <location filename="../web_guest_timeline.py"/>
-        <source>Bỏ {name} khỏi danh sách chia sẻ</source>
-        <translation>Remove {name} from shared list</translation>
     </message>
     <message>
         <location filename="../web_guest_timeline.py"/>

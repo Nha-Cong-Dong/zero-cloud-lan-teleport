@@ -654,8 +654,10 @@ def test_h7_absolute_saved_path_opens_parent(view, qtbot, tmp_path, opened):
     saved = tmp_path / "nhan" / "anh.jpg"
     open_and_load(view, qtbot, [hentry(1, "receive", saved_path=str(saved))])
     [b] = history_bubbles(view)
-    assert b.open_button.isVisibleTo(view) and plain(b.open_button.text()) == OPEN_FOLDER
-    b.open_button.click()
+    assert b.can_open_folder()
+    acts = [a for a in b.build_actions_menu().actions() if plain(a.text()) == OPEN_FOLDER]
+    assert len(acts) == 1
+    acts[0].trigger()
     assert len(opened) == 1 and opened[0].isLocalFile()
     assert Path(opened[0].toLocalFile()) == saved.parent
 
@@ -668,7 +670,8 @@ def test_h7_open_failure_shows_warning_info_bar(view, qtbot, tmp_path, opened):
     saved = tmp_path / "da-xoa" / "anh.jpg"
     open_and_load(view, qtbot, [hentry(1, "receive", saved_path=str(saved))])
     [b] = history_bubbles(view)
-    b.open_button.click()
+    [act] = [a for a in b.build_actions_menu().actions() if plain(a.text()) == OPEN_FOLDER]
+    act.trigger()
     assert view.info_bar.isVisibleTo(view)
     assert view.info_bar.level is InfoLevel.WARNING
     assert view.notice_text() == OPEN_FAILED.format(path=send.printable(str(saved.parent)))
@@ -678,13 +681,13 @@ def test_h7_open_failure_shows_warning_info_bar(view, qtbot, tmp_path, opened):
 def test_h7_relative_saved_path_has_no_button(view, qtbot, saved):
     open_and_load(view, qtbot, [hentry(1, "receive", saved_path=saved)])
     [b] = history_bubbles(view)
-    assert not b.open_button.isVisibleTo(view)
+    assert not b.can_open_folder()
 
 
 def test_h7_send_and_no_saved_path_have_no_button(view, qtbot):
     open_and_load(view, qtbot, [hentry(1, "send"), hentry(2, "receive", saved_path=None)])
     for b in history_bubbles(view):
-        assert not b.open_button.isVisibleTo(view)
+        assert not b.can_open_folder()
 
 
 UNC_CASES = [
@@ -713,7 +716,7 @@ def test_h7_unc_only_on_same_share_as_receive_dir(view, qtbot, receive_dir, save
     view.set_receive_dir(None if receive_dir is None else Path(receive_dir))
     open_and_load(view, qtbot, [hentry(1, "receive", saved_path=saved)])
     [b] = history_bubbles(view)
-    assert b.open_button.isVisibleTo(view) is expected
+    assert b.can_open_folder() is expected
 
 
 def test_h7_loading_history_does_not_touch_disk(view, qtbot, tmp_path, monkeypatch):

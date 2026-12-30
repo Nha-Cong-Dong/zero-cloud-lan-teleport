@@ -167,23 +167,33 @@ def test_web_guest_single_line_elided_filename_and_staging_tray(
         im.fill(0xFF228866)
         assert im.save(str(f))
 
-    # File thường: thẻ file pastel bo góc đồng bộ Peer Chat, nút Bỏ tròn nằm bên ngoài.
+    # File thường: thẻ file pastel bo góc đồng bộ Peer Chat, 1 nút ⋯ ẩn mặc định gom thao tác vào menu.
     assert page.add_shared_paths([doc]) == 1
     doc_frame = page.chat_list_widget.findChild(QFrame, "webGuestSharedRow")
     assert doc_frame is not None
     doc_card = doc_frame.findChild(QLabel, "webGuestSingleFile")
     assert doc_card is not None
     assert doc.name in doc_card.accessibleName()
-    rm_btn = doc_frame.findChild(QPushButton, "webGuestRemoveSharedBtn")
-    assert rm_btn is not None and rm_btn.width() == 28 and rm_btn.height() == 28
+    more_btn = doc_frame.findChild(QPushButton, "webGuestSingleMoreBtn")
+    assert more_btn is not None and more_btn.width() == 28 and more_btn.height() == 28
+    assert doc_frame._actions_bar is not None and doc_frame._actions_bar.isHidden()
+    doc_menu_texts = [
+        a.text().replace("&", "") for a in doc_frame.build_actions_menu().actions() if not a.isSeparator()
+    ]
+    assert "Bỏ" in doc_menu_texts
     page.remove_shared_path(doc)
 
-    # 1 ảnh đơn: hiển thị ảnh không viền đồng bộ Peer Chat, không vẽ khung tên file.
+    # 1 ảnh đơn: hiển thị ảnh không viền đồng bộ Peer Chat, menu ⋯ có Sao chép ảnh & Bỏ.
     assert page.add_shared_paths([f1]) == 1
     shared_frame = page.chat_list_widget.findChild(QFrame, "webGuestSharedRow")
     assert shared_frame is not None
     assert shared_frame.findChild(QLabel, "webGuestSinglePhoto") is not None
-    assert shared_frame.findChild(QPushButton, "webGuestRemoveSharedBtn") is not None
+    assert shared_frame.findChild(QPushButton, "webGuestSingleMoreBtn") is not None
+    img_menu_texts = [
+        a.text().replace("&", "") for a in shared_frame.build_actions_menu().actions() if not a.isSeparator()
+    ]
+    assert "Sao chép ảnh" in img_menu_texts
+    assert "Bỏ" in img_menu_texts
 
     # Xếp chờ 2 ảnh rồi bấm Gửi -> gom chung 1 lượt (nhóm >= 2 ảnh, lưới ảnh không viền).
     page.remove_shared_path(f1)
@@ -195,8 +205,11 @@ def test_web_guest_single_line_elided_filename_and_staging_tray(
     assert page.shared_paths == (f1, f2)
     group_frame = page.chat_list_widget.findChild(QFrame, "webGuestSharedGroupRow")
     assert group_frame is not None
-    assert group_frame.findChild(QPushButton, "webGuestRemoveSharedGroupBtn") is not None
     assert group_frame.findChild(QPushButton, "webGuestToggleSharedGroupBtn") is not None
+    grp_menu_texts = [
+        a.text().replace("&", "") for a in group_frame.build_actions_menu().actions() if not a.isSeparator()
+    ]
+    assert "Bỏ tất cả" in grp_menu_texts
     page.close()
 
 
@@ -207,7 +220,7 @@ def test_web_guest_resend_same_photos_and_independent_remove(
     from pathlib import Path
 
     from PySide6.QtGui import QImage
-    from PySide6.QtWidgets import QFrame, QPushButton
+    from PySide6.QtWidgets import QFrame
 
     page = WebGuestPage()
     qtbot.addWidget(page)  # type: ignore[attr-defined]
@@ -238,10 +251,11 @@ def test_web_guest_resend_same_photos_and_independent_remove(
     ]
     assert len(groups) == 2
 
-    # Gỡ nhóm thứ 2 -> nhóm thứ 1 vẫn giữ nguyên
-    rm_second = groups[1].findChild(QPushButton, "webGuestRemoveSharedGroupBtn")
-    assert rm_second is not None
-    rm_second.click()
+    # Gỡ nhóm thứ 2 qua mục "Bỏ tất cả" trong menu ⋯ -> nhóm thứ 1 vẫn giữ nguyên
+    [rm_act] = [
+        a for a in groups[1].build_actions_menu().actions() if a.text().replace("&", "") == "Bỏ tất cả"
+    ]
+    rm_act.trigger()
     assert page.shared_paths == (f1, f2)
     groups_after = [
         w for w in page.chat_list_widget.findChildren(QFrame) if w.objectName() == "webGuestSharedGroupRow"
@@ -308,29 +322,37 @@ def test_web_guest_photo_group_opens_album_grid_and_single_opens_image(
     assert len(page.shared_paths) == 10
     dlg_album.close()
 
-    # Ấn nút ... mở hộp thoại danh sách tệp riêng (không làm bong bóng phình to gây giật khung chat)
+    # Menu ⋯ mở hộp thoại danh sách tệp riêng (không làm bong bóng phình to gây giật khung chat)
     group_row2 = page.chat_list_widget.findChild(QFrame, "webGuestSharedGroupRow")
     assert group_row2 is not None
-    from PySide6.QtWidgets import QPushButton
-
-    more_btn = group_row2.findChild(QPushButton, "webGuestToggleSharedGroupBtn")
-    assert more_btn is not None
-    more_btn.click()
+    [list_act] = [
+        a
+        for a in group_row2.build_actions_menu().actions()
+        if a.text().replace("&", "").startswith("Xem danh sách")
+    ]
+    list_act.trigger()
     list_dlg = page._group_list_dialog
     assert list_dlg is not None and list_dlg.objectName() == "webGuestGroupFilesDialog"
     rows = [w for w in list_dlg.findChildren(QFrame) if w.objectName() == "groupFileRow"]
     assert len(rows) == 9
+    # Tab chi tiết ảnh có nút "Sao chép ảnh" trực tiếp trên dòng ảnh
+    from PySide6.QtWidgets import QPushButton
+
+    assert rows[0].findChild(QPushButton, "groupFileCopyImageBtn") is not None
     list_dlg.close()
 
-    # Chia sẻ 1 file đơn lẻ (ví dụ .ai) cũng có nút ... mở hộp thoại chi tiết tệp đồng bộ
+    # Chia sẻ 1 file đơn lẻ (ví dụ .ai) cũng có menu ⋯ mở hộp thoại chi tiết tệp đồng bộ
     ai_file = tmp_path / "aophong.ai"
     ai_file.write_bytes(b"%!PS-Adobe-3.0")
     page.add_shared_paths([ai_file])
     single_row = page.chat_list_widget.findChild(QFrame, "webGuestSharedRow")
     assert single_row is not None
-    single_more_btn = single_row.findChild(QPushButton, "webGuestSingleMoreBtn")
-    assert single_more_btn is not None
-    single_more_btn.click()
+    [detail_act] = [
+        a
+        for a in single_row.build_actions_menu().actions()
+        if a.text().replace("&", "") == "Xem chi tiết tệp"
+    ]
+    detail_act.trigger()
     single_dlg = page._group_list_dialog
     assert single_dlg is not None and single_dlg.objectName() == "webGuestGroupFilesDialog"
     single_rows = [w for w in single_dlg.findChildren(QFrame) if w.objectName() == "groupFileRow"]

@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QEvent, QMetaMethod, QSignalBlocker, Qt, Signal
-from PySide6.QtGui import QAction, QContextMenuEvent
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QMenu, QPushButton, QVBoxLayout, QWidget
 
 from teleport.app.transfers import (
@@ -22,7 +22,7 @@ from teleport.app.transfers import (
     TransferResult,
     TransferStatus,
 )
-from teleport.ui import chat_motion, offer, shell, texts, theme
+from teleport.ui import chat_motion, icons, offer, shell, texts, theme
 from teleport.ui.buttons import AnimatedButton
 from teleport.ui.chat_bubbles_base import (
     _CHANGE_DIR_RESULTS,
@@ -294,7 +294,7 @@ class TransferBubble(_Bubble):
         self._context = context
         self.offer_panel: OfferPanel | None = None
         self._offer_flashed = False  # viền đã nháy cho lời mời (tối đa một lần mỗi bong bóng)
-        self._controls_in_status = False
+        self._controls_mode = "head"  # "head" | "status" | "file_card"
 
         self.pause_button = IconButton(
             "pause", QCoreApplication.translate("Chat", "Tạm dừng"), self, show_text=False
@@ -315,48 +315,29 @@ class TransferBubble(_Bubble):
         self.files_list_label = _label(wrap=True, caption=True, tone="muted")
         self.files_list_label.setObjectName("bubbleFilesList")
         self.files_list_label.setVisible(False)
-        self.open_file_button = _icon_action("document", self)
-        self.open_file_button.setObjectName("openFileBubbleButton")
-        self.open_file_button.clicked.connect(self.open_file_clicked)
-        self.open_file_button.setVisible(False)
-        self.open_button = _icon_action("folder_open", self)
-        self.open_button.clicked.connect(self.open_clicked)
+        self._can_open_folder = False
+        self._can_open_file = False
+        self._can_toggle_files = False
+        self._can_export_receipt = False
         self.resend_button = _button(self, accent=True)
         self.resend_button.clicked.connect(self._on_resend)
         self.change_dir_button = _button(self, accent=True)
         self.change_dir_button.setObjectName("changeReceiveDirBubbleButton")
         self.change_dir_button.clicked.connect(self.change_dir_clicked)
-        self.files_toggle_button = _icon_action("more_horizontal", self)
-        self.files_toggle_button.setObjectName("toggleFilesBubbleButton")
-        self.files_toggle_button.clicked.connect(self._toggle_file_list)
-        self.files_toggle_button.setVisible(False)
-        self.receipt_button = _icon_action("document_pdf", self)
-        self.receipt_button.setObjectName("exportReceiptBubbleButton")
-        self.receipt_button.clicked.connect(self.export_receipt_clicked)
-        self.receipt_button.setVisible(False)
-        self.delete_button = _icon_action("delete", self, danger=True)
-        self.delete_button.setObjectName("deleteTransferBubbleButton")
-        self.delete_button.clicked.connect(self.delete_clicked)
-        del_sp = self.delete_button.sizePolicy()
-        del_sp.setRetainSizeWhenHidden(True)
-        self.delete_button.setSizePolicy(del_sp)
-        self.delete_button.setVisible(False)
+        self.status_row.addWidget(self.resend_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.status_row.addWidget(self.change_dir_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.more_button = _icon_action("more_horizontal", self)
+        self.more_button.setObjectName("moreTransferBubbleButton")
+        self.more_button.setVisible(True)
+        self.more_button.clicked.connect(self._open_more_menu)
+        self.more_button.focus_changed.connect(lambda _on: self._on_hover_changed())
         self._actions_bar = QWidget(self)
         self._actions_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         buttons = QHBoxLayout(self._actions_bar)
         buttons.setContentsMargins(0, 0, 0, 0)
         buttons.setSpacing(6)
-        # Thùng rác luôn nằm ngoài cùng hai bên: bên trái với lượt mình gửi, bên phải với lượt máy kia.
-        if self.direction is Side.OUT:
-            buttons.addWidget(self.delete_button)
-        buttons.addWidget(self.open_file_button)
-        buttons.addWidget(self.open_button)
-        buttons.addWidget(self.resend_button)
-        buttons.addWidget(self.change_dir_button)
-        buttons.addWidget(self.files_toggle_button)
-        buttons.addWidget(self.receipt_button)
-        if self.direction is Side.IN:
-            buttons.addWidget(self.delete_button)
+        buttons.addWidget(self.more_button)
+        self._actions_bar.setVisible(False)
         self.extension_slot = QVBoxLayout()
         self.extension_slot.setContentsMargins(0, 0, 0, 0)
         body = self.body()
@@ -448,13 +429,11 @@ class TransferBubble(_Bubble):
         candidates: list[QWidget] = [
             self.pause_button,
             self.cancel_button,
-            self.open_file_button,
-            self.open_button,
             self.resend_button,
             self.change_dir_button,
-            self.files_toggle_button,
-            self.receipt_button,
         ]
+        if not self._actions_bar.isHidden() and self.more_button.isEnabled():
+            candidates.append(self.more_button)
         for i in range(self.extension_slot.count()):
             item = self.extension_slot.itemAt(i)
             widget = item.widget() if item is not None else None
@@ -502,6 +481,13 @@ class TransferBubble(_Bubble):
             self.cancel_button.setVisible(not self.finished)
             self._update_pause_button()
         if changed:
+            if self.offer_panel is not None and self._has_thumb and self.thumb_label.is_file_card():
+                self.set_thumbnail(None)
+            elif self.offer_panel is None and self.file_count == 1:
+                self._render()
+                if flash and self.motion is not None:
+                    self.motion.offer(self)
+                return changed
             self._update_file_list()
             self.render_status()
         if flash and self.motion is not None:
@@ -611,7 +597,12 @@ class TransferBubble(_Bubble):
                 detail = self._active_detail(self.context().peer)
                 if detail != self.detail_label.text():
                     self.detail_label.setText(detail)
-                if self.detail_label.isHidden() == bool(detail):
+                inline_card = self._is_inline_file_card_active()
+                if inline_card:
+                    if not self.detail_label.isHidden():
+                        self.detail_label.setVisible(False)
+                    self._sync_inline_file_card_text(self.status_label.text(), detail)
+                elif self.detail_label.isHidden() == bool(detail):
                     self.detail_label.setVisible(bool(detail))
                 self._update_summary()
 
@@ -633,7 +624,7 @@ class TransferBubble(_Bubble):
         self.cancel_button.setVisible(False)
         self.pause_button.setEnabled(False)
         self.pause_button.setVisible(False)
-        self.open_button.setVisible(
+        self._can_open_folder = (
             update.result is TransferResult.DONE
             and self.key.direction is Direction.RECEIVE
             and self.last_path is not None
@@ -789,6 +780,14 @@ class TransferBubble(_Bubble):
             self.setToolTip(safe_tooltip(detail) if detail else "")
             if self._is_single_media_bubble() or self._is_photo_grid_only():
                 self._sync_thumb_header()
+        elif self._is_inline_file_card_active():
+            # File đơn đang truyền: gom trạng thái, thanh tiến trình và nút điều khiển vào trong thẻ ngang.
+            self._status_bar.setVisible(False)
+            self.status_icon.setVisible(False)
+            self.status_label.setVisible(False)
+            self.detail_label.setVisible(False)
+            self._sync_inline_file_card_text(status, detail)
+            self._sync_thumb_header()
         else:
             self._status_bar.setVisible(True)
             self.status_label.setVisible(True)
@@ -863,28 +862,14 @@ class TransferBubble(_Bubble):
         self.cancel_button.set_label(t("Chat", "Hủy"))
         self.cancel_button.setAccessibleDescription(title)
         for button, text in (
-            (self.open_file_button, t("Chat", "Mở file")),
-            (self.open_button, t("Chat", "Hiện trong thư mục")),
             (self.resend_button, t("Chat", "Gửi lại")),
             (self.change_dir_button, change_dir_text()),
-            (self.receipt_button, t("Chat", "Xuất biên lai…")),
-            (self.delete_button, self._delete_label()),
+            (self.more_button, t("Chat", "Thao tác khác")),
         ):
             button.setText(text)
             button.setAccessibleName(text)
             button.setAccessibleDescription(title)
-        self._summary_key = None
-        self.render_status()
-        self._update_pause_button()
-        self._update_open_file()
-        self._update_resend()
-        self._update_change_dir()
-        self._update_file_list()
-        self._update_receipt()
-        self._sync_actions_bar()
-        show_single_file_card = (
-            self.finished and self.kind is Kind.DONE and self.offer_panel is None and self.file_count == 1
-        )
+        show_single_file_card = self.offer_panel is None and self.file_count == 1
         if not show_single_file_card:
             if self._has_thumb and self.thumb_label.is_file_card():
                 self.set_thumbnail(None)
@@ -894,32 +879,109 @@ class TransferBubble(_Bubble):
             card_name = single_name or self.first_name or fallback_name
             if card_name and not is_visual_media(single_path or Path(card_name)):
                 self.set_file_card(single_path, card_name, size)
+        self._summary_key = None
+        self.render_status()
+        self._update_pause_button()
+        self._update_open_file()
+        self._update_resend()
+        self._update_change_dir()
+        self._update_file_list()
+        self._update_receipt()
+        self._sync_actions_bar()
         self._sync_thumb_header()
         self._sync_warm_mono_palette()
 
-    def _sync_media_controls(self, *, in_status_row: bool) -> None:
-        if in_status_row == self._controls_in_status:
+    def _is_inline_file_card_active(self) -> bool:
+        """True khi đang truyền 1 file thường và gộp tiến trình + nút điều khiển vào thẻ file ngang."""
+        return (
+            not self.finished
+            and self.offer_panel is None
+            and self._is_single_media_bubble()
+            and self.thumb_label.is_file_card()
+        )
+
+    def _sync_inline_file_card_text(self, status: str, detail: str) -> None:
+        """Cập nhật dòng phụ và tooltip trên thẻ file ngang khi đang truyền."""
+        if not self.thumb_label.is_file_card():
             return
-        if in_status_row:
+        size = self.size_label.text()
+        inline = detail or status
+        subtitle = f"{size} · {inline}" if size and inline else (inline or size)
+        card_name = self.thumb_label._file_card_name or self._title()
+        self.thumb_label.set_file_card(card_name, subtitle)
+        tip = f"{card_name} · {subtitle}" if subtitle else card_name
+        hover_ts = full_timestamp_text(self.at)
+        if hover_ts:
+            tip = f"{tip}\n{hover_ts}"
+        self.setToolTip(safe_tooltip(tip))
+
+    def _sync_inline_file_card_insets(self) -> None:
+        if self._controls_mode != "file_card":
+            return
+        btn_count = int(not self.pause_button.isHidden()) + int(not self.cancel_button.isHidden())
+        right = 0 if btn_count == 0 else (38 if btn_count == 1 else 70)
+        bottom = 9 if not self.progress_bar.isHidden() else 0
+        self.thumb_label.set_file_card_insets(right=right, bottom=bottom)
+
+    def _sync_media_controls(self, *, in_status_row: bool) -> None:
+        target = (
+            "file_card" if self._is_inline_file_card_active() else ("status" if in_status_row else "head")
+        )
+        if target == self._controls_mode:
+            if target == "file_card":
+                self._sync_inline_file_card_insets()
+            return
+        # Qt ẩn widget khi đổi parent qua `addWidget`/`insertWidget`; lưu và khôi phục lại trạng thái hiện.
+        pause_shown = not self.pause_button.isHidden()
+        cancel_shown = not self.cancel_button.isHidden()
+        bar_shown = not self.progress_bar.isHidden()
+        if self._controls_mode == "file_card":
+            self.thumb_label.detach_file_card_controls(
+                (self.pause_button, self.cancel_button), self.progress_bar
+            )
+            self.progress_bar.setFixedHeight(BubbleBar.HEIGHT)
+            body = self.body()
+            if body.indexOf(self.progress_bar) < 0:
+                idx = body.indexOf(self._status_bar)
+                body.insertWidget(idx if idx >= 0 else 3, self.progress_bar)
+        elif self._controls_mode == "status":
+            self.status_row.removeWidget(self.pause_button)
+            self.status_row.removeWidget(self.cancel_button)
+        else:
             self.head.removeWidget(self.pause_button)
             self.head.removeWidget(self.cancel_button)
+
+        if target == "file_card":
+            self.body().removeWidget(self.progress_bar)
+            self.progress_bar.setFixedHeight(4)
+            self.progress_bar.setMaximumWidth(16777215)
+            self.thumb_label.attach_file_card_controls(
+                (self.pause_button, self.cancel_button), self.progress_bar
+            )
+        elif target == "status":
             self.status_row.addWidget(self.pause_button, 0, Qt.AlignmentFlag.AlignVCenter)
             self.status_row.addWidget(self.cancel_button, 0, Qt.AlignmentFlag.AlignVCenter)
         else:
-            self.status_row.removeWidget(self.pause_button)
-            self.status_row.removeWidget(self.cancel_button)
             self.head.addWidget(self.pause_button, 0, Qt.AlignmentFlag.AlignTop)
             self.head.addWidget(self.cancel_button, 0, Qt.AlignmentFlag.AlignTop)
-        self._controls_in_status = in_status_row
+        self.pause_button.setVisible(pause_shown)
+        self.cancel_button.setVisible(cancel_shown)
+        self.progress_bar.setVisible(bar_shown)
+        self._controls_mode = target
+        self._sync_inline_file_card_insets()
 
     def _can_delete(self) -> bool:
         return self.finished
 
     def _on_hover_changed(self) -> None:
-        show = self._hovered and self.finished
-        if (not self.delete_button.isHidden()) == show:
-            return
-        self.delete_button.setVisible(show)
+        show = self.offer_panel is None and (
+            self._hovered or self._row_hovered or self._menu_open or self._has_focus_within()
+        )
+        self.set_side_actions_visible(show)
+
+    def _open_more_menu(self) -> None:
+        pos = self.more_button.mapToGlobal(self.more_button.rect().bottomLeft())
+        self._popup_actions_menu(pos)
 
     def remove_path_item(self, path: Path, index: int = -1) -> bool:
         """Gỡ một ảnh/file cụ thể khỏi bong bóng phiên nhiều file; trả False nếu không còn file nào."""
@@ -991,20 +1053,19 @@ class TransferBubble(_Bubble):
         return True
 
     def _sync_actions_bar(self) -> None:
-        any_btn = self._can_delete() or any(
-            not btn.isHidden()
-            for btn in (
-                self.open_file_button,
-                self.open_button,
-                self.resend_button,
-                self.change_dir_button,
-                self.files_toggle_button,
-                self.receipt_button,
-                self.delete_button,
-            )
-        )
-        self._actions_bar.setVisible(any_btn)
-        self.notify_side_actions_changed()
+        self._on_hover_changed()
+
+    def can_open_folder(self) -> bool:
+        return self._can_open_folder
+
+    def can_open_file(self) -> bool:
+        return self._can_open_file
+
+    def can_toggle_files(self) -> bool:
+        return self._can_toggle_files
+
+    def can_export_receipt(self) -> bool:
+        return self._can_export_receipt
 
     def set_receipt_available(self, available: bool) -> None:
         self._receipt_available = bool(available)
@@ -1021,7 +1082,6 @@ class TransferBubble(_Bubble):
         self.source_paths = tuple(paths)
         if (
             self.finished
-            and self.kind is Kind.DONE
             and self.file_count == 1
             and len(self.source_paths) == 1
             and self.offer_panel is None
@@ -1046,7 +1106,7 @@ class TransferBubble(_Bubble):
         else:
             src = self.source_paths[0] if self.file_count == 1 and len(self.source_paths) == 1 else None
             can_open = src is not None and src.is_file() and shell.is_safe_to_open(src)
-        self.open_file_button.setVisible(can_open)
+        self._can_open_file = can_open
         self._sync_actions_bar()
 
     def _update_receipt(self) -> None:
@@ -1056,7 +1116,7 @@ class TransferBubble(_Bubble):
             and self.result is not None
             and self.result.result is TransferResult.DONE
         )
-        self.receipt_button.setVisible(can_export)
+        self._can_export_receipt = can_export
         self._sync_actions_bar()
 
     def _toggle_file_list(self) -> None:
@@ -1066,29 +1126,27 @@ class TransferBubble(_Bubble):
         self._files_expanded = not self._files_expanded
         self._update_file_list()
 
+    def _files_toggle_text(self) -> str:
+        t = QCoreApplication.translate
+        if self.file_count == 1:
+            return t("Chat", "Xem chi tiết tệp")
+        return (
+            t("Chat", "Ẩn danh sách")
+            if self._files_expanded
+            else t("Chat", "Xem %n file", None, self.file_count)
+        )
+
     def _update_file_list(self) -> None:
         names = self.info.names if self.info is not None and self.info.names else self.offer_names
         has_items = (
             bool(names) or bool(self.saved_paths) or bool(self.source_paths) or self.last_path is not None
         )
         can_toggle = self.offer_panel is None and self.file_count >= 1 and has_items
-        self.files_toggle_button.setVisible(can_toggle)
+        self._can_toggle_files = can_toggle
         if not can_toggle:
             self.files_list_label.setVisible(False)
             self._sync_actions_bar()
             return
-        t = QCoreApplication.translate
-        if self.file_count == 1:
-            text = t("Chat", "Xem chi tiết tệp")
-        else:
-            text = (
-                t("Chat", "Ẩn danh sách")
-                if self._files_expanded
-                else t("Chat", "Xem %n file", None, self.file_count)
-            )
-        self.files_toggle_button.setText(text)
-        self.files_toggle_button.setAccessibleName(text)
-        self.files_toggle_button.setAccessibleDescription(self._title())
         if self._files_expanded and self.file_count > 1:
             self.files_list_label.setText(_format_file_list(names, self.file_count))
         self.files_list_label.setVisible(self._files_expanded and self.file_count > 1)
@@ -1113,29 +1171,62 @@ class TransferBubble(_Bubble):
     def _populate_context_menu(self, menu: object) -> None:
         if not isinstance(menu, QMenu):
             return
-        if not self.open_file_button.isHidden():
-            menu.addAction(self.open_file_button.text(), self.open_file_clicked.emit)
-        if not self.open_button.isHidden():
-            menu.addAction(self.open_button.text(), self.open_clicked.emit)
-        if not self.files_toggle_button.isHidden():
-            menu.addAction(self.files_toggle_button.text(), self._toggle_file_list)
-
-    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        t = QCoreApplication.translate
+        tok = theme.tokens_for(self)
         if (
             not self.finished
             and self.key.direction is Direction.SEND
             and self.status is TransferStatus.QUEUED
         ):
-            t = QCoreApplication.translate
-            menu = QMenu(self)
-            theme.style_menu(menu)
-            act = QAction(t("Chat", "Ưu tiên gửi trước"), menu)
+            act = QAction(
+                icons.icon("arrow_upload", 20, tok.text, tok.text_muted),
+                t("Chat", "Ưu tiên gửi trước"),
+                menu,
+            )
             act.triggered.connect(self.prioritize_clicked)
             menu.addAction(act)
-            menu.popup(event.globalPos())
-            event.accept()
-            return
-        super().contextMenuEvent(event)
+        if self._can_open_file:
+            act = QAction(icons.icon("document", 20, tok.text, tok.text_muted), t("Chat", "Mở file"), menu)
+            act.triggered.connect(self.open_file_clicked.emit)
+            menu.addAction(act)
+        if self._can_open_folder:
+            act = QAction(
+                icons.icon("folder_open", 20, tok.text, tok.text_muted),
+                t("Chat", "Hiện trong thư mục"),
+                menu,
+            )
+            act.triggered.connect(self.open_clicked.emit)
+            menu.addAction(act)
+        if self._can_toggle_files:
+            act = QAction(
+                icons.icon("document", 20, tok.text, tok.text_muted), self._files_toggle_text(), menu
+            )
+            act.triggered.connect(self._toggle_file_list)
+            menu.addAction(act)
+        if self.resendable():
+            act = QAction(
+                icons.icon("arrow_clockwise", 20, tok.text, tok.text_muted),
+                t("Chat", "Gửi lại"),
+                menu,
+            )
+            act.triggered.connect(self._on_resend)
+            menu.addAction(act)
+        if self.change_dir_available():
+            act = QAction(
+                icons.icon("folder_open", 20, tok.text, tok.text_muted),
+                change_dir_text(),
+                menu,
+            )
+            act.triggered.connect(self.change_dir_clicked.emit)
+            menu.addAction(act)
+        if self._can_export_receipt:
+            act = QAction(
+                icons.icon("document_pdf", 20, tok.text, tok.text_muted),
+                t("Chat", "Xuất biên lai…"),
+                menu,
+            )
+            act.triggered.connect(self.export_receipt_clicked.emit)
+            menu.addAction(act)
 
     def _update_pause_button(self) -> None:
         can_pause = (
@@ -1150,6 +1241,7 @@ class TransferBubble(_Bubble):
         self.pause_button.set_label(t("Chat", "Tiếp tục") if paused else t("Chat", "Tạm dừng"))
         self.pause_button.setEnabled(can_pause)
         self.pause_button.setVisible(can_pause)
+        self._sync_inline_file_card_insets()
 
     def _on_pause_toggle(self) -> None:
         if self.finished or self.offer_panel is not None:

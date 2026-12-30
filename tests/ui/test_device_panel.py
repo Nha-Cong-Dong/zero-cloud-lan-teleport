@@ -195,3 +195,70 @@ def test_device_info_panel_per_device_receive_dir(qtbot, tmp_path) -> None:
     assert changed_events == [(PEER_ID, None)]
     assert "mặc định" in view.info_panel.receive_dir_value_label.text().lower()
     assert not view.info_panel.receive_dir_reset_btn.isVisibleTo(view.info_panel)
+
+
+def test_device_info_panel_scales_to_thousands_of_shared_items(qtbot, tmp_path) -> None:
+    """Hàng nghìn ảnh/file/liên kết được phân trang ở cột phải và mở ảo hóa qua SharedMediaDialog."""
+    import datetime
+
+    from PySide6.QtWidgets import QPushButton
+
+    from teleport.ui.device_panel import DeviceInfoPanel, _SharedPhotoTile
+
+    panel = DeviceInfoPanel()
+    qtbot.addWidget(panel)
+
+    ts_dec = datetime.datetime(2026, 12, 15, 10, 0).timestamp()
+    ts_nov = datetime.datetime(2026, 11, 10, 10, 0).timestamp()
+    photos = [(tmp_path / f"img_{i:04d}.jpg", ts_dec if i < 1500 else ts_nov) for i in range(2500)]
+    files = [(f"report_{i:04d}.pdf", tmp_path / f"report_{i:04d}.pdf") for i in range(1500)]
+    links = [f"https://example.com/item/{i}" for i in range(600)]
+
+    panel.set_shared_items(photos=photos, files=files, links=links)
+
+    # Cột phải chỉ dựng trang đầu (24 ô ảnh), không tạo 2.500 widget con.
+    tiles = panel.media_list_host.findChildren(_SharedPhotoTile)
+    assert len(tiles) == 24
+    assert not panel.media_view_all_btn.isHidden()
+    assert panel.media_month_combo.count() == 3  # Tất cả + Tháng 12 + Tháng 11
+
+    # Bấm "Xem thêm" nạp thêm đúng 1 trang (+24 -> 48 ô).
+    more_btn = panel.media_list_host.findChild(QPushButton, "sharedMediaLoadMoreBtn")
+    assert more_btn is not None
+    more_btn.click()
+    QApplication.processEvents()
+    assert len(panel.media_list_host.findChildren(_SharedPhotoTile)) == 48
+
+    # Lọc theo tháng 11 trên cột phải.
+    panel.media_month_combo.setCurrentIndex(2)
+    QApplication.processEvents()
+    assert "1.000" in panel.media_count_label.text()
+
+    # Chuyển tab File: chỉ dựng 15 dòng đầu và lọc nhanh theo tên.
+    panel.media_files_btn.click()
+    QApplication.processEvents()
+    assert "1.500" in panel.media_count_label.text()
+    panel.media_filter_edit.setText("report_0042")
+    QApplication.processEvents()
+    assert "1 file" in panel.media_count_label.text()
+
+    # Mở hộp thoại ảo hóa "Xem tất cả" chứa trọn bộ 2.500 ảnh / 1.500 file / 600 liên kết.
+    panel.media_photos_btn.click()
+    panel.media_view_all_btn.click()
+    QApplication.processEvents()
+    dlg = panel._shared_dialog
+    assert dlg is not None
+    assert dlg.photo_model.rowCount() == 2500
+
+    dlg.month_combo.setCurrentIndex(2)
+    assert dlg.photo_model.rowCount() == 1000
+
+    dlg.select_tab("files")
+    assert dlg.row_model.rowCount() == 1500
+    dlg.filter_edit.setText("report_1499")
+    assert dlg.row_model.rowCount() == 1
+
+    dlg.select_tab("links")
+    dlg.filter_edit.clear()
+    assert dlg.row_model.rowCount() == 600
+    dlg.close()
