@@ -25,7 +25,7 @@ giờ tự gửi.
 | `SEND_HEADER` | `b"send\\n"` | Dòng đầu của lệnh `send` |
 | `HEADER_MAX_BYTES` | 16 | Quá từng này byte mà chưa thấy `\\n` đầu tiên thì bỏ lệnh |
 | `MAX_BYTES` | 131 072 (128 KiB) | Trần cả lệnh (dòng lệnh Windows ≤ 32 767 UTF-16, ≤ 98 301 byte UTF-8) |
-| `SEND_MAX_FILES` | `core.messages.MAX_OFFER_FILES` | Trần số đường dẫn của một lệnh `send` |
+| `SEND_MAX_FILES` | 1000 | Trần số đường dẫn của một lệnh `send` (khớp trần `MAX_BYTES` của dòng lệnh) |
 | `PATH_MAX_BYTES` | 4096 | Trần byte UTF-8 của một đường dẫn |
 
 Hạn đọc một lệnh và số kết nối cùng lúc là việc của server (`ui.app`: `IPC_READ_TIMEOUT_MS`,
@@ -90,13 +90,12 @@ from enum import StrEnum
 from pathlib import Path
 
 from teleport.core.filenames import is_device_name
-from teleport.core.messages import MAX_OFFER_FILES
 
 SHOW_COMMAND = b"show\n"
 SEND_HEADER = b"send\n"
 HEADER_MAX_BYTES = 16
 MAX_BYTES = 131_072
-SEND_MAX_FILES = MAX_OFFER_FILES
+SEND_MAX_FILES = 1000
 PATH_MAX_BYTES = 4096
 
 _END = b"\n\n"
