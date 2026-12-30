@@ -975,8 +975,25 @@ class ChatView(QWidget):
         anchor = self.composer if not self.composer.isHidden() else None
         self.info_bar.position_floating(bottom_anchor=anchor, margin_bottom=12, margin_x=_MARGIN)
 
+    def set_chrome_insets(self, *, right: int, top: int) -> None:
+        """Nhận lề chừa cụm nút cửa sổ từ `MainWindow` và phân bổ theo trạng thái `info_panel`."""
+        self._chrome_right_inset = max(0, int(right))
+        self._chrome_top_inset = max(0, int(top))
+        self._apply_chrome_insets()
+
+    def _apply_chrome_insets(self) -> None:
+        right = getattr(self, "_chrome_right_inset", 0)
+        top = getattr(self, "_chrome_top_inset", 0)
+        panel_open = not self.info_panel.isHidden()
+        self.header.set_chrome_right_inset(0 if panel_open else right)
+        self.info_panel.set_chrome_top_inset(top if panel_open else 0)
+
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
+        win = self.window()
+        chrome = getattr(win, "window_chrome", None)
+        if chrome is not None:
+            self.set_chrome_insets(right=chrome.right_inset(), top=chrome.top_inset())
         self._position_info_bar()
         # Chỉ nạp lại khi luồng đang mở chưa có lịch sử hoặc lần trước đọc lỗi
         # (tránh nạp thừa khi khôi phục cửa sổ từ khay hệ thống).

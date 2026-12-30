@@ -4661,6 +4661,29 @@
     </message>
 </context>
 <context>
+    <name>TitleBar</name>
+    <message>
+        <location filename="../titlebar.py"/>
+        <source>Khôi phục</source>
+        <translation>Restore</translation>
+    </message>
+    <message>
+        <location filename="../titlebar.py"/>
+        <source>Phóng to</source>
+        <translation>Maximize</translation>
+    </message>
+    <message>
+        <location filename="../titlebar.py"/>
+        <source>Thu nhỏ</source>
+        <translation>Minimize</translation>
+    </message>
+    <message>
+        <location filename="../titlebar.py"/>
+        <source>Đóng</source>
+        <translation>Close</translation>
+    </message>
+</context>
+<context>
     <name>Transfers</name>
     <message numerus="yes">
         <location filename="../transfers_view.py"/>

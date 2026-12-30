@@ -54,7 +54,7 @@ TRANSFERS = "Lượt truyền"
 ADDRESS_A11Y = "Địa chỉ của máy này"
 
 # ---- Hằng của spec (2.3) --------------------------------------------------------------------------
-SIDEBAR_WIDTH = 340
+SIDEBAR_WIDTH = 376
 SIDEBAR_COMPACT_WIDTH = 80  # spec B2 mục 12.5 (B1 là 248)
 COMPACT_BELOW = 820
 START_PANEL_MAX_WIDTH = 520
@@ -529,7 +529,8 @@ def test_l4_region_colors(make_window, qtbot, ui_theme, tmp_path, dark):
     ]
     assert not wrong, f"mép phải cột trái không phải `border` ở y = {wrong[:5]}…"
     card = window.machine_card
-    assert color_at(image, card, window, QPoint(card.width() // 2, 0)) == border, "đường kẻ trên machine_card"
+    assert color_at(image, card, window, QPoint(card.width() // 2, 0)) == sidebar, "lề trên thẻ machine_card"
+    assert color_at(image, card, window, QPoint(card.width() // 2, 12)) != sidebar, "nền thẻ machine_card"
     conv = window.conversations
     btn = conv.add_button
     gap = QPoint(conv.width() // 2, btn.mapTo(conv, QPoint(0, btn.height())).y() + 12)

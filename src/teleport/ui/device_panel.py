@@ -882,8 +882,17 @@ class DeviceInfoPanel(QFrame):
         outer.setContentsMargins(1, 0, 0, 0)
         outer.setSpacing(0)
         outer.addWidget(self.scroll_area)
+        self._outer_layout = outer
+        self._chrome_top_inset = 0
 
         self.retranslate()
+
+    def set_chrome_top_inset(self, inset: int) -> None:
+        """Chừa khoảng trống phía trên để cụm nút cửa sổ nổi không che đỉnh bảng thông tin."""
+        value = max(0, int(inset))
+        if self._chrome_top_inset != value:
+            self._chrome_top_inset = value
+            self._outer_layout.setContentsMargins(1, value, 0, 0)
 
     def sizeHint(self) -> QSize:
         base = super().sizeHint()
@@ -1426,12 +1435,19 @@ class DeviceInfoPanel(QFrame):
         self.unpair_row.set_label(t("DevicePanel", "Hủy ghép đôi…"))
 
     def paintEvent(self, event: QPaintEvent) -> None:
+        del event
         t = theme.tokens_for(self)
         painter = QPainter(self)
         try:
             painter.fillRect(self.rect(), t.surface)
-            painter.setPen(QPen(t.border, 1))
-            painter.drawLine(0, 0, 0, self.height())
+            inset = 14
+            if self.height() > inset * 2:
+                edge = QColor(t.border)
+                edge.setAlpha(155)
+                pen = QPen(edge, 1.0)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                painter.setPen(pen)
+                painter.drawLine(0, inset, 0, self.height() - inset)
         finally:
             painter.end()
 
