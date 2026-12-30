@@ -173,6 +173,13 @@ if sys.platform == "win32":
 
     class _MARGINS(ctypes.Structure):
         _fields_ = [(name, ctypes.c_int) for name in ("left", "right", "top", "bottom")]
+else:
+    _wintypes: Any = None
+    _MSG: Any = None
+    _NCCALCSIZE_PARAMS: Any = None
+    _MINMAXINFO: Any = None
+    _MONITORINFO: Any = None
+    _MARGINS: Any = None
 
 
 @functools.cache
@@ -674,7 +681,9 @@ class WindowChrome:
         message: int,
     ) -> tuple[bool, int] | None:
         """Xử lý tin Win32 cho thanh tiêu đề tích hợp; trả `None` nếu không chặn."""
-        if not self._enabled or sys.platform != "win32":
+        if sys.platform != "win32":
+            return None
+        if not self._enabled:
             return None
         raw = event_type.data() if isinstance(event_type, QByteArray) else bytes(event_type)
         if raw != _NATIVE_EVENT_TYPE:
@@ -716,6 +725,8 @@ class WindowChrome:
         return None
 
     def _handle_getminmaxinfo(self, msg: Any) -> tuple[bool, int] | None:
+        if sys.platform != "win32":
+            return None
         if self._fullscreen:
             return None
         rects = _monitor_rects(int(msg.hwnd))
@@ -738,6 +749,8 @@ class WindowChrome:
         return True, 0
 
     def _handle_nccalcsize(self, msg: Any) -> tuple[bool, int] | None:
+        if sys.platform != "win32":
+            return None
         if not msg.wParam:
             return True, 0
         if self._fullscreen:
@@ -772,6 +785,8 @@ class WindowChrome:
         return True, 0
 
     def _handle_nchittest(self, msg: Any) -> tuple[bool, int] | None:
+        if sys.platform != "win32":
+            return None
         if self._fullscreen:
             return None
         hwnd = int(msg.hwnd)
