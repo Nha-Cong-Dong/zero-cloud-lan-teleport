@@ -214,7 +214,7 @@ def test_history_bubble_never_has_change_dir_button(view, qtbot, dirs):
     hb.show()
     button = getattr(hb, "change_dir_button", None)
     assert button is None or not button.isVisibleTo(hb)
-    texts = [b.text().replace("&", "") for b in hb.findChildren(type(hb.open_button)) if b.isVisibleTo(hb)]
+    texts = [a.text().replace("&", "") for a in hb.build_actions_menu().actions() if not a.isSeparator()]
     assert CHANGE_VI not in texts
 
 
@@ -314,7 +314,7 @@ def test_change_dir_button_is_in_bubble_tab_chain_after_resend(view, dirs):
     bubble = view.row(k)
     chain = bubble.focus_buttons()
     assert bubble.change_dir_button in chain
-    candidates = [bubble.cancel_button, bubble.open_button, bubble.resend_button, bubble.change_dir_button]
+    candidates = [bubble.cancel_button, bubble.resend_button, bubble.change_dir_button]
     order = [w for w in chain if w in candidates]
     assert order.index(bubble.change_dir_button) == len(order) - 1, "ngay sau resend_button"
 
@@ -325,7 +325,6 @@ def test_change_dir_button_sits_in_button_row_with_open_and_resend(view, dirs):
     k = key("receive")
     view.handle(finished(k, "disk_failed"))
     bubble = view.row(k)
-    assert bubble.change_dir_button.parentWidget() is bubble.open_button.parentWidget()
     assert bubble.change_dir_button.parentWidget() is bubble.resend_button.parentWidget()
 
 

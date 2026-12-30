@@ -610,7 +610,7 @@ class TransfersController(QObject):
                 else:
                     self._add_received(update.info, offer_name, saved_paths)
             elif update.result is TransferResult.DONE:
-                sounds.play(SoundCue.TRANSFER_DONE)
+                sounds.play(SoundCue.SEND_DONE)
             elif update.result not in (
                 TransferResult.CANCELLED_USER,
                 TransferResult.CANCELLED_OTHER,

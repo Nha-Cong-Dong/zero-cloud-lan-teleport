@@ -35,7 +35,8 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
-from teleport.ui import motion, theme
+from teleport.ui import motion, sounds, theme
+from teleport.ui.sounds import SoundCue
 from teleport.ui.widgets_base import _PALETTE_EVENTS, _demibold, _plain_label, _repolish
 
 TOGGLE_TRACK = QSize(44, 24)  # px, rãnh của công tắc
@@ -67,7 +68,15 @@ class ToggleSwitch(QAbstractButton):
         self._knob = 1.0 if self.isChecked() else 0.0
         self._knob_target = self._knob
         self.toggled.connect(self._sync_knob)
+        self.clicked.connect(self._on_user_clicked)
         self.retranslate()
+
+    def _on_user_clicked(self) -> None:
+        win = self.window()
+        sounds.play(
+            SoundCue.TOGGLE_TICK,
+            window_visible=self.isVisible() and (win is None or not win.isMinimized()),
+        )
 
     def knob_position(self) -> float:
         """Vị trí núm đang vẽ: 0 = tắt (trái), 1 = bật (phải)."""

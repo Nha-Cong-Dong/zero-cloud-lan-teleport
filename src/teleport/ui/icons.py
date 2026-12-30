@@ -193,10 +193,19 @@ def _ratios() -> list[float]:
     return ratios
 
 
+_icons: OrderedDict[tuple[str, int, int, int | None, tuple[float, ...]], QIcon] = OrderedDict()
+
+
 def icon(name: str, size: int, color: QColor, disabled: QColor | None = None) -> QIcon:
     """`QIcon` dựng từ `pixmap` ở nhiều dpr (Normal; Disabled nếu có `disabled`)."""
+    ratios = tuple(_ratios())
+    key = (name, size, color.rgba(), None if disabled is None else disabled.rgba(), ratios)
+    cached = _icons.get(key)
+    if cached is not None:
+        _icons.move_to_end(key)
+        return cached
     result = QIcon()
-    for dpr in _ratios():
+    for dpr in ratios:
         normal = pixmap(name, size, color, dpr)
         if not normal.isNull():
             result.addPixmap(normal, QIcon.Mode.Normal)
@@ -204,10 +213,14 @@ def icon(name: str, size: int, color: QColor, disabled: QColor | None = None) ->
             off = pixmap(name, size, disabled, dpr)
             if not off.isNull():
                 result.addPixmap(off, QIcon.Mode.Disabled)
+    _icons[key] = result
+    if len(_icons) > CACHE_LIMIT:
+        _icons.popitem(last=False)
     return result
 
 
 def _clear_cache() -> None:
-    """Xóa đệm pixmap và nội dung SVG (cho test)."""
+    """Xóa đệm pixmap, icon và nội dung SVG (cho test)."""
     _pixmaps.clear()
+    _icons.clear()
     _svg_data.clear()

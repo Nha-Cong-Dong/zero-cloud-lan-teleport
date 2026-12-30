@@ -946,9 +946,15 @@ def test_push_clipboard_button_state_signal_and_retranslate(env):
 
 
 def test_gui_push_clipboard_result_notices(env):
+    from PySide6.QtGui import QGuiApplication
+
     from teleport.app.clipboard import ClipPushResult
     from teleport.ui.app import GuiApp
     from teleport.ui.widgets import InfoLevel
+
+    clip = QGuiApplication.clipboard()
+    if clip is not None:
+        clip.clear()
 
     env.model.reset([dview()])
     env.view.set_device(PEER_ID)

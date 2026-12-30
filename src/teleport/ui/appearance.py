@@ -38,7 +38,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from PySide6.QtCore import QCoreApplication, QEvent, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QPainter, QPaintEvent, QPalette, QPen
+from PySide6.QtGui import QFontMetrics, QMouseEvent, QPainter, QPaintEvent, QPalette, QPen
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
@@ -47,6 +47,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QSizePolicy,
     QSlider,
+    QStyle,
+    QStyleOptionSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -242,6 +244,62 @@ def _plain(parent: QWidget, object_name: str) -> QLabel:
     return label
 
 
+class _VolumeSlider(QSlider):
+    """Thanh trượt âm lượng: bấm chuột trái vào bất kỳ điểm nào trên rãnh sẽ nhảy ngay tới đó và kéo mượt."""
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            opt = QStyleOptionSlider()
+            self.initStyleOption(opt)
+            style = self.style()
+            handle = style.subControlRect(
+                QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderHandle, self
+            )
+            pos = event.position().toPoint()
+            if not handle.contains(pos):
+                groove = style.subControlRect(
+                    QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderGroove, self
+                )
+                span = max(1, groove.width() - handle.width())
+                offset = pos.x() - groove.x() - handle.width() // 2
+                val = QStyle.sliderValueFromPosition(
+                    self.minimum(), self.maximum(), offset, span, opt.upsideDown
+                )
+                self.setSliderDown(True)
+                self.setSliderPosition(val)
+                self.setValue(val)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self.isSliderDown() and bool(event.buttons() & Qt.MouseButton.LeftButton):
+            opt = QStyleOptionSlider()
+            self.initStyleOption(opt)
+            style = self.style()
+            handle = style.subControlRect(
+                QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderHandle, self
+            )
+            groove = style.subControlRect(
+                QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderGroove, self
+            )
+            span = max(1, groove.width() - handle.width())
+            offset = event.position().toPoint().x() - groove.x() - handle.width() // 2
+            val = QStyle.sliderValueFromPosition(self.minimum(), self.maximum(), offset, span, opt.upsideDown)
+            self.setSliderPosition(val)
+            self.setValue(val)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.isSliderDown():
+            self.setSliderDown(False)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
 class AppearanceSection(QWidget):
     """Mục “Giao diện” (xem docstring module). Không gọi node; `set_*` không phát signal."""
 
@@ -313,18 +371,19 @@ class AppearanceSection(QWidget):
         volume_layout = QHBoxLayout(volume_controls)
         volume_layout.setContentsMargins(0, 0, 0, 0)
         volume_layout.setSpacing(theme.SPACING[1])
-        self.sound_volume_slider = QSlider(Qt.Orientation.Horizontal, volume_controls)
+        self.sound_volume_slider: QSlider = _VolumeSlider(Qt.Orientation.Horizontal, volume_controls)
         self.sound_volume_slider.setObjectName("soundVolumeSlider")
         self.sound_volume_slider.setRange(sounds.MIN_VOLUME, sounds.MAX_VOLUME)
         self.sound_volume_slider.setSingleStep(5)
         self.sound_volume_slider.setPageStep(10)
         self.sound_volume_slider.setFixedWidth(130)
         self.sound_volume_slider.setValue(self._sound_volume)
+        self.sound_volume_slider.sliderPressed.connect(self._volume_timer.stop)
         self.sound_volume_slider.valueChanged.connect(self._on_sound_volume_changed)
         self.sound_volume_slider.sliderReleased.connect(self._commit_sound_volume)
         self.sound_volume_label = _plain(volume_controls, "soundVolumeLabel")
         self.sound_volume_label.setProperty(theme.TONE_PROPERTY, "muted")
-        self.sound_volume_label.setMinimumWidth(38)
+        self._sync_volume_label_width()
         self.sound_volume_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.sound_preview_button = AnimatedButton("", volume_controls)
         self.sound_preview_button.setObjectName("soundPreviewButton")
@@ -387,8 +446,14 @@ class AppearanceSection(QWidget):
         self._fill_sound_modes()
         self._sync_sound_enabled()
 
-    def set_sound_volume(self, value: int | None) -> None:
-        """Đặt âm lượng từ giá trị đã lưu (None → 70), không phát signal."""
+    def set_sound_volume(self, value: int | None, *, force: bool = False) -> None:
+        """Đặt âm lượng từ giá trị đã lưu (None → 70), không phát signal.
+
+        Bỏ qua khi người dùng đang kéo hoặc vừa chỉnh thanh trượt (chờ debounce), trừ khi
+        `force=True` (hoàn tác do lỗi lưu cài đặt).
+        """
+        if not force and (self.sound_volume_slider.isSliderDown() or self._volume_timer.isActive()):
+            return
         self._volume_timer.stop()
         self._sound_volume = sounds.volume_from_setting(value)
         old = self.sound_volume_slider.blockSignals(True)
@@ -500,9 +565,19 @@ class AppearanceSection(QWidget):
         sound_on = self._sound_mode is not SoundMode.OFF
         self.sound_volume_row.setVisible(sound_on)
         self.sound_volume_row.setEnabled(self._loaded and sound_on)
+        self.sound_preview_button.setEnabled(
+            self._loaded and sound_on and int(self.sound_volume_slider.value()) > 0
+        )
+
+    def _sync_volume_label_width(self) -> None:
+        width = max(44, QFontMetrics(self.sound_volume_label.font()).horizontalAdvance("100%") + 6)
+        self.sound_volume_label.setFixedWidth(width)
 
     def _update_volume_label(self) -> None:
-        self.sound_volume_label.setText(f"{self.sound_volume_slider.value()}%")
+        vol = int(self.sound_volume_slider.value())
+        self.sound_volume_label.setText(f"{vol}%")
+        sound_on = self._sound_mode is not SoundMode.OFF
+        self.sound_preview_button.setEnabled(self._loaded and sound_on and vol > 0)
 
     def _fill_sound_modes(self) -> None:
         t = QCoreApplication.translate
@@ -541,15 +616,14 @@ class AppearanceSection(QWidget):
         self._sound_volume = value
         saved = None if value == sounds.DEFAULT_VOLUME else value
         self.sound_volume_selected.emit(saved)
+        if value > 0 and self._sound_mode is not SoundMode.OFF:
+            sounds.play(SoundCue.TOGGLE_TICK, force_preview=True, volume_override=value)
 
     def _preview_sound(self) -> None:
         vol = int(self.sound_volume_slider.value())
-        prev_mode, prev_vol = sounds.current_mode(), sounds.current_volume()
-        sounds.set_preference(self._sound_mode, vol)
-        try:
-            sounds.play(SoundCue.TRANSFER_DONE, force_preview=True)
-        finally:
-            sounds.set_preference(prev_mode, prev_vol)
+        if vol <= 0:
+            return
+        sounds.play(SoundCue.TRANSFER_DONE, force_preview=True, volume_override=vol)
 
     def _on_auto_dismiss_toggled(self, checked: bool) -> None:
         self._auto_dismiss_notices = bool(checked)
@@ -604,3 +678,5 @@ class AppearanceSection(QWidget):
         super().changeEvent(event)
         if event.type() == QEvent.Type.LanguageChange and "language_combo" in self.__dict__:
             self.retranslate()
+        elif event.type() == QEvent.Type.FontChange and "sound_volume_label" in self.__dict__:
+            self._sync_volume_label_width()

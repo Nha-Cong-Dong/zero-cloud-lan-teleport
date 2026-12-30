@@ -10,13 +10,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from PySide6.QtCore import QCoreApplication, QEvent, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QGuiApplication, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -25,7 +26,7 @@ from shiboken6 import isValid
 
 from teleport.core.display import format_size
 from teleport.core.doc_preview import is_readable_document
-from teleport.ui import shell, texts, theme
+from teleport.ui import icons, shell, theme
 from teleport.ui.buttons import AnimatedButton, CopiedFeedback
 from teleport.ui.chat_bubbles_base import (
     THUMB_FILE_CARD_HEIGHT,
@@ -52,6 +53,8 @@ from teleport.ui.file_preview import (
 )
 from teleport.ui.thumbnails import (
     QuickPreviewDialog,
+    copy_image_to_clipboard,
+    is_thumbnailable,
     is_video_thumbnailable,
     is_visual_media,
 )
@@ -199,37 +202,64 @@ class _WebGuestTimelineMixin:
         row, bubble, inner = self._make_bubble_row(
             outgoing=True, obj_name="webGuestSharedRow", borderless=True
         )
-        rm_btn = self._make_side_btn(
-            "dismiss",
-            t("WebGuest", "Bỏ"),
-            bubble,
-            obj_name="webGuestRemoveSharedBtn",
-            accessible_name=texts.fill(t("WebGuest", "Bỏ {name} khỏi danh sách chia sẻ"), name=p.name),
-            danger=True,
-        )
-        if share_key:
-            rm_btn.clicked.connect(functools.partial(self.remove_shared_keys, [share_key]))
-        else:
-            rm_btn.clicked.connect(functools.partial(self.remove_shared_path, p))
-        side_btns: list[QWidget] = [rm_btn]
-        if not is_dir and not is_media and is_readable_document(p.name) and p.is_file():
-            read_btn = self._make_side_btn(
-                "document",
-                t("WebGuest", "Đọc tệp"),
-                bubble,
-                obj_name="webGuestReadSharedBtn",
+        del_cb = self._make_shared_delete_callback([(p, share_key)]) if share_key else None
+
+        def _build_shared_menu(
+            menu: QMenu,
+            _hit: tuple[Path, int] | None,
+            path: Path = p,
+            skey: str = share_key,
+            is_d: bool = is_dir,
+            is_m: bool = is_media,
+            is_v: bool = is_video,
+            dcb: Callable[[Path], bool] | None = del_cb,
+        ) -> None:
+            cur_tok = theme.tokens_for(menu)
+            if not is_d and is_thumbnailable(path):
+                view_act = QAction(
+                    icons.icon("image", 20, cur_tok.text, cur_tok.text_muted), t("Chat", "Xem ảnh"), menu
+                )
+                view_act.triggered.connect(functools.partial(self._open_thumb_preview, path, on_delete=dcb))
+                menu.addAction(view_act)
+                copy_act = QAction(
+                    icons.icon("copy", 20, cur_tok.text, cur_tok.text_muted), t("Chat", "Sao chép ảnh"), menu
+                )
+                copy_act.triggered.connect(functools.partial(copy_image_to_clipboard, path))
+                menu.addAction(copy_act)
+            elif not is_d and is_v and shell.is_safe_to_open(path):
+                play_act = QAction(
+                    icons.icon("play", 20, cur_tok.text, cur_tok.text_muted),
+                    t("WebGuest", "Phát video"),
+                    menu,
+                )
+                play_act.triggered.connect(functools.partial(self._open_received, path))
+                menu.addAction(play_act)
+            elif not is_d and not is_m and is_readable_document(path.name) and path.is_file():
+                read_act = QAction(
+                    icons.icon("document", 20, cur_tok.text, cur_tok.text_muted),
+                    t("WebGuest", "Đọc tệp"),
+                    menu,
+                )
+                read_act.triggered.connect(functools.partial(self._open_document_preview, path))
+                menu.addAction(read_act)
+            detail_act = QAction(
+                icons.icon("document", 20, cur_tok.text, cur_tok.text_muted),
+                t("WebGuest", "Xem chi tiết tệp"),
+                menu,
             )
-            read_btn.clicked.connect(functools.partial(self._open_document_preview, p))
-            side_btns.append(read_btn)
-        more_btn = self._make_side_btn(
-            "more_horizontal",
-            t("WebGuest", "Xem chi tiết tệp"),
-            bubble,
-            obj_name="webGuestSingleMoreBtn",
-        )
-        more_btn.clicked.connect(functools.partial(self._open_shared_group_dialog, [(p, share_key)]))
-        side_btns.append(more_btn)
-        bubble.set_side_buttons(side_btns)
+            detail_act.triggered.connect(functools.partial(self._open_shared_group_dialog, [(path, skey)]))
+            menu.addAction(detail_act)
+            menu.addSeparator()
+            rm_act = QAction(
+                icons.icon("delete", 20, cur_tok.danger, cur_tok.text_muted), t("WebGuest", "Bỏ"), menu
+            )
+            if skey:
+                rm_act.triggered.connect(functools.partial(self.remove_shared_keys, [skey]))
+            else:
+                rm_act.triggered.connect(functools.partial(self.remove_shared_path, path))
+            menu.addAction(rm_act)
+
+        bubble.set_actions_menu_builder(_build_shared_menu, more_obj_name="webGuestSingleMoreBtn")
 
         if is_media:
             thumb = _ThumbLabel(bubble)
@@ -238,7 +268,6 @@ class _WebGuestTimelineMixin:
             thumb.setCursor(Qt.CursorShape.PointingHandCursor)
             thumb.setToolTip(safe_tooltip(f"{p.name} · {meta}"))
             thumb.setAccessibleName(p.name)
-            del_cb = self._make_shared_delete_callback([(p, share_key)]) if share_key else None
             if is_video and shell.is_safe_to_open(p):
                 thumb.clicked.connect(functools.partial(self._open_received, p))
             else:
@@ -283,42 +312,60 @@ class _WebGuestTimelineMixin:
             outgoing=False, obj_name="webGuestReceivedRow", borderless=True
         )
 
-        side_btns: list[QWidget] = []
-        if is_readable_document(name) and path.is_file():
-            read_btn = self._make_side_btn(
-                "document",
-                t("WebGuest", "Đọc tệp"),
-                bubble,
-                obj_name="webGuestOpenReceivedBtn",
+        def _build_received_menu(
+            menu: QMenu,
+            _hit: tuple[Path, int] | None,
+            fname: str = name,
+            fsize: int = size,
+            fpath: Path = path,
+            is_v: bool = is_video,
+        ) -> None:
+            cur_tok = theme.tokens_for(menu)
+            if is_thumbnailable(fpath):
+                view_act = QAction(
+                    icons.icon("image", 20, cur_tok.text, cur_tok.text_muted), t("Chat", "Xem ảnh"), menu
+                )
+                view_act.triggered.connect(functools.partial(self._open_thumb_preview, fpath))
+                menu.addAction(view_act)
+                copy_act = QAction(
+                    icons.icon("copy", 20, cur_tok.text, cur_tok.text_muted), t("Chat", "Sao chép ảnh"), menu
+                )
+                copy_act.triggered.connect(functools.partial(copy_image_to_clipboard, fpath))
+                menu.addAction(copy_act)
+            elif is_readable_document(fname) and fpath.is_file():
+                read_act = QAction(
+                    icons.icon("document", 20, cur_tok.text, cur_tok.text_muted),
+                    t("WebGuest", "Đọc tệp"),
+                    menu,
+                )
+                read_act.triggered.connect(functools.partial(self._open_document_preview, fpath))
+                menu.addAction(read_act)
+            elif shell.is_safe_to_open(fpath):
+                open_act = QAction(
+                    icons.icon("play" if is_v else "document", 20, cur_tok.text, cur_tok.text_muted),
+                    t("WebGuest", "Phát video") if is_v else t("WebGuest", "Mở file"),
+                    menu,
+                )
+                open_act.triggered.connect(functools.partial(self._open_received, fpath))
+                menu.addAction(open_act)
+            reveal_act = QAction(
+                icons.icon("folder_open", 20, cur_tok.text, cur_tok.text_muted),
+                t("WebGuest", "Hiện trong thư mục"),
+                menu,
             )
-            read_btn.clicked.connect(functools.partial(self._open_document_preview, path))
-            side_btns.append(read_btn)
-        elif shell.is_safe_to_open(path):
-            open_btn = self._make_side_btn(
-                "play" if is_video else "document",
-                t("WebGuest", "Phát video") if is_video else t("WebGuest", "Mở file"),
-                bubble,
-                obj_name="webGuestOpenReceivedBtn",
+            reveal_act.triggered.connect(functools.partial(self._reveal_received, fpath))
+            menu.addAction(reveal_act)
+            detail_act = QAction(
+                icons.icon("document", 20, cur_tok.text, cur_tok.text_muted),
+                t("WebGuest", "Xem chi tiết tệp"),
+                menu,
             )
-            open_btn.clicked.connect(functools.partial(self._open_received, path))
-            side_btns.append(open_btn)
-        reveal_btn = self._make_side_btn(
-            "folder_open",
-            t("WebGuest", "Hiện trong thư mục"),
-            bubble,
-            obj_name="webGuestRevealReceivedBtn",
-        )
-        reveal_btn.clicked.connect(functools.partial(self._reveal_received, path))
-        side_btns.append(reveal_btn)
-        more_btn = self._make_side_btn(
-            "more_horizontal",
-            t("WebGuest", "Xem chi tiết tệp"),
-            bubble,
-            obj_name="webGuestSingleMoreBtn",
-        )
-        more_btn.clicked.connect(functools.partial(self._open_received_group_dialog, [(name, size, path)]))
-        side_btns.append(more_btn)
-        bubble.set_side_buttons(side_btns)
+            detail_act.triggered.connect(
+                functools.partial(self._open_received_group_dialog, [(fname, fsize, fpath)])
+            )
+            menu.addAction(detail_act)
+
+        bubble.set_actions_menu_builder(_build_received_menu, more_obj_name="webGuestSingleMoreBtn")
 
         if is_media:
             thumb = _ThumbLabel(bubble)
@@ -381,22 +428,55 @@ class _WebGuestTimelineMixin:
             borderless=True,
         )
 
-        reveal_btn = self._make_side_btn(
-            "folder_open",
-            t("WebGuest", "Hiện trong thư mục"),
-            bubble,
-            obj_name="webGuestRevealGroupBtn",
-        )
-        reveal_btn.clicked.connect(functools.partial(self._reveal_received_group, all_paths))
         list_lbl = t("WebGuest", "Xem danh sách (%n)", None, count)
-        list_btn = self._make_side_btn(
-            "more_horizontal",
-            list_lbl,
-            bubble,
-            obj_name="webGuestToggleGroupBtn",
-        )
-        list_btn.clicked.connect(functools.partial(self._open_received_group_dialog, list(entries)))
-        bubble.set_side_buttons((reveal_btn, list_btn))
+        entries_list = list(entries)
+
+        def _build_received_group_menu(
+            menu: QMenu,
+            hit: tuple[Path, int] | None,
+            paths_all: list[Path] = all_paths,
+            ent_list: list[tuple[str, int, Path]] = entries_list,
+            lbl: str = list_lbl,
+        ) -> None:
+            cur_tok = theme.tokens_for(menu)
+            if hit is not None:
+                tile_p, _idx = hit
+                if is_visual_media(tile_p):
+                    view_act = QAction(
+                        icons.icon("image", 20, cur_tok.text, cur_tok.text_muted), t("Chat", "Xem ảnh"), menu
+                    )
+                    view_act.triggered.connect(
+                        functools.partial(self._open_thumb_preview, tile_p, batch=paths_all)
+                    )
+                    menu.addAction(view_act)
+                    if is_thumbnailable(tile_p):
+                        copy_act = QAction(
+                            icons.icon("copy", 20, cur_tok.text, cur_tok.text_muted),
+                            t("Chat", "Sao chép ảnh"),
+                            menu,
+                        )
+                        copy_act.triggered.connect(functools.partial(copy_image_to_clipboard, tile_p))
+                        menu.addAction(copy_act)
+                elif shell.is_safe_to_open(tile_p):
+                    open_act = QAction(
+                        icons.icon("document", 20, cur_tok.text, cur_tok.text_muted),
+                        t("Chat", "Mở file"),
+                        menu,
+                    )
+                    open_act.triggered.connect(functools.partial(self._open_received, tile_p))
+                    menu.addAction(open_act)
+            reveal_act = QAction(
+                icons.icon("folder_open", 20, cur_tok.text, cur_tok.text_muted),
+                t("WebGuest", "Hiện trong thư mục"),
+                menu,
+            )
+            reveal_act.triggered.connect(functools.partial(self._reveal_received_group, paths_all))
+            menu.addAction(reveal_act)
+            list_act = QAction(icons.icon("document", 20, cur_tok.text, cur_tok.text_muted), lbl, menu)
+            list_act.triggered.connect(functools.partial(self._open_received_group_dialog, ent_list))
+            menu.addAction(list_act)
+
+        bubble.set_actions_menu_builder(_build_received_group_menu, more_obj_name="webGuestToggleGroupBtn")
 
         grid = _ThumbGrid(bubble)
         grid.tile_clicked.connect(functools.partial(self._open_thumb_preview, batch=all_paths))
@@ -432,28 +512,57 @@ class _WebGuestTimelineMixin:
             borderless=True,
         )
 
-        rm_all_btn = self._make_side_btn(
-            "dismiss",
-            t("WebGuest", "Bỏ tất cả"),
-            bubble,
-            obj_name="webGuestRemoveSharedGroupBtn",
-            danger=True,
-        )
-        if keys:
-            rm_all_btn.clicked.connect(functools.partial(self.remove_shared_keys, keys))
-        else:
-            rm_all_btn.clicked.connect(functools.partial(self.remove_shared_paths, list(paths)))
-        list_lbl = t("WebGuest", "Xem danh sách (%n)", None, count)
-        list_btn = self._make_side_btn(
-            "more_horizontal",
-            list_lbl,
-            bubble,
-            obj_name="webGuestToggleSharedGroupBtn",
-        )
-        list_btn.clicked.connect(functools.partial(self._open_shared_group_dialog, list(entries)))
-        bubble.set_side_buttons((rm_all_btn, list_btn))
-
         del_cb = self._make_shared_delete_callback(entries) if keys else None
+        list_lbl = t("WebGuest", "Xem danh sách (%n)", None, count)
+        entries_list = list(entries)
+
+        def _build_shared_group_menu(
+            menu: QMenu,
+            hit: tuple[Path, int] | None,
+            paths_all: list[Path] = paths,
+            keys_all: list[str] = keys,
+            ent_list: list[tuple[Path, str]] = entries_list,
+            lbl: str = list_lbl,
+            dcb: Callable[[Path], bool] | None = del_cb,
+        ) -> None:
+            cur_tok = theme.tokens_for(menu)
+            if hit is not None:
+                tile_p, _idx = hit
+                if not tile_p.is_dir() and is_visual_media(tile_p):
+                    view_act = QAction(
+                        icons.icon("image", 20, cur_tok.text, cur_tok.text_muted), t("Chat", "Xem ảnh"), menu
+                    )
+                    view_act.triggered.connect(
+                        functools.partial(self._open_thumb_preview, tile_p, batch=paths_all, on_delete=dcb)
+                    )
+                    menu.addAction(view_act)
+                    if is_thumbnailable(tile_p):
+                        copy_act = QAction(
+                            icons.icon("copy", 20, cur_tok.text, cur_tok.text_muted),
+                            t("Chat", "Sao chép ảnh"),
+                            menu,
+                        )
+                        copy_act.triggered.connect(functools.partial(copy_image_to_clipboard, tile_p))
+                        menu.addAction(copy_act)
+            list_act = QAction(icons.icon("document", 20, cur_tok.text, cur_tok.text_muted), lbl, menu)
+            list_act.triggered.connect(functools.partial(self._open_shared_group_dialog, ent_list))
+            menu.addAction(list_act)
+            menu.addSeparator()
+            rm_act = QAction(
+                icons.icon("delete", 20, cur_tok.danger, cur_tok.text_muted),
+                t("WebGuest", "Bỏ tất cả"),
+                menu,
+            )
+            if keys_all:
+                rm_act.triggered.connect(functools.partial(self.remove_shared_keys, keys_all))
+            else:
+                rm_act.triggered.connect(functools.partial(self.remove_shared_paths, list(paths_all)))
+            menu.addAction(rm_act)
+
+        bubble.set_actions_menu_builder(
+            _build_shared_group_menu, more_obj_name="webGuestToggleSharedGroupBtn"
+        )
+
         grid = _ThumbGrid(bubble)
         grid.tile_clicked.connect(functools.partial(self._open_thumb_preview, batch=paths, on_delete=del_cb))
         self._populate_thumb_grid(grid, paths, count)

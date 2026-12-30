@@ -72,6 +72,8 @@ from teleport.ui.thumbnails import (
     THUMB_MAX_FILE_BYTES,
     ThumbnailLoader,
     _decode_video_thumbnail,
+    copy_image_to_clipboard,
+    is_thumbnailable,
     is_video_thumbnailable,
     is_visual_media,
     paint_video_play_badge,
@@ -159,8 +161,10 @@ def paint_file_card_tile(
     extra_count: int = 0,
     dpr: float = 1.0,
     subtitle: str = "",
+    right_inset: float = 0.0,
+    bottom_inset: float = 0.0,
 ) -> None:
-    """Vẽ ô thẻ tệp đồng bộ kích thước/bo góc với ô ảnh trong lưới hỗn hợp không viền."""
+    """Vẽ ô thẻ tệp đồng bộ kích thước/bo góc với ô ảnh trong lưới hoặc dạng thẻ ngang gọn."""
     from teleport.ui.file_preview import file_type_pixmap
 
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -177,7 +181,7 @@ def paint_file_card_tile(
     painter.fillPath(clip, tokens.surface_raised)
 
     tint = QColor(accent)
-    tint.setAlpha(34 if is_dark else 20)
+    tint.setAlpha(30 if is_dark else 18)
     painter.fillPath(clip, tint)
 
     painter.save()
@@ -187,54 +191,134 @@ def paint_file_card_tile(
     badge_font = theme.font_for(theme.TextStyle.CAPTION, painter.font())
     badge_font.setBold(True)
     badge_font.setPointSizeF(max(7.5, min(8.5, badge_font.pointSizeF() - 0.5)))
-    painter.setFont(badge_font)
     bfm = QFontMetrics(badge_font)
     bw = bfm.horizontalAdvance(badge_text) + 10.0
     bh = max(16.0, float(bfm.height()) + 3.0)
-    if rect.width() >= 76.0 and rect.height() >= 76.0:
-        badge_rect = QRectF(rect.right() - bw - 7.0, rect.top() + 7.0, bw, bh)
-        badge_path = QPainterPath()
-        badge_path.addRoundedRect(badge_rect, 5.0, 5.0)
-        pill_bg = QColor(accent)
-        pill_bg.setAlpha(68 if is_dark else 36)
-        painter.fillPath(badge_path, pill_bg)
-        pill_fg = accent.lighter(145) if is_dark else accent.darker(125)
-        painter.setPen(pill_fg)
-        painter.drawText(badge_rect, int(Qt.AlignmentFlag.AlignCenter), badge_text)
 
-    show_sub = bool(subtitle) and rect.height() >= 116.0
-    ico_sz = 28 if rect.height() >= 96.0 else 22
-    ico_pix = file_type_pixmap(file_name, size=ico_sz, tokens=tokens, dpr=dpr)
-    ico_cx = rect.x() + (rect.width() - ico_sz) / 2.0
-    ico_ratio = 0.27 if show_sub else 0.34
-    ico_top = rect.y() + max(14.0, (rect.height() - ico_sz) * ico_ratio)
-    painter.drawPixmap(round(ico_cx), round(ico_top), ico_pix)
+    is_horizontal = rect.width() >= rect.height() * 1.6
+    if is_horizontal:
+        content_bottom = rect.bottom() - max(0.0, bottom_inset)
+        content_h = max(24.0, content_bottom - rect.top())
+        box_sz = min(40.0, max(30.0, content_h - 18.0))
+        box_x = rect.x() + 12.0
+        box_y = rect.top() + (content_h - box_sz) / 2.0
+        box_rect = QRectF(box_x, box_y, box_sz, box_sz)
+        box_path = QPainterPath()
+        box_path.addRoundedRect(box_rect, 10.0, 10.0)
+        box_bg = QColor(accent)
+        box_bg.setAlpha(52 if is_dark else 28)
+        painter.fillPath(box_path, box_bg)
 
-    name_font = theme.font_for(theme.TextStyle.CAPTION, painter.font())
-    if rect.width() < 115.0:
-        name_font.setPointSizeF(max(8.0, name_font.pointSizeF() - 0.5))
-    painter.setFont(name_font)
-    nfm = QFontMetrics(name_font)
-    label_y = ico_top + ico_sz + 5.0
-    avail_w = max(16.0, rect.width() - 14.0)
-    name_h = float(nfm.height()) + 2.0
-    avail_h = name_h if show_sub else max(14.0, rect.bottom() - label_y - 6.0)
-    label_rect = QRectF(rect.x() + 7.0, label_y, avail_w, avail_h)
-    elided = nfm.elidedText(file_name, Qt.TextElideMode.ElideMiddle, int(avail_w))
-    painter.setPen(tokens.text)
-    painter.drawText(label_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop), elided)
+        ico_sz = 22 if box_sz >= 36.0 else 18
+        ico_pix = file_type_pixmap(file_name, size=ico_sz, tokens=tokens, dpr=dpr)
+        painter.drawPixmap(
+            round(box_x + (box_sz - ico_sz) / 2.0),
+            round(box_y + (box_sz - ico_sz) / 2.0),
+            ico_pix,
+        )
 
-    if show_sub:
+        text_x = box_rect.right() + 10.0
+        pad_r = 12.0
+        show_badge = right_inset <= 0.0 and rect.width() >= 180.0
+        name_font = theme.font_for(theme.TextStyle.BODY, painter.font())
+        name_font.setBold(True)
+        nfm = QFontMetrics(name_font)
+        name_h = float(nfm.height()) + 1.0
+
         sub_font = theme.font_for(theme.TextStyle.CAPTION, painter.font())
-        sub_font.setPointSizeF(max(8.0, sub_font.pointSizeF() - 0.5))
-        painter.setFont(sub_font)
         sfm = QFontMetrics(sub_font)
-        sub_y = label_y + name_h + 1.0
-        sub_h = max(12.0, rect.bottom() - sub_y - 5.0)
-        sub_rect = QRectF(rect.x() + 7.0, sub_y, avail_w, sub_h)
-        sub_elided = sfm.elidedText(subtitle, Qt.TextElideMode.ElideRight, int(avail_w))
-        painter.setPen(tokens.text_muted)
-        painter.drawText(sub_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop), sub_elided)
+        sub_h = float(sfm.height()) + 1.0
+        show_sub = bool(subtitle)
+        total_text_h = name_h + (2.0 + sub_h if show_sub else 0.0)
+        text_top = rect.top() + max(6.0, (content_h - total_text_h) / 2.0)
+
+        if show_badge:
+            badge_x = rect.right() - bw - pad_r
+            badge_y = text_top + max(0.0, (name_h - bh) / 2.0)
+            badge_rect = QRectF(badge_x, badge_y, bw, bh)
+            badge_path = QPainterPath()
+            badge_path.addRoundedRect(badge_rect, 5.0, 5.0)
+            pill_bg = QColor(accent)
+            pill_bg.setAlpha(68 if is_dark else 36)
+            painter.fillPath(badge_path, pill_bg)
+            pill_fg = accent.lighter(145) if is_dark else accent.darker(125)
+            painter.setFont(badge_font)
+            painter.setPen(pill_fg)
+            painter.drawText(badge_rect, int(Qt.AlignmentFlag.AlignCenter), badge_text)
+            name_right = badge_x - 8.0
+        else:
+            name_right = rect.right() - pad_r - max(0.0, right_inset)
+
+        sub_right = rect.right() - pad_r - max(0.0, right_inset)
+        name_w = max(24.0, name_right - text_x)
+        sub_w = max(24.0, sub_right - text_x)
+
+        painter.setFont(name_font)
+        painter.setPen(tokens.text)
+        name_elided = nfm.elidedText(file_name, Qt.TextElideMode.ElideMiddle, int(name_w))
+        painter.drawText(
+            QRectF(text_x, text_top, name_w, name_h),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            name_elided,
+        )
+
+        if show_sub:
+            painter.setFont(sub_font)
+            painter.setPen(tokens.text_muted)
+            sub_elided = sfm.elidedText(subtitle, Qt.TextElideMode.ElideRight, int(sub_w))
+            painter.drawText(
+                QRectF(text_x, text_top + name_h + 2.0, sub_w, sub_h),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                sub_elided,
+            )
+    else:
+        painter.setFont(badge_font)
+        if rect.width() >= 76.0 and rect.height() >= 76.0:
+            badge_rect = QRectF(rect.right() - bw - 7.0, rect.top() + 7.0, bw, bh)
+            badge_path = QPainterPath()
+            badge_path.addRoundedRect(badge_rect, 5.0, 5.0)
+            pill_bg = QColor(accent)
+            pill_bg.setAlpha(68 if is_dark else 36)
+            painter.fillPath(badge_path, pill_bg)
+            pill_fg = accent.lighter(145) if is_dark else accent.darker(125)
+            painter.setPen(pill_fg)
+            painter.drawText(badge_rect, int(Qt.AlignmentFlag.AlignCenter), badge_text)
+
+        show_sub = bool(subtitle) and rect.height() >= 116.0
+        ico_sz = 28 if rect.height() >= 96.0 else 22
+        ico_pix = file_type_pixmap(file_name, size=ico_sz, tokens=tokens, dpr=dpr)
+        ico_cx = rect.x() + (rect.width() - ico_sz) / 2.0
+        ico_ratio = 0.27 if show_sub else 0.34
+        ico_top = rect.y() + max(14.0, (rect.height() - ico_sz) * ico_ratio)
+        painter.drawPixmap(round(ico_cx), round(ico_top), ico_pix)
+
+        name_font = theme.font_for(theme.TextStyle.CAPTION, painter.font())
+        if rect.width() < 115.0:
+            name_font.setPointSizeF(max(8.0, name_font.pointSizeF() - 0.5))
+        painter.setFont(name_font)
+        nfm = QFontMetrics(name_font)
+        label_y = ico_top + ico_sz + 5.0
+        avail_w = max(16.0, rect.width() - 14.0)
+        name_h = float(nfm.height()) + 2.0
+        avail_h = name_h if show_sub else max(14.0, rect.bottom() - label_y - 6.0)
+        label_rect = QRectF(rect.x() + 7.0, label_y, avail_w, avail_h)
+        elided = nfm.elidedText(file_name, Qt.TextElideMode.ElideMiddle, int(avail_w))
+        painter.setPen(tokens.text)
+        painter.drawText(label_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop), elided)
+
+        if show_sub:
+            sub_font = theme.font_for(theme.TextStyle.CAPTION, painter.font())
+            sub_font.setPointSizeF(max(8.0, sub_font.pointSizeF() - 0.5))
+            painter.setFont(sub_font)
+            sfm = QFontMetrics(sub_font)
+            sub_y = label_y + name_h + 1.0
+            sub_h = max(12.0, rect.bottom() - sub_y - 5.0)
+            sub_rect = QRectF(rect.x() + 7.0, sub_y, avail_w, sub_h)
+            sub_elided = sfm.elidedText(subtitle, Qt.TextElideMode.ElideRight, int(avail_w))
+            painter.setPen(tokens.text_muted)
+            painter.drawText(
+                sub_rect, int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop), sub_elided
+            )
     painter.restore()
 
     if extra_count > 0:
@@ -292,7 +376,8 @@ class _AlbumGridTile(QWidget):
             self.update()
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
-        if not self._deletable:
+        can_copy = not self._is_file_card and is_thumbnailable(self._path)
+        if not self._deletable and not can_copy:
             super().contextMenuEvent(event)
             return
         t = QCoreApplication.translate
@@ -302,16 +387,26 @@ class _AlbumGridTile(QWidget):
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         theme.style_menu(menu)
         open_label = t("Chat", "Mở file") if self._is_file_card else t("Chat", "Xem ảnh")
-        menu.addAction(open_label, self.clicked.emit)
-        menu.addSeparator()
-        del_label = t("Chat", "Xóa file") if self._is_file_card else t("Chat", "Xóa ảnh")
-        del_act = QAction(
-            icons.icon("delete", 20, tok.danger, tok.text_muted),
-            del_label,
-            menu,
-        )
-        del_act.triggered.connect(self.delete_requested)
-        menu.addAction(del_act)
+        open_icon = "document" if self._is_file_card else "image"
+        open_act = QAction(icons.icon(open_icon, 20, tok.text, tok.text_muted), open_label, menu)
+        open_act.triggered.connect(self.clicked.emit)
+        menu.addAction(open_act)
+        if can_copy:
+            copy_act = QAction(
+                icons.icon("copy", 20, tok.text, tok.text_muted), t("Chat", "Sao chép ảnh"), menu
+            )
+            copy_act.triggered.connect(lambda _c=False, p=self._path: copy_image_to_clipboard(p))
+            menu.addAction(copy_act)
+        if self._deletable:
+            menu.addSeparator()
+            del_label = t("Chat", "Xóa file") if self._is_file_card else t("Chat", "Xóa ảnh")
+            del_act = QAction(
+                icons.icon("delete", 20, tok.danger, tok.text_muted),
+                del_label,
+                menu,
+            )
+            del_act.triggered.connect(self.delete_requested)
+            menu.addAction(del_act)
         menu.popup(event.globalPos())
         event.accept()
 

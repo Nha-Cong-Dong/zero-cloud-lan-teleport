@@ -102,52 +102,33 @@ class HistoryBubble(_Bubble):
         self._peer = peer
         self._receive_dir = receive_dir
         self._receipt_available = False
+        self._can_open_folder = False
+        self._can_open_file = False
+        self._can_toggle_files = False
+        self._can_export_receipt = False
         self._files_expanded = False
         self._source_exists_cache: bool | None = None
         self._single_source_file_cache: bool | None = None
         self.files_list_label = _label(wrap=True, caption=True, tone="muted")
         self.files_list_label.setObjectName("bubbleFilesList")
         self.files_list_label.setVisible(False)
-        self.open_file_button = _icon_action("document", self)
-        self.open_file_button.setObjectName("openFileBubbleButton")
-        self.open_file_button.clicked.connect(self.open_file_clicked)
-        self.open_file_button.setVisible(False)
-        self.open_button = _icon_action("folder_open", self)
-        self.open_button.clicked.connect(self.open_clicked)
         self.resend_button = _button(self, accent=True)
         self.resend_button.setObjectName("resendHistoryBubbleButton")
         self.resend_button.clicked.connect(self._on_resend)
         self.resend_button.setVisible(False)
-        self.files_toggle_button = _icon_action("more_horizontal", self)
-        self.files_toggle_button.setObjectName("toggleFilesBubbleButton")
-        self.files_toggle_button.clicked.connect(self._toggle_file_list)
-        self.files_toggle_button.setVisible(False)
-        self.receipt_button = _icon_action("document_pdf", self)
-        self.receipt_button.setObjectName("exportReceiptBubbleButton")
-        self.receipt_button.clicked.connect(self.export_receipt_clicked)
-        self.receipt_button.setVisible(False)
-        self.delete_button = _icon_action("delete", self, danger=True)
-        self.delete_button.setObjectName("deleteHistoryBubbleButton")
-        self.delete_button.clicked.connect(self.delete_clicked)
-        del_sp = self.delete_button.sizePolicy()
-        del_sp.setRetainSizeWhenHidden(True)
-        self.delete_button.setSizePolicy(del_sp)
-        self.delete_button.setVisible(False)
+        self.status_row.addWidget(self.resend_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.more_button = _icon_action("more_horizontal", self)
+        self.more_button.setObjectName("moreHistoryBubbleButton")
+        self.more_button.setVisible(True)
+        self.more_button.clicked.connect(self._open_more_menu)
+        self.more_button.focus_changed.connect(lambda _on: self._on_hover_changed())
         self._actions_bar = QWidget(self)
         self._actions_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         buttons = QHBoxLayout(self._actions_bar)
         buttons.setContentsMargins(0, 0, 0, 0)
         buttons.setSpacing(6)
-        # Thùng rác luôn nằm ngoài cùng hai bên: bên trái với tin mình gửi, bên phải với tin máy kia.
-        if self.direction is Side.OUT:
-            buttons.addWidget(self.delete_button)
-        buttons.addWidget(self.open_file_button)
-        buttons.addWidget(self.open_button)
-        buttons.addWidget(self.resend_button)
-        buttons.addWidget(self.files_toggle_button)
-        buttons.addWidget(self.receipt_button)
-        if self.direction is Side.IN:
-            buttons.addWidget(self.delete_button)
+        buttons.addWidget(self.more_button)
+        self._actions_bar.setVisible(False)
         self.body().addWidget(self._status_bar)
         self.body().addWidget(self.detail_label)
         self.body().addWidget(self.files_list_label)
@@ -160,10 +141,12 @@ class HistoryBubble(_Bubble):
         return True
 
     def _on_hover_changed(self) -> None:
-        show = self._hovered
-        if (not self.delete_button.isHidden()) == show:
-            return
-        self.delete_button.setVisible(show)
+        show = self._hovered or self._row_hovered or self._menu_open or self._has_focus_within()
+        self.set_side_actions_visible(show)
+
+    def _open_more_menu(self) -> None:
+        pos = self.more_button.mapToGlobal(self.more_button.rect().bottomLeft())
+        self._popup_actions_menu(pos)
 
     def apply_updated_entry(self, entry: HistoryEntry) -> None:
         """Cập nhật lại mục lịch sử sau khi xóa bớt một ảnh/file bên trong nhóm."""
@@ -181,19 +164,22 @@ class HistoryBubble(_Bubble):
         self._render()
 
     def _sync_actions_bar(self) -> None:
-        any_btn = self._can_delete() or any(
-            not btn.isHidden()
-            for btn in (
-                self.open_file_button,
-                self.open_button,
-                self.resend_button,
-                self.files_toggle_button,
-                self.receipt_button,
-                self.delete_button,
-            )
-        )
-        self._actions_bar.setVisible(any_btn)
-        self.notify_side_actions_changed()
+        self._on_hover_changed()
+
+    def can_open_folder(self) -> bool:
+        return self._can_open_folder
+
+    def can_open_file(self) -> bool:
+        return self._can_open_file
+
+    def can_resend(self) -> bool:
+        return self._has_existing_source()
+
+    def can_toggle_files(self) -> bool:
+        return self._can_toggle_files
+
+    def can_export_receipt(self) -> bool:
+        return self._can_export_receipt
 
     def folder(self) -> Path | None:
         """Thư mục cha của `saved_path` (để mở), hay None."""
@@ -204,7 +190,7 @@ class HistoryBubble(_Bubble):
         """Thư mục nhận hiện tại: quyết định “Hiện trong thư mục” của đường dẫn UNC (`can_open_saved`)."""
         self._receive_dir = receive_dir
         can_open = can_open_saved(self.entry.saved_path, receive_dir)
-        self.open_button.setVisible(can_open)
+        self._can_open_folder = can_open
         saved = self.entry.saved_path
         if self.key.direction is Direction.RECEIVE:
             can_open_file = (
@@ -227,7 +213,7 @@ class HistoryBubble(_Bubble):
                     src_p = Path(src_raw)
                     self._single_source_file_cache = src_p.is_file() and shell.is_safe_to_open(src_p)
                 can_open_file = self._single_source_file_cache
-        self.open_file_button.setVisible(can_open_file)
+        self._can_open_file = can_open_file
         self._sync_actions_bar()
 
     def set_receipt_available(self, available: bool) -> None:
@@ -236,7 +222,7 @@ class HistoryBubble(_Bubble):
 
     def _update_receipt(self) -> None:
         result = _result_of(self.entry.result)
-        self.receipt_button.setVisible(self._receipt_available and result is TransferResult.DONE)
+        self._can_export_receipt = self._receipt_available and result is TransferResult.DONE
         self._sync_actions_bar()
 
     def _toggle_file_list(self) -> None:
@@ -246,6 +232,16 @@ class HistoryBubble(_Bubble):
         self._files_expanded = not self._files_expanded
         self._update_file_list()
 
+    def _files_toggle_text(self) -> str:
+        t = QCoreApplication.translate
+        if self.entry.file_count == 1:
+            return t("Chat", "Xem chi tiết tệp")
+        return (
+            t("Chat", "Ẩn danh sách")
+            if self._files_expanded
+            else t("Chat", "Xem %n file", None, self.entry.file_count)
+        )
+
     def _update_file_list(self) -> None:
         has_items = (
             bool(self.entry.names)
@@ -254,23 +250,11 @@ class HistoryBubble(_Bubble):
             or bool(self.entry.source_paths)
         )
         can_toggle = self.entry.file_count >= 1 and has_items
-        self.files_toggle_button.setVisible(can_toggle)
+        self._can_toggle_files = can_toggle
         if not can_toggle:
             self.files_list_label.setVisible(False)
             self._sync_actions_bar()
             return
-        t = QCoreApplication.translate
-        if self.entry.file_count == 1:
-            text = t("Chat", "Xem chi tiết tệp")
-        else:
-            text = (
-                t("Chat", "Ẩn danh sách")
-                if self._files_expanded
-                else t("Chat", "Xem %n file", None, self.entry.file_count)
-            )
-        self.files_toggle_button.setText(text)
-        self.files_toggle_button.setAccessibleName(text)
-        self.files_toggle_button.setAccessibleDescription(self.title_label.full_text())
         if self._files_expanded and self.entry.file_count > 1:
             self.files_list_label.setText(_format_file_list(self.entry.names, self.entry.file_count))
         self.files_list_label.setVisible(self._files_expanded and self.entry.file_count > 1)
@@ -310,7 +294,11 @@ class HistoryBubble(_Bubble):
         return paths
 
     def _update_resend(self) -> None:
-        self.resend_button.setVisible(self._has_existing_source())
+        result = _result_of(self.entry.result)
+        show_inline = (
+            result not in (TransferResult.DONE, TransferResult.UNPAIRED) and self._has_existing_source()
+        )
+        self.resend_button.setVisible(show_inline)
         self._sync_actions_bar()
 
     def _on_resend(self) -> None:
@@ -319,19 +307,15 @@ class HistoryBubble(_Bubble):
             self.resend_clicked.emit(paths)
         else:
             self.resend_button.setVisible(False)
+            self._sync_actions_bar()
 
     def focus_buttons(self) -> list[QWidget]:
-        return [
-            b
-            for b in (
-                self.open_file_button,
-                self.open_button,
-                self.resend_button,
-                self.files_toggle_button,
-                self.receipt_button,
-            )
-            if not b.isHidden() and b.isEnabled()
-        ]
+        out: list[QWidget] = []
+        if not self.resend_button.isHidden() and self.resend_button.isEnabled():
+            out.append(self.resend_button)
+        if not self._actions_bar.isHidden() and self.more_button.isEnabled():
+            out.append(self.more_button)
+        return out
 
     def searchable_text(self) -> str:
         return " ".join(
@@ -339,16 +323,44 @@ class HistoryBubble(_Bubble):
         ).casefold()
 
     def _populate_context_menu(self, menu: object) -> None:
-        from PySide6.QtWidgets import QMenu
-
         if not isinstance(menu, QMenu):
             return
-        if not self.open_file_button.isHidden():
-            menu.addAction(self.open_file_button.text(), self.open_file_clicked.emit)
-        if not self.open_button.isHidden():
-            menu.addAction(self.open_button.text(), self.open_clicked.emit)
-        if not self.files_toggle_button.isHidden():
-            menu.addAction(self.files_toggle_button.text(), self._toggle_file_list)
+        t = QCoreApplication.translate
+        tok = theme.tokens_for(self)
+        if self._can_open_file:
+            act = QAction(icons.icon("document", 20, tok.text, tok.text_muted), t("Chat", "Mở file"), menu)
+            act.triggered.connect(self.open_file_clicked.emit)
+            menu.addAction(act)
+        if self._can_open_folder:
+            act = QAction(
+                icons.icon("folder_open", 20, tok.text, tok.text_muted),
+                t("Chat", "Hiện trong thư mục"),
+                menu,
+            )
+            act.triggered.connect(self.open_clicked.emit)
+            menu.addAction(act)
+        if self._can_toggle_files:
+            act = QAction(
+                icons.icon("document", 20, tok.text, tok.text_muted), self._files_toggle_text(), menu
+            )
+            act.triggered.connect(self._toggle_file_list)
+            menu.addAction(act)
+        if self._has_existing_source():
+            act = QAction(
+                icons.icon("arrow_clockwise", 20, tok.text, tok.text_muted),
+                t("Chat", "Gửi lại"),
+                menu,
+            )
+            act.triggered.connect(self._on_resend)
+            menu.addAction(act)
+        if self._can_export_receipt:
+            act = QAction(
+                icons.icon("document_pdf", 20, tok.text, tok.text_muted),
+                t("Chat", "Xuất biên lai…"),
+                menu,
+            )
+            act.triggered.connect(self.export_receipt_clicked.emit)
+            menu.addAction(act)
 
     def _render(self) -> None:
         if not hasattr(self, "entry"):
@@ -390,11 +402,8 @@ class HistoryBubble(_Bubble):
         self.status_label.setText(status)
         self.detail_label.setVisible(False)
         for button, text in (
-            (self.open_file_button, t("Chat", "Mở file")),
-            (self.open_button, t("Chat", "Hiện trong thư mục")),
             (self.resend_button, t("Chat", "Gửi lại")),
-            (self.receipt_button, t("Chat", "Xuất biên lai…")),
-            (self.delete_button, self._delete_label()),
+            (self.more_button, t("Chat", "Thao tác khác")),
         ):
             button.setText(text)
             button.setAccessibleName(text)
@@ -909,24 +918,38 @@ class TextBubble(_Bubble):
             side_row.addWidget(self.copy_button, 0, Qt.AlignmentFlag.AlignVCenter)
             side_row.addWidget(self.delete_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self._actions_bar.setVisible(False)
+        self._hovered = False
+        self._row_hovered = False
         self._menu_open = False
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.set_side_actions(self._actions_bar)
         self._render()
 
+    def _sync_text_side_actions(self) -> None:
+        self.set_side_actions_visible(self._hovered or self._row_hovered or self._menu_open)
+
+    def set_row_hovered(self, hovered: bool) -> None:
+        if self._row_hovered == hovered:
+            return
+        self._row_hovered = hovered
+        self._sync_text_side_actions()
+
     def enterEvent(self, event: object) -> None:
-        self.set_side_actions_visible(True)
+        self._hovered = True
+        self._sync_text_side_actions()
         super().enterEvent(event)
 
     def leaveEvent(self, event: QEvent) -> None:
-        if not self._menu_open:
-            self.set_side_actions_visible(False)
+        self._hovered = False
+        self._sync_text_side_actions()
         super().leaveEvent(event)
 
     def _on_context_menu_closed(self) -> None:
         self._menu_open = False
-        if not self.underMouse():
-            self.set_side_actions_visible(False)
+        self._hovered = self.underMouse()
+        parent = self.parentWidget()
+        self._row_hovered = parent.underMouse() if parent is not None else False
+        self._sync_text_side_actions()
 
     @property
     def text(self) -> str:

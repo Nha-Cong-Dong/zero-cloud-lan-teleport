@@ -150,11 +150,13 @@ def test_history_bubble_persistent_resend_and_drag_paths(qtbot, tmp_path: Path) 
     )
     b = HistoryBubble(entry)
     qtbot.addWidget(b)
-    assert not b.resend_button.isHidden()
+    assert b.resend_button.isHidden()
+    assert b.can_resend()
     assert list(b._drag_paths()) == [src]
     sent: list[list[Path]] = []
     b.resend_clicked.connect(sent.append)
-    b.resend_button.click()
+    [resend_act] = [a for a in b.build_actions_menu().actions() if a.text().replace("&", "") == "Gửi lại"]
+    resend_act.trigger()
     assert sent == [[src]]
 
 
@@ -429,7 +431,8 @@ def test_done_history_bubble_hides_redundant_saved_status(qtbot, tmp_path: Path)
     assert b_in.status_label.text() == "Đã lưu"
     assert b_in.status_label.isHidden()
     assert b_in._status_bar.isHidden()
-    assert not b_in._actions_bar.isHidden()
+    assert b_in._actions_bar.isHidden()
+    assert b_in.can_open_folder()
 
     entry_out = HistoryEntry(
         direction=Direction.SEND,
@@ -448,8 +451,8 @@ def test_done_history_bubble_hides_redundant_saved_status(qtbot, tmp_path: Path)
     qtbot.addWidget(b_out)
     assert b_out.status_label.text() == "Đã gửi"
     assert b_out.status_label.isHidden()
-    assert not b_out.files_toggle_button.isHidden()
-    assert not b_out._actions_bar.isHidden()
+    assert b_out.can_toggle_files()
+    assert b_out._actions_bar.isHidden()
 
 
 def test_text_bubble_long_unbroken_text_has_compact_height_and_footer_copy_button(qtbot) -> None:
@@ -814,8 +817,9 @@ def test_chat_view_delete_photo_file_and_batch_item(qtbot, tmp_path: Path) -> No
     assert b_photos.entry.file_count == 1
     assert b_photos.entry.saved_paths == (str(p2),)
 
-    # Xóa file đơn bằng nút xóa trên bong bóng.
-    b_doc.delete_button.click()
+    # Xóa file đơn qua mục Xóa trong menu ⋯ của bong bóng.
+    [del_act] = [a for a in b_doc.build_actions_menu().actions() if a.text().replace("&", "") == "Xóa file"]
+    del_act.trigger()
     assert (DEV_A, "receive", "a" * 32) in deleted_transfers
     assert len(thread.bubbles()) == 1
 
@@ -1002,8 +1006,8 @@ def test_trash_icon_outermost_and_photo_right_click_zero_jump(qtbot, tmp_path) -
         hlay_out = hb_out._actions_bar.layout()
         hlay_in = hb_in._actions_bar.layout()
         assert hlay_out is not None and hlay_in is not None
-        assert hlay_out.itemAt(0).widget() is hb_out.delete_button
-        assert hlay_in.itemAt(hlay_in.count() - 1).widget() is hb_in.delete_button
+        assert hlay_out.count() == 1 and hlay_out.itemAt(0).widget() is hb_out.more_button
+        assert hlay_in.count() == 1 and hlay_in.itemAt(0).widget() is hb_in.more_button
 
         # Hover rồi chuột phải vào bong bóng ảnh + Qt gửi Leave khi mở QMenu -> không nhảy geometry
         for hb in (hb_out, hb_in):
@@ -1011,7 +1015,7 @@ def test_trash_icon_outermost_and_photo_right_click_zero_jump(qtbot, tmp_path) -
             assert row is not None
             QApplication.sendEvent(hb, QEnterEvent(QPointF(80, 40), QPointF(80, 40), QPointF(80, 40)))
             QApplication.processEvents()
-            assert not hb.delete_button.isHidden()
+            assert not hb._actions_bar.isHidden()
             card_geo = hb._card.geometry()
             card_pos_in_row = hb.mapTo(row, card_geo.topLeft())
 
@@ -1022,8 +1026,8 @@ def test_trash_icon_outermost_and_photo_right_click_zero_jump(qtbot, tmp_path) -
             QApplication.sendEvent(hb, QEvent(QEvent.Type.Leave))
             QApplication.processEvents()
 
-            # Khi menu đang mở, nút xóa không bị giấu vội và thẻ ảnh không dịch chuyển 1 pixel nào
-            assert not hb.delete_button.isHidden()
+            # Khi menu đang mở, nút ⋯ không bị giấu vội và thẻ ảnh không dịch chuyển 1 pixel nào
+            assert not hb._actions_bar.isHidden()
             assert hb._card.size() == card_geo.size()
             assert hb.mapTo(row, hb._card.geometry().topLeft()) == card_pos_in_row
 
@@ -1194,9 +1198,12 @@ def test_sending_video_transfer_bubble_shows_video_thumbnail_and_single_file_det
     view.request_thumbnails_for(k_doc, (design,))
     b_doc = view.row(k_doc)
     assert b_doc is not None
-    assert not b_doc.files_toggle_button.isHidden()
-    assert not b_doc.open_file_button.isHidden()
-    b_doc.files_toggle_button.click()
+    assert b_doc.can_toggle_files()
+    assert b_doc.can_open_file()
+    [detail_act] = [
+        a for a in b_doc.build_actions_menu().actions() if a.text().replace("&", "") == "Xem chi tiết tệp"
+    ]
+    detail_act.trigger()
     dlg = view._group_files_dialog
     assert dlg is not None and dlg.objectName() == "chatGroupFilesDialog"
     rows = [w for w in dlg.findChildren(QFrame) if w.objectName() == "groupFileRow"]

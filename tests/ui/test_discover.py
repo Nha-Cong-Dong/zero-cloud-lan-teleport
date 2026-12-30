@@ -2175,13 +2175,13 @@ def test_rescan_button_and_center_click_emit_and_ping(ui, waves, monkeypatch):
 
     page.rescan_button.click()
     assert rescans == [True]
-    assert played == []
+    assert played == [SoundCue.RADAR_PING]
 
     page.canvas.stop_waves()
     played.clear()
     QTest.mouseClick(page.canvas.center_avatar, Qt.MouseButton.LeftButton)
     assert rescans == [True, True]
-    assert played == []
+    assert played == [SoundCue.RADAR_PING]
     assert page.canvas.wave_running
 
 

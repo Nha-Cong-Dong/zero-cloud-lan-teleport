@@ -1249,10 +1249,13 @@ class WebGuestPage(_WebGuestTimelineMixin, QWidget):
         if event.type() == QEvent.Type.LanguageChange:
             self.retranslate()
         elif event.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange):
-            self._refresh_chrome_styles()
-            self._rebuild_peers_list()
-            self._rebuild_chat_list()
-            self._push_live_appearance()
+            if not self.isVisible():
+                self._theme_dirty = True
+                self._push_live_appearance()
+            elif self._refresh_chrome_styles():
+                self._rebuild_peers_list()
+                self._rebuild_chat_list()
+                self._push_live_appearance()
 
     def _push_live_appearance(self) -> None:
         if self._host is None or not self._session_active:
@@ -1347,6 +1350,11 @@ class WebGuestPage(_WebGuestTimelineMixin, QWidget):
 
     def showEvent(self, event: Any) -> None:
         super().showEvent(event)
+        if getattr(self, "_theme_dirty", False):
+            self._theme_dirty = False
+            if self._refresh_chrome_styles():
+                self._rebuild_peers_list()
+                self._rebuild_chat_list()
         if self._session_active and self._session_expires_mono is not None:
             self._update_countdown_label()
             if not self._countdown_timer.isActive():
@@ -2065,7 +2073,7 @@ class WebGuestPage(_WebGuestTimelineMixin, QWidget):
         now = time.monotonic()
         if now - self._last_text_sound_at >= _TEXT_SOUND_MIN_INTERVAL_S:
             self._last_text_sound_at = now
-            sounds.play(SoundCue.OFFER_INCOMING)
+            sounds.play(SoundCue.MESSAGE_INCOMING)
 
     def _peer_flash_level(self, peer_id: str, now: float | None = None) -> float:
         deadline = self._peer_flash_until.get(peer_id)
@@ -2369,10 +2377,15 @@ class WebGuestPage(_WebGuestTimelineMixin, QWidget):
                 w.setParent(None)
                 w.deleteLater()
 
-    def _refresh_chrome_styles(self) -> None:
+    def _refresh_chrome_styles(self) -> bool:
         tok = theme.tokens_for(self)
         bcol = tok.border.name()
         surface_bg = tok.surface.name()
+        key = (bcol, surface_bg, tok.accent_strong.name())
+        if getattr(self, "_chrome_style_key", None) == key:
+            return False
+        first = getattr(self, "_chrome_style_key", None) is None
+        self._chrome_style_key = key
         self.left_panel.setStyleSheet(
             f"QFrame#webGuestLeftPanel {{ border: none;"
             f" border-right: 1px solid {bcol}; border-radius: 0px; }}"
@@ -2389,16 +2402,18 @@ class WebGuestPage(_WebGuestTimelineMixin, QWidget):
             f"QFrame#webGuestComposer {{ background-color: transparent;"
             f" border: none; border-top: 1px solid {bcol}; border-radius: 0px; }}"
         )
-        self.peers_scroll.setStyleSheet(
-            "QScrollArea#webGuestPeersScroll, QWidget#webGuestPeersBody { background: transparent; }"
-        )
-        self.chat_scroll.setStyleSheet(
-            "QScrollArea#webGuestChatScroll, QWidget#webGuestChatBody { background: transparent; }"
-        )
-        self.scroll_area.setStyleSheet(
-            "QScrollArea#webGuestScroll, QWidget#webGuestBody, QFrame#webGuestSessionCard"
-            " { background: transparent; border: none; }"
-        )
+        if first:
+            self.peers_scroll.setStyleSheet(
+                "QScrollArea#webGuestPeersScroll, QWidget#webGuestPeersBody { background: transparent; }"
+            )
+            self.chat_scroll.setStyleSheet(
+                "QScrollArea#webGuestChatScroll, QWidget#webGuestChatBody { background: transparent; }"
+            )
+            self.scroll_area.setStyleSheet(
+                "QScrollArea#webGuestScroll, QWidget#webGuestBody, QFrame#webGuestSessionCard"
+                " { background: transparent; border: none; }"
+            )
+        return True
 
     def _scroll_chat_to_bottom(self) -> None:
         if not isValid(self) or not isValid(self.chat_scroll):
