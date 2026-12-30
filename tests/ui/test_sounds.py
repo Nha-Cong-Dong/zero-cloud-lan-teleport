@@ -136,10 +136,16 @@ def test_temp_wav_cache_separates_volume_buckets(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="chỉ kiểm tra Win32 waveOut trên Windows")
 def test_windows_waveout_handles_silent_pcm():
+    import ctypes
+
     from teleport.ui import sounds
 
-    # 10 ms PCM im lặng: xác minh winmm waveOut hoạt động không ném RuntimeError
-    assert sounds._play_windows_waveout(b"\x00\x00" * 441) is True
+    # 10 ms PCM im lặng: xác minh winmm waveOut không ném lỗi (CI không có thiết bị âm thanh trả False)
+    result = sounds._play_windows_waveout(b"\x00\x00" * 441)
+    if ctypes.windll.winmm.waveOutGetNumDevs() > 0:
+        assert result is True
+    else:
+        assert result is False
 
 
 def test_appearance_section_sound_controls_and_preview(qtbot, monkeypatch):
