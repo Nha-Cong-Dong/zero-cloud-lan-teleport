@@ -33,7 +33,7 @@ from teleport.core import blocks
 from teleport.core.blocks import BLOCK_SIZE
 from teleport.core.filenames import MAX_NAME_BYTES, OutgoingNameError, prepare_outgoing_name
 from teleport.core.merkle import merkle_root
-from teleport.core.messages import MAX_OFFER_FILES, FileEntry
+from teleport.core.messages import FileEntry
 
 WINDOWS = sys.platform == "win32"
 posix_only = pytest.mark.skipif(WINDOWS, reason="chỉ POSIX")
@@ -224,10 +224,12 @@ def test_s1_zero_paths_is_value_error():
     assert not isinstance(info.value, SourceError)
 
 
-@pytest.mark.slow
-def test_s1_path_count_limit(tmp_path):
-    files = [make_file(tmp_path / f"{i}.bin") for i in range(MAX_OFFER_FILES + 1)]
-    assert len(prepare_sources(files[:MAX_OFFER_FILES])) == MAX_OFFER_FILES
+def test_s1_path_count_limit(tmp_path, monkeypatch):
+    from teleport.app import sources as app_sources
+
+    monkeypatch.setattr(app_sources, "MAX_OFFER_FILES", 20)
+    files = [make_file(tmp_path / f"{i}.bin") for i in range(21)]
+    assert len(prepare_sources(files[:20])) == 20
     with pytest.raises(ValueError) as info:
         prepare_sources(files)
     assert not isinstance(info.value, SourceError)

@@ -11,6 +11,8 @@ import io.github.tungkernel.teleport.core.DeltaMatch
 import io.github.tungkernel.teleport.core.DeltaProbe
 import io.github.tungkernel.teleport.core.Direction
 import io.github.tungkernel.teleport.core.Offer
+import io.github.tungkernel.teleport.core.OfferAssembler
+import io.github.tungkernel.teleport.core.OfferChunk
 import io.github.tungkernel.teleport.core.Reject
 import io.github.tungkernel.teleport.core.Resume
 import io.github.tungkernel.teleport.core.SwarmOffer
@@ -20,6 +22,7 @@ import io.github.tungkernel.teleport.core.TransferResume
 import io.github.tungkernel.teleport.core.TransferStatus
 import io.github.tungkernel.teleport.core.Verified
 import io.github.tungkernel.teleport.core.WireMessage
+import io.github.tungkernel.teleport.core.splitOfferForWire
 import io.github.tungkernel.teleport.net.TeleportConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -82,6 +85,7 @@ class TransferEngine(
         )
 
     private val resumeSequencer = ResumeSequencer()
+    private val offerAssemblers = mutableMapOf<String, OfferAssembler>()
 
     private val receiver =
         TransferReceiver(
@@ -443,7 +447,8 @@ class TransferEngine(
 
     private suspend fun dispatchControlEvent(ev: QueuedControlEvent) {
         when (val msg = ev.message) {
-            is Offer -> handleIncomingOffer(ev.peerDeviceId, ev.peerName, msg)
+            is Offer -> handleIncomingOfferOrChunk(ev.peerDeviceId, ev.peerName, msg)
+            is OfferChunk -> handleIncomingOfferOrChunk(ev.peerDeviceId, ev.peerName, msg)
             is Accept -> applyIncomingAccept(ev.peerDeviceId, msg, helperDeps)
             is Reject -> applyIncomingReject(msg, helperDeps)
             is Resume ->
@@ -519,6 +524,20 @@ class TransferEngine(
         reason: String,
         noteKey: TransferNoteKey,
     ): CleanupResources? = cancelTransferLocked(transfer, reason, noteKey, helperDeps)
+
+    private suspend fun handleIncomingOfferOrChunk(
+        peerDeviceId: String,
+        peerName: String,
+        msg: WireMessage,
+    ) {
+        if (msg is Offer && msg.manifestChunks == null) {
+            handleIncomingOffer(peerDeviceId, peerName, msg)
+            return
+        }
+        val assembler = offerAssemblers.getOrPut(peerDeviceId) { OfferAssembler() }
+        val assembled = runCatching { assembler.feed(msg) }.getOrNull() ?: return
+        handleIncomingOffer(peerDeviceId, peerName, assembled)
+    }
 
     private suspend fun handleIncomingOffer(
         peerDeviceId: String,
@@ -719,16 +738,17 @@ private suspend fun dispatchOutgoingOfferImpl(
     deps.config.wakeGuard.acquire()
     deps.publish()
     try {
-        deps.config.controlLink.sendControl(
-            transfer.state.peerDeviceId,
+        val offer =
             Offer(
                 transferId = transferId,
                 blockSize = Blocks.BLOCK_SIZE,
                 files = entries,
                 delta = deps.config.settingsProvider().deltaSyncEnabled,
                 swarm = transfer.swarmOffer,
-            ),
-        )
+            )
+        for (wireMsg in splitOfferForWire(offer)) {
+            deps.config.controlLink.sendControl(transfer.state.peerDeviceId, wireMsg)
+        }
     } catch (e: CancellationException) {
         cleanupFailedOutgoingTransfer(transfer, transferId, deps)
         throw e

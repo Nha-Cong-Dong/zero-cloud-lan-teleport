@@ -3148,6 +3148,11 @@
     </message>
     <message>
         <location filename="../send_picker.py"/>
+        <source>Bỏ qua thư mục tạm/build (node_modules, .venv, build, __pycache__…)</source>
+        <translation>Skip temporary/build folders (node_modules, .venv, build, __pycache__…)</translation>
+    </message>
+    <message>
+        <location filename="../send_picker.py"/>
         <source>Chưa ghép đôi với máy nào. Hãy ghép đôi một máy rồi gửi lại từ File Explorer.</source>
         <translation>No paired devices yet. Pair a device, then send again from File Explorer.</translation>
     </message>
@@ -3224,6 +3229,16 @@
     </message>
     <message>
         <location filename="../send_picker.py"/>
+        <source>Tùy chọn nâng cao ▸</source>
+        <translation>Advanced options ▸</translation>
+    </message>
+    <message>
+        <location filename="../send_picker.py"/>
+        <source>Tùy chọn nâng cao ▾</source>
+        <translation>Advanced options ▾</translation>
+    </message>
+    <message>
+        <location filename="../send_picker.py"/>
         <source>{name}, trong {folder}</source>
         <translation>{name}, in {folder}</translation>
     </message>
@@ -3231,6 +3246,19 @@
         <location filename="../send_picker.py"/>
         <source>Đang mở một hộp gửi file. Hãy gửi hoặc hủy các file này trước, rồi gửi tiếp từ File Explorer.</source>
         <translation>A send dialog is already open. Send or cancel those files first, then send again from File Explorer.</translation>
+    </message>
+    <message>
+        <location filename="../send_picker.py"/>
+        <source>Đóng gói thành 1 tệp .zip trước khi gửi (tăng tốc khi gửi nhiều tệp nhỏ)</source>
+        <translation>Pack into a single .zip file before sending (faster for many small files)</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../send_picker.py"/>
+        <source>… và %n mục khác</source>
+        <translation>
+            <numerusform>… and %n more item</numerusform>
+            <numerusform>… and %n more items</numerusform>
+        </translation>
     </message>
 </context>
 <context>

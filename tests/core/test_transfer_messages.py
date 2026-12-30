@@ -333,17 +333,20 @@ FILE_INDEX_FIELDS = [
 
 
 def test_valid_file_index_accepted():
+    from teleport.core.messages import MAX_OFFER_FILES
+
     for name, field in FILE_INDEX_FIELDS:
-        for value in [0, 1, 999]:
+        for value in [0, 1, 999, MAX_OFFER_FILES - 1]:
             msg = parse_message(wire(name, **{field: value}))
             assert getattr(msg, field) == value
             assert type(getattr(msg, field)) is int
 
 
 def test_bad_file_index_rejected():
-    # protocol §3.3: `file_index` là số nguyên 0 … 999 (offer có tối đa 1000 file).
+    from teleport.core.messages import MAX_OFFER_FILES
+
     for name, field in FILE_INDEX_FIELDS:
-        for value in [-1, -(2**53), 1000, 2**32, *NOT_INTS]:
+        for value in [-1, -(2**53), MAX_OFFER_FILES, 2**32, *NOT_INTS]:
             assert_rejected(wire(name, **{field: value}))
 
 
@@ -415,14 +418,17 @@ def test_block_size_other_than_one_mib_rejected():
 
 
 def test_file_count_within_limit_accepted():
-    for count in [1, 2, 999, 1000]:
+    for count in [1, 2, 999, 1000, 1500]:
         msg = parse_message(offer_with([file_entry(f"f{i}") for i in range(count)]))
         assert len(msg.files) == count
 
 
-def test_file_count_outside_1_to_1000_rejected():
-    for count in [0, 1001, 5000]:
-        assert_rejected(offer_with([file_entry(f"f{i}") for i in range(count)]))
+def test_file_count_outside_limit_rejected(monkeypatch):
+    from teleport.core import messages
+
+    assert_rejected(offer_with([]))
+    monkeypatch.setattr(messages, "MAX_OFFER_FILES", 20)
+    assert_rejected(offer_with([file_entry(f"f{i}") for i in range(21)]))
 
 
 def test_files_not_a_list_rejected():
@@ -619,12 +625,14 @@ def test_reject_attached_field_for_other_reason_accepted_when_valid():
 
 
 def test_reject_attached_field_for_other_reason_still_validated():
+    from teleport.core.messages import MAX_OFFER_FILES
+
     cases = [
         ("needed", -1),
         ("needed", "5"),
         ("available", 1.0),
         ("max_size", True),
-        ("file_index", 1000),
+        ("file_index", MAX_OFFER_FILES),
         ("file_index", -1),
     ]
     for field, value in cases:
@@ -778,6 +786,7 @@ def test_control_allows_exactly_ping_pong_clipboard_and_transfer_messages():
             {
                 "ping",
                 "pong",
+                "offer_chunk",
                 "clipboard",
                 "delta_probe",
                 "delta_match",

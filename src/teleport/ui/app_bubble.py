@@ -238,7 +238,15 @@ def _on_picker_send(self: GuiApp, device_id: str, paths: object) -> None:
         log.debug("hộp gửi: máy nhận không còn trong danh sách cuộc trò chuyện")
         self.transfers.view.show_notice(send.not_paired_message(self._peer_label(device_id)))
         return
-    self.transfers.request_send(device_id, list(paths))
+    if self.send_picker.last_exclude_junk or self.send_picker.last_zip_bundle:
+        self.transfers.request_send(
+            device_id,
+            list(paths),
+            exclude_project_junk=self.send_picker.last_exclude_junk,
+            zip_bundle=self.send_picker.last_zip_bundle,
+        )
+    else:
+        self.transfers.request_send(device_id, list(paths))
 
 
 def _on_picker_send_many(self: GuiApp, device_ids: object, paths: object) -> None:
@@ -256,7 +264,15 @@ def _on_picker_send_many(self: GuiApp, device_ids: object, paths: object) -> Non
         self.transfers.view.show_notice(send.not_paired_message(self._peer_label(first)))
         return
     self.window.open_conversation(valid_ids[0])
-    self.transfers.request_send_many(valid_ids, list(paths))
+    if self.send_picker.last_exclude_junk or self.send_picker.last_zip_bundle:
+        self.transfers.request_send_many(
+            valid_ids,
+            list(paths),
+            exclude_project_junk=self.send_picker.last_exclude_junk,
+            zip_bundle=self.send_picker.last_zip_bundle,
+        )
+    else:
+        self.transfers.request_send_many(valid_ids, list(paths))
 
 
 def _on_picker_web_guest(self: GuiApp, paths: object) -> None:

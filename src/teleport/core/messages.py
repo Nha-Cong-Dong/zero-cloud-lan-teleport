@@ -25,6 +25,7 @@ hay thông điệp lỗi (mvp N9).
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from dataclasses import MISSING, dataclass, field, fields
@@ -55,7 +56,10 @@ MAX_CERT_PEM_LEN = 8192
 # Số nguyên lớn nhất mà JSON trao đổi an toàn giữa mọi bộ giải mã (số thực 64 bit
 # biểu diễn chính xác). Cận trên của `t` (ping/pong), `seq`/`resume_seq`, `mtime`.
 MAX_SAFE_INTEGER = 2**53 - 1
-MAX_OFFER_FILES = 1000
+MAX_OFFER_FILES = 1_000_000
+OFFER_CHUNK_TARGET_BYTES = 512 * 1024  # mục tiêu mỗi khung `offer` / `offer_chunk` (≤ MAX_MESSAGE_SIZE)
+MAX_OFFER_CHUNKS = 200_000
+MAX_PENDING_CHUNKED_OFFERS = 8
 MAX_FILE_NAME_BYTES = 255  # độ dài tên file trong `offer`, tính bằng byte UTF-8
 MAX_REL_PATH_BYTES = 4096  # độ dài đường dẫn tương đối trong `offer`, tính bằng byte UTF-8
 MAX_DELTA_PROBE = 256  # số khối tối đa trong một message `delta_probe` / `delta_match`
@@ -621,7 +625,11 @@ class SwarmOffer:
 
 @dataclass(frozen=True, slots=True)
 class Offer:
-    """Bên gửi đề nghị gửi 1–1000 file. `files` luôn là tuple `FileEntry` (dict cũng nhận)."""
+    """Bên gửi đề nghị gửi 1–`MAX_OFFER_FILES` file. `files` luôn là tuple `FileEntry` (dict cũng nhận).
+
+    Khi danh sách file vượt cỡ khung điều khiển, bên gửi phát `Offer` đầu mục với `files=()`,
+    `total_files` và `manifest_chunks >= 1`, theo sau là các message `OfferChunk`.
+    """
 
     TYPE: ClassVar[str] = "offer"
 
@@ -630,6 +638,8 @@ class Offer:
     files: tuple[FileEntry, ...]
     delta: bool = False
     swarm: SwarmOffer | None = None
+    total_files: int | None = None
+    manifest_chunks: int | None = None
 
     def __post_init__(self) -> None:
         _validate_transfer_id(self.transfer_id)
@@ -638,10 +648,20 @@ class Offer:
         files: object = self.files
         if not isinstance(files, list | tuple):
             raise MessageError("files phải là một mảng")
-        if not 1 <= len(files) <= MAX_OFFER_FILES:
-            raise MessageError(f"files phải có 1–{MAX_OFFER_FILES} phần tử")
         if type(self.delta) is not bool:
             raise MessageError("delta phải là bool")
+        if self.manifest_chunks is None and self.total_files is None:
+            if not 1 <= len(files) <= MAX_OFFER_FILES:
+                raise MessageError(f"files phải có 1–{MAX_OFFER_FILES} phần tử")
+        else:
+            if self.manifest_chunks is None or self.total_files is None:
+                raise MessageError("total_files và manifest_chunks phải đi cùng nhau")
+            _validate_int(self.total_files, "total_files", 1, MAX_OFFER_FILES)
+            _validate_int(self.manifest_chunks, "manifest_chunks", 1, MAX_OFFER_CHUNKS)
+            if self.manifest_chunks > self.total_files:
+                raise MessageError("manifest_chunks không được lớn hơn total_files")
+            if len(files) != 0:
+                raise MessageError("offer chia mảnh phải có files rỗng")
         entries = tuple(f if isinstance(f, FileEntry) else FileEntry.from_dict(f) for f in files)
         object.__setattr__(self, "files", entries)
         if self.swarm is not None and not isinstance(self.swarm, SwarmOffer):
@@ -649,33 +669,66 @@ class Offer:
 
 
 @dataclass(frozen=True, slots=True)
+class OfferChunk:
+    """Một mảnh danh sách file tiếp nối sau `Offer` chia mảnh (`manifest_chunks >= 1`)."""
+
+    TYPE: ClassVar[str] = "offer_chunk"
+
+    transfer_id: str
+    chunk_index: int
+    files: tuple[FileEntry, ...]
+
+    def __post_init__(self) -> None:
+        _validate_transfer_id(self.transfer_id)
+        _validate_int(self.chunk_index, "chunk_index", 0, MAX_OFFER_CHUNKS - 1)
+        files: object = self.files
+        if not isinstance(files, list | tuple):
+            raise MessageError("files phải là một mảng")
+        if not 1 <= len(files) <= MAX_OFFER_FILES:
+            raise MessageError(f"files phải có 1–{MAX_OFFER_FILES} phần tử")
+        entries = tuple(f if isinstance(f, FileEntry) else FileEntry.from_dict(f) for f in files)
+        object.__setattr__(self, "files", entries)
+
+
+def _validate_index_list(value: object, field_name: str) -> tuple[int, ...]:
+    if not isinstance(value, list | tuple):
+        raise MessageError(f"{field_name} phải là mảng số nguyên")
+    if not value:
+        raise MessageError(f"{field_name} không được rỗng")
+    if len(value) > MAX_OFFER_FILES:
+        raise MessageError(f"{field_name} vượt quá {MAX_OFFER_FILES} phần tử")
+    cleaned: list[int] = []
+    prev = -1
+    for item in value:
+        if type(item) is not int or item < 0 or item >= MAX_OFFER_FILES:
+            raise MessageError(f"phần tử {field_name} phải là số nguyên không âm hợp lệ")
+        if item <= prev:
+            raise MessageError(f"{field_name} phải tăng nghiêm ngặt và không trùng")
+        cleaned.append(item)
+        prev = item
+    return tuple(cleaned)
+
+
+@dataclass(frozen=True, slots=True)
 class Accept:
-    """Bên nhận nhận toàn bộ file trong `offer` (hoặc tập con `file_indices` nếu hỗ trợ `selective-v1`)."""
+    """Bên nhận nhận toàn bộ file trong `offer` (hoặc tập con qua `file_indices` / `excluded_indices`)."""
 
     TYPE: ClassVar[str] = "accept"
 
     transfer_id: str
     file_indices: tuple[int, ...] | None = None
+    excluded_indices: tuple[int, ...] | None = None
 
     def __post_init__(self) -> None:
         _validate_transfer_id(self.transfer_id)
+        if self.file_indices is not None and self.excluded_indices is not None:
+            raise MessageError("không được gửi đồng thời file_indices và excluded_indices")
         if self.file_indices is not None:
-            if not isinstance(self.file_indices, list | tuple):
-                raise MessageError("file_indices phải là mảng số nguyên")
-            if not self.file_indices:
-                raise MessageError("file_indices không được rỗng")
-            if len(self.file_indices) > MAX_OFFER_FILES:
-                raise MessageError(f"file_indices vượt quá {MAX_OFFER_FILES} phần tử")
-            cleaned: list[int] = []
-            prev = -1
-            for item in self.file_indices:
-                if type(item) is not int or item < 0 or item >= MAX_OFFER_FILES:
-                    raise MessageError("phần tử file_indices phải là số nguyên không âm hợp lệ")
-                if item <= prev:
-                    raise MessageError("file_indices phải tăng nghiêm ngặt và không trùng")
-                cleaned.append(item)
-                prev = item
-            object.__setattr__(self, "file_indices", tuple(cleaned))
+            object.__setattr__(self, "file_indices", _validate_index_list(self.file_indices, "file_indices"))
+        if self.excluded_indices is not None:
+            object.__setattr__(
+                self, "excluded_indices", _validate_index_list(self.excluded_indices, "excluded_indices")
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1168,6 +1221,7 @@ Message = (
     | DataStreamOpen
     | SwarmDataOpen
     | Offer
+    | OfferChunk
     | Accept
     | Reject
     | Resume
@@ -1206,6 +1260,7 @@ _MESSAGE_TYPES: dict[str, type[Message]] = {
         DataStreamOpen,
         SwarmDataOpen,
         Offer,
+        OfferChunk,
         Accept,
         Reject,
         Resume,
@@ -1322,6 +1377,7 @@ _ALLOWED_TYPES: dict[ConnectionKind, frozenset[str]] = {
             Ping,
             Pong,
             Offer,
+            OfferChunk,
             Accept,
             Reject,
             Resume,
@@ -1381,3 +1437,143 @@ def check_message_kind(kind: ConnectionKind | str, msg: Message) -> None:
     kind = ConnectionKind(kind)
     if msg.TYPE not in _ALLOWED_TYPES[kind]:
         raise WrongConnectionKind(f"{msg.TYPE} không hợp lệ trên kết nối {kind.value}")
+
+
+# ---- Chia mảnh & lắp ráp Offer lớn (sans-IO) -----------------------------------------------
+
+_OFFER_CHUNK_OVERHEAD = 160  # dự phòng byte vỏ JSON cho `offer_chunk`
+
+
+def _estimate_entry_json_bytes(entry: FileEntry) -> int:
+    """Ước lượng cận trên kích thước JSON UTF-8 của một `FileEntry` mà không gọi `json.dumps`."""
+    # Khung `{"name":"","size":,"mtime":}` (28 byte) + tối đa 16 chữ số size + 16 chữ số mtime <= 64 byte.
+    name = entry.name
+    n_bytes = len(name) if name.isascii() else len(name.encode("utf-8"))
+    if '"' in name or "\\" in name:
+        n_bytes += name.count('"') + name.count("\\")
+    total = 64 + n_bytes
+    if entry.rel_path:
+        rel = entry.rel_path
+        r_bytes = len(rel) if rel.isascii() else len(rel.encode("utf-8"))
+        if '"' in rel or "\\" in rel:
+            r_bytes += rel.count('"') + rel.count("\\")
+        total += 16 + r_bytes
+    if entry.is_dir:
+        total += 14
+    return total
+
+
+def split_offer_for_wire(
+    offer: Offer,
+    *,
+    max_frame_bytes: int = OFFER_CHUNK_TARGET_BYTES,
+) -> tuple[Offer | OfferChunk, ...]:
+    """Đóng gói `Offer` vừa khung điều khiển: trả `(offer,)` nếu gọn, ngược lại tách thành `OfferChunk`."""
+    if offer.manifest_chunks is not None:
+        return (offer,)
+    if max_frame_bytes < 1024:
+        raise ValueError("max_frame_bytes quá nhỏ")
+    # Ước lượng cận trên cực nhanh O(N) bằng độ dài UTF-8, không chạy json.dumps cho từng mục.
+    entry_sizes = [_estimate_entry_json_bytes(e) for e in offer.files]
+    estimated_total = _OFFER_CHUNK_OVERHEAD + sum(entry_sizes) + max(0, len(entry_sizes) - 1)
+    if estimated_total <= max_frame_bytes:
+        if offer.swarm is None:
+            return (offer,)
+        full_bytes = len(
+            json.dumps(to_dict(offer), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
+        if full_bytes <= max_frame_bytes:
+            return (offer,)
+
+    chunks: list[OfferChunk] = []
+    batch: list[FileEntry] = []
+    batch_bytes = _OFFER_CHUNK_OVERHEAD
+    for entry, size in zip(offer.files, entry_sizes, strict=True):
+        added = size + (1 if batch else 0)
+        if batch and batch_bytes + added > max_frame_bytes:
+            chunks.append(OfferChunk(offer.transfer_id, len(chunks), tuple(batch)))
+            batch = [entry]
+            batch_bytes = _OFFER_CHUNK_OVERHEAD + size
+        else:
+            batch.append(entry)
+            batch_bytes += added
+    if batch:
+        chunks.append(OfferChunk(offer.transfer_id, len(chunks), tuple(batch)))
+
+    header = Offer(
+        offer.transfer_id,
+        offer.block_size,
+        (),
+        delta=offer.delta,
+        swarm=offer.swarm,
+        total_files=len(offer.files),
+        manifest_chunks=len(chunks),
+    )
+    return (header, *chunks)
+
+
+@dataclass(slots=True)
+class _PendingChunkedOffer:
+    header: Offer
+    expected_files: int
+    expected_chunks: int
+    next_chunk: int = 0
+    files: list[FileEntry] = field(default_factory=list)
+
+
+class OfferAssembler:
+    """Lắp ráp `Offer` chia mảnh trên một kết nối điều khiển (sans-IO)."""
+
+    def __init__(self, *, max_pending: int = MAX_PENDING_CHUNKED_OFFERS) -> None:
+        self._max_pending = max(1, int(max_pending))
+        self._pending: dict[str, _PendingChunkedOffer] = {}
+
+    def clear(self) -> None:
+        self._pending.clear()
+
+    def feed(self, msg: Offer | OfferChunk) -> Offer | None:
+        """Nhận `Offer` hoặc `OfferChunk`; trả `Offer` hoàn chỉnh khi đủ mảnh, ngược lại `None`."""
+        if isinstance(msg, Offer):
+            if msg.manifest_chunks is None:
+                return msg
+            assert msg.total_files is not None
+            tid = msg.transfer_id
+            if tid in self._pending:
+                self._pending.pop(tid, None)
+                raise MessageError(f"trùng offer chia mảnh cho {tid}")
+            if len(self._pending) >= self._max_pending:
+                raise MessageError("quá nhiều offer chia mảnh đang chờ lắp ráp")
+            self._pending[tid] = _PendingChunkedOffer(
+                header=msg,
+                expected_files=msg.total_files,
+                expected_chunks=msg.manifest_chunks,
+            )
+            return None
+
+        tid = msg.transfer_id
+        state = self._pending.get(tid)
+        if state is None:
+            raise MessageError(f"nhận offer_chunk cho lượt không tồn tại: {tid}")
+        if msg.chunk_index != state.next_chunk:
+            self._pending.pop(tid, None)
+            raise MessageError(f"thứ tự offer_chunk sai: mong đợi {state.next_chunk}, nhận {msg.chunk_index}")
+        if len(state.files) + len(msg.files) > state.expected_files:
+            self._pending.pop(tid, None)
+            raise MessageError("tổng số file trong offer_chunk vượt quá total_files")
+        state.files.extend(msg.files)
+        state.next_chunk += 1
+        if state.next_chunk < state.expected_chunks:
+            return None
+        self._pending.pop(tid, None)
+        if len(state.files) != state.expected_files:
+            raise MessageError(
+                f"số file lắp ráp ({len(state.files)}) không khớp total_files ({state.expected_files})"
+            )
+        hdr = state.header
+        return Offer(
+            hdr.transfer_id,
+            hdr.block_size,
+            tuple(state.files),
+            delta=hdr.delta,
+            swarm=hdr.swarm,
+        )

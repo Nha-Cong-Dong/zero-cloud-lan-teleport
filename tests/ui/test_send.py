@@ -152,19 +152,23 @@ def test_selection_error_distinct_files_is_none(send, tmp_path):
     assert send.selection_error(paths) is None
 
 
-def test_selection_error_exactly_max_files_is_none(send, tmp_path):
-    from teleport.core.messages import MAX_OFFER_FILES
+def test_selection_error_exactly_max_files_is_none(send, tmp_path, monkeypatch):
+    from teleport.core import messages
 
-    paths = [tmp_path / f"f{i}.bin" for i in range(MAX_OFFER_FILES)]
+    monkeypatch.setattr(messages, "MAX_OFFER_FILES", 25)
+    monkeypatch.setattr(send, "MAX_OFFER_FILES", 25, raising=False)
+    paths = [tmp_path / f"f{i}.bin" for i in range(25)]
     assert send.selection_error(paths) is None
 
 
-def test_selection_error_one_over_max_files(send, tmp_path):
-    from teleport.core.messages import MAX_OFFER_FILES
+def test_selection_error_one_over_max_files(send, tmp_path, monkeypatch):
+    from teleport.core import messages
 
-    paths = [tmp_path / f"f{i}.bin" for i in range(MAX_OFFER_FILES + 1)]
-    assert send.selection_error(paths) == fill(TOO_MANY, n=str(MAX_OFFER_FILES))
-    assert MAX_OFFER_FILES == 1000  # câu mvp mục 8 viết “1000”
+    assert messages.MAX_OFFER_FILES == 1_000_000
+    monkeypatch.setattr(messages, "MAX_OFFER_FILES", 25)
+    monkeypatch.setattr(send, "MAX_OFFER_FILES", 25, raising=False)
+    paths = [tmp_path / f"f{i}.bin" for i in range(26)]
+    assert send.selection_error(paths) == fill(TOO_MANY, n="25")
 
 
 def test_selection_error_reads_limit_at_call_time(send, tmp_path, monkeypatch):
@@ -200,22 +204,28 @@ def test_selection_error_case_differs_is_distinct_on_posix(send):
     assert send.selection_error([Path("/data/Video.mp4"), Path("/data/video.mp4")]) is None
 
 
-def test_selection_error_counts_before_duplicates(send, tmp_path):
+def test_selection_error_counts_before_duplicates(send, tmp_path, monkeypatch):
     """Quá số file VÀ có trùng → câu quá số file (đếm xét trước)."""
-    from teleport.core.messages import MAX_OFFER_FILES
+    from teleport.core import messages
 
-    paths = [tmp_path / "a.txt"] * (MAX_OFFER_FILES + 1)
-    assert send.selection_error(paths) == fill(TOO_MANY, n=str(MAX_OFFER_FILES))
+    monkeypatch.setattr(messages, "MAX_OFFER_FILES", 25)
+    monkeypatch.setattr(send, "MAX_OFFER_FILES", 25, raising=False)
+    paths = [tmp_path / "a.txt"] * 26
+    assert send.selection_error(paths) == fill(TOO_MANY, n="25")
 
 
 def test_selection_error_does_not_touch_disk(send, tmp_path, no_disk, monkeypatch):
+    from teleport.core import messages
+
     monkeypatch.chdir(tmp_path)
-    many = [tmp_path / f"f{i}.bin" for i in range(1001)]
+    monkeypatch.setattr(messages, "MAX_OFFER_FILES", 25)
+    monkeypatch.setattr(send, "MAX_OFFER_FILES", 25, raising=False)
+    many = [tmp_path / f"f{i}.bin" for i in range(26)]
     dup = [Path("a.txt"), tmp_path / "a.txt"]
     ok = [tmp_path / "x" / "a.txt", tmp_path / "b.txt"]
     with no_disk():
         results = (send.selection_error(many), send.selection_error(dup), send.selection_error(ok))
-    assert results == (fill(TOO_MANY, n="1000"), DUPLICATE, None)
+    assert results == (fill(TOO_MANY, n="25"), DUPLICATE, None)
 
 
 # =================================================================================================

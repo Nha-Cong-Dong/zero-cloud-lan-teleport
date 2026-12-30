@@ -112,13 +112,12 @@ def dropped(*reasons: str):
 
 
 def test_constants_match_spec(ipc):
-    from teleport.core.messages import MAX_OFFER_FILES
 
     assert ipc.SHOW_COMMAND == b"show\n"
     assert ipc.SEND_HEADER == b"send\n"
     assert ipc.HEADER_MAX_BYTES == 16
     assert ipc.MAX_BYTES == 131_072
-    assert ipc.SEND_MAX_FILES == MAX_OFFER_FILES
+    assert ipc.SEND_MAX_FILES == 1000
     assert ipc.PATH_MAX_BYTES == 4096
 
 

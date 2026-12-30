@@ -1227,6 +1227,7 @@ CONTROL_TYPES = frozenset(
         "ping",
         "pong",
         "offer",
+        "offer_chunk",
         "accept",
         "reject",
         "resume",

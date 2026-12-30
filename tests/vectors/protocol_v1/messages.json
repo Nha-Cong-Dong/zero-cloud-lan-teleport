@@ -385,6 +385,24 @@
     {
       "connection_kind": "control",
       "dict": {
+        "chunk_index": 0,
+        "files": [
+          {
+            "mtime": 1700000000000,
+            "name": "readme.txt",
+            "size": 12
+          }
+        ],
+        "transfer_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "type": "offer_chunk"
+      },
+      "name": "offer_chunk",
+      "type": "offer_chunk",
+      "wire_hex": "000000977b2274797065223a226f666665725f6368756e6b222c227472616e736665725f6964223a226131623263336434653566363037313832393361346235633664376538663930222c226368756e6b5f696e646578223a302c2266696c6573223a5b7b226e616d65223a22726561646d652e747874222c2273697a65223a31322c226d74696d65223a313730303030303030303030307d5d7d"
+    },
+    {
+      "connection_kind": "control",
+      "dict": {
         "transfer_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
         "type": "accept"
       },

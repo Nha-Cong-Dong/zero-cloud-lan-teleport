@@ -1322,14 +1322,17 @@ def test_bad_address_exits_2(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("json_mode", [False, True], ids=["text", "json"])
-def test_too_many_files_exits_2(tmp_path, capsys, json_mode):
-    from teleport.core.messages import MAX_OFFER_FILES
+def test_too_many_files_exits_2(tmp_path, capsys, json_mode, monkeypatch):
+    from teleport.cli import send as cli_send
+    from teleport.core import messages
 
-    files = [str(tmp_path / f"f{i}.bin") for i in range(MAX_OFFER_FILES + 1)]
+    monkeypatch.setattr(messages, "MAX_OFFER_FILES", 25)
+    monkeypatch.setattr(cli_send, "MAX_OFFER_FILES", 25)
+    files = [str(tmp_path / f"f{i}.bin") for i in range(26)]
     argv = ["--config-dir", str(tmp_path / "cfg"), "send", *files, "--to", RECEIVER]
     assert run_main([*argv, *(["--json"] if json_mode else [])]) == 2
     captured = capsys.readouterr()
-    text = B3.format(n=MAX_OFFER_FILES)
+    text = B3.format(n=25)
     if json_mode:
         [ev] = json_lines(captured.out)
         assert (ev["error"], ev["message"]) == ("too_many_files", text)

@@ -92,7 +92,7 @@ COMPACT_SLACK = 64 * 1024  # gộp khi `.state` dài hơn 2 × kích thước g�
 # việc dựng `.state` toàn tên để bắt bộ đọc chạy bộ làm sạch tên hàng triệu lần.
 MAX_NAME_RECORDS = 1024
 
-MAX_TRANSFER_RECORD = 2 * 1024 * 1024  # trần `transfer.json`, byte
+MAX_TRANSFER_RECORD = 128 * 1024 * 1024  # trần `transfer.json`, byte (đủ cho lượt tới 1 000 000 file)
 MAX_TOMBSTONE_FILE = 8 * 1024 * 1024  # trần `tombstones.json`, byte
 RECORD_VERSION = 1  # `version` của `transfer.json` và `tombstones.json`
 
@@ -1222,8 +1222,10 @@ def encode_transfer_record(record: TransferRecord) -> bytes:
     }
     if record.offer.swarm is not None:
         obj["swarm"] = record.offer.swarm.to_dict()
-    data = (json.dumps(obj, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    # Không xảy ra với `offer` hợp lệ (1000 tên dài nhất cỡ 0,6 MiB), nhưng bộ đọc từ chối file quá trần.
+    if len(record.offer.files) > 500:
+        data = (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    else:
+        data = (json.dumps(obj, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     if len(data) > MAX_TRANSFER_RECORD:
         raise StateError(f"transfer.json dài quá {MAX_TRANSFER_RECORD} byte")
     return data

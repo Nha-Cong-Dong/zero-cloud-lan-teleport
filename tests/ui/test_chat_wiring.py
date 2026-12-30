@@ -444,12 +444,10 @@ def test_w2_sources_capped_at_256_entries(env, monkeypatch):
 
 
 def test_w2_sources_capped_at_4096_paths(env):
-    from teleport.core.messages import MAX_OFFER_FILES
-
     env.model.reset([dview()])
     n = 5
     for i in range(n):
-        ps = paths(env, MAX_OFFER_FILES, tag=f"lo{i}")
+        ps = paths(env, 1000, tag=f"lo{i}")
         env.ctl.request_send(PEER_ID, ps)
         k = tkey("send", 20_000 + i)
         env.ctl.on_transfer(changed(k, "transferring"))

@@ -1541,8 +1541,6 @@ async def test_ac26_send_errors_raise_before_anything_is_sent(T, transfer_nodes,
     with pytest.raises(ValueError):
         await tm.send(A.id, [])
     with pytest.raises(ValueError):
-        await tm.send(A.id, [net.src / f"x{i}" for i in range(1001)])
-    with pytest.raises(ValueError):
         await tm.send(A.id, [f, f])
     with pytest.raises(ValueError):
         await tm.send(A.id, [f, str(f)])

@@ -276,6 +276,8 @@ data class Offer(
     val files: List<FileEntry>,
     val delta: Boolean = false,
     val swarm: SwarmOffer? = null,
+    val totalFiles: Int? = null,
+    val manifestChunks: Int? = null,
 ) : WireMessage {
     override val type: String = TYPE
 
@@ -284,8 +286,23 @@ data class Offer(
         if (blockSize != Blocks.BLOCK_SIZE) {
             throw MessageError("block_size phải là ${Blocks.BLOCK_SIZE}")
         }
-        if (files.size !in 1..MessageRules.MAX_OFFER_FILES) {
-            throw MessageError("files phải có 1..${MessageRules.MAX_OFFER_FILES} phần tử")
+        if (manifestChunks == null && totalFiles == null) {
+            if (files.size !in 1..MessageRules.MAX_OFFER_FILES) {
+                throw MessageError("files phải có 1..${MessageRules.MAX_OFFER_FILES} phần tử")
+            }
+        } else {
+            if (manifestChunks == null || totalFiles == null) {
+                throw MessageError("total_files và manifest_chunks phải đi cùng nhau")
+            }
+            if (totalFiles !in 1..MessageRules.MAX_OFFER_FILES) {
+                throw MessageError("total_files phải trong 1..${MessageRules.MAX_OFFER_FILES}")
+            }
+            if (manifestChunks !in 1..MessageRules.MAX_OFFER_CHUNKS || manifestChunks > totalFiles) {
+                throw MessageError("manifest_chunks không hợp lệ")
+            }
+            if (files.isNotEmpty()) {
+                throw MessageError("offer chia mảnh phải có files rỗng")
+            }
         }
     }
 
@@ -294,33 +311,69 @@ data class Offer(
     }
 }
 
-data class Accept(
+data class OfferChunk(
     val transferId: String,
-    val fileIndices: List<Int>? = null,
+    val chunkIndex: Int,
+    val files: List<FileEntry>,
 ) : WireMessage {
     override val type: String = TYPE
 
     init {
         MessageRules.validateTransferId(transferId)
+        if (chunkIndex !in 0 until MessageRules.MAX_OFFER_CHUNKS) {
+            throw MessageError("chunk_index phải trong 0..${MessageRules.MAX_OFFER_CHUNKS - 1}")
+        }
+        if (files.size !in 1..MessageRules.MAX_OFFER_FILES) {
+            throw MessageError("files phải có 1..${MessageRules.MAX_OFFER_FILES} phần tử")
+        }
+    }
+
+    companion object {
+        const val TYPE: String = "offer_chunk"
+    }
+}
+
+data class Accept(
+    val transferId: String,
+    val fileIndices: List<Int>? = null,
+    val excludedIndices: List<Int>? = null,
+) : WireMessage {
+    override val type: String = TYPE
+
+    init {
+        MessageRules.validateTransferId(transferId)
+        if (fileIndices != null && excludedIndices != null) {
+            throw MessageError("không được gửi đồng thời file_indices và excluded_indices")
+        }
         if (fileIndices != null) {
-            if (fileIndices.isEmpty()) {
-                throw MessageError("file_indices không được rỗng")
-            }
-            if (fileIndices.size > MessageRules.MAX_OFFER_FILES) {
-                throw MessageError("file_indices vượt quá ${MessageRules.MAX_OFFER_FILES} phần tử")
-            }
-            var prev = -1
-            for (idx in fileIndices) {
-                if (idx < 0 || idx >= MessageRules.MAX_OFFER_FILES || idx <= prev) {
-                    throw MessageError("file_indices phải tăng nghiêm ngặt và hợp lệ")
-                }
-                prev = idx
-            }
+            validateIndexList(fileIndices, "file_indices")
+        }
+        if (excludedIndices != null) {
+            validateIndexList(excludedIndices, "excluded_indices")
         }
     }
 
     companion object {
         const val TYPE: String = "accept"
+
+        private fun validateIndexList(
+            indices: List<Int>,
+            field: String,
+        ) {
+            if (indices.isEmpty()) {
+                throw MessageError("$field không được rỗng")
+            }
+            if (indices.size > MessageRules.MAX_OFFER_FILES) {
+                throw MessageError("$field vượt quá ${MessageRules.MAX_OFFER_FILES} phần tử")
+            }
+            var prev = -1
+            for (idx in indices) {
+                if (idx < 0 || idx >= MessageRules.MAX_OFFER_FILES || idx <= prev) {
+                    throw MessageError("$field phải tăng nghiêm ngặt và hợp lệ")
+                }
+                prev = idx
+            }
+        }
     }
 }
 
@@ -843,6 +896,7 @@ object Messages {
             Ping.TYPE,
             Pong.TYPE,
             Offer.TYPE,
+            OfferChunk.TYPE,
             Accept.TYPE,
             Reject.TYPE,
             Resume.TYPE,
@@ -963,25 +1017,29 @@ object Messages {
                 )
             },
             Offer.TYPE to ::parseOffer,
+            OfferChunk.TYPE to ::parseOfferChunk,
             Accept.TYPE to { obj ->
-                val indicesEl = MessageRules.optionalField(obj, "file_indices", Accept.TYPE)
-                val fileIndices =
-                    if (indicesEl == null) {
+                val parseIndices: (String) -> List<Int>? = { field ->
+                    val el = MessageRules.optionalField(obj, field, Accept.TYPE)
+                    if (el == null) {
                         null
                     } else {
-                        val arr =
-                            indicesEl as? JsonArray
-                                ?: throw MessageError("file_indices phải là mảng số nguyên")
-                        arr.map { el ->
+                        val arr = el as? JsonArray ?: throw MessageError("$field phải là mảng số nguyên")
+                        arr.map { item ->
                             MessageRules.requireIntInRange(
-                                el,
-                                "file_indices",
+                                item,
+                                field,
                                 0L,
                                 (MessageRules.MAX_OFFER_FILES - 1).toLong(),
                             ).toInt()
                         }
                     }
-                Accept(reqString(obj, "transfer_id", Accept.TYPE), fileIndices)
+                }
+                Accept(
+                    reqString(obj, "transfer_id", Accept.TYPE),
+                    parseIndices("file_indices"),
+                    parseIndices("excluded_indices"),
+                )
             },
             Reject.TYPE to ::parseReject,
             Resume.TYPE to { obj ->
@@ -1125,12 +1183,42 @@ object Messages {
         val delta = if (deltaEl == null) false else MessageRules.requireBoolean(deltaEl, "delta")
         val swarmEl = MessageRules.optionalField(obj, "swarm", Offer.TYPE)
         val swarm = if (swarmEl == null) null else parseSwarmOffer(swarmEl)
+        val totalFilesEl = MessageRules.optionalField(obj, "total_files", Offer.TYPE)
+        val totalFiles =
+            totalFilesEl?.let {
+                MessageRules.requireIntInRange(it, "total_files", 1L, MessageRules.MAX_OFFER_FILES.toLong()).toInt()
+            }
+        val manifestChunksEl = MessageRules.optionalField(obj, "manifest_chunks", Offer.TYPE)
+        val manifestChunks =
+            manifestChunksEl?.let {
+                MessageRules.requireIntInRange(
+                    it,
+                    "manifest_chunks",
+                    1L,
+                    MessageRules.MAX_OFFER_CHUNKS.toLong(),
+                ).toInt()
+            }
         return Offer(
             transferId = reqString(obj, "transfer_id", Offer.TYPE),
             blockSize = reqInt(obj, "block_size", Offer.TYPE, 1, Int.MAX_VALUE),
             files = entries,
             delta = delta,
             swarm = swarm,
+            totalFiles = totalFiles,
+            manifestChunks = manifestChunks,
+        )
+    }
+
+    private fun parseOfferChunk(obj: JsonObject): OfferChunk {
+        val filesArr =
+            MessageRules.requireArray(
+                MessageRules.requireNonNullField(obj, "files", OfferChunk.TYPE),
+                "files",
+            )
+        return OfferChunk(
+            transferId = reqString(obj, "transfer_id", OfferChunk.TYPE),
+            chunkIndex = reqInt(obj, "chunk_index", OfferChunk.TYPE, 0, MessageRules.MAX_OFFER_CHUNKS - 1),
+            files = filesArr.map { parseFileEntry(it) },
         )
     }
 
@@ -1293,7 +1381,7 @@ object Messages {
             -> appendSessionOrChatFields(msg)
             is DataOpen, is DataStreamOpen, is DeltaProbe, is DeltaMatch,
             -> appendDataOrDeltaFields(msg)
-            is Offer, is Accept, is Reject, is Resume, is Complete,
+            is Offer, is OfferChunk, is Accept, is Reject, is Resume, is Complete,
             is Verified, is Cancel, is TransferPause, is TransferResume,
             -> appendTransferFields(msg)
             is SwarmDataOpen, is SwarmJoin, is SwarmLeave, is SwarmHashes, is SwarmState, is SwarmHave,
@@ -1346,12 +1434,8 @@ private fun JsonObjectBuilder.appendDataOrDeltaFields(msg: WireMessage) {
 private fun JsonObjectBuilder.appendTransferFields(msg: WireMessage) {
     when (msg) {
         is Offer -> appendOffer(msg)
-        is Accept -> {
-            put("transfer_id", msg.transferId)
-            msg.fileIndices?.let { indices ->
-                put("file_indices", JsonArray(indices.map { JsonPrimitive(it) }))
-            }
-        }
+        is OfferChunk -> appendOfferChunk(msg)
+        is Accept -> appendAccept(msg)
         is Reject -> appendReject(msg)
         is Resume -> appendResume(msg)
         is Complete -> {
@@ -1370,6 +1454,22 @@ private fun JsonObjectBuilder.appendTransferFields(msg: WireMessage) {
         is TransferPause -> put("transfer_id", msg.transferId)
         is TransferResume -> put("transfer_id", msg.transferId)
         else -> Unit
+    }
+}
+
+private fun JsonObjectBuilder.appendOfferChunk(msg: OfferChunk) {
+    put("transfer_id", msg.transferId)
+    put("chunk_index", msg.chunkIndex)
+    put("files", buildJsonArray { msg.files.forEach { add(it.toJsonObject()) } })
+}
+
+private fun JsonObjectBuilder.appendAccept(msg: Accept) {
+    put("transfer_id", msg.transferId)
+    msg.fileIndices?.let { indices ->
+        put("file_indices", JsonArray(indices.map { JsonPrimitive(it) }))
+    }
+    msg.excludedIndices?.let { indices ->
+        put("excluded_indices", JsonArray(indices.map { JsonPrimitive(it) }))
     }
 }
 
@@ -1435,6 +1535,8 @@ private fun JsonObjectBuilder.appendOffer(msg: Offer) {
         put("delta", true)
     }
     msg.swarm?.let { put("swarm", it.toJsonObject()) }
+    msg.totalFiles?.let { put("total_files", it) }
+    msg.manifestChunks?.let { put("manifest_chunks", it) }
 }
 
 private fun JsonObjectBuilder.appendReject(msg: Reject) {

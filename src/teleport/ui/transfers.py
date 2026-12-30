@@ -622,7 +622,14 @@ class TransfersController(QObject):
 
     # ---- Gửi ---------------------------------------------------------------------------------
 
-    def request_send_many(self, device_ids: Sequence[str], paths: Sequence[Path]) -> None:
+    def request_send_many(
+        self,
+        device_ids: Sequence[str],
+        paths: Sequence[Path],
+        *,
+        exclude_project_junk: bool = False,
+        zip_bundle: bool = False,
+    ) -> None:
         """Gửi `paths` tới nhiều thiết bị tin cậy cùng lúc (hỗ trợ Chuyền tay nội bộ)."""
         paths = list(paths)
         if not paths:
@@ -654,19 +661,44 @@ class TransfersController(QObject):
             return
         if len(ready_ids) == 1:
             did = ready_ids[0]
-            self._submit_send(did, paths, self._peer(did, model.device(did)))
+            self._submit_send(
+                did,
+                paths,
+                self._peer(did, model.device(did)),
+                exclude_project_junk=exclude_project_junk,
+                zip_bundle=zip_bundle,
+            )
             return
         host = self._host
         if host is None:
             return
         tokens = [self.view.add_pending(did, paths) for did in ready_ids]
         first_peer = self._peer(ready_ids[0], model.device(ready_ids[0]))
-        host.submit(
-            lambda node: node.transfers.send_group(ready_ids, paths, allow_dirs=True),
-            functools.partial(self._on_send_many_done, host, first_peer, tuple(paths), tokens),
-        )
+        if exclude_project_junk or zip_bundle:
+            host.submit(
+                lambda node: node.transfers.send_group(
+                    ready_ids,
+                    paths,
+                    allow_dirs=True,
+                    exclude_project_junk=exclude_project_junk,
+                    zip_bundle=zip_bundle,
+                ),
+                functools.partial(self._on_send_many_done, host, first_peer, tuple(paths), tokens),
+            )
+        else:
+            host.submit(
+                lambda node: node.transfers.send_group(ready_ids, paths, allow_dirs=True),
+                functools.partial(self._on_send_many_done, host, first_peer, tuple(paths), tokens),
+            )
 
-    def request_send(self, device_id: str, paths: Sequence[Path]) -> None:
+    def request_send(
+        self,
+        device_id: str,
+        paths: Sequence[Path],
+        *,
+        exclude_project_junk: bool = False,
+        zip_bundle: bool = False,
+    ) -> None:
         """Gửi `paths` tới `device_id` (kéo thả, “Gửi file…”). Không chạm đĩa trên thread Qt."""
         paths = list(paths)
         if not paths:
@@ -699,7 +731,13 @@ class TransfersController(QObject):
             if blocked is not None:
                 self._show_blocked(blocked, failure, device_id, view)
                 return
-        self._submit_send(device_id, paths, peer)
+        self._submit_send(
+            device_id,
+            paths,
+            peer,
+            exclude_project_junk=exclude_project_junk,
+            zip_bundle=zip_bundle,
+        )
 
     def on_pairing_finished(self, peer_device_id: str | None, paired: bool) -> None:
         """Kết quả ghép đôi (luồng ghép đôi gọi): khớp việc “ghép rồi gửi” đang chờ theo `peer_device_id`.
@@ -1035,15 +1073,35 @@ class TransfersController(QObject):
         """Nút “Hủy ghép đôi”: qua `conversations.unpair_requested` (luồng ghép đôi hỏi xác nhận)."""
         self._window.conversations.unpair_requested.emit(device_id)
 
-    def _submit_send(self, device_id: str, paths: list[Path], peer: str) -> None:
+    def _submit_send(
+        self,
+        device_id: str,
+        paths: list[Path],
+        peer: str,
+        *,
+        exclude_project_junk: bool = False,
+        zip_bundle: bool = False,
+    ) -> None:
         host = self._host
         if host is None:
             return
         token = self.view.add_pending(device_id, paths)  # “Đang chuẩn bị…” tới khi `send` trả về
-        host.submit(
-            lambda node: node.transfers.send(device_id, paths, allow_dirs=True),
-            functools.partial(self._on_send_done, host, peer, tuple(paths), token),
-        )
+        if exclude_project_junk or zip_bundle:
+            host.submit(
+                lambda node: node.transfers.send(
+                    device_id,
+                    paths,
+                    allow_dirs=True,
+                    exclude_project_junk=exclude_project_junk,
+                    zip_bundle=zip_bundle,
+                ),
+                functools.partial(self._on_send_done, host, peer, tuple(paths), token),
+            )
+        else:
+            host.submit(
+                lambda node: node.transfers.send(device_id, paths, allow_dirs=True),
+                functools.partial(self._on_send_done, host, peer, tuple(paths), token),
+            )
 
     def _on_send_done(
         self, host: NodeHost, peer: str, paths: tuple[Path, ...], token: int, result: object

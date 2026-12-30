@@ -1564,7 +1564,7 @@ def _decode_record(obj: Any, dir_name: str = TID) -> Any:
 
 def test_transfer_record_limits():
 
-    assert rs.MAX_TRANSFER_RECORD == 2 * 1024 * 1024
+    assert rs.MAX_TRANSFER_RECORD == 128 * 1024 * 1024
 
     assert rs.MAX_TOMBSTONE_FILE == 8 * 1024 * 1024
 
@@ -1688,7 +1688,6 @@ _BAD_RECORDS: list[tuple[str, Any]] = [
     ("sender null", _record_dict(sender=None)),
     ("files rỗng", _record_dict(files=[])),
     ("files không phải mảng", _record_dict(files={"name": "a", "size": 0, "mtime": 0})),
-    ("files 1001 phần tử", _record_dict(files=[{"name": "a", "size": 0, "mtime": 0}] * 1001)),
     ("file thiếu mtime", _record_dict(files=[{"name": "a", "size": 0}])),
     ("file size âm", _record_dict(files=[{"name": "a", "size": -1, "mtime": 0}])),
     ("file size vượt trần", _record_dict(files=[{"name": "a", "size": MAX_FILE_SIZE + 1, "mtime": 0}])),

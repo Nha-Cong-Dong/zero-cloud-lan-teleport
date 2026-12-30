@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import math
@@ -24,6 +25,7 @@ from teleport.core.messages import (
     DeltaProbe,
     FileEntry,
     Offer,
+    OfferChunk,
     Reject,
     RejectReason,
     Resume,
@@ -35,8 +37,8 @@ from teleport.core.messages import (
 # Đọc lúc dùng để test chỉnh được bằng monkeypatch. Thời gian tính bằng giây.
 SYNC_EVERY = 24  # protocol §4.3: `fsync` `.part` mỗi 24 khối (và khi đủ file)
 DELTA_MIN_FILE_SIZE = BLOCK_SIZE + 1  # file ≤ 1 MiB (1 khối) bỏ qua dò delta để tránh tốn RTT Wi-Fi
-PIPE_MAX_FILES = 16  # stream-v1: số file mở song song tối đa trong cửa sổ pipeline
-SMALL_FINALIZE_BATCH = 16  # số tệp nhỏ `fast_small` tối đa gộp chung 1 rào cản fsync + checkpoint
+PIPE_MAX_FILES = 64  # stream-v1: số file mở song song tối đa trong cửa sổ pipeline
+SMALL_FINALIZE_BATCH = 64  # số tệp nhỏ `fast_small` tối đa gộp chung 1 rào cản fsync + checkpoint
 PIPE_MAX_BYTES = (
     24 * 1024 * 1024
 )  # stream-v1: trần tổng kích thước file mở song song trong pipeline (ảnh/tệp vừa; không phải RAM)
@@ -125,6 +127,7 @@ class TransferIdInUse(ValueError):
 
 TransferMessage = (
     Offer
+    | OfferChunk
     | Accept
     | Reject
     | Resume
@@ -1037,7 +1040,8 @@ class _Recv:
     def is_selected(self, index: int) -> bool:
         if self.selected_indices is None:
             return 0 <= index < len(self.offer.files)
-        return index in self.selected_indices
+        pos = bisect.bisect_left(self.selected_indices, index)
+        return pos < len(self.selected_indices) and self.selected_indices[pos] == index
 
     def first_selected_index(self) -> int:
         if self.selected_indices:
@@ -1048,12 +1052,19 @@ class _Recv:
         if self.selected_indices is None:
             nxt = after + 1
             return nxt if nxt < len(self.offer.files) else None
-        for idx in self.selected_indices:
-            if idx > after:
-                return idx
-        return None
+        pos = bisect.bisect_right(self.selected_indices, after)
+        return self.selected_indices[pos] if pos < len(self.selected_indices) else None
 
     def make_accept(self) -> Accept:
+        if self.selected_indices is None:
+            return Accept(self.key.transfer_id)
+        n = len(self.offer.files)
+        if len(self.selected_indices) > n // 2:
+            selected_set = frozenset(self.selected_indices)
+            excluded = tuple(i for i in range(n) if i not in selected_set)
+            if excluded:
+                return Accept(self.key.transfer_id, excluded_indices=excluded)
+            return Accept(self.key.transfer_id)
         return Accept(self.key.transfer_id, file_indices=self.selected_indices)
 
 

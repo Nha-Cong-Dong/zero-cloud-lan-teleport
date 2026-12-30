@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
+import shutil
 from collections import deque
 from typing import TYPE_CHECKING, Any
 
@@ -331,6 +333,9 @@ def _forget_transfer(self: TransferManager, key: TransferKey) -> None:
         del self._file_roots[root_key]
     if key.direction is Direction.SEND:
         self._sources.pop(pair, None)
+        bundle_dir = self._temp_bundles.pop(pair, None)
+        if bundle_dir is not None and bundle_dir not in self._temp_bundles.values():
+            self._executor.submit(functools.partial(shutil.rmtree, bundle_dir, ignore_errors=True))
         return
     lane = self._lanes.get(pair)
     if lane is not None:

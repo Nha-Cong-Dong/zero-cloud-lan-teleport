@@ -332,23 +332,28 @@ def test_request_send_with_no_paths_does_nothing(env):
     assert notice(env) is None
 
 
-def test_request_send_over_file_limit_shows_notice_and_does_not_submit(env):
-    from teleport.core.messages import MAX_OFFER_FILES
+def test_request_send_over_file_limit_shows_notice_and_does_not_submit(env, monkeypatch):
+    from teleport.core import messages
     from teleport.ui import send
 
+    monkeypatch.setattr(messages, "MAX_OFFER_FILES", 25)
+    monkeypatch.setattr(send, "MAX_OFFER_FILES", 25, raising=False)
     env.model.reset([dview()])
-    paths = [env.tmp / f"f{i}.bin" for i in range(MAX_OFFER_FILES + 1)]
+    paths = [env.tmp / f"f{i}.bin" for i in range(26)]
     env.ctl.request_send(PEER_ID, paths)
     assert env.host.submits == []
     assert notice(env) == send.selection_error(paths)
-    assert str(MAX_OFFER_FILES) in notice(env)
+    assert "25" in notice(env)
 
 
-def test_request_send_at_exact_file_limit_submits(env):
-    from teleport.core.messages import MAX_OFFER_FILES
+def test_request_send_at_exact_file_limit_submits(env, monkeypatch):
+    from teleport.core import messages
+    from teleport.ui import send
 
+    monkeypatch.setattr(messages, "MAX_OFFER_FILES", 25)
+    monkeypatch.setattr(send, "MAX_OFFER_FILES", 25, raising=False)
     env.model.reset([dview()])
-    paths = [env.tmp / f"f{i}.bin" for i in range(MAX_OFFER_FILES)]
+    paths = [env.tmp / f"f{i}.bin" for i in range(25)]
     env.ctl.request_send(PEER_ID, paths)
     assert notice(env) is None
     assert env.host.sent() == [(PEER_ID, paths)]
