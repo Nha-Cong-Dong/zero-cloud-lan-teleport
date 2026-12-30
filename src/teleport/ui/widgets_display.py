@@ -79,6 +79,8 @@ class IconButton(QToolButton):
             self.setFixedSize(ICON_BUTTON_SIZE, ICON_BUTTON_SIZE)
         self._show_text = show_text
         self._icon_color: QColor | None = None
+        self._icon_key: tuple[str, int, int] | None = None
+        self._icon_dirty = False
         self._levels = ButtonLevels(self)
         self.set_label(label)
         self._refresh_icon()
@@ -129,9 +131,19 @@ class IconButton(QToolButton):
             self._refresh_icon()
 
     def _refresh_icon(self) -> None:
+        self._icon_dirty = False
         t = theme.tokens_for(self)
         fg = self._icon_color if self._icon_color is not None else t.text
+        key = (self._icon_name, fg.rgba(), t.text_muted.rgba())
+        if key == self._icon_key:
+            return
+        self._icon_key = key
         self.setIcon(icons.icon(self._icon_name, _ICON_SIZE, fg, t.text_muted))
+
+    def showEvent(self, event: QEvent) -> None:
+        super().showEvent(event)  # type: ignore[arg-type]
+        if self._icon_dirty:
+            self._refresh_icon()
 
     def event(self, event: QEvent) -> bool:
         levels = self.__dict__.get("_levels")  # None khi đang dựng hay đang hủy
@@ -175,8 +187,11 @@ class IconButton(QToolButton):
         if "_show_text" not in self.__dict__:  # đang dựng, hay đang hủy (GC đã dọn thuộc tính Python)
             return
         if event.type() in _PALETTE_EVENTS:
-            self._refresh_icon()
-            self.update()
+            if self.isVisible():
+                self._refresh_icon()
+                self.update()
+            else:
+                self._icon_dirty = True
         elif event.type() == QEvent.Type.LanguageChange:
             self.retranslate()
 

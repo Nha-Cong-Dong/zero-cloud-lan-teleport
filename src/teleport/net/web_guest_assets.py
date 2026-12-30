@@ -241,6 +241,9 @@ if (window.matchMedia) {
   try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', updateThemeBtn); } catch (_) {}
 }
 
+const _sfxCooldowns = { done: 650, send: 500, err: 450, msg: 300 };
+const _sfxLastAt = Object.create(null);
+
 function unlockSfx() {
   if (!soundEnabled) return null;
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -250,26 +253,57 @@ function unlockSfx() {
   return audioCtx;
 }
 
-function playSfx(kind) {
-  if (!soundEnabled) return;
-  const ctx = unlockSfx();
-  if (!ctx || ctx.state !== 'running') return;
-  const notes = kind === 'done' ? [[523, 0.08], [659, 0.12]] : kind === 'err' ? [[311, 0.14]] : [[587, 0.07]];
+function _scheduleSfx(ctx, kind) {
+  const recipes = {
+    done: [[659.25, 0.14, 0.08], [987.77, 0.20, 0.095]],
+    send: [[783.99, 0.09, 0.065], [1174.66, 0.13, 0.075]],
+    err: [[293.66, 0.10, 0.085], [220.00, 0.12, 0.08]],
+    msg: [[880.00, 0.085, 0.065]],
+  };
+  const notes = recipes[kind] || recipes.msg;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(2600, ctx.currentTime);
+  filter.connect(ctx.destination);
   let at = ctx.currentTime;
-  for (const [freq, dur] of notes) {
+  for (const [freq, dur, amp] of notes) {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = 'sine';
+    osc.type = 'triangle';
     osc.frequency.setValueAtTime(freq, at);
-    gain.gain.setValueAtTime(0.001, at);
-    gain.gain.linearRampToValueAtTime(0.08, at + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.001, at + dur);
+    gain.gain.setValueAtTime(0.0008, at);
+    gain.gain.linearRampToValueAtTime(amp, at + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0008, at + dur);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(filter);
     osc.start(at);
-    osc.stop(at + dur + 0.01);
-    at += dur * 0.72;
+    osc.stop(at + dur + 0.015);
+    at += dur * 0.65;
   }
+}
+
+function playSfx(kind) {
+  if (!soundEnabled) return;
+  const key = kind || 'msg';
+  const now = Date.now();
+  const minGap = _sfxCooldowns[key] || 300;
+  if (_sfxLastAt[key] && (now - _sfxLastAt[key]) < minGap) return;
+  const ctx = unlockSfx();
+  if (!ctx) return;
+  _sfxLastAt[key] = now;
+  if (ctx.state === 'running') {
+    _scheduleSfx(ctx, key);
+  } else if (ctx.state === 'suspended') {
+    ctx.resume().then(() => {
+      if (soundEnabled && ctx.state === 'running') _scheduleSfx(ctx, key);
+    }).catch(() => {});
+  }
+}
+
+function _maybeResumeSfx() {
+  if (!soundEnabled) return;
+  if (audioCtx && audioCtx.state === 'running') return;
+  unlockSfx();
 }
 
 function updateSoundBtn() {
@@ -293,8 +327,8 @@ function toggleSound() {
   closeHdrMenu();
 }
 
-document.addEventListener('pointerdown', unlockSfx, { once: true });
-document.addEventListener('keydown', unlockSfx, { once: true });
+document.addEventListener('pointerdown', _maybeResumeSfx, { passive: true });
+document.addEventListener('keydown', _maybeResumeSfx, { passive: true });
 
 const I18N = {
   vi: {

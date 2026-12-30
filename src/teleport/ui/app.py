@@ -955,6 +955,7 @@ class GuiApp(QObject):
         if self._instance is not None:
             self._instance.close()
         self.tray.dispose()
+        sounds.shutdown()
         if stuck:
             log.error("thread node không dừng sau %.0f s, thoát cứng", _app.JOIN_TIMEOUT)
             logging.shutdown()
@@ -1233,7 +1234,13 @@ class GuiApp(QObject):
                 viewing = win_active and self.transfers.view.device_id() == event.device_id
                 if not viewing:
                     self.window.conversations.model.increment_unread(event.device_id)
-                sounds.play(sounds.SoundCue.OFFER_INCOMING, window_visible=win_active)
+                cur_vol = sounds.current_volume()
+                in_chat_vol = max(1, round(cur_vol * 0.55)) if (viewing and cur_vol > 0) else None
+                sounds.play(
+                    sounds.SoundCue.MESSAGE_INCOMING,
+                    window_visible=win_active,
+                    volume_override=in_chat_vol,
+                )
                 if not win_active:
                     preview = event.text.replace("\n", " ").strip()
                     if len(preview) > 80:

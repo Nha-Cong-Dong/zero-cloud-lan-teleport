@@ -133,7 +133,7 @@ from __future__ import annotations
 import contextlib
 import weakref
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from enum import Enum, StrEnum
 from typing import cast
 
@@ -173,6 +173,7 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QComboBox,
+    QFrame,
     QLabel,
     QLineEdit,
     QMenu,
@@ -215,6 +216,8 @@ _STYLE_PROPERTY = "teleport_theme_fusion"  # đã đặt style Fusion
 _FONT_PROPERTY = "teleport_theme_font"  # đã áp cỡ font thân tối thiểu
 BACKDROP_PROPERTY = "backdrop"  # QFrame[surface="sidebar"][backdrop="mica"] (ui/backdrop.py)
 MENU_PROPERTY = "teleport_menu"  # QMenu[teleport_menu="true"] cho menu ngữ cảnh nội tuyến
+COMBO_POPUP_PROPERTY = "teleport_combo_popup"  # QComboBoxPrivateContainer bo tròn trong suốt
+COMBO_POPUP_VIEW_PROPERTY = "teleport_combo_view"  # QAbstractItemView trong popup QComboBox
 CONFIRM_BOX_PROPERTY = "teleport_confirm_box"  # QMessageBox xác nhận (widgets.style_confirm_box)
 CHAT_INPUT_PROPERTY = "chatInput"  # QPlainTextEdit[chatInput="true"] (widgets.ChatInputEdit)
 MOUSE_FOCUS_PROPERTY = "mouseFocus"  # tiêu điểm đến từ chuột: ẩn vòng tiêu điểm dày
@@ -430,13 +433,34 @@ def accent_name(accent: str) -> str:
     return names.get(accent, names[DEFAULT_ACCENT])
 
 
+_TOKENS_CACHE: dict[tuple[bool, str], Tokens] = {}
+_TOKEN_FIELDS = tuple(f.name for f in fields(Tokens))
+_DARK_PALETTE_CACHE: dict[tuple[int, int], bool] = {}
+_PLAIN_BTN_HEIGHT_CACHE: tuple[float, int, int] | None = None
+_applying_preference = False
+
+
+def _tokens_cached(dark: bool, accent: str | None = None) -> Tokens:
+    """Bản đệm nội bộ (chỉ đọc; không sửa `QColor` trả về)."""
+    dark_key = bool(dark)
+    accent_key = accent_from_setting(current_accent() if accent is None else accent)
+    cache_key = (dark_key, accent_key)
+    cached = _TOKENS_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    index = 1 if dark_key else 0
+    chosen = _ACCENTS[accent_key]
+    merged = {**_TOKENS, **chosen}
+    result = Tokens(**{name: QColor(pair[index]) for name, pair in merged.items()})
+    _TOKENS_CACHE[cache_key] = result
+    return result
+
+
 def tokens(dark: bool, accent: str | None = None) -> Tokens:
     """Token màu của chế độ sáng (`dark=False`) hay tối với màu nhấn `accent` (None: bộ đang chọn;
-    mã lạ: `DEFAULT_ACCENT`)."""
-    index = 1 if dark else 0
-    chosen = _ACCENTS[accent_from_setting(current_accent() if accent is None else accent)]
-    merged = {**_TOKENS, **chosen}
-    return Tokens(**{name: QColor(pair[index]) for name, pair in merged.items()})
+    mã lạ: `DEFAULT_ACCENT`). Luôn trả bản sao `QColor` độc lập."""
+    src = _tokens_cached(dark, accent)
+    return Tokens(**{name: QColor(getattr(src, name)) for name in _TOKEN_FIELDS})
 
 
 def accent_swatch(accent: str, dark: bool) -> QColor:
@@ -465,7 +489,16 @@ def is_dark(scheme: Qt.ColorScheme) -> bool:
 
 def is_dark_palette(pal: QPalette) -> bool:
     """True khi `Window` của `pal` tối hơn `WindowText` (bảng màu tối)."""
-    return _luminance(pal.color(_Role.Window)) < _luminance(pal.color(_Role.WindowText))
+    win_col = pal.color(_Role.Window)
+    txt_col = pal.color(_Role.WindowText)
+    key = (win_col.rgba(), txt_col.rgba())
+    cached = _DARK_PALETTE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    result = _luminance(win_col) < _luminance(txt_col)
+    if len(_DARK_PALETTE_CACHE) < 64:
+        _DARK_PALETTE_CACHE[key] = result
+    return result
 
 
 def tokens_for(widget: QWidget) -> Tokens:
@@ -583,6 +616,32 @@ _LOCAL_NAV_KEYS = frozenset(
         Qt.Key.Key_End,
         Qt.Key.Key_PageUp,
         Qt.Key.Key_PageDown,
+    }
+)
+
+
+_EV_POLISH = QEvent.Type.Polish
+_EV_SHOW = QEvent.Type.Show
+_EV_CONTEXT_MENU = QEvent.Type.ContextMenu
+_EV_KEY_PRESS = QEvent.Type.KeyPress
+_EV_HIDE = QEvent.Type.Hide
+_EV_ENABLED_CHANGE = QEvent.Type.EnabledChange
+_EV_FOCUS_IN = QEvent.Type.FocusIn
+_EV_FOCUS_OUT = QEvent.Type.FocusOut
+_EV_MOUSE_RELEASE = QEvent.Type.MouseButtonRelease
+_EV_MOUSE_PRESS = QEvent.Type.MouseButtonPress
+_FILTER_EVENTS = frozenset(
+    {
+        _EV_POLISH,
+        _EV_SHOW,
+        _EV_CONTEXT_MENU,
+        _EV_KEY_PRESS,
+        _EV_HIDE,
+        _EV_ENABLED_CHANGE,
+        _EV_FOCUS_IN,
+        _EV_FOCUS_OUT,
+        _EV_MOUSE_RELEASE,
+        _EV_MOUSE_PRESS,
     }
 )
 
@@ -761,10 +820,12 @@ class _FocusUXFilter(QObject):
         self._context_menu = None
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        etype = event.type()
+        if etype not in _FILTER_EVENTS:
+            return False
         if isinstance(watched, QWidget):
-            etype = event.type()
             if (
-                etype == QEvent.Type.Polish
+                etype == _EV_POLISH
                 and watched.inherits("QTipLabel")
                 and not watched.property("_zclTipStyled")
             ):
@@ -778,8 +839,38 @@ class _FocusUXFilter(QObject):
                         | Qt.WindowType.NoDropShadowWindowHint
                     )
             if (
+                etype in (_EV_POLISH, _EV_SHOW)
+                and watched.inherits("QComboBoxPrivateContainer")
+                and not watched.property("_zclComboPopupStyled")
+            ):
+                watched.setProperty("_zclComboPopupStyled", True)
+                watched.setProperty(COMBO_POPUP_PROPERTY, "true")
+                watched.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+                watched.setAutoFillBackground(False)
+                if not watched.testAttribute(Qt.WidgetAttribute.WA_WState_Created):
+                    watched.setWindowFlags(
+                        watched.windowFlags()
+                        | Qt.WindowType.FramelessWindowHint
+                        | Qt.WindowType.NoDropShadowWindowHint
+                    )
+                lay = watched.layout()
+                if lay is not None:
+                    lay.setContentsMargins(0, 0, 0, 0)
+                st = watched.style()
+                st.unpolish(watched)
+                st.polish(watched)
+                for view in watched.findChildren(QAbstractItemView):
+                    view.setProperty(COMBO_POPUP_VIEW_PROPERTY, "true")
+                    view.setFrameShape(QFrame.Shape.NoFrame)
+                    vp = view.viewport()
+                    if vp is not None:
+                        vp.setAutoFillBackground(False)
+                    vst = view.style()
+                    vst.unpolish(view)
+                    vst.polish(view)
+            if (
                 isinstance(watched, QScrollBar)
-                and etype in (QEvent.Type.Polish, QEvent.Type.Show)
+                and etype in (_EV_POLISH, _EV_SHOW)
                 and not watched.property("_zclScrollBound")
             ):
                 watched.setProperty("_zclScrollBound", True)
@@ -1105,6 +1196,24 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
             f'QMenu[{MENU_PROPERTY}="true"]::separator'
             f" {{ height: 1px; background-color: {border}; margin: 4px 10px; }}"
         ),
+        f'QFrame[{COMBO_POPUP_PROPERTY}="true"] {{ background: transparent; border: none; }}',
+        (
+            f'QAbstractItemView[{COMBO_POPUP_VIEW_PROPERTY}="true"]'
+            f" {{ background-color: {t.surface_raised.name()};"
+            f" color: {t.text.name()}; border: 1px solid {blend(t.border, t.border_strong, 0.45).name()};"
+            f" border-radius: {RADIUS_CARD}px; padding: 4px; outline: 0;"
+            f" selection-background-color: {t.selected.name()}; selection-color: {t.text.name()}; }}"
+        ),
+        (
+            f'QAbstractItemView[{COMBO_POPUP_VIEW_PROPERTY}="true"]::item'
+            f" {{ background: transparent; color: {t.text.name()};"
+            f" border-radius: {RADIUS_CONTROL - 2}px; padding: 6px 12px; margin: 1px 0px; }}"
+        ),
+        (
+            f'QAbstractItemView[{COMBO_POPUP_VIEW_PROPERTY}="true"]::item:selected,'
+            f' QAbstractItemView[{COMBO_POPUP_VIEW_PROPERTY}="true"]::item:hover'
+            f" {{ background-color: {t.selected.name()}; color: {t.text.name()}; }}"
+        ),
         (
             f'QPlainTextEdit[{CHAT_INPUT_PROPERTY}="true"] {{'
             f" background-color: {t.surface_raised.name()}; color: {t.text.name()};"
@@ -1131,18 +1240,22 @@ def stylesheet(dark: bool, button_height: int | None = None, accent: str | None 
 def set_preference(app: QGuiApplication, mode: Mode, accent: str | None) -> None:
     """Đổi lựa chọn chế độ màu và màu nhấn (None hay mã lạ: `DEFAULT_ACCENT`) rồi áp ngay (xem “Lựa
     chọn của người dùng” ở docstring module)."""
-    global _mode, _accent
+    global _mode, _accent, _applying_preference
     new_mode = Mode(mode)  # sai → ValueError trước khi đổi trạng thái
     _ensure_setup(app)
     _accent = accent_from_setting(accent)
     _mode = new_mode
     hints = app.styleHints()
-    if _mode is Mode.LIGHT:
-        hints.setColorScheme(Qt.ColorScheme.Light)
-    elif _mode is Mode.DARK:
-        hints.setColorScheme(Qt.ColorScheme.Dark)
-    else:
-        hints.unsetColorScheme()
+    _applying_preference = True
+    try:
+        if _mode is Mode.LIGHT:
+            hints.setColorScheme(Qt.ColorScheme.Light)
+        elif _mode is Mode.DARK:
+            hints.setColorScheme(Qt.ColorScheme.Dark)
+        else:
+            hints.unsetColorScheme()
+    finally:
+        _applying_preference = False
     _reapply(app)
 
 
@@ -1178,33 +1291,61 @@ def _current_dark(app: QGuiApplication) -> bool:
     return _mode is Mode.DARK
 
 
+_focus_filter_ref: _FocusUXFilter | None = None
+
+
 def _reapply(app: QGuiApplication) -> None:
     """Áp bảng màu rồi stylesheet theo lựa chọn; chỉ đặt cái khác giá trị ứng dụng đang có."""
     dark = _current_dark(app)
     pal = palette(dark)
-    if app.palette() != pal:
-        app.setPalette(pal)
-    if isinstance(app, QApplication):
-        if QToolTip.palette() != pal:
-            QToolTip.setPalette(pal)
-        css = stylesheet(dark, _plain_button_height())
-        if app.styleSheet() != css:
-            app.setStyleSheet(css)
+    pal_changed = app.palette() != pal
+    qapp = app if isinstance(app, QApplication) else None
+    css = stylesheet(dark, _plain_button_height()) if qapp is not None else ""
+    css_changed = qapp is not None and qapp.styleSheet() != css
+    if not pal_changed and not css_changed:
+        return
+    frozen: list[QWidget] = []
+    filt = _focus_filter_ref if qapp is not None else None
+    if qapp is not None:
+        if filt is not None:
+            qapp.removeEventFilter(filt)
+        for win in qapp.topLevelWidgets():
+            if win.isVisible() and win.updatesEnabled():
+                win.setUpdatesEnabled(False)
+                frozen.append(win)
+    try:
+        if pal_changed:
+            app.setPalette(pal)
+        if qapp is not None:
+            if QToolTip.palette() != pal:
+                QToolTip.setPalette(pal)
+            if css_changed:
+                qapp.setStyleSheet(css)
+    finally:
+        if qapp is not None and filt is not None:
+            qapp.installEventFilter(filt)
+        for win in frozen:
+            win.setUpdatesEnabled(True)
 
 
 def _ensure_setup(app: QGuiApplication) -> None:
     """Đặt style Fusion, cỡ font thân tối thiểu, lọc tiêu điểm chuột và nối `colorSchemeChanged`."""
+    global _focus_filter_ref
     _set_style(app)
     _set_base_font(app)
     if isinstance(app, QApplication) and not app.property(_FOCUS_FILTER_PROPERTY):
         app.setProperty(_FOCUS_FILTER_PROPERTY, True)
-        # Tắt hiệu ứng cuốn khung chữ nhật (QRollEffect) để tooltip bo tròn trong suốt không nháy góc vuông.
+        # Tắt hiệu ứng cuốn khung chữ nhật (QRollEffect) để tooltip và combo bo tròn không nháy góc vuông.
         QApplication.setEffectEnabled(Qt.UIEffect.UI_AnimateTooltip, False)
-        app.installEventFilter(_FocusUXFilter(app))
+        QApplication.setEffectEnabled(Qt.UIEffect.UI_AnimateCombo, False)
+        _focus_filter_ref = _FocusUXFilter(app)
+        app.installEventFilter(_focus_filter_ref)
     if not app.property(_CONNECTED_PROPERTY):
         app.setProperty(_CONNECTED_PROPERTY, True)
         # Không dùng giá trị tín hiệu: khi đang ép sáng/tối, đổi của hệ điều hành không có tác dụng.
-        app.styleHints().colorSchemeChanged.connect(lambda _scheme: _reapply(app))
+        app.styleHints().colorSchemeChanged.connect(
+            lambda _scheme: None if _applying_preference else _reapply(app)
+        )
 
 
 def _set_base_font(app: QGuiApplication) -> None:
@@ -1219,11 +1360,23 @@ def _set_base_font(app: QGuiApplication) -> None:
 
 def _plain_button_height() -> int:
     """Chiều cao `sizeHint` của một nút thường (không mang `PRIMARY_PROPERTY`, nên Fusion vẽ)."""
+    global _PLAIN_BTN_HEIGHT_CACHE
+    app = QApplication.instance()
+    if isinstance(app, QApplication):
+        font = app.font()
+        pt = font.pointSizeF()
+        px = font.pixelSize()
+        if _PLAIN_BTN_HEIGHT_CACHE is not None and _PLAIN_BTN_HEIGHT_CACHE[:2] == (pt, px):
+            return _PLAIN_BTN_HEIGHT_CACHE[2]
+    else:
+        pt, px = -1.0, -1
     probe = QPushButton("Ag")
     try:
-        return probe.sizeHint().height()
+        height = probe.sizeHint().height()
     finally:
         probe.deleteLater()
+    _PLAIN_BTN_HEIGHT_CACHE = (pt, px, height)
+    return height
 
 
 class _ScrollBarAutoHide(QObject):
@@ -1289,6 +1442,16 @@ class _ScrollBarAutoHide(QObject):
         return super().eventFilter(watched, event)
 
 
+_PM_SCROLLBAR_EXTENT = QStyle.PixelMetric.PM_ScrollBarExtent
+_PM_INDICATOR_WIDTH = QStyle.PixelMetric.PM_IndicatorWidth
+_PM_INDICATOR_HEIGHT = QStyle.PixelMetric.PM_IndicatorHeight
+_CT_PUSH_BUTTON = QStyle.ContentsType.CT_PushButton
+_CT_COMBO_BOX = QStyle.ContentsType.CT_ComboBox
+_CT_SPIN_BOX = QStyle.ContentsType.CT_SpinBox
+_CT_LINE_EDIT = QStyle.ContentsType.CT_LineEdit
+_SE_LINE_EDIT_CONTENTS = QStyle.SubElement.SE_LineEditContents
+
+
 class _TeleportStyle(QProxyStyle):
     """Style phẳng hiện đại kế thừa Fusion cho các control chuẩn Qt."""
 
@@ -1304,7 +1467,7 @@ class _TeleportStyle(QProxyStyle):
             dark = is_dark_palette(option.palette)
         else:
             dark = False
-        return dark, tokens(dark)
+        return dark, _tokens_cached(dark)
 
     @staticmethod
     def _paint_box(
@@ -1357,12 +1520,9 @@ class _TeleportStyle(QProxyStyle):
         option: QStyleOption | None = None,
         widget: QWidget | None = None,
     ) -> int:
-        if metric == QStyle.PixelMetric.PM_ScrollBarExtent:
+        if metric == _PM_SCROLLBAR_EXTENT:
             return 8
-        if metric in (
-            QStyle.PixelMetric.PM_IndicatorWidth,
-            QStyle.PixelMetric.PM_IndicatorHeight,
-        ):
+        if metric in (_PM_INDICATOR_WIDTH, _PM_INDICATOR_HEIGHT):
             return 18
         return super().pixelMetric(metric, option, widget)
 
@@ -1374,16 +1534,13 @@ class _TeleportStyle(QProxyStyle):
         widget: QWidget | None = None,
     ) -> QSize:
         base = super().sizeFromContents(contents_type, option, size, cast(QWidget, widget))
-        if contents_type == QStyle.ContentsType.CT_PushButton and isinstance(option, QStyleOptionButton):
+        if contents_type == _CT_PUSH_BUTTON and isinstance(option, QStyleOptionButton):
             if option.text:
                 return QSize(max(base.width() + 12, 72), max(base.height() + 4, 34))
             return QSize(base.width() + 4, max(base.height() + 4, 34))
-        if contents_type in (
-            QStyle.ContentsType.CT_ComboBox,
-            QStyle.ContentsType.CT_SpinBox,
-        ):
+        if contents_type in (_CT_COMBO_BOX, _CT_SPIN_BOX):
             return QSize(base.width() + 6, max(base.height() + 4, 34))
-        if contents_type == QStyle.ContentsType.CT_LineEdit:
+        if contents_type == _CT_LINE_EDIT:
             return QSize(base.width(), max(base.height() + 4, 34))
         return base
 
@@ -1588,7 +1745,7 @@ class _TeleportStyle(QProxyStyle):
         widget: QWidget | None = None,
     ) -> QRect:
         rect = super().subElementRect(element, option, widget)  # type: ignore[arg-type]
-        if element == QStyle.SubElement.SE_LineEditContents:
+        if element == _SE_LINE_EDIT_CONTENTS:
             if widget is not None and isinstance(widget.parent(), (QAbstractSpinBox, QComboBox)):
                 return rect
             if rect.width() > 24:
