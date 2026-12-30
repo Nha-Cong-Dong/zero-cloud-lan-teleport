@@ -5,12 +5,14 @@ from __future__ import annotations
 import functools
 import importlib.resources
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import (
+    QCoreApplication,
     QEvent,
+    QPoint,
     QRectF,
     QSize,
     Qt,
@@ -19,6 +21,8 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QBrush,
     QColor,
+    QContextMenuEvent,
+    QFocusEvent,
     QGuiApplication,
     QImage,
     QMouseEvent,
@@ -30,9 +34,11 @@ from PySide6.QtGui import (
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -45,6 +51,7 @@ from teleport.ui.chat_bubbles_base import (
     THUMB_FILE_CARD_WIDTH,
     THUMB_SINGLE_HEIGHT,
     THUMB_SINGLE_WIDTH,
+    _BubbleIconAction,
     _ThumbGrid,
     _ThumbLabel,
 )
@@ -235,8 +242,15 @@ class _WebGuestCardBubble(ChatBubble):
         super().__init__(direction, parent, emphasis=emphasis)
         self._borderless = bool(borderless)
         self._clickable = False
+        self._hovered = False
+        self._row_hovered = False
+        self._menu_open = False
         self._photo_label: _ThumbLabel | None = None
         self._photo_grid: _ThumbGrid | None = None
+        self._menu_builder: Callable[[QMenu, tuple[Path, int] | None], None] | None = None
+        self.more_button: _BubbleIconAction | None = None
+        self._actions_bar: QWidget | None = None
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         if self._borderless:
             self.body().setContentsMargins(0, 0, 0, 0)
             self.body().setSpacing(0)
@@ -295,6 +309,119 @@ class _WebGuestCardBubble(ChatBubble):
                 h = max(100, round(w * THUMB_SINGLE_HEIGHT / THUMB_SINGLE_WIDTH))
             if self._photo_label.width() != w or self._photo_label.height() != h:
                 self._photo_label.setFixedSize(w, h)
+
+    def set_actions_menu_builder(
+        self,
+        builder: Callable[[QMenu, tuple[Path, int] | None], None],
+        *,
+        more_obj_name: str = "webGuestMoreBubbleButton",
+    ) -> None:
+        """Gắn đúng 1 nút tròn `⋯` ẩn/hiện khi di chuột cả hàng và dùng chung menu với chuột phải."""
+        self._menu_builder = builder
+        if self.more_button is None:
+            t = QCoreApplication.translate
+            more_btn = _BubbleIconAction("more_horizontal", self)
+            more_btn.setObjectName(more_obj_name)
+            label = t("Chat", "Thao tác khác")
+            more_btn.setText(label)
+            more_btn.setAccessibleName(label)
+            more_btn.setVisible(True)
+            more_btn.clicked.connect(self._open_more_menu)
+            more_btn.focus_changed.connect(lambda _on: self._sync_hover_actions())
+            bar = QWidget(self)
+            bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            lay = QHBoxLayout(bar)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.setSpacing(6)
+            lay.addWidget(more_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+            bar.setVisible(False)
+            self.more_button = more_btn
+            self._actions_bar = bar
+            self.set_side_actions(bar)
+        else:
+            self.more_button.setObjectName(more_obj_name)
+
+    def _has_focus_within(self) -> bool:
+        if self.hasFocus():
+            return True
+        fw = QApplication.focusWidget()
+        return fw is not None and self.isAncestorOf(fw)
+
+    def _sync_hover_actions(self) -> None:
+        if self._actions_bar is None:
+            return
+        show = self._hovered or self._row_hovered or self._menu_open or self._has_focus_within()
+        self.set_side_actions_visible(show)
+
+    def set_row_hovered(self, hovered: bool) -> None:
+        if self._row_hovered == hovered:
+            return
+        self._row_hovered = hovered
+        self._sync_hover_actions()
+
+    def enterEvent(self, event: object) -> None:
+        self._hovered = True
+        self._sync_hover_actions()
+        super().enterEvent(event)  # type: ignore[arg-type]
+
+    def leaveEvent(self, event: QEvent) -> None:
+        if not self._menu_open:
+            self._hovered = False
+            self._sync_hover_actions()
+        super().leaveEvent(event)
+
+    def focusInEvent(self, event: QFocusEvent) -> None:
+        super().focusInEvent(event)
+        self._sync_hover_actions()
+
+    def focusOutEvent(self, event: QFocusEvent) -> None:
+        super().focusOutEvent(event)
+        self._sync_hover_actions()
+
+    def _on_context_menu_closed(self) -> None:
+        self._menu_open = False
+        self._hovered = self.underMouse()
+        parent = self.parentWidget()
+        self._row_hovered = parent.underMouse() if parent is not None else False
+        self._sync_hover_actions()
+
+    def build_actions_menu(self, *, hit_tile: tuple[Path, int] | None = None) -> QMenu:
+        menu = QMenu(self)
+        menu.setObjectName("webGuestBubbleContextMenu")
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        theme.style_menu(menu)
+        if self._menu_builder is not None:
+            self._menu_builder(menu, hit_tile)
+        return menu
+
+    def _popup_actions_menu(self, global_pos: QPoint, *, hit_tile: tuple[Path, int] | None = None) -> None:
+        if self._menu_builder is None:
+            return
+        menu = self.build_actions_menu(hit_tile=hit_tile)
+        if not menu.actions():
+            menu.deleteLater()
+            return
+        self._menu_open = True
+        menu.aboutToHide.connect(self._on_context_menu_closed)
+        menu.popup(global_pos)
+
+    def _open_more_menu(self) -> None:
+        if self.more_button is None:
+            return
+        pos = self.more_button.mapToGlobal(self.more_button.rect().bottomLeft())
+        self._popup_actions_menu(pos)
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        if self._menu_builder is None:
+            super().contextMenuEvent(event)
+            return
+        hit_tile = (
+            self._photo_grid.tile_at_global(event.globalPos())
+            if self._photo_grid is not None and not self._photo_grid.isHidden()
+            else None
+        )
+        self._popup_actions_menu(event.globalPos(), hit_tile=hit_tile)
+        event.accept()
 
     def set_side_buttons(self, buttons: Sequence[QWidget]) -> None:
         if not buttons:

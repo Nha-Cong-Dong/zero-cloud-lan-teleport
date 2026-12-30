@@ -135,6 +135,8 @@ def _render_file_card_cache(
     radius: float,
     extra_count: int = 0,
     subtitle: str = "",
+    right_inset: float = 0.0,
+    bottom_inset: float = 0.0,
 ) -> QPixmap:
     w = max(1, widget.width())
     h = max(1, widget.height())
@@ -154,6 +156,8 @@ def _render_file_card_cache(
             extra_count=extra_count,
             dpr=dpr,
             subtitle=subtitle,
+            right_inset=right_inset,
+            bottom_inset=bottom_inset,
         )
     finally:
         painter.end()
@@ -194,8 +198,8 @@ def _render_cover_cache(
     return out
 
 
-THUMB_FILE_CARD_WIDTH = 168
-THUMB_FILE_CARD_HEIGHT = 132
+THUMB_FILE_CARD_WIDTH = 300
+THUMB_FILE_CARD_HEIGHT = 72
 
 
 class _ThumbLabel(QLabel):
@@ -210,9 +214,75 @@ class _ThumbLabel(QLabel):
         self._fallback_label = ""
         self._file_card_name = ""
         self._file_card_subtitle = ""
-        self._rendered_key: tuple[int, int, int, float, int, bool, str, str, str] | None = None
+        self._file_card_right_inset = 0
+        self._file_card_bottom_inset = 0
+        self._rendered_key: tuple[int, int, int, float, int, bool, str, str, str, int, int] | None = None
         self._rendered_cache: QPixmap | None = None
+        self._overlay_layout: QVBoxLayout | None = None
+        self._controls_row: QHBoxLayout | None = None
+        self._progress_slot: QHBoxLayout | None = None
         self.setFixedSize(THUMB_SINGLE_WIDTH, THUMB_SINGLE_HEIGHT)
+
+    def _ensure_overlay_layout(self) -> tuple[QHBoxLayout, QHBoxLayout]:
+        if self._overlay_layout is None:
+            root = QVBoxLayout(self)
+            root.setContentsMargins(0, 0, 0, 0)
+            root.setSpacing(0)
+            top = QHBoxLayout()
+            top.setContentsMargins(0, 0, 8, 0)
+            top.setSpacing(2)
+            top.addStretch(1)
+            bottom = QHBoxLayout()
+            bottom.setContentsMargins(12, 0, 12, 5)
+            bottom.setSpacing(0)
+            root.addLayout(top, 1)
+            root.addLayout(bottom, 0)
+            self._overlay_layout = root
+            self._controls_row = top
+            self._progress_slot = bottom
+        assert self._controls_row is not None and self._progress_slot is not None
+        return self._controls_row, self._progress_slot
+
+    def set_file_card_insets(self, *, right: int = 0, bottom: int = 0) -> None:
+        r = max(0, int(right))
+        b = max(0, int(bottom))
+        if r != self._file_card_right_inset or b != self._file_card_bottom_inset:
+            self._file_card_right_inset = r
+            self._file_card_bottom_inset = b
+            self._rendered_key = None
+            self._rendered_cache = None
+            self.update()
+
+    def attach_file_card_controls(
+        self,
+        buttons: Sequence[QWidget],
+        progress_bar: QWidget | None,
+    ) -> None:
+        """Gắn nút điều khiển và thanh tiến trình vào ngay bên trong thẻ tệp ngang."""
+        controls_row, progress_slot = self._ensure_overlay_layout()
+        for btn in buttons:
+            if controls_row.indexOf(btn) < 0:
+                controls_row.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        if progress_bar is not None and progress_slot.indexOf(progress_bar) < 0:
+            progress_slot.addWidget(progress_bar, 1)
+
+    def detach_file_card_controls(
+        self,
+        buttons: Sequence[QWidget],
+        progress_bar: QWidget | None,
+    ) -> None:
+        """Gỡ nút điều khiển và thanh tiến trình khỏi thẻ tệp ngang."""
+        if self._controls_row is not None:
+            for btn in buttons:
+                if self._controls_row.indexOf(btn) >= 0:
+                    self._controls_row.removeWidget(btn)
+        if (
+            self._progress_slot is not None
+            and progress_bar is not None
+            and self._progress_slot.indexOf(progress_bar) >= 0
+        ):
+            self._progress_slot.removeWidget(progress_bar)
+        self.set_file_card_insets(right=0, bottom=0)
 
     def is_file_card(self) -> bool:
         return bool(self._file_card_name)
@@ -281,6 +351,8 @@ class _ThumbLabel(QLabel):
             self._fallback_label,
             self._file_card_name,
             self._file_card_subtitle,
+            self._file_card_right_inset,
+            self._file_card_bottom_inset,
         )
         if self._rendered_key != key or self._rendered_cache is None:
             if self._file_card_name and self._cover_pixmap is None:
@@ -289,6 +361,8 @@ class _ThumbLabel(QLabel):
                     self._file_card_name,
                     radius=14.0,
                     subtitle=self._file_card_subtitle,
+                    right_inset=float(self._file_card_right_inset),
+                    bottom_inset=float(self._file_card_bottom_inset),
                 )
             else:
                 self._rendered_cache = _render_cover_cache(

@@ -1166,8 +1166,8 @@ def test_f2_tab_from_bubble_goes_through_its_buttons_then_send_button(tabbed):
     _tab()
     assert QApplication.focusWidget() is current.cancel_button, "Tab đi qua nút hủy của bong bóng hiện hành"
     _tab()
-    assert QApplication.focusWidget() is current.files_toggle_button, (
-        "Tab đi qua nút xem danh sách tệp của bong bóng hiện hành"
+    assert QApplication.focusWidget() is current.more_button, (
+        "Tab đi qua nút ⋯ (Thao tác khác) của bong bóng hiện hành"
     )
     _tab()
     assert QApplication.focusWidget() is v.composer.send_button, "new_button ẩn → thẳng tới send_button"

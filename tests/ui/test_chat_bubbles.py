@@ -523,14 +523,17 @@ def test_b3_done_receive_says_saved_and_opens_parent_folder(view, monkeypatch, t
     k = key("receive")
     view.handle(status_changed(k, "transferring", files=files))
     b = view.row(k)
-    assert not shown(b.open_button, view)
+    assert not b.can_open_folder()
     view.handle(file_done(k, tmp_path / "cu" / "a.bin", 0, "a.bin"))
     view.handle(file_done(k, folder / "b.bin", 1, "b.bin"))
     view.handle(finished(k, "done", status="verifying", files=files))
     assert b.status_label.text() == SAVED
     assert done_text() in b.detail_label.text()
-    assert shown(b.open_button, view) and plain(b.open_button.text()) == OPEN_FOLDER
-    b.open_button.click()
+    assert b.can_open_folder()
+    menu = b.build_actions_menu()
+    open_acts = [a for a in menu.actions() if plain(a.text()) == OPEN_FOLDER]
+    assert len(open_acts) == 1
+    open_acts[0].trigger()
     assert len(opened) == 1 and opened[0].isLocalFile()
     assert Path(opened[0].toLocalFile()) == folder
 
@@ -557,7 +560,8 @@ def test_b3_done_send_says_sent_without_open_folder(view):
     b = view.row(k)
     assert b.status_label.text() == SENT
     assert done_text() in b.detail_label.text()
-    assert not shown(b.open_button, view)
+    assert not b.can_open_folder()
+    assert not any(plain(a.text()) == OPEN_FOLDER for a in b.build_actions_menu().actions())
 
 
 def test_b3_done_has_no_danger_border(view):
@@ -902,8 +906,11 @@ def test_open_file_button_blocks_dangerous_extensions(view, tmp_path, filename, 
     view.handle(file_done(k, saved, 0, filename))
     view.handle(finished(k, "done", files=((filename, 1024),)))
     b = view.row(k)
-    assert b.open_button.isVisibleTo(view)
-    assert b.open_file_button.isVisibleTo(view) is expect_open_file
+    assert b.can_open_folder()
+    assert b.can_open_file() is expect_open_file
+    menu_texts = [plain(a.text()) for a in b.build_actions_menu().actions() if not a.isSeparator()]
+    assert ("Mở file" in menu_texts) is expect_open_file
+    assert OPEN_FOLDER in menu_texts
 
 
 def test_multifile_expand_toggle_hidden_while_offer_panel_open(view):
@@ -926,15 +933,18 @@ def test_multifile_expand_toggle_hidden_while_offer_panel_open(view):
     view.handle(upd)
     b = view.row(k)
     assert b.offer_panel is not None
-    # Khi đang còn lời mời thì chỉ giữ nút của OfferPanel (không chen files_toggle_button).
-    assert not b.files_toggle_button.isVisibleTo(view)
+    # Khi đang còn lời mời thì chỉ giữ nút của OfferPanel (không hiện nút ⋯ hay xem danh sách tệp).
+    assert not b.can_toggle_files()
+    assert not shown(b.more_button, view)
     view.handle(finished(k, "done", files=files))
     assert b.offer_panel is None
-    assert b.files_toggle_button.isVisibleTo(view)
-    assert "3" in b.files_toggle_button.text()
+    assert b.can_toggle_files()
     assert not b.files_list_label.isVisibleTo(view)
-    b.files_toggle_button.click()
-    # Bấm `...` trong ChatView mở hộp thoại danh sách tệp thống nhất (không xổ chữ trong bong bóng).
+    menu = b.build_actions_menu()
+    files_acts = [a for a in menu.actions() if "3" in plain(a.text())]
+    assert len(files_acts) == 1
+    files_acts[0].trigger()
+    # Bấm xem danh sách tệp trong menu `⋯` mở hộp thoại danh sách tệp thống nhất.
     assert not b.files_list_label.isVisibleTo(view)
     dlg = view._group_files_dialog
     assert dlg is not None and dlg.isVisible()
@@ -972,10 +982,13 @@ def test_history_bubble_receipt_button_and_safe_open_file(qtbot, tmp_path):
     )
     b_done = HistoryBubble(done_entry, receive_dir=rdir)
     qtbot.addWidget(b_done)
-    assert not b_done.open_file_button.isHidden()
-    assert b_done.receipt_button.isHidden()
+    assert b_done.can_open_file()
+    assert not b_done.can_export_receipt()
     b_done.set_receipt_available(True)
-    assert not b_done.receipt_button.isHidden()
+    assert b_done.can_export_receipt()
+    menu_texts = [plain(a.text()) for a in b_done.build_actions_menu().actions() if not a.isSeparator()]
+    assert "Mở file" in menu_texts
+    assert "Xuất biên lai…" in menu_texts
 
     exe_entry = HistoryEntry(
         device_id=PEER_ID,
@@ -993,8 +1006,81 @@ def test_history_bubble_receipt_button_and_safe_open_file(qtbot, tmp_path):
     b_exe = HistoryBubble(exe_entry, receive_dir=rdir)
     qtbot.addWidget(b_exe)
     b_exe.set_receipt_available(True)
-    assert b_exe.open_file_button.isHidden()
-    assert b_exe.receipt_button.isHidden()
+    assert not b_exe.can_open_file()
+    assert not b_exe.can_export_receipt()
+
+
+def test_more_button_only_visible_on_hover_and_history_done_keeps_resend_in_menu(qtbot, tmp_path):
+    import datetime
+
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QEnterEvent
+
+    from teleport.core.history import HistoryEntry
+    from teleport.ui.chat_bubbles import HistoryBubble
+
+    src = tmp_path / "GEMINI.md"
+    src.write_text("# hello", encoding="utf-8")
+    now = datetime.datetime(2026, 11, 1, 9, 0, tzinfo=datetime.UTC)
+
+    done_entry = HistoryEntry(
+        device_id=PEER_ID,
+        device_name=PEER,
+        direction="send",
+        transfer_id="c" * 32,
+        names=("GEMINI.md",),
+        file_count=1,
+        total_bytes=7,
+        done_bytes=7,
+        result="done",
+        finished_at=now,
+        saved_path=None,
+        source_paths=(str(src),),
+    )
+    b_done = HistoryBubble(done_entry)
+    qtbot.addWidget(b_done)
+    b_done.show()
+    # Mặc định chưa di chuột: nút ⋯ ẩn; đã gửi thành công nên không hiện nút "Gửi lại" bên ngoài/trong.
+    assert b_done._actions_bar.isHidden()
+    assert b_done.resend_button.isHidden()
+    # Di chuột vào: hiện đúng 1 nút ⋯ bên cạnh bong bóng; menu ⋯ có đủ Mở file, Gửi lại, Xóa.
+    b_done.enterEvent(QEnterEvent(QPointF(), QPointF(), QPointF()))
+    assert not b_done._actions_bar.isHidden()
+    assert b_done.more_button.isVisibleTo(b_done)
+    menu_texts = [plain(a.text()) for a in b_done.build_actions_menu().actions() if not a.isSeparator()]
+    assert "Mở file" in menu_texts
+    assert RESEND in menu_texts
+    b_done.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert b_done._actions_bar.isHidden()
+    # Di chuột vào vùng hàng BubbleRow bên cạnh bong bóng cũng hiện nút ⋯ ngay.
+    b_done.set_row_hovered(True)
+    assert not b_done._actions_bar.isHidden()
+    assert b_done.more_button.isVisibleTo(b_done)
+    b_done.set_row_hovered(False)
+    assert b_done._actions_bar.isHidden()
+
+    # Mục lỗi còn file nguồn: nút "Gửi lại" ngang hàng bên phải trạng thái và không có khung bọc ngoài.
+    err_entry = HistoryEntry(
+        device_id=PEER_ID,
+        device_name=PEER,
+        direction="send",
+        transfer_id="d" * 32,
+        names=("GEMINI.md",),
+        file_count=1,
+        total_bytes=7,
+        done_bytes=0,
+        result="disconnected",
+        finished_at=now,
+        saved_path=None,
+        source_paths=(str(src),),
+    )
+    b_err = HistoryBubble(err_entry)
+    qtbot.addWidget(b_err)
+    b_err.show()
+    assert not b_err.resend_button.isHidden()
+    assert b_err.resend_button.parentWidget() is b_err._status_bar
+    assert b_err.status_row.indexOf(b_err.resend_button) > b_err.status_row.indexOf(b_err.status_label)
+    assert not b_err._draws_card_frame()
 
 
 def test_clipboard_note_copy_button_copies_text(qtbot):
@@ -1054,8 +1140,10 @@ def test_clicking_blocked_extension_file_card_reveals_in_folder_without_error(vi
     assert view.info_bar.isHidden()
 
 
-def test_active_single_file_transfer_uses_compact_header_until_done(view, tmp_path):
-    """Đang gửi file thường không lồng thẻ pastel trong khung tiến trình; chỉ hiện thẻ khi xong."""
+def test_active_single_file_transfer_uses_frameless_file_card(view, tmp_path):
+    """Đang gửi file thường dùng thẻ ngang tích hợp tiến trình và nút điều khiển ngay trong thẻ."""
+    from teleport.ui.chat_bubbles_media import THUMB_FILE_CARD_HEIGHT
+
     doc = tmp_path / "GEMINI.md"
     doc.write_text("# ZCL", encoding="utf-8")
 
@@ -1063,21 +1151,57 @@ def test_active_single_file_transfer_uses_compact_header_until_done(view, tmp_pa
     view.handle(status_changed(k, "reconnecting", files=((doc.name, 6600),)))
     b = view.row(k)
     b.set_source_paths((doc,))
-    assert not b.thumb_label.is_file_card()
-    assert b.thumb_label.isHidden()
-    assert not b._head_bar.isHidden()
-    assert b.head.indexOf(b.pause_button) >= 0
-    assert b.head.indexOf(b.cancel_button) >= 0
+    assert b.thumb_label.is_file_card()
+    assert not b.thumb_label.isHidden()
+    assert b.thumb_label.width() > b.thumb_label.height()
+    assert b.thumb_label.height() == THUMB_FILE_CARD_HEIGHT
+    assert not b._draws_card_frame()
+    assert b._head_bar.isHidden()
+    assert b._status_bar.isHidden()
+    assert b.detail_label.isHidden()
+    assert b.pause_button.parentWidget() is b.thumb_label
+    assert b.cancel_button.parentWidget() is b.thumb_label
+    assert b.progress_bar.parentWidget() is b.thumb_label
+    assert shown(b.pause_button, view)
+    assert shown(b.cancel_button, view)
+    assert shown(b.progress_bar, view)
+    assert b.thumb_label._file_card_right_inset > 0
+    assert b.thumb_label._file_card_bottom_inset > 0
 
     view.handle(finished(k, "done", files=((doc.name, 6600),)))
     assert b.thumb_label.is_file_card()
     assert not b.thumb_label.isHidden()
+    assert b.thumb_label.height() == THUMB_FILE_CARD_HEIGHT
+    assert b.thumb_label._file_card_right_inset == 0
+    assert b.thumb_label._file_card_bottom_inset == 0
+    assert b.progress_bar.parentWidget() is not b.thumb_label
     assert b._is_clean_photo_bubble()
+    assert not b._draws_card_frame()
     assert b._head_bar.isHidden()
 
 
+def test_dark_graphite_frameless_file_card_keeps_light_control_icons(view, tmp_path, monkeypatch):
+    """Nền tối + tông graphite không đảo icon tạm dừng/hủy sang màu tối trên thẻ tệp không khung."""
+    from teleport.ui import theme as theme_mod
+
+    monkeypatch.setattr(theme_mod, "is_dark_palette", lambda _pal=None: True)
+    monkeypatch.setattr(theme_mod, "current_accent", lambda: "graphite")
+
+    doc = tmp_path / "1.cpp"
+    doc.write_text("int main() {}", encoding="utf-8")
+
+    k = key("send")
+    view.handle(status_changed(k, "reconnecting", files=((doc.name, 1700),)))
+    b = view.row(k)
+    b.set_source_paths((doc,))
+    assert not b._draws_card_frame()
+    assert not b._is_warm_mono_out()
+    assert b.pause_button._icon_color is None
+    assert b.cancel_button._icon_color is None
+
+
 def test_active_single_photo_moves_controls_into_status_row(view, tmp_path):
-    """Đang gửi ảnh đơn ẩn hàng tiêu đề thừa và đặt nút tạm dừng/hủy cùng hàng trạng thái."""
+    """Đang gửi ảnh đơn ẩn tiêu đề thừa, bỏ khung ngoài và đặt nút tạm dừng/hủy ở hàng trạng thái."""
     img = tmp_path / "photo.png"
     img.write_bytes(b"\x89PNG\r\n\x1a\n")
 
@@ -1085,6 +1209,51 @@ def test_active_single_photo_moves_controls_into_status_row(view, tmp_path):
     view.handle(status_changed(k, "transferring", files=((img.name, 12_000),)))
     b = view.row(k)
     b.reserve_thumbnail(img)
+    assert not b._draws_card_frame()
     assert b._head_bar.isHidden()
     assert b.status_row.indexOf(b.pause_button) >= 0
     assert b.status_row.indexOf(b.cancel_button) >= 0
+
+
+def test_copy_image_action_in_chat_bubble_menu(qtbot, tmp_path):
+    """Chuột phải / menu ⋯ trên bong bóng ảnh có thao tác 'Sao chép ảnh' chép đúng vào clipboard."""
+    import datetime
+
+    from PySide6.QtGui import QGuiApplication, QImage, QPixmap
+
+    from teleport.core.history import HistoryEntry
+    from teleport.ui.chat_bubbles import HistoryBubble
+
+    img_path = tmp_path / "sample.png"
+    img = QImage(24, 16, QImage.Format.Format_RGB32)
+    img.fill(0xFF336699)
+    assert img.save(str(img_path))
+
+    entry = HistoryEntry(
+        device_id=PEER_ID,
+        device_name=PEER,
+        direction="receive",
+        transfer_id="e" * 32,
+        names=("sample.png",),
+        file_count=1,
+        total_bytes=120,
+        done_bytes=120,
+        result="done",
+        finished_at=datetime.datetime(2026, 11, 1, 9, 0, tzinfo=datetime.UTC),
+        saved_path=str(img_path),
+    )
+    b = HistoryBubble(entry, receive_dir=tmp_path)
+    qtbot.addWidget(b)
+    b.set_thumbnail(QPixmap.fromImage(img), img_path)
+
+    menu = b.build_actions_menu()
+    copy_acts = [a for a in menu.actions() if plain(a.text()) == "Sao chép ảnh"]
+    assert len(copy_acts) == 1
+    copy_acts[0].trigger()
+    clip = QGuiApplication.clipboard()
+    assert clip is not None
+    try:
+        copied = clip.image()
+        assert not copied.isNull() and copied.width() == 24 and copied.height() == 16
+    finally:
+        clip.clear()

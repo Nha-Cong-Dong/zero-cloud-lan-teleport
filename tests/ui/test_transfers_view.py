@@ -724,14 +724,13 @@ def test_open_folder_opens_parent_of_last_received_file(view, monkeypatch, tmp_p
     k = key("receive")
     view.handle(status_changed(k, "transferring", files=files))
     row = view.row(k)
-    assert not shown(row.open_button, view), "“Hiện trong thư mục” ẩn tới khi nhận xong"
+    assert not row.can_open_folder(), "“Hiện trong thư mục” ẩn tới khi nhận xong"
     view.handle(file_done(k, tmp_path / "cu" / "a.bin", 0, "a.bin"))
     view.handle(file_done(k, folder / "b (1).bin", 1, "b.bin"))
-    assert not shown(row.open_button, view)
+    assert not row.can_open_folder()
     view.handle(finished(k, "done", status="verifying", files=files))
-    assert shown(row.open_button, view)
-    assert row.open_button.text().replace("&", "") == OPEN_FOLDER
-    row.open_button.click()
+    assert row.can_open_folder()
+    row.open_clicked.emit()
     assert len(opened) == 1
     assert opened[0].isLocalFile()
     assert Path(opened[0].toLocalFile()) == folder
@@ -742,11 +741,11 @@ def test_open_folder_not_shown_for_send_or_receive_without_file(view):
     view.handle(status_changed(s, "transferring"))
     view.handle(file_done(s, None))
     view.handle(finished(s, "done"))
-    assert not shown(view.row(s).open_button, view)
+    assert not view.row(s).can_open_folder()
     r = key("receive", "d" * 32)
     view.handle(status_changed(r, "transferring"))
     view.handle(finished(r, "done"))
-    assert not shown(view.row(r).open_button, view)
+    assert not view.row(r).can_open_folder()
 
 
 def test_open_folder_not_shown_when_receive_fails(view, tmp_path):
@@ -754,7 +753,7 @@ def test_open_folder_not_shown_when_receive_fails(view, tmp_path):
     view.handle(status_changed(k, "transferring", files=(("a.bin", 5), ("b.bin", 5))))
     view.handle(file_done(k, tmp_path / "a.bin"))
     view.handle(finished(k, "cancelled_user", by_peer=True))
-    assert not shown(view.row(k).open_button, view)
+    assert not view.row(k).can_open_folder()
 
 
 def test_buttons_reachable_by_tab_and_have_accessible_names(view):

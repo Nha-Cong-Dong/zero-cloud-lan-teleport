@@ -202,7 +202,9 @@ def texts_of(view, bubbles: dict) -> dict[str, str]:
         out[f"{name}.status"] = b.status_label.text()
         out[f"{name}.summary"] = b.accessibleName()
     out["running.cancel"] = bubbles["running"].cancel_button.accessibleName()
-    out["received.open"] = bubbles["received"].open_button.text()
+    out["received.more"] = bubbles["received"].more_button.text()
+    rec_acts = [a.text() for a in bubbles["received"].build_actions_menu().actions() if not a.isSeparator()]
+    out["received.open"] = rec_acts[0] if rec_acts else ""
     out["failed.resend"] = bubbles["failed"].resend_button.text()
     out["failed.detail"] = bubbles["failed"].detail_label.text()
     thread = view.thread_for(PEER_ID)
@@ -225,7 +227,7 @@ def test_installing_translator_rebuilds_every_chat_string_and_removing_restores(
     for name, text in before.items():
         assert text, f"tiền đề: {name} phải có chữ"
         assert PREFIX not in text, name
-    assert bubbles["received"].open_button.isVisibleTo(view), "tiền đề: “Hiện trong thư mục” hiện"
+    assert bubbles["received"].can_open_folder(), "tiền đề: “Hiện trong thư mục” có trong menu ⋯"
     assert bubbles["failed"].resend_button.isVisibleTo(view), "tiền đề: “Gửi lại” hiện"
 
     QCoreApplication.installTranslator(translator)

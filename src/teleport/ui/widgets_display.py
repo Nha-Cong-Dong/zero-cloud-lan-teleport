@@ -924,6 +924,7 @@ class BubbleRow(QWidget):
     def __init__(self, bubble: ChatBubble, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._bubble = bubble
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -933,6 +934,18 @@ class BubbleRow(QWidget):
         else:
             layout.addWidget(bubble)
             layout.addStretch(1)
+
+    def enterEvent(self, event: object) -> None:
+        set_hover = getattr(self._bubble, "set_row_hovered", None)
+        if callable(set_hover):
+            set_hover(True)
+        super().enterEvent(event)  # type: ignore[arg-type]
+
+    def leaveEvent(self, event: QEvent) -> None:
+        set_hover = getattr(self._bubble, "set_row_hovered", None)
+        if callable(set_hover):
+            set_hover(False)
+        super().leaveEvent(event)
 
     @property
     def bubble(self) -> ChatBubble:

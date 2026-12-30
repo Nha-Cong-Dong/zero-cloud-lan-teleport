@@ -8,7 +8,6 @@ hàng 3 nút tròn thao tác nhanh (Gửi file, Tìm kiếm, Cài đặt) và c�
 
 from __future__ import annotations
 
-import datetime
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -30,10 +29,12 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
+    QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMenu,
     QPushButton,
     QScrollArea,
@@ -47,7 +48,18 @@ from teleport.ui import icons, motion, texts, theme
 from teleport.ui.buttons import ButtonLevels
 from teleport.ui.chat_bubbles_base import paint_cover_thumb
 from teleport.ui.file_preview import file_type_pixmap
-from teleport.ui.thumbnails import ThumbnailLoader, is_video_thumbnailable
+from teleport.ui.shared_media_dialog import (
+    SharedMediaDialog,
+    collect_month_counts,
+    format_count,
+    photo_month_key,
+)
+from teleport.ui.thumbnails import (
+    ThumbnailLoader,
+    copy_image_to_clipboard,
+    is_thumbnailable,
+    is_video_thumbnailable,
+)
 from teleport.ui.widgets import AvatarKind, DeviceAvatar, Presence, ToggleSwitch, safe_tooltip
 
 PANEL_WIDTH = 284
@@ -56,6 +68,11 @@ _CIRCLE_SIZE = 38
 _ACTION_ICON_SIZE = 18
 _PILL_ICON_SIZE = 14
 _ASSET_ICON_SIZE = 20
+_PHOTOS_PAGE_SIZE = 24
+_FILES_PAGE_SIZE = 15
+_LINKS_PAGE_SIZE = 15
+_SIDEBAR_MAX_PHOTOS = 96
+_SIDEBAR_MAX_ROWS = 60
 _PALETTE_EVENTS = (
     QEvent.Type.PaletteChange,
     QEvent.Type.ApplicationPaletteChange,
@@ -446,6 +463,8 @@ class _AccordionHeader(QAbstractButton):
 class _AccordionSection(QWidget):
     """Một nhóm thao tác có tiêu đề bấm để thu gọn/mở rộng mượt bằng `HeightAnimator`."""
 
+    toggled = Signal(bool)
+
     def __init__(self, object_name: str, parent: QWidget | None = None, *, expanded: bool = True) -> None:
         super().__init__(parent)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -485,11 +504,13 @@ class _AccordionSection(QWidget):
         self.header.set_expanded(target)
         if not animate:
             self.body.setVisible(target)
+            self.toggled.emit(target)
             return
         if target:
             self._anim.expand()
         else:
             self._anim.collapse()
+        self.toggled.emit(target)
 
     def _toggle(self, _checked: bool = False) -> None:
         self.set_expanded(not self._expanded, animate=True)
@@ -539,6 +560,12 @@ class _SharedPhotoTile(QAbstractButton):
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         theme.style_menu(menu)
         menu.addAction(t("Chat", "Xem ảnh"), self.click)
+        if is_thumbnailable(self.path):
+            menu.addAction(
+                icons.icon("copy", 18, tok.text, tok.text_muted),
+                t("Chat", "Sao chép ảnh"),
+                lambda _c=False, p=self.path: copy_image_to_clipboard(p),
+            )
         menu.addSeparator()
         del_act = QAction(
             icons.icon("delete", 20, tok.danger, tok.text_muted),
@@ -607,6 +634,10 @@ class DeviceInfoPanel(QFrame):
         self._shared_files: list[tuple[str, Path | None]] = []
         self._shared_links: list[str] = []
         self._shared_tab = "photos"
+        self._shared_limit = _PHOTOS_PAGE_SIZE
+        self._shared_month: tuple[int, int] | None = None
+        self._pending_thumb_tiles: list[tuple[_SharedPhotoTile, Path]] = []
+        self._shared_dialog: SharedMediaDialog | None = None
         self._thumbs: ThumbnailLoader | None = None
 
         self.scroll_area = QScrollArea(self)
@@ -757,11 +788,60 @@ class DeviceInfoPanel(QFrame):
         self.media_photos_btn.setChecked(True)
         self.media_section.body_layout.addWidget(media_tabs_w)
 
+        self.media_toolbar_w = QWidget(self.media_section.body)
+        media_tb = QHBoxLayout(self.media_toolbar_w)
+        media_tb.setContentsMargins(10, 0, 8, 2)
+        media_tb.setSpacing(6)
+        self.media_count_label = _plain_label(
+            "",
+            self.media_toolbar_w,
+            tone="muted",
+            style=theme.TextStyle.CAPTION,
+        )
+        self.media_count_label.setObjectName("sharedMediaCountLabel")
+        media_tb.addWidget(self.media_count_label, 1)
+        self.media_view_all_btn = QPushButton("", self.media_toolbar_w)
+        self.media_view_all_btn.setObjectName("sharedMediaViewAllBtn")
+        self.media_view_all_btn.setProperty("bubbleAction", "true")
+        self.media_view_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.media_view_all_btn.setVisible(False)
+        self.media_view_all_btn.clicked.connect(self.open_shared_media_dialog)
+        media_tb.addWidget(self.media_view_all_btn, 0, Qt.AlignmentFlag.AlignRight)
+        self.media_toolbar_w.setVisible(False)
+        self.media_section.body_layout.addWidget(self.media_toolbar_w)
+
+        self.media_month_combo = QComboBox(self.media_section.body)
+        self.media_month_combo.setObjectName("sharedMediaMonthCombo")
+        self.media_month_combo.setVisible(False)
+        self.media_month_combo.currentIndexChanged.connect(self._on_shared_month_changed)
+        month_wrap = QWidget(self.media_section.body)
+        month_lay = QVBoxLayout(month_wrap)
+        month_lay.setContentsMargins(8, 0, 8, 2)
+        month_lay.setSpacing(0)
+        month_lay.addWidget(self.media_month_combo)
+        self._media_month_wrap = month_wrap
+        self._media_month_wrap.setVisible(False)
+        self.media_section.body_layout.addWidget(self._media_month_wrap)
+
+        self.media_filter_edit = QLineEdit(self.media_section.body)
+        self.media_filter_edit.setObjectName("sharedMediaFilterEdit")
+        self.media_filter_edit.setClearButtonEnabled(True)
+        self.media_filter_edit.textChanged.connect(self._on_shared_filter_changed)
+        filter_wrap = QWidget(self.media_section.body)
+        filter_lay = QVBoxLayout(filter_wrap)
+        filter_lay.setContentsMargins(8, 0, 8, 2)
+        filter_lay.setSpacing(0)
+        filter_lay.addWidget(self.media_filter_edit)
+        self._media_filter_wrap = filter_wrap
+        self._media_filter_wrap.setVisible(False)
+        self.media_section.body_layout.addWidget(self._media_filter_wrap)
+
         self.media_list_host = QWidget(self.media_section.body)
         self.media_list_layout = QVBoxLayout(self.media_list_host)
         self.media_list_layout.setContentsMargins(8, 2, 8, 6)
         self.media_list_layout.setSpacing(4)
         self.media_section.body_layout.addWidget(self.media_list_host)
+        self.media_section.toggled.connect(self._on_media_section_toggled)
         col.addWidget(self.media_section)
 
         # ---- Nhóm 2: Kết nối và bảo mật --------------------------------------------------------
@@ -868,8 +948,20 @@ class DeviceInfoPanel(QFrame):
     def set_thumbnail_loader(self, loader: ThumbnailLoader | None) -> None:
         """Gắn bộ nạp ảnh thu nhỏ nền dùng chung để hiển thị lưới ảnh gọn không hiện tên file."""
         self._thumbs = loader
+        if self._shared_dialog is not None and isValid(self._shared_dialog):
+            self._shared_dialog.set_thumbnail_loader(loader)
         if self._shared_photos and self._shared_tab == "photos":
             self._rebuild_shared_media()
+
+    def _default_page_size(self) -> int:
+        if self._shared_tab == "photos":
+            return _PHOTOS_PAGE_SIZE
+        if self._shared_tab == "files":
+            return _FILES_PAGE_SIZE
+        return _LINKS_PAGE_SIZE
+
+    def _sidebar_cap(self) -> int:
+        return _SIDEBAR_MAX_PHOTOS if self._shared_tab == "photos" else _SIDEBAR_MAX_ROWS
 
     def set_shared_items(
         self,
@@ -896,10 +988,19 @@ class DeviceInfoPanel(QFrame):
         self._shared_photos = normalized
         self._shared_files = files_list
         self._shared_links = links_list
+        self._shared_limit = self._default_page_size()
+        self._rebuild_month_combo()
+        if self._shared_dialog is not None and isValid(self._shared_dialog):
+            self._shared_dialog.set_items(
+                photos=self._shared_photos,
+                files=self._shared_files,
+                links=self._shared_links,
+            )
         self._rebuild_shared_media()
 
     def _select_shared_tab(self, tab_key: str) -> None:
         self._shared_tab = tab_key
+        self._shared_limit = self._default_page_size()
         for btn, key in (
             (self.media_photos_btn, "photos"),
             (self.media_files_btn, "files"),
@@ -908,18 +1009,155 @@ class DeviceInfoPanel(QFrame):
             btn.blockSignals(True)
             btn.setChecked(key == tab_key)
             btn.blockSignals(False)
+        with QSignalBlocker(self.media_filter_edit):
+            self.media_filter_edit.clear()
         self._rebuild_shared_media()
+
+    def _rebuild_month_combo(self) -> None:
+        t = QCoreApplication.translate
+        months = collect_month_counts(self._shared_photos)
+        prev = self._shared_month
+        with QSignalBlocker(self.media_month_combo):
+            self.media_month_combo.clear()
+            self.media_month_combo.addItem(
+                t("DevicePanel", "Tất cả tháng (%n)", None, len(self._shared_photos)),
+                None,
+            )
+            restored_idx = 0
+            for idx, ((yr, mo), cnt) in enumerate(months, start=1):
+                self.media_month_combo.addItem(
+                    texts.fill(
+                        t("DevicePanel", "Tháng {month}/{year} (%n)", None, cnt),
+                        month=str(mo),
+                        year=str(yr),
+                    ),
+                    (yr, mo),
+                )
+                if prev == (yr, mo):
+                    restored_idx = idx
+            self.media_month_combo.setCurrentIndex(restored_idx)
+            data = self.media_month_combo.currentData()
+            self._shared_month = data if isinstance(data, tuple) else None
+
+    def _on_shared_month_changed(self, _index: int) -> None:
+        data = self.media_month_combo.currentData()
+        self._shared_month = data if isinstance(data, tuple) else None
+        self._shared_limit = _PHOTOS_PAGE_SIZE
+        if self._shared_tab == "photos":
+            self._rebuild_shared_media()
+
+    def _on_shared_filter_changed(self, _text: str) -> None:
+        self._shared_limit = self._default_page_size()
+        if self._shared_tab in ("files", "links"):
+            self._rebuild_shared_media()
+
+    def _on_media_section_toggled(self, expanded: bool) -> None:
+        if expanded:
+            self._flush_pending_thumbs()
+
+    def _flush_pending_thumbs(self) -> None:
+        if not self._pending_thumb_tiles or self._thumbs is None:
+            return
+        pending = self._pending_thumb_tiles
+        self._pending_thumb_tiles = []
+        dpr = float(self.devicePixelRatioF() or 1.0)
+        for tile, p in pending:
+            if not isValid(tile):
+                continue
+
+            def _on_ready(pix: QPixmap | None, btn: _SharedPhotoTile = tile) -> None:
+                if isValid(btn):
+                    btn.set_pixmap(pix)
+
+            self._thumbs.request(p, _on_ready, size=96, dpr=dpr)
+
+    def _load_more_shared_items(self) -> None:
+        step = self._default_page_size()
+        self._shared_limit = min(self._sidebar_cap(), self._shared_limit + step)
+        self._rebuild_shared_media()
+
+    def open_shared_media_dialog(self) -> None:
+        """Mở hộp thoại ảo hóa duyệt toàn bộ ảnh, file và liên kết (tối ưu cho hàng nghìn mục)."""
+        if self._shared_dialog is None or not isValid(self._shared_dialog):
+            dlg = SharedMediaDialog(
+                self.window(),
+                thumbs=self._thumbs,
+                initial_tab=self._shared_tab,
+            )
+            dlg.photo_clicked.connect(self.shared_photo_clicked)
+            dlg.file_clicked.connect(self.shared_file_clicked)
+            dlg.link_clicked.connect(self.shared_link_clicked)
+            dlg.delete_photo_requested.connect(self.delete_shared_photo_requested)
+            dlg.delete_file_requested.connect(self.delete_shared_file_requested)
+            dlg.destroyed.connect(self._on_shared_dialog_destroyed)
+            self._shared_dialog = dlg
+        self._shared_dialog.set_items(
+            photos=self._shared_photos,
+            files=self._shared_files,
+            links=self._shared_links,
+        )
+        self._shared_dialog.select_tab(self._shared_tab)
+        self._shared_dialog.show()
+        self._shared_dialog.raise_()
+        self._shared_dialog.activateWindow()
+
+    def _on_shared_dialog_destroyed(self, _obj: object = None) -> None:
+        self._shared_dialog = None
+
+    def _add_shared_footer_button(self, *, shown: int, filtered_total: int, total: int) -> None:
+        t = QCoreApplication.translate
+        if shown >= filtered_total:
+            return
+        cap = self._sidebar_cap()
+        btn = QPushButton(self.media_list_host)
+        btn.setProperty("bubbleAction", "true")
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        if shown < cap:
+            rest = filtered_total - shown
+            btn.setObjectName("sharedMediaLoadMoreBtn")
+            btn.setText(t("DevicePanel", "Xem thêm (còn %n)", None, rest))
+            btn.clicked.connect(self._load_more_shared_items)
+        else:
+            btn.setObjectName("sharedMediaOpenGalleryBtn")
+            btn.setText(t("DevicePanel", "Xem tất cả (%n)", None, total))
+            btn.clicked.connect(self.open_shared_media_dialog)
+        self.media_list_layout.addWidget(btn)
 
     def _rebuild_shared_media(self) -> None:
         t = QCoreApplication.translate
+        self._pending_thumb_tiles.clear()
         while self.media_list_layout.count():
             item = self.media_list_layout.takeAt(0)
             widget = item.widget() if item is not None else None
             if widget is not None:
                 widget.hide()
+                widget.setParent(None)
                 widget.deleteLater()
+
         if self._shared_tab == "photos":
-            if not self._shared_photos:
+            total = len(self._shared_photos)
+            self._media_month_wrap.setVisible(self.media_month_combo.count() > 2)
+            self._media_filter_wrap.setVisible(False)
+            if self._shared_month is None:
+                filtered_photos = self._shared_photos
+            else:
+                target = self._shared_month
+                filtered_photos = [(p, ts) for p, ts in self._shared_photos if photo_month_key(ts) == target]
+            shown_photos = filtered_photos[: self._shared_limit]
+            self.media_toolbar_w.setVisible(total > 0)
+            if total > 0:
+                if len(shown_photos) < len(filtered_photos):
+                    self.media_count_label.setText(
+                        texts.fill(
+                            t("DevicePanel", "{shown} / {total} ảnh"),
+                            shown=format_count(len(shown_photos)),
+                            total=format_count(len(filtered_photos)),
+                        )
+                    )
+                else:
+                    self.media_count_label.setText(t("DevicePanel", "%n ảnh", None, len(filtered_photos)))
+                self.media_view_all_btn.setVisible(total > _PHOTOS_PAGE_SIZE)
+            if not shown_photos:
                 lbl = _plain_label(
                     t("DevicePanel", "Chưa có ảnh nào."),
                     self.media_list_host,
@@ -928,18 +1166,49 @@ class DeviceInfoPanel(QFrame):
                 )
                 self.media_list_layout.addWidget(lbl)
             else:
-                self._populate_shared_photo_grid()
+                self._populate_shared_photo_grid(shown_photos)
+                self._add_shared_footer_button(
+                    shown=len(shown_photos),
+                    filtered_total=len(filtered_photos),
+                    total=total,
+                )
         elif self._shared_tab == "files":
-            if not self._shared_files:
+            total = len(self._shared_files)
+            self._media_month_wrap.setVisible(False)
+            self._media_filter_wrap.setVisible(total > _FILES_PAGE_SIZE)
+            self.media_filter_edit.setPlaceholderText(t("DevicePanel", "Tìm theo tên file…"))
+            needle = self.media_filter_edit.text().strip().casefold()
+            filtered_files = (
+                [it for it in self._shared_files if needle in it[0].casefold()]
+                if needle
+                else self._shared_files
+            )
+            shown_files = filtered_files[: self._shared_limit]
+            self.media_toolbar_w.setVisible(total > 0)
+            if total > 0:
+                if len(shown_files) < len(filtered_files):
+                    self.media_count_label.setText(
+                        texts.fill(
+                            t("DevicePanel", "{shown} / {total} file"),
+                            shown=format_count(len(shown_files)),
+                            total=format_count(len(filtered_files)),
+                        )
+                    )
+                else:
+                    self.media_count_label.setText(t("DevicePanel", "%n file", None, len(filtered_files)))
+                self.media_view_all_btn.setVisible(total > _FILES_PAGE_SIZE)
+            if not shown_files:
                 lbl = _plain_label(
-                    t("DevicePanel", "Chưa có file nào."),
+                    t("DevicePanel", "Không tìm thấy file phù hợp.")
+                    if needle
+                    else t("DevicePanel", "Chưa có file nào."),
                     self.media_list_host,
                     tone="muted",
                     style=theme.TextStyle.CAPTION,
                 )
                 self.media_list_layout.addWidget(lbl)
             else:
-                for name, path in self._shared_files[:12]:
+                for name, path in shown_files:
                     row = _PanelActionRow(
                         "document",
                         "sharedFileRow",
@@ -988,44 +1257,72 @@ class DeviceInfoPanel(QFrame):
 
                     row.customContextMenuRequested.connect(_show_file_menu)
                     self.media_list_layout.addWidget(row)
+                self._add_shared_footer_button(
+                    shown=len(shown_files),
+                    filtered_total=len(filtered_files),
+                    total=total,
+                )
         else:
-            if not self._shared_links:
+            total = len(self._shared_links)
+            self._media_month_wrap.setVisible(False)
+            self._media_filter_wrap.setVisible(total > _LINKS_PAGE_SIZE)
+            self.media_filter_edit.setPlaceholderText(t("DevicePanel", "Tìm liên kết…"))
+            needle = self.media_filter_edit.text().strip().casefold()
+            filtered_links = (
+                [u for u in self._shared_links if needle in u.casefold()] if needle else self._shared_links
+            )
+            shown_links = filtered_links[: self._shared_limit]
+            self.media_toolbar_w.setVisible(total > 0)
+            if total > 0:
+                if len(shown_links) < len(filtered_links):
+                    self.media_count_label.setText(
+                        texts.fill(
+                            t("DevicePanel", "{shown} / {total} liên kết"),
+                            shown=format_count(len(shown_links)),
+                            total=format_count(len(filtered_links)),
+                        )
+                    )
+                else:
+                    self.media_count_label.setText(t("DevicePanel", "%n liên kết", None, len(filtered_links)))
+                self.media_view_all_btn.setVisible(total > _LINKS_PAGE_SIZE)
+            if not shown_links:
                 lbl = _plain_label(
-                    t("DevicePanel", "Chưa có liên kết nào."),
+                    t("DevicePanel", "Không tìm thấy liên kết phù hợp.")
+                    if needle
+                    else t("DevicePanel", "Chưa có liên kết nào."),
                     self.media_list_host,
                     tone="muted",
                     style=theme.TextStyle.CAPTION,
                 )
                 self.media_list_layout.addWidget(lbl)
             else:
-                for url in self._shared_links[:12]:
+                for url in shown_links:
                     row = _PanelActionRow("globe", "sharedLinkRow", self.media_list_host)
                     row.set_label(url)
                     row.clicked.connect(lambda _c=False, u=url: self.shared_link_clicked.emit(u))
                     self.media_list_layout.addWidget(row)
+                self._add_shared_footer_button(
+                    shown=len(shown_links),
+                    filtered_total=len(filtered_links),
+                    total=total,
+                )
 
     @staticmethod
     def _shared_photo_month(path: Path, shared_at: float) -> tuple[int, int] | None:
         """Nhóm ảnh theo tháng gửi/nhận hợp lệ (không gọi `os.stat` đồng bộ trên luồng Qt chính)."""
         del path
-        min_valid_ts = 31_536_000.0  # 1971-01-01 UTC
-        if shared_at >= min_valid_ts:
-            try:
-                dt = datetime.datetime.fromtimestamp(shared_at)
-                return (dt.year, dt.month)
-            except (OSError, OverflowError, ValueError):
-                pass
-        return None
+        return photo_month_key(shared_at)
 
-    def _populate_shared_photo_grid(self) -> None:
-        """Hiển thị lưới ảnh thu nhỏ 4 cột gom theo tháng, không bày tên file dài."""
+    def _populate_shared_photo_grid(self, items: Sequence[tuple[Path, float]]) -> None:
+        """Hiển thị lưới ảnh thu nhỏ 4 cột gom theo tháng, chỉ nạp ảnh nền khi nhóm đang mở."""
         t = QCoreApplication.translate
         groups: dict[tuple[int, int] | None, list[Path]] = {}
-        for p, shared_at in self._shared_photos[:24]:
+        for p, shared_at in items:
             key = self._shared_photo_month(p, shared_at)
             groups.setdefault(key, []).append(p)
 
         dpr = float(self.devicePixelRatioF() or 1.0)
+        expanded = self.media_section.expanded
         for ym, paths in groups.items():
             card = QFrame(self.media_list_host)
             card.setObjectName("sharedPhotoMonthCard")
@@ -1052,12 +1349,15 @@ class DeviceInfoPanel(QFrame):
                 tile.delete_requested.connect(lambda path=p: self.delete_shared_photo_requested.emit(path))
                 grid.addWidget(tile, idx // 4, idx % 4)
                 if self._thumbs is not None:
+                    if expanded:
 
-                    def _on_ready(pix: QPixmap | None, btn: _SharedPhotoTile = tile) -> None:
-                        if isValid(btn):
-                            btn.set_pixmap(pix)
+                        def _on_ready(pix: QPixmap | None, btn: _SharedPhotoTile = tile) -> None:
+                            if isValid(btn):
+                                btn.set_pixmap(pix)
 
-                    self._thumbs.request(p, _on_ready, size=96, dpr=dpr)
+                        self._thumbs.request(p, _on_ready, size=96, dpr=dpr)
+                    else:
+                        self._pending_thumb_tiles.append((tile, p))
             card_lay.addWidget(grid_w, 0, Qt.AlignmentFlag.AlignLeft)
             self.media_list_layout.addWidget(card)
 
@@ -1090,6 +1390,8 @@ class DeviceInfoPanel(QFrame):
         self.media_photos_btn.setText(t("DevicePanel", "Ảnh"))
         self.media_files_btn.setText(t("DevicePanel", "File"))
         self.media_links_btn.setText(t("DevicePanel", "Liên kết"))
+        self.media_view_all_btn.setText(t("DevicePanel", "Xem tất cả"))
+        self._rebuild_month_combo()
         self._rebuild_shared_media()
         clip_text = t("DevicePanel", "Đồng bộ clipboard")
         self.clip_switch_label.setText(clip_text)

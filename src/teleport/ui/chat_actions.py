@@ -266,14 +266,14 @@ def _open_transfer_file(self: ChatView, bubble: TransferBubble) -> None:
 
 
 def _open_history(self: ChatView, bubble: HistoryBubble) -> None:
-    """“Hiện trong thư mục” của mục lịch sử (nút chỉ hiện khi `can_open_saved`)."""
+    """“Hiện trong thư mục” của mục lịch sử (chỉ mở khi `can_open_folder`)."""
     saved = bubble.entry.saved_path
-    if saved and bubble.folder() is not None and not bubble.open_button.isHidden():
+    if saved and bubble.folder() is not None and bubble.can_open_folder():
         self._reveal((Path(saved),), self._receive_dir)
 
 
 def _open_history_file(self: ChatView, bubble: HistoryBubble) -> None:
-    if bubble.open_file_button.isHidden():
+    if not bubble.can_open_file():
         return
     if bubble.key.direction is Direction.SEND:
         raw = bubble.entry.source_paths[0] if bubble.entry.source_paths else ""
@@ -780,11 +780,8 @@ def _refresh_shared_media(self: ChatView) -> None:
     seen_links: set[str] = set()
     url_re = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 
-    def _is_local_file(p: Path) -> bool:
-        return _unc_share(str(p)) is None and p.is_file()
-
-    def _local_exists(p: Path) -> bool:
-        return _unc_share(str(p)) is None and p.exists()
+    def _is_local_path(p: Path) -> bool:
+        return _unc_share(str(p)) is None
 
     for b in reversed(thread.bubbles()):
         if isinstance(b, TextBubble):
@@ -803,13 +800,14 @@ def _refresh_shared_media(self: ChatView) -> None:
             else:
                 cands = []
             for p in cands:
-                if is_visual_media(p) and _is_local_file(p):
+                local = _is_local_path(p)
+                if is_visual_media(p) and local:
                     key = str(p).casefold()
                     if key not in seen_photos:
                         seen_photos.add(key)
                         photos.append((p, b.at))
                 else:
-                    files.append((p.name, p if _local_exists(p) else None))
+                    files.append((p.name, p if local else None))
         elif isinstance(b, TransferBubble):
             cands = (
                 list(b.saved_paths)
@@ -817,13 +815,14 @@ def _refresh_shared_media(self: ChatView) -> None:
                 else ([b.last_path] if b.last_path else list(b.source_paths))
             )
             for p in cands:
-                if is_visual_media(p) and _is_local_file(p):
+                local = _is_local_path(p)
+                if is_visual_media(p) and local:
                     key = str(p).casefold()
                     if key not in seen_photos:
                         seen_photos.add(key)
                         photos.append((p, b.at))
                 else:
-                    files.append((p.name, p if _local_exists(p) else None))
+                    files.append((p.name, p if local else None))
     self.info_panel.set_shared_items(photos=photos, files=files, links=links)
 
 

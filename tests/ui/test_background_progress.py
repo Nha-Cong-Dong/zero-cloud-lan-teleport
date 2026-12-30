@@ -841,11 +841,18 @@ def done_bubble(env, paths: list[Path]):
     return b
 
 
+def _open_folder_action(bubble, label: str = SHOW_IN_FOLDER):
+    menu = bubble.build_actions_menu()
+    acts = [a for a in menu.actions() if plain(a.text()) == label]
+    return acts[0] if acts else None
+
+
 def test_done_receive_bubble_has_show_in_folder_button(env):
     b = done_bubble(env, [env.receive_dir / "a.txt"])
-    assert b.open_button.isVisibleTo(env.window)
-    assert plain(b.open_button.text()) == SHOW_IN_FOLDER
-    assert plain(b.open_button.accessibleName()) == SHOW_IN_FOLDER
+    assert b.can_open_folder()
+    act = _open_folder_action(b)
+    assert act is not None
+    assert plain(act.text()) == SHOW_IN_FOLDER
 
 
 def test_done_receive_bubble_button_english(env):
@@ -854,7 +861,9 @@ def test_done_receive_bubble_button_english(env):
     b = done_bubble(env, [env.receive_dir / "a.txt"])
     i18n.set_language("en")
     settle()
-    assert plain(b.open_button.text()) == SHOW_IN_FOLDER_EN
+    act = _open_folder_action(b, SHOW_IN_FOLDER_EN)
+    assert act is not None
+    assert plain(act.text()) == SHOW_IN_FOLDER_EN
 
 
 def test_bubble_keeps_saved_paths_and_receive_dir(env):
@@ -876,7 +885,7 @@ def test_bubble_saved_paths_are_capped(env):
 def test_bubble_button_calls_shell_with_saved_paths_and_root(env, shell_calls):
     a, c = env.receive_dir / "a.txt", env.receive_dir / "c.txt"
     b = done_bubble(env, [a, c])
-    b.open_button.click()
+    _open_folder_action(b).trigger()
     assert shell_calls.calls == [((a, c), env.receive_dir, None)]
 
 
@@ -888,7 +897,7 @@ def test_bubble_open_url_passed_to_shell_reaches_chat_seam(env, shell_calls, mon
     got: list = []
     monkeypatch.setattr(chat, "open_url", lambda url: got.append(Path(QUrl(url).toLocalFile())) or True)
     b = done_bubble(env, [env.receive_dir / "a.txt"])
-    b.open_button.click()
+    _open_folder_action(b).trigger()
     [open_url] = shell_calls.open_urls
     open_url(QUrl.fromLocalFile(str(env.receive_dir)))
     assert got == [env.receive_dir], "open_url của shell phải đọc seam `chat.open_url` lúc gọi"
@@ -903,7 +912,7 @@ def test_bubble_selects_natively_when_files_in_receive_dir(env, fake_select_nati
     fake_select_native.result = True
     a, c = env.receive_dir / "a.txt", env.receive_dir / "c.txt"
     b = done_bubble(env, [a, c])
-    b.open_button.click()
+    _open_folder_action(b).trigger()
     assert fake_select_native.calls == [(env.receive_dir, (a, c))]
     assert opened == []
     assert env.ctl.view.notice_text() == ""
@@ -916,21 +925,24 @@ def test_bubble_fallback_failure_shows_old_warning_with_parent(env, monkeypatch)
     monkeypatch.setattr(chat, "open_url", lambda url: False)
     saved = env.receive_dir / "con" / "a.txt"
     b = done_bubble(env, [saved])
-    b.open_button.click()
+    _open_folder_action(b).trigger()
     assert env.ctl.view.info_bar.level is InfoLevel.WARNING
     assert env.ctl.view.notice_text() == OPEN_FAILED.format(path=send.printable(str(saved.parent)))
 
 
 def test_bubble_without_saved_file_has_no_button(env):
     b = done_bubble(env, [])
-    assert not b.open_button.isVisibleTo(env.window)
+    assert not b.can_open_folder()
+    assert _open_folder_action(b) is None
 
 
 def test_send_bubble_has_no_button(env):
     k = tkey("send", A_ID)
     push(env, status(k, "transferring"))
     push(env, finished(k, "done"))
-    assert not env.ctl.view.row(k).open_button.isVisibleTo(env.window)
+    b = env.ctl.view.row(k)
+    assert not b.can_open_folder()
+    assert _open_folder_action(b) is None
 
 
 # ---- Mục lịch sử -------------------------------------------------------------------------------
@@ -988,15 +1000,16 @@ def history_view(qtbot, tmp_path):
 def test_history_entry_button_text_and_name(history_view):
     saved = history_view.receive_dir / "anh.jpg"
     [b] = history_view.load([hentry(str(saved))])
-    assert b.open_button.isVisibleTo(history_view.view)
-    assert plain(b.open_button.text()) == SHOW_IN_FOLDER
-    assert plain(b.open_button.accessibleName()) == SHOW_IN_FOLDER
+    assert b.can_open_folder()
+    act = _open_folder_action(b)
+    assert act is not None
+    assert plain(act.text()) == SHOW_IN_FOLDER
 
 
 def test_history_entry_button_calls_shell_with_saved_path_and_receive_dir(history_view, shell_calls):
     saved = history_view.receive_dir / "anh.jpg"
     [b] = history_view.load([hentry(str(saved))])
-    b.open_button.click()
+    _open_folder_action(b).trigger()
     assert shell_calls.calls == [((saved,), history_view.receive_dir, None)]
 
 
@@ -1006,13 +1019,14 @@ def test_history_entry_fallback_failure_shows_warning(history_view, monkeypatch)
     monkeypatch.setattr(chat, "open_url", lambda url: False)
     saved = history_view.receive_dir / "con" / "anh.jpg"
     [b] = history_view.load([hentry(str(saved))])
-    b.open_button.click()
+    _open_folder_action(b).trigger()
     assert history_view.view.notice_text() == OPEN_FAILED.format(path=send.printable(str(saved.parent)))
 
 
 def test_history_entry_without_visible_button_does_not_call_shell(history_view, shell_calls):
     [b] = history_view.load([hentry("tuong-doi/anh.jpg")])
-    assert not b.open_button.isVisibleTo(history_view.view)
+    assert not b.can_open_folder()
+    assert _open_folder_action(b) is None
     b.open_clicked.emit()
     assert shell_calls.calls == [], "S4: vẫn qua cổng nút đang hiện"
 

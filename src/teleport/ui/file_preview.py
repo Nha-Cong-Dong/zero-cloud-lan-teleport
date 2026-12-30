@@ -22,6 +22,7 @@ from pathlib import Path
 from PySide6.QtCore import (
     QCoreApplication,
     QObject,
+    QPoint,
     QPointF,
     QRectF,
     QRunnable,
@@ -30,6 +31,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
+    QAction,
     QColor,
     QFont,
     QFontMetrics,
@@ -46,6 +48,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -71,6 +74,7 @@ from teleport.core.doc_preview import (
 from teleport.ui import icons, motion, shell, texts, theme
 from teleport.ui.thumbnails import (
     ThumbnailLoader,
+    copy_image_to_clipboard,
     is_thumbnailable,
     is_video_thumbnailable,
     is_visual_media,
@@ -865,6 +869,11 @@ class GroupFilesDialog(QDialog):
                 btn = _make_btn("image", t("Chat", "Xem ảnh"))
                 btn.clicked.connect(lambda _c=False, path=p: on_preview_media(path, _current_media_batch()))
                 card_lay.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
+            if is_img and p is not None:
+                copy_btn = _make_btn("copy", t("Chat", "Sao chép ảnh"))
+                copy_btn.setObjectName("groupFileCopyImageBtn")
+                copy_btn.clicked.connect(functools.partial(copy_image_to_clipboard, p))
+                card_lay.addWidget(copy_btn, 0, Qt.AlignmentFlag.AlignVCenter)
             elif is_vid and p is not None and primary_action is not None:
                 btn = _make_btn("play", t("Chat", "Phát video"))
                 btn.clicked.connect(primary_action)
@@ -910,6 +919,75 @@ class GroupFilesDialog(QDialog):
 
                 rm.clicked.connect(_remove_one)
                 card_lay.addWidget(rm, 0, Qt.AlignmentFlag.AlignVCenter)
+
+            if is_img and p is not None:
+                card.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+
+                def _show_row_menu(
+                    pos: QPoint,
+                    row_w: QFrame = card,
+                    target: GroupFileItem = item,
+                    path: Path = p,
+                ) -> None:
+                    menu = QMenu(row_w)
+                    menu.setObjectName("groupFileRowContextMenu")
+                    menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+                    theme.style_menu(menu)
+                    cur_tok = theme.tokens_for(row_w)
+                    if on_preview_media is not None:
+                        view_act = QAction(
+                            icons.icon("image", 20, cur_tok.text, cur_tok.text_muted),
+                            t("Chat", "Xem ảnh"),
+                            menu,
+                        )
+                        view_act.triggered.connect(
+                            lambda _c=False, img_p=path: on_preview_media(img_p, _current_media_batch())
+                        )
+                        menu.addAction(view_act)
+                    copy_act = QAction(
+                        icons.icon("copy", 20, cur_tok.text, cur_tok.text_muted),
+                        t("Chat", "Sao chép ảnh"),
+                        menu,
+                    )
+                    copy_act.triggered.connect(functools.partial(copy_image_to_clipboard, path))
+                    menu.addAction(copy_act)
+                    if target.can_reveal and on_reveal_file is not None and path.exists():
+                        rev_act = QAction(
+                            icons.icon("folder_open", 20, cur_tok.text, cur_tok.text_muted),
+                            t("Chat", "Hiện trong thư mục"),
+                            menu,
+                        )
+                        rev_act.triggered.connect(functools.partial(on_reveal_file, path))
+                        menu.addAction(rev_act)
+                    if target.can_delete and on_delete_item is not None:
+                        menu.addSeparator()
+                        del_act = QAction(
+                            icons.icon("delete", 20, cur_tok.danger, cur_tok.text_muted),
+                            t("Chat", "Bỏ"),
+                            menu,
+                        )
+
+                        def _del_from_menu(
+                            _c: bool = False,
+                            w: QFrame = row_w,
+                            it: GroupFileItem = target,
+                        ) -> None:
+                            if not on_delete_item(it):
+                                return
+                            with contextlib.suppress(ValueError):
+                                self._items.remove(it)
+                            w.hide()
+                            w.deleteLater()
+                            if not self._items:
+                                self.close()
+                            else:
+                                self._sync_header()
+
+                        del_act.triggered.connect(_del_from_menu)
+                        menu.addAction(del_act)
+                    menu.popup(row_w.mapToGlobal(pos))
+
+                card.customContextMenuRequested.connect(_show_row_menu)
 
             list_lay.addWidget(card)
 
