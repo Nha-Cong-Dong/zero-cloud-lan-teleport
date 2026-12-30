@@ -1252,5 +1252,8 @@ def test_copy_image_action_in_chat_bubble_menu(qtbot, tmp_path):
     copy_acts[0].trigger()
     clip = QGuiApplication.clipboard()
     assert clip is not None
-    copied = clip.image()
-    assert not copied.isNull() and copied.width() == 24 and copied.height() == 16
+    try:
+        copied = clip.image()
+        assert not copied.isNull() and copied.width() == 24 and copied.height() == 16
+    finally:
+        clip.clear()
