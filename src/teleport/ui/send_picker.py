@@ -80,6 +80,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeyEvent, QPainter, QPal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
@@ -109,6 +110,7 @@ from teleport.ui.widgets import (
 
 SEND_ARM_MS = 500  # ms hộp phải active trước khi nút Gửi bật
 FILES_MAX_ROWS = 6  # danh sách file cao tối đa từng này hàng, quá thì cuộn
+FILES_PREVIEW_LIMIT = 200  # chỉ dựng tối đa từng này mục trong danh sách xem trước để mở hộp tức thì
 DEVICES_MIN_ROWS = 3  # danh sách máy cao ít nhất từng này hàng
 DIALOG_MAX_WIDTH = 560  # px
 
@@ -430,6 +432,25 @@ class SendPickerDialog(QDialog):
         self.discover_button.setAutoDefault(True)
         self.warning_label = self._label("sendPickerWarning")
         self.warning_label.setWordWrap(True)
+        self.options_toggle_button = QPushButton()
+        self.options_toggle_button.setObjectName("sendPickerOptionsToggle")
+        self.options_toggle_button.setFlat(True)
+        self.options_toggle_button.setCheckable(True)
+        self.options_toggle_button.setChecked(False)
+        self.options_toggle_button.setAutoDefault(False)
+        self.options_toggle_button.setDefault(False)
+        self.options_box = QWidget(self)
+        self.options_box.setObjectName("sendPickerOptionsBox")
+        options_layout = QVBoxLayout(self.options_box)
+        options_layout.setContentsMargins(theme.SPACING[2], 0, 0, 0)
+        options_layout.setSpacing(theme.SPACING[1])
+        self.exclude_junk_check = QCheckBox(self.options_box)
+        self.exclude_junk_check.setObjectName("sendPickerExcludeJunk")
+        self.zip_bundle_check = QCheckBox(self.options_box)
+        self.zip_bundle_check.setObjectName("sendPickerZipBundle")
+        options_layout.addWidget(self.exclude_junk_check)
+        options_layout.addWidget(self.zip_bundle_check)
+        self.options_box.setVisible(False)
         self.cancel_button = QPushButton()
         self.cancel_button.setObjectName("sendPickerCancel")
         # Nút đang có tiêu điểm nhận Enter (autoDefault): Enter trên “Hủy” là Hủy, không bao giờ là Gửi.
@@ -470,6 +491,11 @@ class SendPickerDialog(QDialog):
         layout.addSpacing(theme.SPACING[1])
         layout.addLayout(files_header)
         layout.addWidget(self.files_view)
+        options_row = QHBoxLayout()
+        options_row.addWidget(self.options_toggle_button, 0, Qt.AlignmentFlag.AlignLeft)
+        options_row.addStretch(1)
+        layout.addLayout(options_row)
+        layout.addWidget(self.options_box)
         layout.addSpacing(theme.SPACING[1])
         layout.addLayout(devices_header)
         layout.addWidget(self.multi_hint_label)
@@ -490,6 +516,7 @@ class SendPickerDialog(QDialog):
 
         self.add_files_button.clicked.connect(self._on_add_files)
         self.remove_file_button.clicked.connect(self._on_remove_selected_file)
+        self.options_toggle_button.toggled.connect(self._on_options_toggled)
         self.select_all_button.clicked.connect(self._toggle_select_all)
         self.web_guest_button.clicked.connect(self._on_web_guest)
         self.cancel_button.clicked.connect(self.reject)
@@ -633,6 +660,14 @@ class SendPickerDialog(QDialog):
 
     def retranslate(self) -> None:
         title = picker_title(len(self._paths))
+        t = QCoreApplication.translate
+        self._update_options_toggle_text()
+        self.exclude_junk_check.setText(
+            t("SendPicker", "Bỏ qua thư mục tạm/build (node_modules, .venv, build, __pycache__…)")
+        )
+        self.zip_bundle_check.setText(
+            t("SendPicker", "Đóng gói thành 1 tệp .zip trước khi gửi (tăng tốc khi gửi nhiều tệp nhỏ)")
+        )
         self.setWindowTitle(title)
         self.setAccessibleName(title)
         self.title_label.setText(title)
@@ -672,6 +707,17 @@ class SendPickerDialog(QDialog):
         self._notice = False
         self._update_description()
 
+    def _on_options_toggled(self, expanded: bool) -> None:
+        self.options_box.setVisible(expanded)
+        self._update_options_toggle_text()
+
+    def _update_options_toggle_text(self) -> None:
+        t = QCoreApplication.translate
+        expanded = self.options_toggle_button.isChecked()
+        label = t("SendPicker", "Tùy chọn nâng cao ▾") if expanded else t("SendPicker", "Tùy chọn nâng cao ▸")
+        self.options_toggle_button.setText(label)
+        self.options_toggle_button.setAccessibleName(label)
+
     def _on_file_selection_changed(self) -> None:
         self.remove_file_button.setEnabled(len(self._paths) > 1 and bool(self.files_view.selectedItems()))
 
@@ -710,7 +756,8 @@ class SendPickerDialog(QDialog):
     def _fill_files(self) -> None:
         view = self.files_view
         view.clear()
-        for path in self._paths:
+        shown = self._paths[:FILES_PREVIEW_LIMIT]
+        for path in shown:
             name = texts.file_label(path.name or str(path))
             folder = send.printable(str(path.parent))
             item = QListWidgetItem(name)
@@ -720,6 +767,12 @@ class SendPickerDialog(QDialog):
             item.setData(Qt.ItemDataRole.ToolTipRole, safe_tooltip(send.printable(str(path))))
             item.setData(Qt.ItemDataRole.AccessibleTextRole, file_row_accessible(name, folder))
             view.addItem(item)
+        hidden = len(self._paths) - len(shown)
+        if hidden > 0:
+            more = QCoreApplication.translate("SendPicker", "… và %n mục khác", None, hidden)
+            more_item = QListWidgetItem(more)
+            more_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            view.addItem(more_item)
         self._on_file_selection_changed()
 
     def _fit_files_height(self) -> None:
@@ -899,6 +952,8 @@ class SendPickerController(QObject):
         self._dialog: SendPickerDialog | None = None
         self._pending: tuple[Path, ...] | None = None
         self._pending_multi = False
+        self.last_exclude_junk: bool = False
+        self.last_zip_bundle: bool = False
 
     @property
     def dialog(self) -> SendPickerDialog | None:
@@ -958,13 +1013,23 @@ class SendPickerController(QObject):
         window = self._window
         window.bring_to_front()
         dialog = SendPickerDialog(paths, window.conversations.model, window, multi=multi)
-        dialog.confirmed.connect(self.send_confirmed)
-        dialog.confirmed_many.connect(self.send_many_confirmed)
+        dialog.confirmed.connect(functools.partial(self._relay_confirmed, dialog))
+        dialog.confirmed_many.connect(functools.partial(self._relay_confirmed_many, dialog))
         dialog.discover_requested.connect(self.discover_requested)
         dialog.web_guest_requested.connect(self.web_guest_requested)
         dialog.finished.connect(functools.partial(self._on_finished, dialog))
         self._dialog = dialog
         dialog.open()
+
+    def _relay_confirmed(self, dialog: SendPickerDialog, device_id: str, paths: object) -> None:
+        self.last_exclude_junk = dialog.exclude_junk_check.isChecked()
+        self.last_zip_bundle = dialog.zip_bundle_check.isChecked()
+        self.send_confirmed.emit(device_id, paths)
+
+    def _relay_confirmed_many(self, dialog: SendPickerDialog, device_ids: object, paths: object) -> None:
+        self.last_exclude_junk = dialog.exclude_junk_check.isChecked()
+        self.last_zip_bundle = dialog.zip_bundle_check.isChecked()
+        self.send_many_confirmed.emit(device_ids, paths)
 
     def _on_finished(self, dialog: SendPickerDialog, _result: int) -> None:
         if self._dialog is dialog:

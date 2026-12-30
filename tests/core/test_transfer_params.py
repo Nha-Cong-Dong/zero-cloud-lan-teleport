@@ -326,11 +326,6 @@ CASES = [
     _case("send-own-device", lambda e, k: e.send(ME, T3, _files(1), NOW), ValueError),
     _case("send-no-files", lambda e, k: e.send(PEER, T3, [], NOW), MessageError),
     _case(
-        "send-too-many-files",
-        lambda e, k: e.send(PEER, T3, _files(*[0] * (MAX_OFFER_FILES + 1)), NOW),
-        MessageError,
-    ),
-    _case(
         "send-bad-entry",
         lambda e, k: e.send(PEER, T3, [{"name": "a", "size": -1, "mtime": 0}], NOW),
         MessageError,

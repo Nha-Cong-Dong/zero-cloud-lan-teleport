@@ -101,6 +101,8 @@ import functools
 import logging
 import math
 import os
+import shutil
+import tempfile
 import threading
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
@@ -358,9 +360,12 @@ from teleport.core.messages import DataStreamOpen as DataStreamOpen
 from teleport.core.messages import DeltaProbe as DeltaProbe
 from teleport.core.messages import FileEntry as FileEntry
 from teleport.core.messages import Hello as Hello
+from teleport.core.messages import MessageError as MessageError
 from teleport.core.messages import Offer as Offer
+from teleport.core.messages import OfferChunk as OfferChunk
 from teleport.core.messages import SwarmDataOpen as SwarmDataOpen
 from teleport.core.messages import SwarmOffer as SwarmOffer
+from teleport.core.messages import split_offer_for_wire as split_offer_for_wire
 from teleport.core.messages import validate_device_id as validate_device_id
 from teleport.core.outbox import OutboxRecord as OutboxRecord
 from teleport.core.ratelimit import TokenBucket as TokenBucket
@@ -513,6 +518,7 @@ class TransferManager:
         self._lanes: dict[tuple[str, str], _DiskLane] = {}
         self._live_lanes: set[_DiskLane] = set()  # hàng đĩa có task chưa xong (kể cả đang dọn)
         self._sources: dict[tuple[str, str], list[SourceFile]] = {}
+        self._temp_bundles: dict[tuple[str, str], Path] = {}
         self._payload_sent: dict[tuple[str, str], int] = {}  # lượt gửi → byte payload đã giao
         self._final_paths: dict[tuple[str, str, int], Path] = {}
         self._payloads: dict[tuple[str, str, int, int], bytes | bytearray] = {}
@@ -780,6 +786,31 @@ class TransferManager:
         with contextlib.suppress(ValueError):
             self._extra_listeners.remove(callback)
 
+    @staticmethod
+    def _prepare_zip_bundle(
+        paths: Sequence[str | os.PathLike[str]],
+        *,
+        exclude_project_junk: bool = False,
+    ) -> tuple[Path, list[SourceFile]]:
+        items = list(paths)
+        first_name = Path(os.fspath(items[0])).name if len(items) == 1 else "teleport_bundle"
+        safe_stem = "".join(ch if ch.isalnum() or ch in ("-", "_", ".") else "_" for ch in first_name).strip(
+            "."
+        )
+        zip_name = f"{safe_stem or 'teleport_bundle'}.zip"
+        bundle_dir = Path(tempfile.mkdtemp(prefix="zcl-bundle-"))
+        try:
+            zip_path = sources.archive_sources_to_zip(
+                items,
+                bundle_dir / zip_name,
+                exclude_project_junk=exclude_project_junk,
+            )
+            prepared = sources.prepare_sources([zip_path], allow_dirs=False)
+        except BaseException:
+            shutil.rmtree(bundle_dir, ignore_errors=True)
+            raise
+        return bundle_dir, prepared
+
     async def send(
         self,
         device_id: str,
@@ -788,6 +819,8 @@ class TransferManager:
         allow_dirs: bool = False,
         base_dir: Path | None = None,
         use_delta: bool | None = None,
+        exclude_project_junk: bool = False,
+        zip_bundle: bool = False,
     ) -> TransferKey:
         """Gửi các file (hoặc thư mục) `paths` tới thiết bị tin cậy `device_id`; trả khóa của lượt.
 
@@ -799,26 +832,63 @@ class TransferManager:
         import teleport.app.transfers as _transfers
 
         self._check_send_target(device_id)
-        if base_dir is not None:
-            job = self._executor.submit(
-                functools.partial(sources.prepare_sources, paths, allow_dirs, base_dir=base_dir)
+        bundle_dir: Path | None = None
+        if zip_bundle:
+            bundle_job = self._executor.submit(
+                functools.partial(
+                    self._prepare_zip_bundle,
+                    paths,
+                    exclude_project_junk=exclude_project_junk,
+                )
             )
-        elif allow_dirs:
-            job = self._executor.submit(sources.prepare_sources, paths, allow_dirs)
+            try:
+                bundle_dir, files = await _job_result(bundle_job, None)
+            except _JobDropped:
+                raise RuntimeError("node đang đóng") from None
+            except asyncio.CancelledError:
+                bundle_job.cancel()
+                raise
         else:
-            job = self._executor.submit(sources.prepare_sources, paths)
-        try:
-            files = await _job_result(job, None)
-        except _JobDropped:
-            raise RuntimeError("node đang đóng") from None
-        except asyncio.CancelledError:
-            job.cancel()
-            raise
+            if base_dir is not None:
+                job = self._executor.submit(
+                    functools.partial(
+                        sources.prepare_sources,
+                        paths,
+                        allow_dirs,
+                        base_dir=base_dir,
+                        exclude_project_junk=exclude_project_junk,
+                    )
+                )
+            elif exclude_project_junk:
+                job = self._executor.submit(
+                    functools.partial(
+                        sources.prepare_sources,
+                        paths,
+                        allow_dirs,
+                        exclude_project_junk=True,
+                    )
+                )
+            elif allow_dirs:
+                job = self._executor.submit(sources.prepare_sources, paths, allow_dirs)
+            else:
+                job = self._executor.submit(sources.prepare_sources, paths)
+            try:
+                files = await _job_result(job, None)
+            except _JobDropped:
+                raise RuntimeError("node đang đóng") from None
+            except asyncio.CancelledError:
+                job.cancel()
+                raise
         # Kiểm lại sau await, cùng khối đồng bộ với `engine.send` (node có thể đang đóng, máy kia
         # có thể vừa bị hủy ghép đôi).
-        self._check_send_target(device_id)
-        if self._dispatching:
-            raise RuntimeError("send() không được gọi trong lúc đang thực hiện hành động của engine")
+        try:
+            self._check_send_target(device_id)
+            if self._dispatching:
+                raise RuntimeError("send() không được gọi trong lúc đang thực hiện hành động của engine")
+        except BaseException:
+            if bundle_dir is not None:
+                shutil.rmtree(bundle_dir, ignore_errors=True)
+            raise
         entries = [f.entry for f in files]
         delta_flag = self._delta_enabled if use_delta is None else bool(use_delta)
         while True:
@@ -832,6 +902,8 @@ class TransferManager:
             break
         key = TransferKey(device_id, Direction.SEND, transfer_id)
         self._sources[(device_id, transfer_id)] = files
+        if bundle_dir is not None:
+            self._temp_bundles[(device_id, transfer_id)] = bundle_dir
         if self._suspend_sends:
             record = OutboxRecord(
                 device_id=device_id,
@@ -855,6 +927,8 @@ class TransferManager:
         use_swarm: bool = True,
         base_dir: Path | None = None,
         use_delta: bool | None = None,
+        exclude_project_junk: bool = False,
+        zip_bundle: bool = False,
     ) -> list[TransferKey]:
         """Gửi `paths` tới nhiều thiết bị `device_ids`, tự bật Chuyền tay nội bộ khi đủ điều kiện."""
         import teleport.app.transfers as _transfers
@@ -870,25 +944,62 @@ class TransferManager:
             raise ValueError("danh sách thiết bị nhận bị trùng")
         for did in targets:
             self._check_send_target(did)
-        if base_dir is not None:
-            job = self._executor.submit(
-                functools.partial(sources.prepare_sources, paths, allow_dirs, base_dir=base_dir)
+        bundle_dir: Path | None = None
+        if zip_bundle:
+            bundle_job = self._executor.submit(
+                functools.partial(
+                    self._prepare_zip_bundle,
+                    paths,
+                    exclude_project_junk=exclude_project_junk,
+                )
             )
-        elif allow_dirs:
-            job = self._executor.submit(sources.prepare_sources, paths, allow_dirs)
+            try:
+                bundle_dir, files = await _job_result(bundle_job, None)
+            except _JobDropped:
+                raise RuntimeError("node đang đóng") from None
+            except asyncio.CancelledError:
+                bundle_job.cancel()
+                raise
         else:
-            job = self._executor.submit(sources.prepare_sources, paths)
+            if base_dir is not None:
+                job = self._executor.submit(
+                    functools.partial(
+                        sources.prepare_sources,
+                        paths,
+                        allow_dirs,
+                        base_dir=base_dir,
+                        exclude_project_junk=exclude_project_junk,
+                    )
+                )
+            elif exclude_project_junk:
+                job = self._executor.submit(
+                    functools.partial(
+                        sources.prepare_sources,
+                        paths,
+                        allow_dirs,
+                        exclude_project_junk=True,
+                    )
+                )
+            elif allow_dirs:
+                job = self._executor.submit(sources.prepare_sources, paths, allow_dirs)
+            else:
+                job = self._executor.submit(sources.prepare_sources, paths)
+            try:
+                files = await _job_result(job, None)
+            except _JobDropped:
+                raise RuntimeError("node đang đóng") from None
+            except asyncio.CancelledError:
+                job.cancel()
+                raise
         try:
-            files = await _job_result(job, None)
-        except _JobDropped:
-            raise RuntimeError("node đang đóng") from None
-        except asyncio.CancelledError:
-            job.cancel()
+            for did in targets:
+                self._check_send_target(did)
+            if self._dispatching or self._swarm_dispatching:
+                raise RuntimeError("send_group() không được gọi trong lúc đang thực hiện hành động")
+        except BaseException:
+            if bundle_dir is not None:
+                shutil.rmtree(bundle_dir, ignore_errors=True)
             raise
-        for did in targets:
-            self._check_send_target(did)
-        if self._dispatching or self._swarm_dispatching:
-            raise RuntimeError("send_group() không được gọi trong lúc đang thực hiện hành động")
         entries = [f.entry for f in files]
         use_delta = self._delta_enabled if use_delta is None else bool(use_delta)
         total_bytes = sum(f.entry.size for f in files)
@@ -933,6 +1044,8 @@ class TransferManager:
             key = TransferKey(did, Direction.SEND, transfer_id)
             keys.append(key)
             self._sources[(did, transfer_id)] = files
+            if bundle_dir is not None:
+                self._temp_bundles[(did, transfer_id)] = bundle_dir
             if self._suspend_sends:
                 record = OutboxRecord(
                     device_id=did,
@@ -1170,6 +1283,18 @@ class TransferManager:
     def on_message(self, device_id: str, control_id: int, msg: object) -> None:
         """Message tới trên kết nối điều khiển `control_id`; loại không thuộc phạm vi bị bỏ qua."""
         if isinstance(msg, _TRANSFER_MESSAGE_TYPES):
+            if isinstance(msg, OfferChunk) or (isinstance(msg, Offer) and msg.manifest_chunks is not None):
+                ctl = self._controls.get(device_id)
+                if ctl is None or ctl.control_id != control_id:
+                    return
+                try:
+                    assembled = ctl.offer_assembler.feed(msg)
+                except MessageError as e:
+                    log.warning("offer chia mảnh từ %s không hợp lệ: %s", device_id, e)
+                    return
+                if assembled is None:
+                    return
+                msg = assembled
             self._call(self._engine.message, device_id, control_id, msg)
             if (
                 isinstance(msg, Offer)
@@ -1467,7 +1592,11 @@ class TransferManager:
         if isinstance(action, SendMessage):
             ctl = self._controls.get(action.device_id)
             if ctl is not None and ctl.control_id == action.control_id:
-                ctl.outbox.put(action.message)
+                if isinstance(action.message, Offer):
+                    for wire_msg in split_offer_for_wire(action.message):
+                        ctl.outbox.put(wire_msg)
+                else:
+                    ctl.outbox.put(action.message)
                 if isinstance(action.message, DeltaProbe):
                     self._last_delta_probe = (
                         action.device_id,

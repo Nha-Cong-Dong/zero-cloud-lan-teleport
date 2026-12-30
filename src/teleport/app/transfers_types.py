@@ -37,6 +37,8 @@ from teleport.core.messages import (
     DeltaProbe,
     FileEntry,
     Offer,
+    OfferAssembler,
+    OfferChunk,
     Reject,
     RejectReason,
     Resume,
@@ -141,6 +143,7 @@ _wall_time = time.time
 
 _TRANSFER_MESSAGE_TYPES = (
     Offer,
+    OfferChunk,
     Accept,
     Reject,
     Resume,
@@ -731,6 +734,7 @@ class _Control:
     control_id: int
     conn: Connection
     outbox: _Outbox
+    offer_assembler: OfferAssembler = field(default_factory=OfferAssembler)
 
 
 def _swarm_origin_end_reason(result: TransferResult) -> str:

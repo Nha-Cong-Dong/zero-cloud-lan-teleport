@@ -350,10 +350,16 @@ def _on_accept(self: TransferEngine, peer: _Peer, msg: Accept) -> None:
     t = peer.transfers.get((Direction.SEND, msg.transfer_id))
     if isinstance(t, _Send):
         t.accepted = True
+        n = len(t.offer.files)
         if msg.file_indices is not None:
-            n = len(t.offer.files)
             valid = tuple(i for i in msg.file_indices if 0 <= i < n)
             if len(valid) == len(msg.file_indices) and len(valid) < n:
+                t.selected_indices = frozenset(valid)
+                t.total_size = sum(t.offer.files[i].size for i in valid)
+        elif msg.excluded_indices is not None:
+            excluded = frozenset(i for i in msg.excluded_indices if 0 <= i < n)
+            if len(excluded) == len(msg.excluded_indices) and 0 < len(excluded) < n:
+                valid = tuple(i for i in range(n) if i not in excluded)
                 t.selected_indices = frozenset(valid)
                 t.total_size = sum(t.offer.files[i].size for i in valid)
 

@@ -29,7 +29,7 @@ from teleport.core.resume_state import StateError, check_time, format_time, pars
 from teleport.core.transfer import Direction
 
 RECEIPT_SCHEMA = "teleport-receipt-v1"
-MAX_RECEIPT_FILE = 4 * 1024 * 1024  # 4 MiB
+MAX_RECEIPT_FILE = 64 * 1024 * 1024  # 64 MiB
 MAX_RECEIPT_FILES = MAX_OFFER_FILES
 DIGEST_HEX_LEN = 64
 SIGNATURE_HEX_LEN = 128

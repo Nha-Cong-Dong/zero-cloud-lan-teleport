@@ -67,15 +67,27 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QSignalBlocker, QSize, Qt, Signal
+from PySide6.QtCore import (
+    QAbstractListModel,
+    QCoreApplication,
+    QEvent,
+    QModelIndex,
+    QObject,
+    QPersistentModelIndex,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import QPainter, QPaintEvent, QPalette
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QDialog,
     QHBoxLayout,
     QLabel,
+    QListView,
     QPushButton,
-    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -410,6 +422,71 @@ class _OfferBox(QDialog):
             self._on_language_change()
 
 
+_ROOT_INDEX = QModelIndex()
+
+
+class _OfferFileModel(QAbstractListModel):
+    """Mô hình ảo hóa danh sách tệp cho hộp chọn nhận (`selective-v1`), O(1) khi mở với 1.000.000 tệp."""
+
+    selection_changed = Signal()
+
+    def __init__(self, offer: OfferReceived, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._names = offer.names
+        self._files = offer.files
+        self._unchecked: set[int] = set()
+
+    def rowCount(self, parent: QModelIndex | QPersistentModelIndex = _ROOT_INDEX) -> int:
+        return 0 if parent.isValid() else len(self._files)
+
+    def flags(self, index: QModelIndex | QPersistentModelIndex) -> Qt.ItemFlag:
+        if not index.isValid():
+            return Qt.ItemFlag.NoItemFlags
+        return Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsSelectable
+
+    def data(
+        self,
+        index: QModelIndex | QPersistentModelIndex,
+        role: int = int(Qt.ItemDataRole.DisplayRole),
+    ) -> object:
+        if not index.isValid():
+            return None
+        row = index.row()
+        if not 0 <= row < len(self._files):
+            return None
+        if role == int(Qt.ItemDataRole.DisplayRole):
+            name = self._names[row] if row < len(self._names) else self._files[row].name
+            return f"{texts.file_label(name)}  ({texts.format_size(max(0, self._files[row].size))})"
+        if role == int(Qt.ItemDataRole.CheckStateRole):
+            return Qt.CheckState.Unchecked if row in self._unchecked else Qt.CheckState.Checked
+        return None
+
+    def setData(
+        self,
+        index: QModelIndex | QPersistentModelIndex,
+        value: object,
+        role: int = int(Qt.ItemDataRole.EditRole),
+    ) -> bool:
+        if not index.isValid() or role != int(Qt.ItemDataRole.CheckStateRole):
+            return False
+        row = index.row()
+        if not 0 <= row < len(self._files):
+            return False
+        checked = value == Qt.CheckState.Checked or value == Qt.CheckState.Checked.value
+        if checked:
+            self._unchecked.discard(row)
+        else:
+            self._unchecked.add(row)
+        self.dataChanged.emit(index, index, [int(Qt.ItemDataRole.CheckStateRole)])
+        self.selection_changed.emit()
+        return True
+
+    def selected_indices(self) -> tuple[int, ...] | None:
+        if not self._unchecked:
+            return None
+        return tuple(i for i in range(len(self._files)) if i not in self._unchecked)
+
+
 class _Prompt:
     """Một hộp hỏi đang mở."""
 
@@ -444,29 +521,17 @@ class _Prompt:
         self.select_files_btn.setVisible(len(self.offer.files) >= 2)
         self.select_files_btn.clicked.connect(self._toggle_file_picker)
 
-        self.file_picker_scroll = QScrollArea(box)
+        self.file_picker_scroll = QListView(box)
         self.file_picker_scroll.setObjectName("offerFilePicker")
-        self.file_picker_scroll.setWidgetResizable(True)
+        self.file_picker_scroll.setUniformItemSizes(True)
+        self.file_picker_scroll.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.file_picker_scroll.setMaximumHeight(160)
         self.file_picker_scroll.setVisible(False)
-        self._file_checks: list[QCheckBox] = []
+        self._file_model: _OfferFileModel | None = None
         if len(self.offer.files) >= 2:
-            picker_inner = QWidget(self.file_picker_scroll)
-            picker_layout = QVBoxLayout(picker_inner)
-            picker_layout.setContentsMargins(4, 4, 4, 4)
-            picker_layout.setSpacing(4)
-            for idx, (fname, fentry) in enumerate(zip(self.offer.names, self.offer.files, strict=False)):
-                chk = QCheckBox(
-                    f"{texts.file_label(fname)}  ({texts.format_size(max(0, fentry.size))})",
-                    picker_inner,
-                )
-                chk.setChecked(True)
-                chk.setProperty("file_index", idx)
-                chk.toggled.connect(self._on_file_selection_changed)
-                picker_layout.addWidget(chk)
-                self._file_checks.append(chk)
-            picker_layout.addStretch(1)
-            self.file_picker_scroll.setWidget(picker_inner)
+            self._file_model = _OfferFileModel(self.offer, self.file_picker_scroll)
+            self._file_model.selection_changed.connect(self._on_file_selection_changed)
+            self.file_picker_scroll.setModel(self._file_model)
         self.note_label = PeerTextLabel(wrap=True, object_name="offerDisconnected")
         self.note_label.setProperty(theme.TONE_PROPERTY, "muted")
         self.save_label = PeerTextLabel(wrap=True, object_name="offerSaveTo")
@@ -534,12 +599,9 @@ class _Prompt:
         self.retranslate()
 
     def _on_file_selection_changed(self) -> None:
-        chosen = tuple(idx for idx, chk in enumerate(self._file_checks) if chk.isChecked())
-        n_total = len(self._file_checks)
-        if len(chosen) == n_total:
-            self._owner.book.set_selected_indices(self.offer.key, None)
-        else:
-            self._owner.book.set_selected_indices(self.offer.key, chosen)
+        if self._file_model is None:
+            return
+        self._owner.book.set_selected_indices(self.offer.key, self._file_model.selected_indices())
         self.refresh()
 
     def retranslate(self) -> None:

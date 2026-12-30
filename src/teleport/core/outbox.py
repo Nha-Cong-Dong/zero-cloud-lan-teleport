@@ -31,7 +31,7 @@ from teleport.core.resume_state import (
     parse_time,
 )
 
-MAX_OUTBOX_FILE = 4 * 1024 * 1024  # trần kích thước `outbox.json`, byte (4 MiB)
+MAX_OUTBOX_FILE = 128 * 1024 * 1024  # trần kích thước `outbox.json`, byte (128 MiB)
 MAX_OUTBOX_ENTRIES = 64  # số lượt gửi tối đa lưu trong `outbox.json`
 
 _HEX32_RE = re.compile(r"[0-9a-f]{64}")

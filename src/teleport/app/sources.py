@@ -38,6 +38,7 @@ import os
 import stat
 import sys
 import threading
+import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -48,6 +49,7 @@ from typing import Self
 from teleport.core import blocks
 from teleport.core.bitfield import Bitfield
 from teleport.core.blocks import BLOCK_SIZE, DIGEST_SIZE, block_count, block_length
+from teleport.core.compression import INCOMPRESSIBLE_EXTS
 from teleport.core.filenames import (
     OutgoingNameError,
     prepare_outgoing_name,
@@ -58,6 +60,28 @@ from teleport.core.messages import MAX_OFFER_FILES, FileEntry, MessageError
 from teleport.core.transfer import mtime_ms
 
 MAX_FILE_SIZE = blocks.MAX_FILE_SIZE  # protocol §3.3; test patch nhỏ lại để thử TOO_LARGE
+
+# Thư mục tạm/build/cache phổ biến trong dự án phần mềm (KHÔNG bao gồm `.git`).
+PROJECT_JUNK_DIRS: frozenset[str] = frozenset(
+    {
+        "node_modules",
+        ".venv",
+        "venv",
+        "__pycache__",
+        "build",
+        "dist",
+        ".gradle",
+        ".next",
+        ".nuxt",
+        "target",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".tox",
+        ".parcel-cache",
+        ".turbo",
+    }
+)
 
 
 class SourceErrorKind(StrEnum):
@@ -99,11 +123,79 @@ class SourceFile:
     entry: FileEntry  # name = prepare_outgoing_name(path.name), size, mtime = mtime_ms(st_mtime_ns)
 
 
+def _walk_dir_scandir(
+    root: str,
+    *,
+    exclude_project_junk: bool = False,
+) -> list[tuple[str, bool, os.stat_result]]:
+    """Duyệt đệ quy thư mục bằng `os.scandir` (tận dụng cache metadata của OS), giữ thứ tự tên."""
+    collected: list[tuple[str, bool, os.stat_result]] = []
+    stack: list[str] = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except PermissionError as e:
+            raise SourceError(Path(current), SourceErrorKind.PERMISSION, errno=e.errno) from e
+        except FileNotFoundError as e:
+            raise SourceError(Path(current), SourceErrorKind.NOT_FOUND, errno=e.errno) from e
+        except OSError as e:
+            raise SourceError(Path(current), SourceErrorKind.OS_ERROR, errno=e.errno) from e
+
+        subdirs: list[str] = []
+        files: list[tuple[str, os.stat_result]] = []
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir(follow_symlinks=False)
+            except OSError as e:
+                raise SourceError(Path(entry.path), SourceErrorKind.OS_ERROR, errno=e.errno) from e
+            if is_dir:
+                if exclude_project_junk and entry.name.lower() in PROJECT_JUNK_DIRS:
+                    continue
+                subdirs.append(entry.path)
+            else:
+                try:
+                    st = entry.stat(follow_symlinks=True)
+                except (FileNotFoundError, NotADirectoryError) as e:
+                    raise SourceError(Path(entry.path), SourceErrorKind.NOT_FOUND, errno=e.errno) from e
+                except PermissionError as e:
+                    raise SourceError(Path(entry.path), SourceErrorKind.PERMISSION, errno=e.errno) from e
+                except OSError as e:
+                    raise SourceError(Path(entry.path), SourceErrorKind.OS_ERROR, errno=e.errno) from e
+                if not stat.S_ISREG(st.st_mode):
+                    raise SourceError(Path(entry.path), SourceErrorKind.NOT_A_FILE)
+                if st.st_size > MAX_FILE_SIZE:
+                    raise SourceError(Path(entry.path), SourceErrorKind.TOO_LARGE, size=st.st_size)
+                files.append((entry.path, st))
+
+        if not subdirs and not files:
+            try:
+                dir_st = os.stat(current)
+            except OSError as e:
+                raise SourceError(Path(current), SourceErrorKind.OS_ERROR, errno=e.errno) from e
+            collected.append((current, True, dir_st))
+            continue
+
+        for file_path, file_st in files:
+            collected.append((file_path, False, file_st))
+        for sub in reversed(subdirs):
+            stack.append(sub)
+    return collected
+
+
+# Ngưỡng số mục trong một thư mục mà pha chuẩn bị bỏ qua bước mở đọc thử từng tệp (`_open_regular`)
+# để tránh trình diệt virus (như Windows Defender) quét hàng chục nghìn lần open/close gây treo lâu.
+# Lỗi quyền đọc của từng tệp (nếu có) vẫn được phát hiện khi mở thực sự lúc truyền.
+_PROBE_READ_DIR_LIMIT = 500
+
+
 def prepare_sources(
     paths: Sequence[str | os.PathLike[str]],
     allow_dirs: bool = False,
     *,
     base_dir: Path | None = None,
+    exclude_project_junk: bool = False,
 ) -> list[SourceFile]:
     """Kiểm các file sẽ gửi theo thứ tự và dựng `SourceFile`; ném lỗi đầu tiên gặp.
 
@@ -140,30 +232,20 @@ def prepare_sources(
         st = _stat_source(path, allow_dirs=allow_dirs)
         if stat.S_ISDIR(st.st_mode):
             parent_dir = path.parent
-            for root, dirs, files in os.walk(path, followlinks=False):
-                dirs.sort()
-                files.sort()
-                if not dirs and not files:
-                    rel = os.path.relpath(root, parent_dir).replace("\\", "/")
-                    dir_st = os.stat(root)
-                    entry = _entry_for_rel(Path(root), dir_st, rel, is_dir=True)
-                    result.append(SourceFile(Path(root), entry))
-                    if len(result) > MAX_OFFER_FILES:
-                        raise ValueError(f"số file phải trong 1…{MAX_OFFER_FILES}")
-                    continue
-                for f in files:
-                    file_p = Path(os.path.join(root, f))
-                    rel = os.path.relpath(file_p, parent_dir).replace("\\", "/")
-                    file_st = _stat_source(file_p, allow_dirs=False)
-                    if file_st.st_ino:
-                        identity = (file_st.st_dev, file_st.st_ino)
-                        if identity in identities:
-                            raise ValueError("một file được chọn hai lần")
-                        identities.add(identity)
-                    entry = _entry_for_rel(file_p, file_st, rel, is_dir=False)
-                    result.append(SourceFile(file_p, entry))
-                    if len(result) > MAX_OFFER_FILES:
-                        raise ValueError(f"số file phải trong 1…{MAX_OFFER_FILES}")
+            walked = _walk_dir_scandir(os.fspath(path), exclude_project_junk=exclude_project_junk)
+            probe_read = len(walked) <= _PROBE_READ_DIR_LIMIT
+            for item_path_str, is_dir, item_st in walked:
+                item_path = Path(item_path_str)
+                rel = os.path.relpath(item_path_str, parent_dir).replace("\\", "/")
+                if not is_dir and item_st.st_ino:
+                    identity = (item_st.st_dev, item_st.st_ino)
+                    if identity in identities:
+                        raise ValueError("một file được chọn hai lần")
+                    identities.add(identity)
+                entry = _entry_for_rel(item_path, item_st, rel, is_dir=is_dir, probe_read=probe_read)
+                result.append(SourceFile(item_path, entry))
+                if len(result) > MAX_OFFER_FILES:
+                    raise ValueError(f"số file phải trong 1…{MAX_OFFER_FILES}")
         else:
             if st.st_ino:
                 identity = (st.st_dev, st.st_ino)
@@ -187,6 +269,33 @@ def prepare_sources(
     return result
 
 
+def archive_sources_to_zip(
+    paths: Sequence[str | os.PathLike[str]],
+    dest_zip: Path,
+    *,
+    exclude_project_junk: bool = False,
+) -> Path:
+    """Đóng gói các file/thư mục `paths` thành 1 tệp `.zip` chuẩn tốc độ cao (tăng tốc gửi nhiều file nhỏ)."""
+    items = prepare_sources(paths, allow_dirs=True, exclude_project_junk=exclude_project_junk)
+    dest_zip.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(dest_zip, mode="w", allowZip64=True) as zf:
+        for src in items:
+            arcname = src.entry.rel_path or src.entry.name
+            if src.entry.is_dir:
+                dir_arc = arcname if arcname.endswith("/") else arcname + "/"
+                zf.writestr(zipfile.ZipInfo(dir_arc), b"")
+                continue
+            ext = src.path.suffix.lower()
+            comp = zipfile.ZIP_STORED if ext in INCOMPRESSIBLE_EXTS else zipfile.ZIP_DEFLATED
+            zf.write(
+                src.path,
+                arcname=arcname,
+                compress_type=comp,
+                compresslevel=1 if comp == zipfile.ZIP_DEFLATED else None,
+            )
+    return dest_zip
+
+
 def _stat_source(path: Path, allow_dirs: bool = False) -> os.stat_result:
     """`stat` một file nguồn: phải là file thường (hoặc thư mục khi allow_dirs), không quá `MAX_FILE_SIZE`."""
     try:
@@ -206,8 +315,15 @@ def _stat_source(path: Path, allow_dirs: bool = False) -> os.stat_result:
     return st
 
 
-def _entry_for_rel(path: Path, st: os.stat_result, rel: str, is_dir: bool = False) -> FileEntry:
-    """Tên gửi đi và đường dẫn tương đối, rồi mở đọc thử (đóng ngay) để báo sớm file không đọc được."""
+def _entry_for_rel(
+    path: Path,
+    st: os.stat_result,
+    rel: str,
+    is_dir: bool = False,
+    *,
+    probe_read: bool = True,
+) -> FileEntry:
+    """Tên gửi đi và đường dẫn tương đối; mở đọc thử khi `probe_read=True` để báo sớm lỗi quyền."""
     try:
         clean_name = prepare_outgoing_name(path.name)
         clean_rel = prepare_outgoing_rel_path(rel)
@@ -215,7 +331,7 @@ def _entry_for_rel(path: Path, st: os.stat_result, rel: str, is_dir: bool = Fals
         entry = FileEntry(clean_name, size, mtime_ms(st.st_mtime_ns), rel_path=clean_rel, is_dir=is_dir)
     except (OutgoingNameError, MessageError) as e:
         raise SourceError(path, SourceErrorKind.BAD_NAME) from e
-    if not is_dir:
+    if not is_dir and probe_read:
         try:
             with _open_regular(path):
                 pass

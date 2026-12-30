@@ -13,6 +13,7 @@ import io.github.tungkernel.teleport.core.SwarmOffer
 import io.github.tungkernel.teleport.core.TransferPause
 import io.github.tungkernel.teleport.core.TransferResume
 import io.github.tungkernel.teleport.core.TransferStatus
+import io.github.tungkernel.teleport.core.splitOfferForWire
 import io.github.tungkernel.teleport.core.toHexLower
 import kotlinx.coroutines.sync.withLock
 
@@ -210,17 +211,18 @@ internal suspend fun resyncSendTransferOnReconnectLocked(
     when (st.status) {
         TransferStatus.WAITING -> {
             val entries = transfer.pendingOfferEntries ?: st.files.map { it.entry }
-            runCatching {
-                config.controlLink.sendControl(
-                    peerDeviceId,
-                    Offer(
-                        transferId = st.transferId,
-                        blockSize = io.github.tungkernel.teleport.core.Blocks.BLOCK_SIZE,
-                        files = entries,
-                        delta = config.settingsProvider().deltaSyncEnabled,
-                        swarm = transfer.swarmOffer,
-                    ),
+            val offer =
+                Offer(
+                    transferId = st.transferId,
+                    blockSize = io.github.tungkernel.teleport.core.Blocks.BLOCK_SIZE,
+                    files = entries,
+                    delta = config.settingsProvider().deltaSyncEnabled,
+                    swarm = transfer.swarmOffer,
                 )
+            runCatching {
+                for (wireMsg in splitOfferForWire(offer)) {
+                    config.controlLink.sendControl(peerDeviceId, wireMsg)
+                }
             }
         }
         TransferStatus.RECONNECTING -> {
