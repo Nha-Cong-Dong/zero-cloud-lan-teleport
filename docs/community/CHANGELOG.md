@@ -5,6 +5,19 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-30
+
+### Added
+- **Gửi thư mục lớn tới 100.000 tệp với Offer Chunking và tự bỏ rác dự án (`core/transfer*.py`, `app/transfers*.py`, `ui/*`, `tests/vectors/protocol_v1/`):** tự động chia nhỏ danh sách tệp khi vượt ngưỡng gói tin đơn để truyền mượt thư mục lớn tới 100.000 tệp (giữ an toàn giới hạn IPC cục bộ), kèm tùy chọn bỏ qua thư mục tạm/rác dự án (`node_modules`, `.venv`, `__pycache__`, `build`, `dist`…) khi gửi.
+- **Thanh tiêu đề tích hợp hiện đại trên Windows 10/11 (`ui/titlebar.py`, `ui/main_window.py`, `ui/chat_chrome.py`, `ui/device_panel.py`, `ui/widgets_feedback.py`):** tích hợp cụm nút điều khiển cửa sổ (Thu nhỏ / Phóng to / Đóng) vẽ nét đơn theo đúng bảng màu sáng/tối với hiệu ứng viên thuốc bo tròn, hỗ trợ kéo thả cửa sổ, Windows Snap Layout, chuyển động hệ thống mượt mà và bo tròn 4 góc cửa sổ Windows 11 (`DWMWCP_ROUND`).
+
+### Changed
+- **Thiết kế lại thao tác bong bóng chat, hộp ảnh/file đã gửi và làm mềm bố cục giao diện (`ui/chat*.py`, `ui/home.py`, `ui/device_panel.py`, `ui/main_window.py`, `ui/widgets_feedback.py`):** tinh gọn thao tác trực tiếp trên bong bóng chat và hộp ảnh/file đã chia sẻ; chuyển thẻ thiết bị góc trái (`MachineCard`) sang dạng thẻ bo tròn nổi, làm mềm các đường phân cách dọc/ngang và mở rộng cột danh sách thiết bị bên trái lên `376 px` cho cân đối hơn.
+- **Nâng cấp trải nghiệm âm thanh và tối ưu tốc độ chuyển chế độ sáng/tối (`ui/sounds.py`, `ui/theme.py`, `ui/main_window.py`):** tinh chỉnh hệ thống âm thanh thông báo rõ ràng hơn và giảm độ trễ khi chuyển đổi qua lại giữa giao diện Sáng và Tối.
+
+### Fixed
+- **Khắc phục triệt để lỗi hiển thị khi phóng to, thu nhỏ, Alt+Tab và bật/tắt toàn màn hình F11 trên Windows (`ui/titlebar.py`, `ui/main_window.py`):** chặn hoàn toàn thanh tiêu đề và cụm nút Windows Classic vẽ đè khi chuyển cửa sổ hoặc thoát F11, đồng thời giữ đúng trạng thái phóng to khi thanh tác vụ Windows ở chế độ tự ẩn.
+
 ## [android-v2.6.1] - 2026-12-29
 
 ### Fixed
