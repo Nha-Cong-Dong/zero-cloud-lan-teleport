@@ -1252,6 +1252,33 @@
 </context>
 <context>
     <name>DevicePanel</name>
+    <message numerus="yes">
+        <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
+        <source>%n file</source>
+        <translation>
+            <numerusform>%n file</numerusform>
+            <numerusform>%n files</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
+        <source>%n liên kết</source>
+        <translation>
+            <numerusform>%n link</numerusform>
+            <numerusform>%n links</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../device_panel.py"/>
+        <location filename="../shared_media_dialog.py"/>
+        <source>%n ảnh</source>
+        <translation>
+            <numerusform>%n photo</numerusform>
+            <numerusform>%n photos</numerusform>
+        </translation>
+    </message>
     <message>
         <location filename="../device_panel.py"/>
         <source>Bong bóng nổi</source>
@@ -1364,11 +1391,14 @@
         <source>Tháng {month} năm {year}</source>
         <translation>{month}/{year}</translation>
     </message>
-    <message>
+    <message numerus="yes">
         <location filename="../device_panel.py"/>
         <location filename="../shared_media_dialog.py"/>
-        <source>Tháng {month}/{year} ({count})</source>
-        <translation>Month {month}/{year} ({count})</translation>
+        <source>Tháng {month}/{year} (%n)</source>
+        <translation>
+            <numerusform>Month {month}/{year} (%n)</numerusform>
+            <numerusform>Month {month}/{year} (%n)</numerusform>
+        </translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>
@@ -1407,54 +1437,45 @@
         <source>Tùy chỉnh cho máy này</source>
         <translation>Device preferences</translation>
     </message>
-    <message>
+    <message numerus="yes">
         <location filename="../device_panel.py"/>
         <location filename="../shared_media_dialog.py"/>
-        <source>Tất cả tháng ({count})</source>
-        <translation>All months ({count})</translation>
+        <source>Tất cả tháng (%n)</source>
+        <translation>
+            <numerusform>All months (%n)</numerusform>
+            <numerusform>All months (%n)</numerusform>
+        </translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>
         <source>Tự động nhận file</source>
         <translation>Auto-accept files</translation>
     </message>
-    <message>
+    <message numerus="yes">
         <location filename="../device_panel.py"/>
-        <source>Xem thêm (còn {count})</source>
-        <translation>Load more ({count} left)</translation>
+        <source>Xem thêm (còn %n)</source>
+        <translation>
+            <numerusform>Load more (%n left)</numerusform>
+            <numerusform>Load more (%n left)</numerusform>
+        </translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>
         <source>Xem tất cả</source>
         <translation>View all</translation>
     </message>
-    <message>
+    <message numerus="yes">
         <location filename="../device_panel.py"/>
-        <source>Xem tất cả ({count})</source>
-        <translation>View all ({count})</translation>
+        <source>Xem tất cả (%n)</source>
+        <translation>
+            <numerusform>View all (%n)</numerusform>
+            <numerusform>View all (%n)</numerusform>
+        </translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>
         <source>Xóa lịch sử với máy này…</source>
         <translation>Clear history…</translation>
-    </message>
-    <message>
-        <location filename="../device_panel.py"/>
-        <location filename="../shared_media_dialog.py"/>
-        <source>{count} file</source>
-        <translation>{count} files</translation>
-    </message>
-    <message>
-        <location filename="../device_panel.py"/>
-        <location filename="../shared_media_dialog.py"/>
-        <source>{count} liên kết</source>
-        <translation>{count} links</translation>
-    </message>
-    <message>
-        <location filename="../device_panel.py"/>
-        <location filename="../shared_media_dialog.py"/>
-        <source>{count} ảnh</source>
-        <translation>{count} photos</translation>
     </message>
     <message>
         <location filename="../device_panel.py"/>

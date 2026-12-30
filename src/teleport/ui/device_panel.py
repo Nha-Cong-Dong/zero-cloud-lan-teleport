@@ -1020,20 +1020,16 @@ class DeviceInfoPanel(QFrame):
         with QSignalBlocker(self.media_month_combo):
             self.media_month_combo.clear()
             self.media_month_combo.addItem(
-                texts.fill(
-                    t("DevicePanel", "Tất cả tháng ({count})"),
-                    count=format_count(len(self._shared_photos)),
-                ),
+                t("DevicePanel", "Tất cả tháng (%n)", None, len(self._shared_photos)),
                 None,
             )
             restored_idx = 0
             for idx, ((yr, mo), cnt) in enumerate(months, start=1):
                 self.media_month_combo.addItem(
                     texts.fill(
-                        t("DevicePanel", "Tháng {month}/{year} ({count})"),
+                        t("DevicePanel", "Tháng {month}/{year} (%n)", None, cnt),
                         month=str(mo),
                         year=str(yr),
-                        count=format_count(cnt),
                     ),
                     (yr, mo),
                 )
@@ -1119,11 +1115,11 @@ class DeviceInfoPanel(QFrame):
         if shown < cap:
             rest = filtered_total - shown
             btn.setObjectName("sharedMediaLoadMoreBtn")
-            btn.setText(texts.fill(t("DevicePanel", "Xem thêm (còn {count})"), count=format_count(rest)))
+            btn.setText(t("DevicePanel", "Xem thêm (còn %n)", None, rest))
             btn.clicked.connect(self._load_more_shared_items)
         else:
             btn.setObjectName("sharedMediaOpenGalleryBtn")
-            btn.setText(texts.fill(t("DevicePanel", "Xem tất cả ({count})"), count=format_count(total)))
+            btn.setText(t("DevicePanel", "Xem tất cả (%n)", None, total))
             btn.clicked.connect(self.open_shared_media_dialog)
         self.media_list_layout.addWidget(btn)
 
@@ -1159,9 +1155,7 @@ class DeviceInfoPanel(QFrame):
                         )
                     )
                 else:
-                    self.media_count_label.setText(
-                        texts.fill(t("DevicePanel", "{count} ảnh"), count=format_count(len(filtered_photos)))
-                    )
+                    self.media_count_label.setText(t("DevicePanel", "%n ảnh", None, len(filtered_photos)))
                 self.media_view_all_btn.setVisible(total > _PHOTOS_PAGE_SIZE)
             if not shown_photos:
                 lbl = _plain_label(
@@ -1201,9 +1195,7 @@ class DeviceInfoPanel(QFrame):
                         )
                     )
                 else:
-                    self.media_count_label.setText(
-                        texts.fill(t("DevicePanel", "{count} file"), count=format_count(len(filtered_files)))
-                    )
+                    self.media_count_label.setText(t("DevicePanel", "%n file", None, len(filtered_files)))
                 self.media_view_all_btn.setVisible(total > _FILES_PAGE_SIZE)
             if not shown_files:
                 lbl = _plain_label(
@@ -1291,11 +1283,7 @@ class DeviceInfoPanel(QFrame):
                         )
                     )
                 else:
-                    self.media_count_label.setText(
-                        texts.fill(
-                            t("DevicePanel", "{count} liên kết"), count=format_count(len(filtered_links))
-                        )
-                    )
+                    self.media_count_label.setText(t("DevicePanel", "%n liên kết", None, len(filtered_links)))
                 self.media_view_all_btn.setVisible(total > _LINKS_PAGE_SIZE)
             if not shown_links:
                 lbl = _plain_label(

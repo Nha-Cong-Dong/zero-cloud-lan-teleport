@@ -485,19 +485,15 @@ class SharedMediaDialog(QDialog):
         self.month_combo.blockSignals(True)
         self.month_combo.clear()
         self.month_combo.addItem(
-            texts.fill(
-                t("DevicePanel", "Tất cả tháng ({count})"),
-                count=format_count(len(self._photos)),
-            ),
+            t("DevicePanel", "Tất cả tháng (%n)", None, len(self._photos)),
             None,
         )
         restored_idx = 0
         for idx, ((yr, mo), cnt) in enumerate(months, start=1):
             label = texts.fill(
-                t("DevicePanel", "Tháng {month}/{year} ({count})"),
+                t("DevicePanel", "Tháng {month}/{year} (%n)", None, cnt),
                 month=str(mo),
                 year=str(yr),
-                count=format_count(cnt),
             )
             self.month_combo.addItem(label, (yr, mo))
             if prev == (yr, mo):
@@ -528,9 +524,7 @@ class SharedMediaDialog(QDialog):
             self.row_view.setVisible(False)
             self.empty_label.setVisible(empty)
             self.empty_label.setText(t("DevicePanel", "Chưa có ảnh nào."))
-            self.count_label.setText(
-                texts.fill(t("DevicePanel", "{count} ảnh"), count=format_count(len(shown)))
-            )
+            self.count_label.setText(t("DevicePanel", "%n ảnh", None, len(shown)))
         elif self._tab == "files":
             needle = self.filter_edit.text().strip().casefold()
             shown_files = [it for it in self._files if needle in it[0].casefold()] if needle else self._files
@@ -544,9 +538,7 @@ class SharedMediaDialog(QDialog):
                 if needle
                 else t("DevicePanel", "Chưa có file nào.")
             )
-            self.count_label.setText(
-                texts.fill(t("DevicePanel", "{count} file"), count=format_count(len(shown_files)))
-            )
+            self.count_label.setText(t("DevicePanel", "%n file", None, len(shown_files)))
         else:
             needle = self.filter_edit.text().strip().casefold()
             shown_links = [u for u in self._links if needle in u.casefold()] if needle else self._links
@@ -560,9 +552,7 @@ class SharedMediaDialog(QDialog):
                 if needle
                 else t("DevicePanel", "Chưa có liên kết nào.")
             )
-            self.count_label.setText(
-                texts.fill(t("DevicePanel", "{count} liên kết"), count=format_count(len(shown_links)))
-            )
+            self.count_label.setText(t("DevicePanel", "%n liên kết", None, len(shown_links)))
 
     def _on_photo_activated(self, index: QModelIndex) -> None:
         path = index.data(_ROLE_PATH)
