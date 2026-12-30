@@ -1581,7 +1581,9 @@ class DiscoverPage(QWidget):
             self._restart_waves()
 
         current_ids = {v.device_id for v in views}
-        if self.isVisible():
+        win = self.window()
+        win_vis = self.isVisible() and (win is None or not win.isMinimized())
+        if win_vis:
             if self._seen_ids is not None and (current_ids - self._seen_ids):
                 sounds.play(SoundCue.DEVICE_FOUND)
             self._seen_ids = current_ids
@@ -1675,6 +1677,9 @@ class DiscoverPage(QWidget):
 
     def _on_rescan(self) -> None:
         self.canvas.start_waves()
+        win = self.window()
+        if self.isVisible() and (win is None or not win.isMinimized()):
+            sounds.play(SoundCue.RADAR_PING)
         self.rescan_requested.emit()
 
     def _on_bubble_files_dropped(self, device_id: str, paths: object) -> None:

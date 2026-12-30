@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import struct
+import sys
 import wave
 
 import pytest
@@ -14,9 +15,17 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 
+def _wav_peak(raw: bytes) -> int:
+    with wave.open(io.BytesIO(raw), "rb") as wf:
+        frames = wf.readframes(wf.getnframes())
+    samples = struct.unpack(f"<{len(frames) // 2}h", frames)
+    return max((abs(s) for s in samples), default=0)
+
+
 def test_synthesize_wav_valid_pcm_for_all_cues():
     from teleport.ui import sounds
 
+    assert len(sounds.SoundCue) == 12
     for cue in sounds.SoundCue:
         raw = sounds.synthesize_wav(cue, 70)
         assert raw[:4] == b"RIFF"
@@ -31,8 +40,20 @@ def test_synthesize_wav_valid_pcm_for_all_cues():
             assert max(abs(s) for s in samples) > 0
             assert max(abs(s) for s in samples) <= 32767
 
+    # Volume 0% tạo WAV im lặng; đường cong cảm nhận đảm bảo 30% nhỏ hơn rõ rệt so với 70%
+    assert _wav_peak(sounds.synthesize_wav(sounds.SoundCue.TRANSFER_DONE, 0)) == 0
+    peak_30 = _wav_peak(sounds.synthesize_wav(sounds.SoundCue.TRANSFER_DONE, 30))
+    peak_70 = _wav_peak(sounds.synthesize_wav(sounds.SoundCue.TRANSFER_DONE, 70))
+    assert 0 < peak_30 < peak_70 * 0.4
 
-def test_play_respects_mode_visibility_dnd_and_cooldown(monkeypatch):
+    # Giới hạn số bucket trong RAM cache (bảo vệ N3)
+    for vol in (10, 25, 45, 65, 85):
+        sounds.synthesize_wav(sounds.SoundCue.TOGGLE_TICK, vol)
+    cached_buckets = {b for _, b in sounds._wav_cache}
+    assert len(cached_buckets) <= sounds._MAX_CACHED_BUCKETS
+
+
+def test_play_respects_mode_visibility_dnd_cooldown_and_volume_override(monkeypatch):
     from teleport.ui import sounds
 
     sounds._force_silent(False)
@@ -40,8 +61,10 @@ def test_play_respects_mode_visibility_dnd_and_cooldown(monkeypatch):
     monkeypatch.setattr(sounds, "_is_dnd_active", lambda: False)
     clock = [10.0]
     monkeypatch.setattr(sounds, "_monotonic", lambda: clock[0])
-    played: list[tuple[sounds.SoundCue, int]] = []
-    monkeypatch.setattr(sounds, "_play_backend", lambda cue, wav: played.append((cue, len(wav))))
+    played: list[tuple[sounds.SoundCue, int, int]] = []
+    monkeypatch.setattr(
+        sounds, "_play_backend", lambda cue, wav, bucket: played.append((cue, len(wav), bucket))
+    )
 
     # Mặc định FULL: tactile phát khi cửa sổ đang hiện, chặn khi ẩn
     assert sounds.play(sounds.SoundCue.TOGGLE_TICK, window_visible=False) is False
@@ -55,20 +78,74 @@ def test_play_respects_mode_visibility_dnd_and_cooldown(monkeypatch):
     sounds.set_preference(sounds.SoundMode.NOTIFY, 80)
     clock[0] += 2.0
     assert sounds.play(sounds.SoundCue.DROP_LOCK, window_visible=True) is False
-    assert sounds.play(sounds.SoundCue.OFFER_INCOMING, window_visible=False) is True
+    assert sounds.play(sounds.SoundCue.MESSAGE_INCOMING, window_visible=False) is True
+    assert sounds.play(sounds.SoundCue.SEND_DONE, window_visible=False) is True
 
-    # Chế độ OFF: chỉ force_preview=True mới phát
+    # Chế độ OFF: chỉ force_preview=True mới phát, và volume=0 luôn im lặng
     sounds.set_preference(sounds.SoundMode.OFF, 80)
     clock[0] += 2.0
     assert sounds.play(sounds.SoundCue.OFFER_INCOMING) is False
     assert sounds.play(sounds.SoundCue.TRANSFER_DONE, force_preview=True) is True
+    assert sounds.play(sounds.SoundCue.TRANSFER_DONE, force_preview=True, volume_override=0) is False
+
+    # volume_override phát đúng bucket mong muốn mà không đổi cấu hình toàn cục
+    played.clear()
+    sounds.set_preference(sounds.SoundMode.FULL, 80)
+    clock[0] += 2.0
+    assert sounds.play(sounds.SoundCue.MESSAGE_INCOMING, volume_override=35) is True
+    assert played[-1][2] == 35
+    assert sounds.current_volume() == 80
 
     # DND hệ thống bật: chặn phát thường, vẫn cho preview
-    sounds.set_preference(sounds.SoundMode.FULL, 70)
     monkeypatch.setattr(sounds, "_is_dnd_active", lambda: True)
     clock[0] += 2.0
     assert sounds.play(sounds.SoundCue.PAIR_SUCCESS) is False
     assert sounds.play(sounds.SoundCue.TRANSFER_DONE, force_preview=True) is True
+
+
+def test_windows_dnd_policy_allows_tactile_on_quns_busy(monkeypatch):
+    from teleport.ui import sounds
+
+    monkeypatch.setattr(sounds, "_is_dnd_active", sounds._default_is_dnd_active)
+    # QUNS_BUSY (2): chặn notify nhưng không chặn tactile khi người dùng đang thao tác trực tiếp
+    monkeypatch.setattr(sounds, "_query_windows_dnd_state", lambda: 2)
+    assert sounds._is_dnd_blocking(sounds.SoundCue.OFFER_INCOMING) is True
+    assert sounds._is_dnd_blocking(sounds.SoundCue.TOGGLE_TICK) is False
+
+    # QUNS_QUIET_TIME (7): chặn cả hai
+    monkeypatch.setattr(sounds, "_query_windows_dnd_state", lambda: 7)
+    assert sounds._is_dnd_blocking(sounds.SoundCue.OFFER_INCOMING) is True
+    assert sounds._is_dnd_blocking(sounds.SoundCue.TOGGLE_TICK) is True
+
+
+def test_temp_wav_cache_separates_volume_buckets(tmp_path, monkeypatch):
+    from teleport.ui import sounds
+
+    monkeypatch.setattr(sounds, "_session_temp_dir", lambda: tmp_path)
+    wav40 = sounds.synthesize_wav(sounds.SoundCue.TRANSFER_DONE, 40)
+    wav80 = sounds.synthesize_wav(sounds.SoundCue.TRANSFER_DONE, 80)
+    assert len(wav40) == len(wav80)
+    assert wav40 != wav80
+
+    p40 = sounds._write_temp_wav(sounds.SoundCue.TRANSFER_DONE, 40, wav40)
+    p80 = sounds._write_temp_wav(sounds.SoundCue.TRANSFER_DONE, 80, wav80)
+    assert p40 != p80
+    assert p40.read_bytes() == wav40
+    assert p80.read_bytes() == wav80
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="chỉ kiểm tra Win32 waveOut trên Windows")
+def test_windows_waveout_handles_silent_pcm():
+    import ctypes
+
+    from teleport.ui import sounds
+
+    # 10 ms PCM im lặng: xác minh winmm waveOut không ném lỗi (CI không có thiết bị âm thanh trả False)
+    result = sounds._play_windows_waveout(b"\x00\x00" * 441)
+    if ctypes.windll.winmm.waveOutGetNumDevs() > 0:
+        assert result is True
+    else:
+        assert result is False
 
 
 def test_appearance_section_sound_controls_and_preview(qtbot, monkeypatch):
@@ -85,6 +162,7 @@ def test_appearance_section_sound_controls_and_preview(qtbot, monkeypatch):
     assert sec.sound_volume_slider.value() == sounds.DEFAULT_VOLUME
     assert sec.sound_volume_label.text() == "70%"
     assert sec.sound_volume_row.isEnabled()
+    assert sec.sound_preview_button.isEnabled()
 
     modes: list[object] = []
     volumes: list[object] = []
@@ -109,21 +187,58 @@ def test_appearance_section_sound_controls_and_preview(qtbot, monkeypatch):
     assert modes == ["notify", "off", None]
     assert sec.sound_volume_row.isEnabled()
 
+    played: list[tuple[sounds.SoundCue, bool, int | None]] = []
+    monkeypatch.setattr(
+        sounds,
+        "play",
+        lambda cue, **kw: (
+            played.append((cue, bool(kw.get("force_preview")), kw.get("volume_override"))) or True
+        ),
+    )
+
     sec.sound_volume_slider.setValue(45)
     sec.sound_volume_slider.sliderReleased.emit()
     assert volumes == [45]
     assert sec.sound_volume_label.text() == "45%"
+    # Thả thanh trượt phát phản hồi nhẹ ở mức âm lượng vừa chọn
+    assert played == [(sounds.SoundCue.TOGGLE_TICK, True, 45)]
 
-    previewed: list[tuple[sounds.SoundCue, bool]] = []
-    monkeypatch.setattr(
-        sounds,
-        "play",
-        lambda cue, **kw: previewed.append((cue, bool(kw.get("force_preview")))) or True,
-    )
+    played.clear()
     sec.sound_preview_button.click()
     QApplication.processEvents()
-    assert previewed == [(sounds.SoundCue.TRANSFER_DONE, True)]
+    assert played == [(sounds.SoundCue.TRANSFER_DONE, True, 45)]
     assert sec.sound_preview_button.focusPolicy() != Qt.FocusPolicy.NoFocus
+
+    # Kéo về 0%: nút Nghe thử bị vô hiệu hóa và không phát
+    sec.sound_volume_slider.setValue(0)
+    assert not sec.sound_preview_button.isEnabled()
+
+
+def test_toggle_switch_and_discover_rescan_emit_tactile_cues(qtbot, monkeypatch):
+    from teleport.ui import sounds
+    from teleport.ui.discover import DiscoverPage
+    from teleport.ui.radar import DeviceListModel
+    from teleport.ui.widgets_controls import ToggleSwitch
+
+    played: list[sounds.SoundCue] = []
+    monkeypatch.setattr(sounds, "play", lambda cue, **_kw: played.append(cue) or True)
+
+    toggle = ToggleSwitch()
+    qtbot.addWidget(toggle)
+    toggle.show()
+    # Thay đổi lập trình không phát tiếng
+    toggle.setChecked(True)
+    assert played == []
+    # Người dùng bấm trực tiếp phát TOGGLE_TICK
+    toggle.click()
+    assert played == [sounds.SoundCue.TOGGLE_TICK]
+
+    played.clear()
+    page = DiscoverPage(DeviceListModel())
+    qtbot.addWidget(page)
+    page.show()
+    page.rescan_button.click()
+    assert sounds.SoundCue.RADAR_PING in played
 
 
 def test_settings_roundtrip_sound_and_onboarding(tmp_path):
@@ -142,3 +257,77 @@ def test_settings_roundtrip_sound_and_onboarding(tmp_path):
     assert loaded_default.sound_mode is None
     assert loaded_default.sound_volume is None
     assert loaded_default.onboarding_dismissed is False
+
+
+def test_volume_slider_click_jump_and_no_snap_back_while_dragging(qtbot, monkeypatch):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from teleport.ui import sounds
+    from teleport.ui.appearance import AppearanceSection
+
+    monkeypatch.setattr(sounds, "play", lambda *_a, **_kw: True)
+    sec = AppearanceSection()
+    qtbot.addWidget(sec)
+    sec.set_loaded(True)
+    sec.show()
+    qtbot.waitExposed(sec)
+
+    slider = sec.sound_volume_slider
+    emitted: list[object] = []
+    sec.sound_volume_selected.connect(emitted.append)
+
+    # Bấm chuột trái vào khoảng ~25% rãnh: nhảy thẳng tới gần 25% và bật isSliderDown
+    QTest.mousePress(
+        slider, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(32, slider.height() // 2)
+    )
+    assert slider.isSliderDown()
+    dragged = slider.value()
+    assert 10 <= dragged <= 35
+
+    # Snapshot về giữa lúc đang kéo không được giật slider về giá trị cũ
+    sec.set_sound_volume(70)
+    assert slider.value() == dragged
+
+    # Thả chuột lưu giá trị mới
+    QTest.mouseRelease(
+        slider, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(32, slider.height() // 2)
+    )
+    assert not slider.isSliderDown()
+    assert emitted == [dragged]
+
+    # force=True (hoàn tác do lỗi lưu) vẫn đặt lại được kể cả khi debounce đang chạy
+    sec.set_sound_volume(70, force=True)
+    assert slider.value() == 70
+
+
+def test_combobox_popup_is_rounded_and_translucent(qtbot):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+
+    from teleport.ui import theme
+    from teleport.ui.appearance import AppearanceSection
+
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+    theme.apply(app)
+
+    css = theme.stylesheet(False)
+    assert f'QFrame[{theme.COMBO_POPUP_PROPERTY}="true"]' in css
+    assert f'QAbstractItemView[{theme.COMBO_POPUP_VIEW_PROPERTY}="true"]' in css
+    assert f'QAbstractItemView[{theme.COMBO_POPUP_VIEW_PROPERTY}="true"]::item' in css
+
+    sec = AppearanceSection()
+    qtbot.addWidget(sec)
+    sec.set_loaded(True)
+    sec.show()
+    qtbot.waitExposed(sec)
+
+    combo = sec.language_combo
+    combo.showPopup()
+    qtbot.wait(30)
+    popup = combo.view().window()
+    assert popup.property(theme.COMBO_POPUP_PROPERTY) == "true"
+    assert combo.view().property(theme.COMBO_POPUP_VIEW_PROPERTY) == "true"
+    assert popup.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    combo.hidePopup()

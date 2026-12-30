@@ -616,7 +616,7 @@ class SettingsController(QObject):
         self._call(
             "sound_volume",
             lambda node: node.set_ui_preferences(sound_volume=saved),
-            lambda old: self.page.set_sound_volume(old if type(old) is int else None),
+            lambda old: self.page.set_sound_volume(old if type(old) is int else None, force=True),
             ok,
             value=saved,
         )

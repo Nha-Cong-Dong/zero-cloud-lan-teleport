@@ -906,8 +906,8 @@ class SettingsPage(QWidget):
     def set_sound_mode(self, value: str | None) -> None:
         self.appearance.set_sound_mode(value)
 
-    def set_sound_volume(self, value: int | None) -> None:
-        self.appearance.set_sound_volume(value)
+    def set_sound_volume(self, value: int | None, *, force: bool = False) -> None:
+        self.appearance.set_sound_volume(value, force=force)
 
     def set_auto_dismiss_notices(self, enabled: bool) -> None:
         self.appearance.set_auto_dismiss_notices(enabled)
