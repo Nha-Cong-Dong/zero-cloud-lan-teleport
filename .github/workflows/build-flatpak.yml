@@ -42,10 +42,11 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "sha7=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
-      - name: Kiểm định AppStream metainfo và tệp .desktop
+      - name: Cài công cụ Flatpak và kiểm định AppStream / .desktop
         run: |
           sudo apt-get update
-          sudo apt-get install -y appstream desktop-file-utils
+          sudo apt-get install -y appstream desktop-file-utils flatpak flatpak-builder
+          flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           desktop-file-validate packaging/linux/io.github.nhacongdong.teleport.desktop
           appstreamcli validate --no-net packaging/linux/io.github.nhacongdong.teleport.metainfo.xml
 
@@ -55,6 +56,7 @@ jobs:
           bundle: Teleport-${{ steps.meta.outputs.version }}-x86_64.flatpak
           manifest-path: packaging/flatpak/io.github.nhacongdong.teleport.yml
           cache-key: flatpak-builder-${{ hashFiles('packaging/flatpak/io.github.nhacongdong.teleport.yml', 'packaging/pyinstaller/constraints.txt') }}
+          upload-artifact: false
 
       - name: Kiểm tra bundle đã tạo
         run: |
