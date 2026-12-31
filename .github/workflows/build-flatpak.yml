@@ -46,7 +46,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y appstream desktop-file-utils flatpak flatpak-builder
-          flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          sudo flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          sudo flatpak install -y --noninteractive --system flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
           desktop-file-validate packaging/linux/io.github.nhacongdong.teleport.desktop
           appstreamcli validate --no-net packaging/linux/io.github.nhacongdong.teleport.metainfo.xml
 
