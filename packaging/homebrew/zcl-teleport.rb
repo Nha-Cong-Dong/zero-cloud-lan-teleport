@@ -25,8 +25,9 @@ cask "zcl-teleport" do
 
   caveats <<~EOS
     Bản phát hành macOS hiện chưa qua Apple notarization.
-    Nếu macOS chặn khi mở lần đầu, hãy chuột phải vào Teleport.app và chọn Open,
-    hoặc chạy:
+    Nếu macOS chặn khi mở lần đầu, bạn có thể cài kèm cờ bỏ cách ly:
+      brew install --cask --no-quarantine zcl-teleport
+    hoặc chạy sau khi cài:
       xattr -dr com.apple.quarantine /Applications/Teleport.app
   EOS
 end

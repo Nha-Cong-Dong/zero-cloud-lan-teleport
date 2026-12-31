@@ -222,6 +222,18 @@ public final class AppViewModel: ObservableObject {
         }
     }
 
+    public func handleIncomingURL(_ url: URL) {
+        guard url.scheme == "zclteleport", url.host == "share" else { return }
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let filesCount = Int(components?.queryItems?.first(where: { $0.name == "files" })?.value ?? "0") ?? 0
+        let hasText = components?.queryItems?.first(where: { $0.name == "text" })?.value == "1"
+        if filesCount > 0 || hasText {
+            statusBanner = settings.language == .en
+                ? "Received shared content. Select a trusted device to send."
+                : "Đã nhận nội dung chia sẻ. Chọn một máy tin cậy để gửi."
+        }
+    }
+
     public var preferredColorScheme: ColorScheme? {
         switch settings.themeMode {
         case .system: return nil

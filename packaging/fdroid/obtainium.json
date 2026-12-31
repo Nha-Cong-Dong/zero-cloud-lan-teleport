@@ -1,0 +1,8 @@
+{
+  "id": "io.github.tungkernel.teleport",
+  "url": "https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport",
+  "author": "Nha-Cong-Dong",
+  "name": "ZCL Teleport",
+  "preferredApkIndex": 0,
+  "additionalSettings": "{\"includePrereleases\":false,\"fallbackToOlderReleases\":true,\"filterReleaseTitlesByRegEx\":\"^Android\\\\s+v|^android-v\",\"filterReleaseNotesByRegEx\":\"\",\"verifyLatestTag\":false,\"dontSortReleasesList\":false,\"useLatestAssetDateAsReleaseDate\":false,\"trackOnly\":false,\"versionExtractionRegEx\":\"android-v([0-9]+\\\\.[0-9]+\\\\.[0-9]+)\",\"matchGroupToUse\":\"1\",\"versionDetection\":true,\"releaseDateAsVersion\":false,\"useVersionCodeAsOSVersion\":false,\"apkFilterRegEx\":\"zcl-teleport-android-.*\\\\.apk$\",\"invertAPKFilter\":false,\"autoApkFilterByArch\":false,\"appName\":\"ZCL Teleport\",\"shizukuPretendToBeGooglePlay\":false,\"exemptFromBackgroundUpdates\":false,\"skipUpdateNotifications\":false,\"about\":\"Chuyển tệp dung lượng lớn và đồng bộ clipboard trực tiếp trong mạng LAN, không qua máy chủ đám mây.\"}"
+}

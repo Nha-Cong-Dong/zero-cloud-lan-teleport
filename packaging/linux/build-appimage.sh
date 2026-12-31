@@ -124,13 +124,13 @@ cp "${APP_DIR}/usr/lib/teleport-gui/SOURCE.txt" "${APP_DIR}/"
 test -f "${APP_DIR}/THIRD-PARTY-NOTICES.txt"
 test -f "${APP_DIR}/SOURCE.txt"
 
-# Tạo icon SVG từ logo
+# Tạo icon SVG từ logo (trùng App ID để dùng chung chuẩn XDG/AppStream/Flatpak)
 python -c '
 from teleport.ui import logo
-with open("'${APP_DIR}'/usr/share/icons/hicolor/scalable/apps/teleport.svg", "wb") as f:
+with open("'${APP_DIR}'/usr/share/icons/hicolor/scalable/apps/io.github.nhacongdong.teleport.svg", "wb") as f:
     f.write(logo.SVG)
 '
-cp "${APP_DIR}/usr/share/icons/hicolor/scalable/apps/teleport.svg" "${APP_DIR}/teleport.svg"
+cp "${APP_DIR}/usr/share/icons/hicolor/scalable/apps/io.github.nhacongdong.teleport.svg" "${APP_DIR}/io.github.nhacongdong.teleport.svg"
 
 # 3. Tạo AppRun
 cat << 'EOF' > "${APP_DIR}/AppRun"

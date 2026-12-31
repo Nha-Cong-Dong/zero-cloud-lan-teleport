@@ -121,6 +121,13 @@ jobs:
     with:
       release_tag: ${{ needs.prepare.outputs.tag }}
 
+  flatpak:
+    name: Build Linux Flatpak
+    needs: prepare
+    uses: ./.github/workflows/build-flatpak.yml
+    with:
+      release_tag: ${{ needs.prepare.outputs.tag }}
+
   macos:
     name: Build macOS DMG
     needs: prepare
@@ -130,7 +137,7 @@ jobs:
 
   publish:
     name: Đóng file và tạo Release
-    needs: [prepare, cli, gui, linux, macos]
+    needs: [prepare, cli, gui, linux, flatpak, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -161,6 +168,10 @@ jobs:
           path: in/linux
       - uses: actions/download-artifact@v4
         with:
+          name: ${{ needs.flatpak.outputs.artifact }}
+          path: in/flatpak
+      - uses: actions/download-artifact@v4
+        with:
           name: ${{ needs.macos.outputs.artifact }}
           path: in/macos
       - uses: actions/checkout@v4
@@ -183,8 +194,9 @@ jobs:
           setup="in/setup/teleport-setup-${VERSION}-x64.exe"
           test -f "$setup"
           cp "$setup" out/
-          # Đóng gói Linux AppImage và macOS DMG
+          # Đóng gói Linux AppImage, Linux Flatpak và macOS DMG
           cp in/linux/Teleport-*-x86_64.AppImage out/
+          cp in/flatpak/Teleport-*-x86_64.flatpak out/
           cp in/macos/Teleport-*-macOS.dmg out/
           cp in/prepare/lgpl-sources/*.tar.gz out/
           (cd out && sha256sum -- * > SHA256SUMS.txt)
@@ -230,3 +242,62 @@ jobs:
           flags=(--verify-tag --title "Teleport $TAG" --notes-file in/prepare/release-notes.md)
           if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); else flags+=(--latest); fi
           gh release create "$TAG" "${flags[@]}" out/*
+
+      - name: Cập nhật Homebrew Tap (nếu đã cấu hình HOMEBREW_TAP_TOKEN)
+        if: needs.prepare.outputs.publish == 'true' && needs.prepare.outputs.prerelease == 'false'
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || 'tungkernel/homebrew-tap' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "Bỏ qua cập nhật Homebrew Tap (chưa cấu hình secret HOMEBREW_TAP_TOKEN)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${TAP_REPO}.git" tap-repo
+          mkdir -p tap-repo/Casks
+          cp manifests/homebrew/zcl-teleport.rb tap-repo/Casks/zcl-teleport.rb
+          cd tap-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then
+            echo "Homebrew Cask đã ở phiên bản $VERSION."
+            exit 0
+          fi
+          git add Casks/zcl-teleport.rb
+          git commit -m "chore(cask): update zcl-teleport to ${VERSION}"
+          git push origin HEAD
+          echo "Đã cập nhật Homebrew Tap ${TAP_REPO} lên ${VERSION}." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Nộp PR cập nhật Winget (nếu đã cấu hình WINGET_TOKEN)
+        if: needs.prepare.outputs.publish == 'true' && needs.prepare.outputs.prerelease == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          WINGET_FORK: ${{ vars.WINGET_FORK_REPO || '' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ] || [ -z "$WINGET_FORK" ]; then
+            echo "Bỏ qua nộp PR Winget (cần secret WINGET_TOKEN và biến WINGET_FORK_REPO)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${WINGET_FORK}.git" winget-fork
+          cd winget-fork
+          git remote add upstream https://github.com/microsoft/winget-pkgs.git
+          git fetch upstream master --depth=1
+          branch="NhaCongDong.ZCLTeleport-${VERSION}"
+          git checkout -B "$branch" upstream/master
+          dest="manifests/n/NhaCongDong/ZCLTeleport/${VERSION}"
+          mkdir -p "$dest"
+          cp ../manifests/winget/*.yaml "$dest/"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$dest"
+          git commit -m "New version: NhaCongDong.ZCLTeleport version ${VERSION}"
+          git push -f origin "$branch"
+          fork_owner="${WINGET_FORK%%/*}"
+          gh pr create --repo microsoft/winget-pkgs \
+            --base master \
+            --head "${fork_owner}:${branch}" \
+            --title "New version: NhaCongDong.ZCLTeleport version ${VERSION}" \
+            --body "Automated manifest update for ZCL Teleport ${TAG} (SHA-256 verified from GitHub Release)."
+          echo "Đã mở PR Winget cho ${VERSION}." >> "$GITHUB_STEP_SUMMARY"

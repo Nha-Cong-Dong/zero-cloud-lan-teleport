@@ -59,6 +59,9 @@ struct ZCLTeleportApp: App {
             .onChange(of: scenePhase) { newPhase in
                 viewModel.handleScenePhase(newPhase)
             }
+            .onOpenURL { url in
+                viewModel.handleIncomingURL(url)
+            }
         }
     }
 }
