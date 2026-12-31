@@ -100,6 +100,9 @@ from teleport.net.web_guest_types import (
     MAX_TEXT_HISTORY as MAX_TEXT_HISTORY,
 )
 from teleport.net.web_guest_types import (
+    MAX_UPLOAD_HISTORY as MAX_UPLOAD_HISTORY,
+)
+from teleport.net.web_guest_types import (
     ONE_SHOT_STOP_DELAY as ONE_SHOT_STOP_DELAY,
 )
 from teleport.net.web_guest_types import (
@@ -238,6 +241,8 @@ class WebGuestHttpServer:
         self._texts: list[dict[str, Any]] = []
         self._text_rate: dict[str, list[float]] = {}
         self._text_seq: int = 0
+        self._uploads: list[dict[str, Any]] = []
+        self._upload_seq: int = 0
         self._consumed: bool = False
         self._server: asyncio.Server | None = None
         self._port: int = 0
@@ -605,13 +610,59 @@ class WebGuestHttpServer:
     def _get_texts_for(self, peer_id: str | None = None) -> list[dict[str, Any]]:
         return [m for m in self._texts if m.get("peer_id") in (None, peer_id)]
 
+    def _get_uploads_for(self, peer_id: str | None = None) -> list[dict[str, Any]]:
+        if not peer_id:
+            return []
+        return [u for u in self._uploads if u.get("peer_id") == peer_id]
+
+    def _record_upload(
+        self,
+        *,
+        peer_id: str,
+        name: str,
+        rel_path: str,
+        size: int,
+        batch_id: str | None = None,
+    ) -> dict[str, Any]:
+        self._upload_seq += 1
+        item: dict[str, Any] = {
+            "id": f"u{self._upload_seq}",
+            "name": name,
+            "rel_path": rel_path,
+            "size": size,
+            "created_at": round(time.time(), 3),
+            "peer_id": peer_id,
+            "batch_id": batch_id or None,
+        }
+        self._uploads.append(item)
+        if len(self._uploads) > MAX_UPLOAD_HISTORY:
+            del self._uploads[: len(self._uploads) - MAX_UPLOAD_HISTORY]
+        return item
+
+    def _delete_text(self, text_id: str, *, peer_id: str | None) -> tuple[int, str | None]:
+        """Xóa một tin nhắn văn bản nếu thuộc luồng của `peer_id`. Trả về `(status_code, error)`."""
+        idx = next((i for i, m in enumerate(self._texts) if m.get("id") == text_id), -1)
+        if idx < 0:
+            return 404, "Không tìm thấy tin nhắn"
+        item = self._texts[idx]
+        owner = item.get("peer_id")
+        if owner is not None and owner != peer_id:
+            return 403, "Không có quyền xóa tin nhắn này"
+        del self._texts[idx]
+        self._last_activity = time.monotonic()
+        if owner is not None:
+            self._hub.send_to_peer(owner, "text_deleted", {"id": text_id})
+        else:
+            self._broadcast_event("text_deleted", {"id": text_id})
+        return 200, None
+
     def _append_text(self, sender: str, text: str, *, peer_id: str | None = None) -> dict[str, Any]:
         self._text_seq += 1
         item: dict[str, Any] = {
             "id": str(self._text_seq),
             "sender": sender,
             "text": text,
-            "created_at": int(time.time()),
+            "created_at": round(time.time(), 3),
             "peer_id": peer_id,
         }
         self._texts.append(item)

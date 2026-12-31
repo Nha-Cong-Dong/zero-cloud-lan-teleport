@@ -49,6 +49,14 @@ class SimpleHttpClient:
     ) -> SimpleHttpResponse:
         return await self._req("POST", url_or_path, params=params, content=content, headers=headers)
 
+    async def delete(
+        self,
+        url_or_path: str,
+        params: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> SimpleHttpResponse:
+        return await self._req("DELETE", url_or_path, params=params, headers=headers)
+
     async def _req(
         self,
         method: str,

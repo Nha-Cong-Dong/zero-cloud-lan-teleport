@@ -123,6 +123,29 @@ WEB_HUB_JS = r"""(function(){
       todayAt: 'Hôm nay {time}',
       yesterdayAt: 'Hôm qua {time}',
       fullTimeFmt: '{time} · {d} Tháng {m}, {y}',
+      searchTip: 'Tìm kiếm trong cuộc trò chuyện (Ctrl+F)',
+      searchPh: 'Tìm tin nhắn hoặc tên tệp...',
+      searchResults: '{n} kết quả',
+      sharedMediaTip: 'Phương tiện, tệp và liên kết đã chia sẻ',
+      sharedMediaTitle: 'Phương tiện & tệp đã chia sẻ',
+      tabMedia: 'Ảnh & Video',
+      tabFiles: 'Tệp',
+      tabLinks: 'Liên kết',
+      noSharedMedia: 'Chưa có ảnh hoặc video nào.',
+      noSharedFiles: 'Chưa có tệp nào.',
+      noSharedLinks: 'Chưa có liên kết nào.',
+      deleteMsg: 'Xóa tin nhắn',
+      sending: 'Đang gửi...',
+      sendFailed: 'Gửi thất bại',
+      retryBtn: 'Thử lại',
+      newMsgPill: 'Mới ({n})',
+      scrollBottomTip: 'Cuộn xuống tin mới nhất',
+      moreAttachTip: 'Thêm tùy chọn gửi',
+      offlineHint: 'Mất kết nối tạm thời — đang chờ nối lại...',
+      bytesOverLimit: 'Vượt giới hạn 64 KiB',
+      openLink: 'Mở',
+      selectFilesBtn: 'Chọn tệp',
+      doneSelectBtn: 'Xong',
     },
     en: {
       devicesSec: 'Devices ({n})',
@@ -234,6 +257,29 @@ WEB_HUB_JS = r"""(function(){
       todayAt: 'Today {time}',
       yesterdayAt: 'Yesterday {time}',
       fullTimeFmt: '{time} · {d}/{m}/{y}',
+      searchTip: 'Search in conversation (Ctrl+F)',
+      searchPh: 'Search messages or file names...',
+      searchResults: '{n} results',
+      sharedMediaTip: 'Shared media, files and links',
+      sharedMediaTitle: 'Shared media & files',
+      tabMedia: 'Photos & Videos',
+      tabFiles: 'Files',
+      tabLinks: 'Links',
+      noSharedMedia: 'No photos or videos yet.',
+      noSharedFiles: 'No files yet.',
+      noSharedLinks: 'No links yet.',
+      deleteMsg: 'Delete message',
+      sending: 'Sending...',
+      sendFailed: 'Failed to send',
+      retryBtn: 'Retry',
+      newMsgPill: 'New ({n})',
+      scrollBottomTip: 'Scroll to latest',
+      moreAttachTip: 'More send options',
+      offlineHint: 'Connection lost — reconnecting...',
+      bytesOverLimit: 'Exceeds 64 KiB limit',
+      openLink: 'Open',
+      selectFilesBtn: 'Select files',
+      doneSelectBtn: 'Done',
     }
   };
 
@@ -534,7 +580,15 @@ WEB_HUB_JS = r"""(function(){
     _sessionTick: null,
     downloadedIds: (() => { try { return JSON.parse(sessionStorage.getItem('zcl_dl_ids') || '{}') || {}; } catch (_) { return {}; } })(),
     selectedFileIds: {},
+    selectMode: false,
     fileFilter: '',
+    searchOpen: false,
+    searchQuery: '',
+    drafts: {},
+    pendingHostTexts: [],
+    unseenScroll: {},
+    sharedMediaTab: 'media',
+    _plusMenuOpen: false,
   };
 
   function markFileDownloaded(fid){
@@ -1226,18 +1280,55 @@ WEB_HUB_JS = r"""(function(){
     return el;
   }
 
-  function buildTextBubble(text, isMine, t, tsMs){
+  function buildTextBubble(text, isMine, t, tsMs, opts){
+    const o = opts || {};
     const row = document.createElement('div');
-    row.className = 'hub-text-row ' + (isMine ? 'mine' : 'theirs');
+    row.className = 'hub-text-row ' + (isMine ? 'mine' : 'theirs') + (o.animate ? ' hub-anim-in' : '') + (o.status === 'failed' ? ' hub-anim-fail' : '');
+    const col = document.createElement('div');
+    col.className = 'hub-text-col';
     const card = document.createElement('div');
-    card.className = 'hub-text-bubble ' + (isMine ? 'mine' : 'theirs');
-    if (tsMs && tsMs > 0) card.title = formatFullTimestamp(tsMs, t);
+    card.className = 'hub-text-bubble ' + (isMine ? 'mine' : 'theirs')
+      + (o.status === 'sending' ? ' is-sending' : '')
+      + (o.status === 'failed' ? ' is-failed' : '');
+    const fullTs = (tsMs && tsMs > 0) ? formatFullTimestamp(tsMs, t) : '';
+    if (fullTs) card.title = fullTs;
     const bd = document.createElement('div');
     bd.className = 'text-body';
     const g = window.ZclGuest;
     if (g && g.appendLinkSafeText) g.appendLinkSafeText(bd, text || '');
     else bd.innerText = text || '';
     card.appendChild(bd);
+    col.appendChild(card);
+
+    let metaRow = null;
+    if (o.status === 'sending' || o.status === 'failed') {
+      metaRow = document.createElement('div');
+      metaRow.className = 'hub-msg-meta-row' + (o.status === 'failed' ? ' is-error' : '');
+      const stTxt = document.createElement('span');
+      stTxt.innerText = o.status === 'sending' ? t.sending : (o.errorText || t.sendFailed);
+      metaRow.appendChild(stTxt);
+      if (o.status === 'failed' && typeof o.onRetry === 'function') {
+        const rb = document.createElement('button');
+        rb.type = 'button';
+        rb.className = 'hub-msg-retry';
+        rb.innerText = t.retryBtn;
+        rb.onclick = o.onRetry;
+        metaRow.appendChild(rb);
+      }
+      col.appendChild(metaRow);
+    } else if (fullTs) {
+      metaRow = document.createElement('div');
+      metaRow.className = 'hub-msg-meta-row hidden';
+      metaRow.innerText = fullTs;
+      col.appendChild(metaRow);
+      card.addEventListener('click', (ev) => {
+        if (ev.target && ev.target.closest && ev.target.closest('a')) return;
+        if (isTouchLike()) metaRow.classList.toggle('hidden');
+      });
+    }
+
+    const acts = document.createElement('div');
+    acts.className = 'hub-side-actions';
     const cp = document.createElement('button');
     cp.type = 'button';
     cp.className = 'hub-copy-ico';
@@ -1245,8 +1336,20 @@ WEB_HUB_JS = r"""(function(){
     cp.setAttribute('aria-label', t.copy);
     cp.innerHTML = ICO.copy;
     cp.onclick = () => copyIconValue(text || '', cp, t);
-    row.appendChild(card);
-    row.appendChild(cp);
+    acts.appendChild(cp);
+
+    if (typeof o.onDelete === 'function') {
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'hub-copy-ico danger';
+      del.title = t.deleteMsg;
+      del.setAttribute('aria-label', t.deleteMsg);
+      del.innerHTML = ICO.delete;
+      del.onclick = o.onDelete;
+      acts.appendChild(del);
+    }
+
+    row.append(col, acts);
     return row;
   }
 
@@ -1286,7 +1389,25 @@ WEB_HUB_JS = r"""(function(){
     const info = document.getElementById('peerInfo');
     const unp = document.getElementById('hdrUnpairBtn');
     const scope = document.getElementById('scopeBadge');
+    const sBtn = document.getElementById('hdrSearchBtn');
+    const mBtn = document.getElementById('hdrMediaBtn');
     syncShellAndDrawerDot();
+    const peerObj = st.selected === 'host' ? null : st.peers.find((p) => p.id === st.selected);
+    const chatActive = st.selected === 'host' || !!(peerObj && peerObj.paired);
+    if (sBtn) {
+      sBtn.innerHTML = ICO.search;
+      sBtn.title = t.searchTip;
+      sBtn.setAttribute('aria-label', t.searchTip);
+      sBtn.setAttribute('aria-pressed', st.searchOpen ? 'true' : 'false');
+      sBtn.classList.toggle('active', !!st.searchOpen);
+      sBtn.classList.toggle('hidden', !chatActive);
+    }
+    if (mBtn) {
+      mBtn.innerHTML = ICO.info;
+      mBtn.title = t.sharedMediaTip;
+      mBtn.setAttribute('aria-label', t.sharedMediaTip);
+      mBtn.classList.toggle('hidden', !chatActive);
+    }
     if (st.selected === 'host') {
       const offline = !!(hs && (hs.expired || hs.connLost));
       if (logo) logo.classList.add('hidden');
@@ -1323,6 +1444,10 @@ WEB_HUB_JS = r"""(function(){
     st.selected = id;
     st.confirmUnpairId = '';
     st.composerError = '';
+    st.searchOpen = false;
+    st.searchQuery = '';
+    st._plusMenuOpen = false;
+    st.unseenScroll[id] = 0;
     if (id === 'host') {
       if (window.ZclGuest && window.ZclGuest.clearHostUnread) window.ZclGuest.clearHostUnread();
     } else {
@@ -1675,6 +1800,8 @@ WEB_HUB_JS = r"""(function(){
     const items = st.stagedFiles[targetKey] || [];
     tray.innerHTML = '';
     tray.classList.toggle('hidden', items.length === 0);
+    const compEl = document.querySelector('#peerSection .hub-composer');
+    if (compEl && compEl._syncSendState) compEl._syncSendState();
     if (items.length === 0) return;
     const t = tr();
     const addBtn = document.createElement('button');
@@ -1778,6 +1905,7 @@ WEB_HUB_JS = r"""(function(){
   function populateFileCardEl(el, name, isDir, subtitle){
     const info = fileCardMeta(name, isDir);
     el.dataset.cat = info.cat;
+    const isTile = el.classList && el.classList.contains('is-file-tile');
     const badge = document.createElement('span');
     badge.className = 'hub-fc-badge';
     badge.innerText = info.badge;
@@ -1787,13 +1915,29 @@ WEB_HUB_JS = r"""(function(){
     const nm = document.createElement('span');
     nm.className = 'hub-fc-name';
     nm.innerText = name || '';
-    el.append(badge, ico, nm);
+    if (isTile) {
+      el.append(badge, ico, nm);
+      if (subtitle) {
+        const sub = document.createElement('span');
+        sub.className = 'hub-fc-sub';
+        sub.innerText = subtitle;
+        el.appendChild(sub);
+      }
+      return;
+    }
+    const body = document.createElement('span');
+    body.className = 'hub-fc-body';
+    const head = document.createElement('span');
+    head.className = 'hub-fc-head';
+    head.append(nm, badge);
+    body.appendChild(head);
     if (subtitle) {
       const sub = document.createElement('span');
       sub.className = 'hub-fc-sub';
       sub.innerText = subtitle;
-      el.appendChild(sub);
+      body.appendChild(sub);
     }
+    el.append(ico, body);
   }
 
   function buildSingleFileCard(name, isDir, subtitle, onClick){
@@ -2028,17 +2172,29 @@ WEB_HUB_JS = r"""(function(){
     const feed = document.getElementById('hubPeerFeed');
     if (!feed) return;
     const t = tr();
-    const items = st.feeds[peer.id] || [];
-    const sig = items.map((it) => {
+    const rawItems = st.feeds[peer.id] || [];
+    const q = (st.searchQuery || '').trim().toLowerCase();
+    const items = q ? rawItems.filter((it) => {
+      if (it.kind === 'text') return String(it.text || '').toLowerCase().includes(q);
+      if (it.kind === 'relay') {
+        const r = st.relays[it.relay_id] || it;
+        return String(r.filename || '').toLowerCase().includes(q);
+      }
+      return false;
+    }) : rawItems;
+    updateSearchCount(items.length);
+
+    const sig = q + '||' + items.map((it) => {
       if (it.kind === 'relay') {
         const r = st.relays[it.relay_id] || it;
         return it.uid + ':' + (r.status || '') + ':' + (r.done_count || 0);
       }
-      return it.uid;
+      return it.uid + ':' + (it.status || '');
     }).join('|');
     if (st._peerFeedSig[peer.id] === sig && feed.childElementCount > 0) return;
     const wasPinned = (feed.scrollHeight - feed.scrollTop - feed.clientHeight) <= 48 || feed.childElementCount === 0;
     const prevTop = feed.scrollTop;
+    const prevCount = Array.isArray(feed._renderedUids) ? feed._renderedUids.length : 0;
     st._peerFeedSig[peer.id] = sig;
     if (items.length === 0) {
       feed.innerHTML = '';
@@ -2049,9 +2205,9 @@ WEB_HUB_JS = r"""(function(){
       const em = document.createElement('div');
       em.className = 'empty-state';
       const txt = document.createElement('div');
-      txt.innerText = isTouchLike() ? t.emptyMobile : t.emptyFeed;
+      txt.innerText = q ? t.searchResults.replace('{n}', '0') : (isTouchLike() ? t.emptyMobile : t.emptyFeed);
       em.appendChild(txt);
-      if (isTouchLike()) {
+      if (!q && isTouchLike()) {
         const cta = document.createElement('button');
         cta.type = 'button';
         cta.className = 'btn-action';
@@ -2060,35 +2216,48 @@ WEB_HUB_JS = r"""(function(){
         em.appendChild(cta);
       }
       feed.appendChild(em);
+      syncScrollFab('hubPeerFeed', peer.id);
       return;
     }
-    const prevUids = Array.isArray(feed._renderedUids) ? feed._renderedUids : [];
-    const canAppend = feed._renderedPeerId === peer.id
-      && prevUids.length > 0
-      && items.length >= prevUids.length
-      && prevUids.every((u, idx) => items[idx].uid === u);
-    let prevTs = null;
-    let prevMine = null;
-    let startIdx = 0;
-    if (canAppend) {
-      for (let idx = 0; idx < prevUids.length; idx++) {
-        const existing = items[idx];
-        if (existing.kind === 'relay') {
-          const r = st.relays[existing.relay_id] || existing;
-          const row = feed.querySelector('[data-relay-id="' + r.relay_id + '"]');
-          if (row) syncRelayCard(row, r, t);
+
+    // Gom nhóm ảnh relay hoàn tất liên tiếp (cùng phía trong 5 giây) giống Host-Web và App-App
+    const grouped = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.kind === 'relay') {
+        const r = st.relays[it.relay_id] || it;
+        const isImgDone = r.status === 'done' && r.file && isImageFile(r.file);
+        if (isImgDone) {
+          const run = [{ it, r, url: putThumbUrl('r:' + r.relay_id, r.file) }];
+          let j = i + 1;
+          while (j < items.length && items[j].kind === 'relay') {
+            const nr = st.relays[items[j].relay_id] || items[j];
+            const dt = Math.abs(Number(items[j].ts || 0) - Number(items[j - 1].ts || 0));
+            if (nr.status === 'done' && nr.from_id === r.from_id && nr.file && isImageFile(nr.file) && dt <= PHOTO_GROUP_WINDOW_MS) {
+              run.push({ it: items[j], r: nr, url: putThumbUrl('r:' + nr.relay_id, nr.file) });
+              j++;
+            } else break;
+          }
+          if (run.length >= 2) {
+            grouped.push({ kind: 'relay_photo_group', runs: run, from_id: r.from_id, ts: Number(it.ts || 0), uid: run.map((x) => x.it.uid).join(',') });
+            i = j - 1;
+            continue;
+          }
         }
       }
-      prevTs = feed._prevTs;
-      prevMine = feed._prevMine;
-      startIdx = prevUids.length;
-    } else {
-      feed.innerHTML = '';
+      grouped.push(it);
     }
-    for (let idx = startIdx; idx < items.length; idx++) {
-      const it = items[idx];
+
+    feed.innerHTML = '';
+    let prevTs = null;
+    let prevMine = null;
+    const isAppendNew = !q && feed._renderedPeerId === peer.id && items.length > prevCount;
+    for (let idx = 0; idx < grouped.length; idx++) {
+      const it = grouped[idx];
       const itemTs = Number(it.ts || 0);
-      const isMine = it.kind === 'text' ? (it.from_id === st.myId) : ((st.relays[it.relay_id] || it).from_id === st.myId);
+      const isMine = it.kind === 'text'
+        ? (it.from_id === st.myId)
+        : (it.kind === 'relay_photo_group' ? (it.from_id === st.myId) : ((st.relays[it.relay_id] || it).from_id === st.myId));
       const hasSep = itemTs > 0 && needsSeparator(prevTs, itemTs);
       const gapPx = messageGapPx(prevTs, prevMine, itemTs, isMine);
       if (hasSep) {
@@ -2099,8 +2268,28 @@ WEB_HUB_JS = r"""(function(){
         }
       }
       let node = null;
-      if (it.kind === 'text') node = buildTextBubble(it.text || '', isMine, t, itemTs);
-      else if (it.kind === 'relay') node = buildRelayCard(st.relays[it.relay_id] || it);
+      if (it.kind === 'text') {
+        node = buildTextBubble(it.text || '', isMine, t, itemTs, {
+          status: it.status || '',
+          errorText: it.errorText || '',
+          onRetry: it.onRetry || null,
+          animate: isAppendNew && idx === grouped.length - 1,
+          onDelete: () => {
+            st.feeds[peer.id] = (st.feeds[peer.id] || []).filter((x) => x.uid !== it.uid);
+            saveFeedsToSession();
+            st._peerFeedSig[peer.id] = '';
+            renderPeerFeed(peer);
+          },
+        });
+      } else if (it.kind === 'relay_photo_group') {
+        const block = document.createElement('div');
+        block.className = 'hub-photo-block ' + (isMine ? 'mine' : 'theirs');
+        const gal = it.runs.map((x) => ({ url: x.url, dlUrl: x.url, name: x.r.filename || '' }));
+        block.appendChild(buildBalancedPhotoGrid(gal, (openIdx) => openGalleryLightbox(gal, openIdx)));
+        node = block;
+      } else if (it.kind === 'relay') {
+        node = buildRelayCard(st.relays[it.relay_id] || it);
+      }
       if (node) {
         if (!hasSep && gapPx > 0) node.style.marginTop = gapPx + 'px';
         else if (hasSep) node.style.marginTop = '6px';
@@ -2115,8 +2304,14 @@ WEB_HUB_JS = r"""(function(){
     feed._renderedUids = items.map((it) => it.uid);
     feed._prevTs = prevTs;
     feed._prevMine = prevMine;
-    if (wasPinned) feed.scrollTop = feed.scrollHeight;
-    else feed.scrollTop = prevTop;
+    if (wasPinned) {
+      feed.scrollTop = feed.scrollHeight;
+      st.unseenScroll[peer.id] = 0;
+    } else {
+      feed.scrollTop = prevTop;
+      if (isAppendNew) st.unseenScroll[peer.id] = (st.unseenScroll[peer.id] || 0) + (items.length - prevCount);
+    }
+    syncScrollFab('hubPeerFeed', peer.id);
   }
 
   function syncHostUploadRow(row, u){
@@ -2268,14 +2463,30 @@ WEB_HUB_JS = r"""(function(){
     const g = window.ZclGuest || {};
     const gt = g.i18n ? g.i18n() : {};
     const files = hs.files || [];
-    const texts = hs.texts || [];
-    const uploads = hs.uploads || [];
+    const texts = [...(hs.texts || []), ...(st.pendingHostTexts || [])];
+    const memUploads = hs.uploads || [];
+    const memServerIds = new Set(memUploads.map((u) => u.serverId).filter(Boolean));
+    const restoredUploads = (hs.serverUploads || []).filter((su) => {
+      if (memServerIds.has(su.id)) return false;
+      return !memUploads.some((mu) => mu.status === 'done' && (mu.relPath === su.rel_path || (mu.file && mu.file.name === su.name)) && Number(mu.total || 0) === Number(su.size || 0));
+    }).map((su) => ({
+      uid: 'srv_' + su.id,
+      serverId: su.id,
+      file: { name: su.name, size: Number(su.size || 0), type: '' },
+      relPath: su.rel_path || su.name,
+      total: Number(su.size || 0),
+      loaded: Number(su.size || 0),
+      status: 'done',
+      batchId: su.batch_id || null,
+      createdAt: Number(su.created_at || 0) * 1000,
+    }));
+    const uploads = [...restoredUploads, ...memUploads];
 
     const zipBar = document.getElementById('hubHostZipBar');
     const zipBtn = document.getElementById('hubHostZipBtn');
     const zipSelBtn = document.getElementById('hubHostZipSelBtn');
+    const zipModeBtn = document.getElementById('hubHostSelectModeBtn');
     const zipCnt = document.getElementById('hubHostZipCnt');
-    const filterInp = document.getElementById('hubFileFilter');
     const validFileIds = new Set(files.map((f) => f.id));
     Object.keys(st.selectedFileIds).forEach((fid) => { if (!validFileIds.has(fid)) delete st.selectedFileIds[fid]; });
     const pickedIds = Object.keys(st.selectedFileIds).filter((fid) => st.selectedFileIds[fid]);
@@ -2286,6 +2497,9 @@ WEB_HUB_JS = r"""(function(){
         zipBtn.href = '/api/download-zip?token=' + encodeURIComponent(tok());
         zipBtn.setAttribute('download', 'teleport-files.zip');
         zipBtn.innerText = t.dlAll;
+        if (zipModeBtn) {
+          zipModeBtn.innerText = st.selectMode ? t.doneSelectBtn : t.selectFilesBtn;
+        }
         if (zipSelBtn) {
           if (pickedIds.length > 0) {
             zipSelBtn.classList.remove('hidden');
@@ -2296,7 +2510,6 @@ WEB_HUB_JS = r"""(function(){
             zipSelBtn.classList.add('hidden');
           }
         }
-        if (filterInp) filterInp.placeholder = t.filterPh;
         const hasLarge = files.some((f) => !f.is_dir && Number(f.size || 0) >= 4294967295);
         let noteEl = document.getElementById('hubZipLargeNote');
         if (hasLarge) {
@@ -2312,6 +2525,7 @@ WEB_HUB_JS = r"""(function(){
         }
       } else {
         zipBar.classList.add('hidden');
+        st.selectMode = false;
         st.fileFilter = '';
       }
     }
@@ -2360,10 +2574,11 @@ WEB_HUB_JS = r"""(function(){
       isMobLayout,
       hs.expired ? '1' : '0',
       hs.connLost ? '1' : '0',
-      st.fileFilter || '',
+      st.searchQuery || '',
+      st.selectMode ? '1' : '0',
       selSig,
       files.map((f) => f.id + (st.downloadedIds[f.id] ? 'd' : '')).join(','),
-      texts.map((m) => m.id).join(','),
+      texts.map((m) => m.id + ':' + (m.status || '')).join(','),
       uploads.map((u) => u.uid + ':' + u.status).join(','),
       expSig
     ].join('|');
@@ -2389,7 +2604,7 @@ WEB_HUB_JS = r"""(function(){
     const shouldScroll = !!st._forceHostScroll || (st._lastHostCountKey !== countKey && wasNearBottom);
     st._forceHostScroll = false;
     st._lastHostCountKey = countKey;
-    const envSig = [lng, isMobLayout, hs.expired ? '1' : '0', hs.connLost ? '1' : '0', st.fileFilter || '', selSig, expSig].join('|');
+    const envSig = [lng, isMobLayout, hs.expired ? '1' : '0', hs.connLost ? '1' : '0', st.searchQuery || '', st.selectMode ? '1' : '0', selSig, expSig].join('|');
 
     if (files.length === 0 && texts.length === 0 && uploads.length === 0) {
       feed.innerHTML = '';
@@ -2437,22 +2652,25 @@ WEB_HUB_JS = r"""(function(){
       return st._hostTs[key];
     }
     const timeline = [];
-    const filterQ = (st.fileFilter || '').trim().toLowerCase();
+    const searchQ = (st.searchQuery || '').trim().toLowerCase();
     files.forEach((f) => {
-      if (filterQ && !(f.name || '').toLowerCase().includes(filterQ)) return;
+      if (searchQ && !(f.name || '').toLowerCase().includes(searchQ)) return;
       const k = 'f:' + f.id;
       const explicit = f.created_at ? (Number(f.created_at) * 1000) : 0;
       timeline.push({ kind: 'file', item: f, seq: hostOrderOf(k), ts: hostTsOf(k, explicit) });
     });
     texts.forEach((m) => {
+      if (searchQ && !String(m.text || '').toLowerCase().includes(searchQ)) return;
       const k = 't:' + m.id;
       const explicit = m.created_at ? (Number(m.created_at) * 1000) : 0;
       timeline.push({ kind: 'text', item: m, seq: hostOrderOf(k), ts: hostTsOf(k, explicit) });
     });
     const seenBatches = {};
     uploads.forEach((u) => {
+      const uName = String(u.relPath || (u.file && u.file.name) || '').toLowerCase();
+      if (searchQ && !uName.includes(searchQ)) return;
       const grp = u.batchId ? batchGroups[u.batchId] : null;
-      if (grp && grp.length >= 2) {
+      if (grp && grp.length >= 2 && !searchQ) {
         if (seenBatches[u.batchId]) return;
         seenBatches[u.batchId] = true;
         const minSeq = Math.min(...grp.map((x) => hostOrderOf('u:' + x.uid)));
@@ -2463,7 +2681,8 @@ WEB_HUB_JS = r"""(function(){
         timeline.push({ kind: 'upload', item: u, seq: hostOrderOf(k), ts: hostTsOf(k, Number(u.createdAt || 0)) });
       }
     });
-    timeline.sort((a, b) => a.seq - b.seq);
+    timeline.sort((a, b) => (a.ts !== b.ts ? (a.ts - b.ts) : (a.seq - b.seq)));
+    updateSearchCount(timeline.length);
 
     function buildUploadSubRow(u){
       const row = document.createElement('div');
@@ -2772,7 +2991,8 @@ WEB_HUB_JS = r"""(function(){
             ariaLabel: t.fileDetailTip + ': ' + f.name,
             onClick: () => openHostFilesModal([f], '', f.name),
           }));
-          if (files.length >= 2) {
+          if (st.selectMode && files.length >= 2) {
+            sideActs.classList.add('keep-visible');
             const chk = document.createElement('input');
             chk.type = 'checkbox';
             chk.className = 'hub-file-chk';
@@ -2890,28 +3110,6 @@ WEB_HUB_JS = r"""(function(){
 
         const sideActs = document.createElement('div');
         sideActs.className = 'hub-photo-side-acts';
-        if (f.is_dir) {
-          sideActs.appendChild(buildSideCircleBtn({
-            icon: ICO.folder_open,
-            title: t.browseBtn,
-            ariaLabel: t.browseBtn + ': ' + f.name,
-            onClick: () => openFolderModal(f.id, f.name),
-          }));
-        } else if (f.is_media) {
-          sideActs.appendChild(buildSideCircleBtn({
-            icon: ICO.play,
-            title: t.previewBtn,
-            ariaLabel: t.previewBtn + ': ' + f.name,
-            onClick: onCardClick,
-          }));
-        } else if (f.is_pdf || f.is_doc_preview) {
-          sideActs.appendChild(buildSideCircleBtn({
-            icon: ICO.document,
-            title: t.readFileBtn,
-            ariaLabel: t.readFileBtn + ': ' + f.name,
-            onClick: onCardClick,
-          }));
-        }
         sideActs.appendChild(buildSideCircleBtn({
           href: dlUrl,
           download: f.is_dir ? (f.name + '.zip') : f.name,
@@ -2926,7 +3124,8 @@ WEB_HUB_JS = r"""(function(){
           ariaLabel: t.fileDetailTip + ': ' + f.name,
           onClick: () => openHostFilesModal([f], '', f.name),
         }));
-        if (files.length >= 2) {
+        if (st.selectMode && files.length >= 2) {
+          sideActs.classList.add('keep-visible');
           const chk = document.createElement('input');
           chk.type = 'checkbox';
           chk.className = 'hub-file-chk';
@@ -2949,7 +3148,22 @@ WEB_HUB_JS = r"""(function(){
         feed.appendChild(block);
       } else if (entry.kind === 'text') {
         const m = entry.item;
-        feed.appendChild(buildTextBubble(m.text || '', m.sender !== 'host', t, entryTs));
+        const isPending = m.status === 'sending' || m.status === 'failed';
+        feed.appendChild(buildTextBubble(m.text || '', m.sender !== 'host', t, entryTs, {
+          status: m.status || '',
+          errorText: m.errorText || '',
+          onRetry: m.onRetry || null,
+          animate: canAppendHost,
+          onDelete: () => {
+            if (isPending) {
+              st.pendingHostTexts = st.pendingHostTexts.filter((x) => x.id !== m.id);
+              st._hostFeedSig = '';
+              renderHostFeed(g.getHostState());
+            } else if (g.deleteHostText) {
+              g.deleteHostText(m.id);
+            }
+          },
+        }));
       } else if (entry.kind === 'upload_batch') {
         const bid = entry.batchId;
         const items = entry.items;
@@ -3288,12 +3502,19 @@ WEB_HUB_JS = r"""(function(){
       }
       _applyRowGap();
     });
+    const addedCount = canAppendHost ? (entryKeys.length - prevKeys.length) : 0;
     feed._renderedEnvSig = envSig;
     feed._renderedKeys = entryKeys;
     feed._prevHostTs = prevHostTs;
     feed._prevHostMine = prevHostMine;
-    if (shouldScroll) feed.scrollTop = feed.scrollHeight;
-    else feed.scrollTop = prevTop;
+    if (shouldScroll) {
+      feed.scrollTop = feed.scrollHeight;
+      st.unseenScroll.host = 0;
+    } else {
+      feed.scrollTop = prevTop;
+      if (addedCount > 0) st.unseenScroll.host = (st.unseenScroll.host || 0) + addedCount;
+    }
+    syncScrollFab('hubHostFeed', 'host');
   }
 
   function syncMobileViewport(){
@@ -3362,6 +3583,537 @@ WEB_HUB_JS = r"""(function(){
     return bar;
   }
 
+  const MAX_TEXT_BYTES_CLIENT = 65536;
+  function utf8ByteLen(s){
+    try { return new TextEncoder().encode(String(s || '')).length; } catch (_) { return String(s || '').length; }
+  }
+
+  function refreshActiveFeed(){
+    const g = window.ZclGuest;
+    if (st.selected === 'host') {
+      st._hostFeedSig = '';
+      if (g && g.getHostState) renderHostFeed(g.getHostState());
+    } else {
+      const peer = st.peers.find((p) => p.id === st.selected);
+      if (peer) {
+        st._peerFeedSig[peer.id] = '';
+        renderPeerFeed(peer);
+      }
+    }
+  }
+
+  function updateSearchCount(count){
+    const el = document.getElementById('hubSearchCount');
+    if (!el) return;
+    const t = tr();
+    if (!(st.searchQuery || '').trim()) {
+      el.innerText = '';
+      return;
+    }
+    el.innerText = t.searchResults.replace('{n}', String(count));
+  }
+
+  function toggleSearch(forceState){
+    const next = typeof forceState === 'boolean' ? forceState : !st.searchOpen;
+    st.searchOpen = next;
+    if (!next) st.searchQuery = '';
+    const bar = document.getElementById('hubSearchBar');
+    const inp = document.getElementById('hubSearchInput');
+    if (bar) bar.classList.toggle('hidden', !next);
+    if (inp) {
+      inp.value = st.searchQuery;
+      if (next) setTimeout(() => { inp.focus(); inp.select(); }, 20);
+    }
+    syncHeader();
+    refreshActiveFeed();
+  }
+
+  function buildSearchBar(){
+    const t = tr();
+    const bar = document.createElement('div');
+    bar.id = 'hubSearchBar';
+    bar.className = 'hub-search-bar' + (st.searchOpen ? '' : ' hidden');
+    const wrap = document.createElement('div');
+    wrap.className = 'hub-search-input-wrap';
+    const ic = document.createElement('span');
+    ic.innerHTML = ICO.search;
+    const inp = document.createElement('input');
+    inp.id = 'hubSearchInput';
+    inp.type = 'search';
+    inp.className = 'hub-search-input';
+    inp.placeholder = t.searchPh;
+    inp.value = st.searchQuery || '';
+    const clr = document.createElement('button');
+    clr.type = 'button';
+    clr.className = 'hub-search-clear' + (inp.value ? '' : ' hidden');
+    clr.setAttribute('aria-label', t.closeBtn);
+    clr.innerHTML = ICO.dismiss;
+    clr.onclick = () => {
+      st.searchQuery = '';
+      inp.value = '';
+      clr.classList.add('hidden');
+      refreshActiveFeed();
+      inp.focus();
+    };
+    inp.oninput = () => {
+      st.searchQuery = inp.value;
+      clr.classList.toggle('hidden', !inp.value);
+      refreshActiveFeed();
+    };
+    inp.onkeydown = (ev) => {
+      if (ev.key === 'Escape') { ev.preventDefault(); toggleSearch(false); }
+    };
+    wrap.append(ic, inp, clr);
+    const cnt = document.createElement('span');
+    cnt.id = 'hubSearchCount';
+    cnt.className = 'hub-search-count';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'hub-icon-mini';
+    closeBtn.title = t.closeBtn;
+    closeBtn.setAttribute('aria-label', t.closeBtn);
+    closeBtn.innerHTML = ICO.dismiss;
+    closeBtn.onclick = () => toggleSearch(false);
+    bar.append(wrap, cnt, closeBtn);
+    return bar;
+  }
+
+  function syncScrollFab(feedId, targetKey){
+    const feed = document.getElementById(feedId);
+    const wrap = document.getElementById('hubScrollFabWrap');
+    const btn = document.getElementById('hubScrollFabBtn');
+    if (!feed || !wrap || !btn) return;
+    const dist = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+    if (dist <= 24) st.unseenScroll[targetKey] = 0;
+    const unseen = st.unseenScroll[targetKey] || 0;
+    const show = unseen > 0 || dist > 200;
+    wrap.classList.toggle('hidden', !show);
+    if (!show) return;
+    const t = tr();
+    if (unseen > 0) {
+      btn.className = 'hub-scroll-fab has-new';
+      btn.innerHTML = ICO.arrow_down + '<span>' + t.newMsgPill.replace('{n}', String(unseen)) + '</span>';
+    } else {
+      btn.className = 'hub-scroll-fab icon-only';
+      btn.innerHTML = ICO.arrow_down;
+    }
+    btn.title = t.scrollBottomTip;
+    btn.setAttribute('aria-label', t.scrollBottomTip);
+  }
+
+  function buildScrollFab(feedId, targetKey){
+    const wrap = document.createElement('div');
+    wrap.id = 'hubScrollFabWrap';
+    wrap.className = 'hub-scroll-fab-wrap hidden';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'hubScrollFabBtn';
+    btn.className = 'hub-scroll-fab icon-only';
+    btn.innerHTML = ICO.arrow_down;
+    btn.onclick = () => {
+      st.unseenScroll[targetKey] = 0;
+      const feed = document.getElementById(feedId);
+      if (feed) {
+        try { feed.scrollTo({ top: feed.scrollHeight, behavior: 'smooth' }); }
+        catch (_) { feed.scrollTop = feed.scrollHeight; }
+      }
+      syncScrollFab(feedId, targetKey);
+    };
+    wrap.appendChild(btn);
+    return wrap;
+  }
+
+  function extractUrlsFromText(text){
+    const re = /https?:\/\/[^\s<>"']+/g;
+    const out = [];
+    let m;
+    while ((m = re.exec(String(text || ''))) !== null) {
+      const cleaned = m[0].replace(/[),.;:!?]+$/, '');
+      if (cleaned) out.push(cleaned);
+    }
+    return out;
+  }
+
+  function openSharedMediaModal(){
+    const old = document.getElementById('hubSharedModal');
+    if (old) old.remove();
+    const t = tr();
+    const g = window.ZclGuest || {};
+    const isHost = st.selected === 'host';
+    const mediaItems = [];
+    const fileItems = [];
+    const linkItems = [];
+    const seenLinks = new Set();
+
+    if (isHost) {
+      const hs = g.getHostState ? g.getHostState() : { files: [], texts: [], uploads: [], serverUploads: [] };
+      (hs.files || []).forEach((f) => {
+        const dlUrl = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok());
+        const inlineUrl = dlUrl + '&inline=1';
+        if (!f.is_dir && (f.is_image || f.is_video || isVideoName(f.name))) {
+          mediaItems.push({ name: f.name, url: inlineUrl, dlUrl, isVideo: !!(f.is_video || isVideoName(f.name)) });
+        } else {
+          fileItems.push({
+            name: f.name,
+            size: f.size || 0,
+            isDir: !!f.is_dir,
+            dlUrl,
+            canPreview: !!(f.can_preview || f.is_pdf),
+            isPdf: !!f.is_pdf,
+            id: f.id,
+          });
+        }
+      });
+      (hs.uploads || []).forEach((u) => {
+        if (u.status !== 'done') return;
+        const fname = u.relPath || (u.file && u.file.name) || '';
+        const thumb = getUploadThumbUrl(u);
+        if (thumb) {
+          mediaItems.push({ name: fname, url: thumb, dlUrl: thumb, isVideo: isVideoName(fname) });
+        } else {
+          fileItems.push({ name: fname, size: (u.file && u.file.size) || u.total || 0, isDir: false, dlUrl: '' });
+        }
+      });
+      (hs.texts || []).forEach((m) => {
+        extractUrlsFromText(m.text).forEach((u) => {
+          if (!seenLinks.has(u)) { seenLinks.add(u); linkItems.push({ url: u, ts: Number(m.created_at || 0) * 1000 }); }
+        });
+      });
+    } else {
+      const items = st.feeds[st.selected] || [];
+      items.forEach((it) => {
+        if (it.kind === 'text') {
+          extractUrlsFromText(it.text).forEach((u) => {
+            if (!seenLinks.has(u)) { seenLinks.add(u); linkItems.push({ url: u, ts: Number(it.ts || 0) }); }
+          });
+        } else if (it.kind === 'relay') {
+          const r = st.relays[it.relay_id] || it;
+          if (r.file && isImageFile(r.file)) {
+            const u = putThumbUrl('r:' + r.relay_id, r.file);
+            if (u) mediaItems.push({ name: r.filename || '', url: u, dlUrl: u, isVideo: false });
+          } else if (r.filename) {
+            fileItems.push({ name: r.filename, size: r.size || 0, isDir: false, dlUrl: '' });
+          }
+        }
+      });
+    }
+
+    const back = document.createElement('div');
+    back.id = 'hubSharedModal';
+    back.className = 'hub-modal-backdrop';
+    back.setAttribute('role', 'dialog');
+    back.setAttribute('aria-modal', 'true');
+    const box = document.createElement('div');
+    box.className = 'hub-shared-modal';
+    const closeModal = () => { document.removeEventListener('keydown', onKey); back.remove(); };
+    const onKey = (ev) => { if (ev.key === 'Escape') closeModal(); };
+    document.addEventListener('keydown', onKey);
+    back.onclick = (ev) => { if (ev.target === back) closeModal(); };
+
+    const head = document.createElement('div');
+    head.className = 'hub-modal-head';
+    const title = document.createElement('span');
+    title.innerText = t.sharedMediaTitle;
+    const xBtn = document.createElement('button');
+    xBtn.type = 'button';
+    xBtn.className = 'hub-icon-mini';
+    xBtn.setAttribute('aria-label', t.closeBtn);
+    xBtn.innerHTML = ICO.dismiss;
+    xBtn.onclick = closeModal;
+    head.append(title, xBtn);
+
+    const tabs = document.createElement('div');
+    tabs.className = 'hub-shared-tabs';
+    const tabDefs = [
+      { key: 'media', label: t.tabMedia + ' (' + mediaItems.length + ')' },
+      { key: 'files', label: t.tabFiles + ' (' + fileItems.length + ')' },
+      { key: 'links', label: t.tabLinks + ' (' + linkItems.length + ')' },
+    ];
+    let activeTab = st.sharedMediaTab || 'media';
+    let filterText = '';
+
+    const filterWrap = document.createElement('div');
+    filterWrap.className = 'hub-shared-filter';
+    const filterInp = document.createElement('input');
+    filterInp.type = 'search';
+    filterInp.placeholder = t.searchPh;
+    filterInp.oninput = () => { filterText = filterInp.value.trim().toLowerCase(); renderBody(); };
+    filterWrap.appendChild(filterInp);
+
+    const body = document.createElement('div');
+    body.className = 'hub-modal-body';
+
+    function renderTabs(){
+      tabs.innerHTML = '';
+      tabDefs.forEach((td) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'hub-shared-tab' + (activeTab === td.key ? ' active' : '');
+        b.innerText = td.label;
+        b.onclick = () => { activeTab = td.key; st.sharedMediaTab = td.key; renderTabs(); renderBody(); };
+        tabs.appendChild(b);
+      });
+    }
+
+    function renderBody(){
+      body.innerHTML = '';
+      if (activeTab === 'media') {
+        const list = filterText ? mediaItems.filter((x) => (x.name || '').toLowerCase().includes(filterText)) : mediaItems;
+        if (!list.length) {
+          const em = document.createElement('div');
+          em.className = 'hub-empty';
+          em.innerText = t.noSharedMedia;
+          body.appendChild(em);
+          return;
+        }
+        const grid = document.createElement('div');
+        grid.className = 'hub-shared-grid';
+        list.forEach((it, idx) => {
+          const tile = document.createElement('button');
+          tile.type = 'button';
+          tile.className = 'hub-shared-thumb';
+          tile.title = it.name || '';
+          if (it.isVideo) {
+            const v = document.createElement('video');
+            v.src = it.url + '#t=0.1';
+            v.muted = true;
+            v.playsInline = true;
+            v.preload = 'metadata';
+            tile.appendChild(v);
+            const po = document.createElement('span');
+            po.className = 'hub-video-play-badge compact';
+            po.innerHTML = PLAY_TRI_SVG;
+            tile.appendChild(po);
+          } else {
+            const im = document.createElement('img');
+            im.src = it.url;
+            im.alt = it.name || t.previewAlt;
+            im.loading = 'lazy';
+            tile.appendChild(im);
+          }
+          tile.onclick = () => { closeModal(); openGalleryLightbox(list, idx); };
+          grid.appendChild(tile);
+        });
+        body.appendChild(grid);
+        return;
+      }
+      if (activeTab === 'files') {
+        const list = filterText ? fileItems.filter((x) => (x.name || '').toLowerCase().includes(filterText)) : fileItems;
+        if (!list.length) {
+          const em = document.createElement('div');
+          em.className = 'hub-empty';
+          em.innerText = t.noSharedFiles;
+          body.appendChild(em);
+          return;
+        }
+        list.forEach((f) => {
+          const row = document.createElement('div');
+          row.className = 'hub-modal-row';
+          const th = document.createElement('div');
+          th.className = 'hub-modal-thumb';
+          th.innerHTML = fileIcon(f.isDir, f.name);
+          const info = document.createElement('div');
+          info.className = 'hub-modal-info';
+          const nm = document.createElement('div');
+          nm.className = 'hub-modal-name';
+          nm.innerText = f.name;
+          const mt = document.createElement('div');
+          mt.className = 'hub-modal-meta';
+          mt.innerText = fmtB(f.size || 0);
+          info.append(nm, mt);
+          const acts = document.createElement('div');
+          acts.className = 'hub-modal-acts';
+          if (f.canPreview && f.id) {
+            const pv = document.createElement('button');
+            pv.type = 'button';
+            pv.className = 'btn-mini';
+            pv.innerText = t.readFileBtn;
+            pv.onclick = () => { closeModal(); openDocPreviewModal(f.id, f.name, f.dlUrl, f.isPdf); };
+            acts.appendChild(pv);
+          } else if (f.isDir && f.id) {
+            const br = document.createElement('button');
+            br.type = 'button';
+            br.className = 'btn-mini';
+            br.innerText = t.browseBtn;
+            br.onclick = () => { closeModal(); openFolderModal(f.id, f.name); };
+            acts.appendChild(br);
+          }
+          if (f.dlUrl) {
+            const dl = document.createElement('a');
+            dl.className = 'btn-mini';
+            dl.href = f.dlUrl;
+            dl.setAttribute('download', f.isDir ? (f.name + '.zip') : f.name);
+            dl.innerText = t.dlBtn;
+            acts.appendChild(dl);
+          }
+          row.append(th, info, acts);
+          body.appendChild(row);
+        });
+        return;
+      }
+      const list = filterText ? linkItems.filter((x) => x.url.toLowerCase().includes(filterText)) : linkItems;
+      if (!list.length) {
+        const em = document.createElement('div');
+        em.className = 'hub-empty';
+        em.innerText = t.noSharedLinks;
+        body.appendChild(em);
+        return;
+      }
+      list.forEach((lk) => {
+        const row = document.createElement('div');
+        row.className = 'hub-link-row';
+        const a = document.createElement('a');
+        a.className = 'hub-link-url';
+        a.href = lk.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.innerText = lk.url;
+        const cp = document.createElement('button');
+        cp.type = 'button';
+        cp.className = 'hub-icon-mini';
+        cp.title = t.copy;
+        cp.setAttribute('aria-label', t.copy);
+        cp.innerHTML = ICO.copy;
+        cp.onclick = () => copyIconValue(lk.url, cp, t);
+        row.append(a, cp);
+        body.appendChild(row);
+      });
+    }
+
+    renderTabs();
+    renderBody();
+    box.append(head, tabs, filterWrap, body);
+    back.appendChild(box);
+    document.body.appendChild(back);
+  }
+
+  function closePlusMenus(){
+    st._plusMenuOpen = false;
+    document.querySelectorAll('.hub-plus-menu').forEach((m) => m.classList.add('hidden'));
+  }
+
+  function buildUnifiedComposer(opts){
+    const t = tr();
+    const targetKey = opts.targetKey;
+    const comp = document.createElement('div');
+    comp.className = 'hub-composer';
+
+    const tray = document.createElement('div');
+    tray.id = 'hubStagingTray';
+    tray.className = 'hub-staging-tray hidden';
+
+    const compRow = document.createElement('div');
+    compRow.className = 'hub-composer-row';
+
+    const attFile = document.createElement('button');
+    attFile.type = 'button';
+    attFile.className = 'hub-attach-btn';
+    attFile.title = t.attachTip;
+    attFile.setAttribute('aria-label', t.attachTip);
+    attFile.innerHTML = ICO.attach;
+    attFile.onclick = () => { closePlusMenus(); opts.onPickFiles(); };
+
+    const plusWrap = document.createElement('div');
+    plusWrap.className = 'hub-plus-wrap';
+    const plusBtn = document.createElement('button');
+    plusBtn.type = 'button';
+    plusBtn.className = 'hub-attach-btn';
+    plusBtn.title = t.moreAttachTip;
+    plusBtn.setAttribute('aria-label', t.moreAttachTip);
+    plusBtn.innerHTML = ICO_ADD;
+
+    const plusMenu = document.createElement('div');
+    plusMenu.className = 'hub-plus-menu hidden';
+    plusMenu.setAttribute('role', 'menu');
+
+    function addMenuItem(iconHtml, label, onClick){
+      const it = document.createElement('button');
+      it.type = 'button';
+      it.className = 'hub-plus-item';
+      it.setAttribute('role', 'menuitem');
+      it.innerHTML = iconHtml + '<span></span>';
+      it.querySelector('span').innerText = label;
+      it.onclick = (ev) => { ev.stopPropagation(); closePlusMenus(); onClick(); };
+      plusMenu.appendChild(it);
+    }
+
+    if (opts.onPickFolder) addMenuItem(ICO.folder, t.folderTip, opts.onPickFolder);
+    if (opts.onPickCamera) addMenuItem(ICO_CAMERA, t.cameraTip, opts.onPickCamera);
+    addMenuItem(ICO.clipboard_paste || ICO_CLIP, t.pasteClipTip, () => pasteClipboardFor(targetKey, msgInp));
+    if (opts.onPickGroup) addMenuItem(ICO.share_android, t.groupTip, opts.onPickGroup);
+
+    plusBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      const willOpen = plusMenu.classList.contains('hidden');
+      closePlusMenus();
+      if (willOpen) {
+        st._plusMenuOpen = true;
+        plusMenu.classList.remove('hidden');
+      }
+    };
+    plusWrap.append(plusBtn, plusMenu);
+
+    const msgInp = document.createElement('textarea');
+    msgInp.id = opts.inputId;
+    msgInp.placeholder = opts.placeholder;
+    msgInp.value = st.drafts[targetKey] || '';
+
+    const byteCnt = document.createElement('span');
+    byteCnt.className = 'hub-byte-counter hidden';
+
+    const sendBtn = document.createElement('button');
+    sendBtn.type = 'button';
+    sendBtn.id = opts.sendBtnId;
+    sendBtn.className = 'btn-action';
+    sendBtn.innerText = t.sendMsg;
+
+    const syncSendState = () => {
+      const val = msgInp.value || '';
+      st.drafts[targetKey] = val;
+      const bytes = utf8ByteLen(val);
+      const showCnt = bytes >= Math.floor(MAX_TEXT_BYTES_CLIENT * 0.8);
+      byteCnt.classList.toggle('hidden', !showCnt);
+      if (showCnt) {
+        const kb = (bytes / 1024).toFixed(1);
+        byteCnt.innerText = bytes > MAX_TEXT_BYTES_CLIENT ? t.bytesOverLimit : (kb + ' / 64 KiB');
+        byteCnt.classList.toggle('over', bytes > MAX_TEXT_BYTES_CLIENT);
+      }
+      const hasStaged = (st.stagedFiles[targetKey] || []).length > 0;
+      const disabled = !!opts.isDisabled() || bytes > MAX_TEXT_BYTES_CLIENT || (!val.trim() && !hasStaged);
+      sendBtn.disabled = disabled;
+    };
+    comp._syncSendState = syncSendState;
+
+    let resetInput = () => { msgInp.value = ''; st.drafts[targetKey] = ''; syncSendState(); };
+    const handleSend = async () => {
+      if (sendBtn.disabled) return;
+      const val = msgInp.value.trim();
+      const staged = takeStagedFiles(targetKey);
+      if (!val && !staged.length) return;
+      resetInput();
+      await opts.onSend(val, staged);
+      syncSendState();
+    };
+    const rawReset = setupAutoGrowTextarea(msgInp, opts.feedId, handleSend);
+    resetInput = () => { rawReset(); st.drafts[targetKey] = ''; syncSendState(); };
+    msgInp.addEventListener('input', syncSendState);
+    sendBtn.onclick = handleSend;
+
+    compRow.append(attFile, plusWrap, msgInp, byteCnt, sendBtn);
+    comp.append(tray, compRow);
+
+    if (opts.offlineHint) {
+      const hint = document.createElement('div');
+      hint.className = 'hub-composer-hint';
+      hint.innerHTML = ICO.cloud_off + '<span></span>';
+      hint.querySelector('span').innerText = opts.offlineHint;
+      comp.appendChild(hint);
+    }
+
+    syncSendState();
+    return comp;
+  }
+
   function renderHostSection(forceShell){
     const sec = document.getElementById('peerSection');
     if (!sec || st.selected !== 'host') return;
@@ -3374,6 +4126,8 @@ WEB_HUB_JS = r"""(function(){
       st.renderedHostScope = scope;
       st._hostFeedSig = '';
       sec.innerHTML = '';
+
+      sec.appendChild(buildSearchBar());
 
       const exp = document.createElement('div');
       exp.id = 'hubHostBanner';
@@ -3406,125 +4160,97 @@ WEB_HUB_JS = r"""(function(){
       zipBar.className = 'hub-host-bar hidden';
       const zipCnt = document.createElement('span');
       zipCnt.id = 'hubHostZipCnt';
-      const filterInp = document.createElement('input');
-      filterInp.id = 'hubFileFilter';
-      filterInp.type = 'search';
-      filterInp.className = 'hub-filter-input';
-      filterInp.placeholder = t.filterPh;
-      filterInp.value = st.fileFilter || '';
-      filterInp.oninput = () => {
-        st.fileFilter = filterInp.value;
-        if (g && g.getHostState) renderHostFeed(g.getHostState());
-      };
       const zipActs = document.createElement('div');
       zipActs.className = 'file-actions';
       const zipSelBtn = document.createElement('a');
       zipSelBtn.id = 'hubHostZipSelBtn';
       zipSelBtn.className = 'btn-action hidden';
+      const zipModeBtn = document.createElement('button');
+      zipModeBtn.type = 'button';
+      zipModeBtn.id = 'hubHostSelectModeBtn';
+      zipModeBtn.className = 'btn-mini';
+      zipModeBtn.innerText = st.selectMode ? t.doneSelectBtn : t.selectFilesBtn;
+      zipModeBtn.onclick = () => {
+        st.selectMode = !st.selectMode;
+        if (!st.selectMode) st.selectedFileIds = {};
+        if (g && g.getHostState) renderHostFeed(g.getHostState());
+      };
       const zipBtn = document.createElement('a');
       zipBtn.id = 'hubHostZipBtn';
       zipBtn.className = 'btn-mini';
-      zipActs.append(zipSelBtn, zipBtn);
-      zipBar.append(zipCnt, filterInp, zipActs);
+      zipActs.append(zipSelBtn, zipModeBtn, zipBtn);
+      zipBar.append(zipCnt, zipActs);
       sec.appendChild(zipBar);
 
       const feed = document.createElement('div');
       feed.className = 'hub-feed';
       feed.id = 'hubHostFeed';
+      feed.addEventListener('scroll', () => syncScrollFab('hubHostFeed', 'host'), { passive: true });
       sec.appendChild(feed);
+      sec.appendChild(buildScrollFab('hubHostFeed', 'host'));
 
       if (scope !== 'send_only') {
         sec.appendChild(buildComposerErrBar());
-        const comp = document.createElement('div');
-        comp.className = 'hub-composer';
-
-        const tray = document.createElement('div');
-        tray.id = 'hubStagingTray';
-        tray.className = 'hub-staging-tray hidden';
-
-        const compRow = document.createElement('div');
-        compRow.className = 'hub-composer-row';
-
-        const attFile = document.createElement('button');
-        attFile.type = 'button';
-        attFile.className = 'hub-attach-btn';
-        attFile.title = t.attachTip;
-        attFile.setAttribute('aria-label', t.attachTip);
-        attFile.innerHTML = ICO.attach;
-        attFile.onclick = () => g && g.openFilePicker && g.openFilePicker();
-
-        const attDir = document.createElement('button');
-        attDir.type = 'button';
-        attDir.id = 'btnHostFolder';
-        attDir.className = 'hub-attach-btn';
-        attDir.title = t.folderTip;
-        attDir.setAttribute('aria-label', t.folderTip);
-        attDir.innerHTML = ICO.folder;
-        attDir.onclick = () => g && g.openFolderPicker && g.openFolderPicker();
-
-        const attCam = document.createElement('button');
-        attCam.type = 'button';
-        attCam.id = 'btnHostCamera';
-        attCam.className = 'hub-attach-btn';
-        attCam.title = t.cameraTip;
-        attCam.setAttribute('aria-label', t.cameraTip);
-        attCam.innerHTML = ICO_CAMERA;
-        attCam.onclick = () => g && g.openCameraPicker && g.openCameraPicker();
-
-        const msgInp = document.createElement('textarea');
-        msgInp.id = 'hubHostMsgInput';
-        msgInp.placeholder = scope === 'drop_only' ? t.msgPhDropOnly : t.msgPh;
-
-        const attClip = document.createElement('button');
-        attClip.type = 'button';
-        attClip.id = 'btnHostPasteClip';
-        attClip.className = 'hub-attach-btn';
-        attClip.title = t.pasteClipTip;
-        attClip.setAttribute('aria-label', t.pasteClipTip);
-        attClip.innerHTML = ICO_CLIP;
-        attClip.onclick = () => pasteClipboardFor('host', msgInp);
-
-        const sendBtn = document.createElement('button');
-        sendBtn.type = 'button';
-        sendBtn.id = 'hubHostSendBtn';
-        sendBtn.className = 'btn-action';
-        sendBtn.innerText = t.sendMsg;
-        sendBtn.disabled = !!hs.expired;
-
-        let resetInput = () => { msgInp.value = ''; };
-        const doSendHost = async () => {
-          const staged = takeStagedFiles('host');
-          const val = msgInp.value.trim();
-          if (staged.length && g && g.uploadFiles) {
-            g.uploadFiles(staged);
-          }
-          if (!val || !g || !g.sendHostText) return;
+        const sendHostPending = async (val, existingPending) => {
+          if (!g || !g.sendHostText) return;
+          const pItem = existingPending || {
+            id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            sender: 'guest',
+            text: val,
+            created_at: Date.now() / 1000,
+            status: 'sending',
+            errorText: '',
+          };
+          pItem.status = 'sending';
+          pItem.errorText = '';
+          if (!existingPending) st.pendingHostTexts.push(pItem);
           showComposerError('');
           st._forceHostScroll = true;
+          st._hostFeedSig = '';
+          renderHostFeed(g.getHostState());
           const res = await g.sendHostText(val);
           if (res && res.ok) {
-            resetInput();
+            st.pendingHostTexts = st.pendingHostTexts.filter((x) => x.id !== pItem.id);
+            st._hostFeedSig = '';
+            renderHostFeed(g.getHostState());
             requestAnimationFrame(() => {
               const f = document.getElementById('hubHostFeed');
               if (f) f.scrollTop = f.scrollHeight;
             });
           } else {
+            pItem.status = 'failed';
+            pItem.errorText = (res && res.error) || t.sendFailed;
+            pItem.onRetry = () => sendHostPending(val, pItem);
             st._forceHostScroll = false;
-            showComposerError((res && res.error) || t.errMsg);
+            st._hostFeedSig = '';
+            renderHostFeed(g.getHostState());
           }
         };
-        resetInput = setupAutoGrowTextarea(msgInp, 'hubHostFeed', doSendHost);
-        sendBtn.onclick = doSendHost;
-
-        compRow.append(attFile, attDir, attCam, attClip, msgInp, sendBtn);
-        comp.append(tray, compRow);
+        const comp = buildUnifiedComposer({
+          targetKey: 'host',
+          feedId: 'hubHostFeed',
+          inputId: 'hubHostMsgInput',
+          sendBtnId: 'hubHostSendBtn',
+          placeholder: scope === 'drop_only' ? t.msgPhDropOnly : t.msgPh,
+          isDisabled: () => !!(g && g.getHostState && g.getHostState().expired),
+          offlineHint: hs.connLost ? t.offlineHint : '',
+          onPickFiles: () => g && g.openFilePicker && g.openFilePicker(),
+          onPickFolder: !isTouchLike() ? () => g && g.openFolderPicker && g.openFolderPicker() : null,
+          onPickCamera: () => g && g.openCameraPicker && g.openCameraPicker(),
+          onPickGroup: null,
+          onSend: async (val, staged) => {
+            if (staged.length && g && g.uploadFiles) g.uploadFiles(staged);
+            if (val) await sendHostPending(val, null);
+          },
+        });
         sec.appendChild(comp);
       }
     }
-    const sb = document.getElementById('hubHostSendBtn');
-    if (sb) sb.disabled = !!hs.expired;
+    const compEl = sec.querySelector('.hub-composer');
+    if (compEl && compEl._syncSendState) compEl._syncSendState();
     refreshCurrentStagingTray();
     renderHostFeed(hs);
+    syncScrollFab('hubHostFeed', 'host');
   }
 
   function renderUnpairConfirmBar(peer, t){
@@ -3639,6 +4365,8 @@ WEB_HUB_JS = r"""(function(){
       st.renderedPaired = true;
       sec.innerHTML = '';
 
+      sec.appendChild(buildSearchBar());
+
       const inpFile = document.createElement('input');
       inpFile.id = 'hubPeerFilePicker';
       inpFile.type = 'file';
@@ -3646,24 +4374,22 @@ WEB_HUB_JS = r"""(function(){
       inpFile.className = 'hidden';
       inpFile.onchange = () => { const files = Array.from(inpFile.files || []); inpFile.value = ''; if (files.length) stageFilesFor(peer.id, files); };
 
-      const feed = document.createElement('div');
-      feed.className = 'hub-feed';
-      feed.id = 'hubPeerFeed';
+      const inpFolder = document.createElement('input');
+      inpFolder.id = 'hubPeerFolderPicker';
+      inpFolder.type = 'file';
+      inpFolder.multiple = true;
+      inpFolder.setAttribute('webkitdirectory', '');
+      inpFolder.setAttribute('directory', '');
+      inpFolder.className = 'hidden';
+      inpFolder.onchange = () => { const files = Array.from(inpFolder.files || []); inpFolder.value = ''; if (files.length) stageFilesFor(peer.id, files); };
 
-      const comp = document.createElement('div');
-      comp.className = 'hub-composer';
-      const tray = document.createElement('div');
-      tray.id = 'hubStagingTray';
-      tray.className = 'hub-staging-tray hidden';
-      const compRow = document.createElement('div');
-      compRow.className = 'hub-composer-row';
-      const att = document.createElement('button');
-      att.type = 'button';
-      att.className = 'hub-attach-btn';
-      att.title = t.attachTip;
-      att.setAttribute('aria-label', t.attachTip);
-      att.innerHTML = ICO.attach;
-      att.onclick = () => inpFile.click();
+      const inpCam = document.createElement('input');
+      inpCam.id = 'hubPeerCamPicker';
+      inpCam.type = 'file';
+      inpCam.accept = 'image/*';
+      inpCam.setAttribute('capture', 'environment');
+      inpCam.className = 'hidden';
+      inpCam.onchange = () => { const files = Array.from(inpCam.files || []); inpCam.value = ''; if (files.length) stageFilesFor(peer.id, files); };
 
       const inpGroup = document.createElement('input');
       inpGroup.type = 'file';
@@ -3671,63 +4397,76 @@ WEB_HUB_JS = r"""(function(){
       inpGroup.className = 'hidden';
       inpGroup.onchange = () => { const files = Array.from(inpGroup.files || []); inpGroup.value = ''; if (files.length) sendFilesToGroup(files); };
 
-      const grpBtn = document.createElement('button');
-      grpBtn.type = 'button';
-      grpBtn.className = 'hub-attach-btn';
-      grpBtn.id = 'hubGroupSendBtn';
-      grpBtn.title = t.groupTip;
-      grpBtn.setAttribute('aria-label', t.groupTip);
-      grpBtn.innerHTML = ICO.share_android;
-      grpBtn.onclick = () => inpGroup.click();
-      if (st.peers.filter((p) => p.paired && p.online !== false).length < 2) grpBtn.classList.add('hidden');
+      const feed = document.createElement('div');
+      feed.className = 'hub-feed';
+      feed.id = 'hubPeerFeed';
+      feed.addEventListener('scroll', () => syncScrollFab('hubPeerFeed', peer.id), { passive: true });
 
-      const msgInp = document.createElement('textarea');
-      msgInp.id = 'hubMsgInput';
-      msgInp.placeholder = t.msgPh;
-
-      const clipBtn = document.createElement('button');
-      clipBtn.type = 'button';
-      clipBtn.id = 'hubPeerPasteClipBtn';
-      clipBtn.className = 'hub-attach-btn';
-      clipBtn.title = t.pasteClipTip;
-      clipBtn.setAttribute('aria-label', t.pasteClipTip);
-      clipBtn.innerHTML = ICO_CLIP;
-      clipBtn.onclick = () => pasteClipboardFor(peer.id, msgInp);
-
-      const sendBtn = document.createElement('button');
-      sendBtn.type = 'button';
-      sendBtn.className = 'btn-action';
-      sendBtn.innerText = t.sendMsg;
-
-      let resetInput = () => { msgInp.value = ''; };
-      const doSendMsg = async () => {
-        const staged = takeStagedFiles(peer.id);
-        const val = msgInp.value.trim();
-        if (staged.length) {
-          sendFiles(staged);
-        }
-        if (!val) return;
+      const sendPeerPending = async (val, existingItem) => {
+        if (!st.feeds[peer.id]) st.feeds[peer.id] = [];
+        const pItem = existingItem || {
+          uid: 'pt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          kind: 'text',
+          from_id: st.myId,
+          text: val,
+          ts: Date.now(),
+          status: 'sending',
+          errorText: '',
+        };
+        pItem.status = 'sending';
+        pItem.errorText = '';
+        if (!existingItem) st.feeds[peer.id].push(pItem);
         showComposerError('');
+        st._peerFeedSig[peer.id] = '';
+        renderPeerFeed(peer);
         try {
           const r = await apiPost('/api/peers/message', { target_id: peer.id, text: val });
-          if (r.ok) { resetInput(); return; }
+          if (r.ok) {
+            st.feeds[peer.id] = (st.feeds[peer.id] || []).filter((x) => x.uid !== pItem.uid);
+            st._peerFeedSig[peer.id] = '';
+            renderPeerFeed(peer);
+            return;
+          }
           let msg = t.errMsg;
           try { const d = await r.json(); if (d && d.error) msg = d.error; } catch (_) {}
-          showComposerError(msg);
+          pItem.status = 'failed';
+          pItem.errorText = msg;
+          pItem.onRetry = () => sendPeerPending(val, pItem);
         } catch (_) {
-          showComposerError(t.errMsg);
+          pItem.status = 'failed';
+          pItem.errorText = t.errMsg;
+          pItem.onRetry = () => sendPeerPending(val, pItem);
         }
+        st._peerFeedSig[peer.id] = '';
+        renderPeerFeed(peer);
       };
-      resetInput = setupAutoGrowTextarea(msgInp, 'hubPeerFeed', doSendMsg);
-      sendBtn.onclick = doSendMsg;
 
-      compRow.append(inpFile, inpGroup, att, grpBtn, clipBtn, msgInp, sendBtn);
-      comp.append(tray, compRow);
-      sec.append(feed, buildComposerErrBar(), comp);
+      const hasGroupTargets = st.peers.filter((p) => p.paired && p.online !== false).length >= 2;
+      const comp = buildUnifiedComposer({
+        targetKey: peer.id,
+        feedId: 'hubPeerFeed',
+        inputId: 'hubMsgInput',
+        sendBtnId: 'hubPeerSendBtn',
+        placeholder: t.msgPh,
+        isDisabled: () => false,
+        offlineHint: peer.online === false ? t.offlineHint : '',
+        onPickFiles: () => inpFile.click(),
+        onPickFolder: !isTouchLike() ? () => inpFolder.click() : null,
+        onPickCamera: () => inpCam.click(),
+        onPickGroup: hasGroupTargets ? () => inpGroup.click() : null,
+        onSend: async (val, staged) => {
+          if (staged.length) sendFiles(staged);
+          if (val) await sendPeerPending(val, null);
+        },
+      });
+      sec.append(inpFile, inpFolder, inpCam, inpGroup, feed, buildScrollFab('hubPeerFeed', peer.id), buildComposerErrBar(), comp);
     }
+    const compEl = sec.querySelector('.hub-composer');
+    if (compEl && compEl._syncSendState) compEl._syncSendState();
     refreshCurrentStagingTray();
     renderUnpairConfirmBar(peer, t);
     renderPeerFeed(peer);
+    syncScrollFab('hubPeerFeed', peer.id);
   }
 
   const RELAY_IN_MEMORY_LIMIT = 32 * 1024 * 1024;
@@ -4357,6 +5096,7 @@ WEB_HUB_JS = r"""(function(){
             name: file.name,
             rel_path: (entry.relPath && entry.relPath.includes('/')) ? entry.relPath : '',
             size: entry.total,
+            batch_id: entry.batchId || '',
           }),
         });
         if (entry.status === 'canceled' || entry.status === 'paused') return;
@@ -4495,6 +5235,8 @@ WEB_HUB_JS = r"""(function(){
     },
     toggleDrawer,
     closeDrawer,
+    toggleSearch,
+    openSharedMedia: openSharedMediaModal,
     sendFiles,
     stageHostFiles: (files) => stageFilesFor('host', files),
     stagePeerFiles: (files) => { if (st.selected && st.selected !== 'host') stageFilesFor(st.selected, files); },
@@ -4535,6 +5277,19 @@ WEB_HUB_JS = r"""(function(){
     }
   });
   syncMobileViewport();
+  document.addEventListener('click', () => { if (st._plusMenuOpen) closePlusMenus(); });
+  document.addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && (ev.key === 'f' || ev.key === 'F')) {
+      const sBtn = document.getElementById('hdrSearchBtn');
+      if (sBtn && !sBtn.classList.contains('hidden')) {
+        ev.preventDefault();
+        toggleSearch(true);
+      }
+    } else if (ev.key === 'Escape') {
+      if (st._plusMenuOpen) closePlusMenus();
+      else if (st.searchOpen) toggleSearch(false);
+    }
+  });
   let scrollArmed = false;
   setTimeout(() => { scrollArmed = true; }, 450);
   const scrollTimers = new WeakMap();

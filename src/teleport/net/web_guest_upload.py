@@ -546,12 +546,25 @@ async def _handle_post(
             except Exception as e:
                 log.error("Lỗi callback hoàn tất tải lên theo thiết bị: %s", e)
 
+        raw_batch_id = (query.get("batch_id", [""])[0] or headers.get("x-batch-id", "")).strip()[:64] or None
+        cookie_pid = self._cookie_peer_id(headers) or peer_id
+        upload_rec = self._record_upload(
+            peer_id=cookie_pid,
+            name=final_path.name,
+            rel_path=display_name,
+            size=received,
+            batch_id=raw_batch_id,
+        )
+
         # Phản hồi JSON 200
         res = {
             "ok": True,
+            "upload_id": upload_rec["id"],
             "filename": final_path.name,
             "rel_path": display_name,
             "size": received,
+            "created_at": upload_rec["created_at"],
+            "batch_id": raw_batch_id,
             "sha256": hasher.hexdigest(),
         }
         body = json.dumps(res, ensure_ascii=False).encode("utf-8")
@@ -584,6 +597,18 @@ async def _handle_delete(
     headers: dict[str, str],
     writer: asyncio.StreamWriter,
 ) -> None:
+    if path.startswith("/api/text/"):
+        text_id = path[len("/api/text/") :].strip("/")
+        if not text_id:
+            await self._send_json(writer, 400, {"ok": False, "error": "Thiếu mã tin nhắn"})
+            return
+        cookie_pid = self._cookie_peer_id(headers) or peer_id
+        status_code, err = self._delete_text(text_id, peer_id=cookie_pid)
+        if status_code != 200:
+            await self._send_json(writer, status_code, {"ok": False, "error": err or "Không thể xóa"})
+            return
+        await self._send_json(writer, 200, {"ok": True, "id": text_id})
+        return
     if path.startswith("/api/upload/"):
         upload_id = path[len("/api/upload/") :].strip("/")
         if not upload_id:
@@ -636,6 +661,7 @@ async def _handle_resumable_init(
     if not raw_filename:
         raw_filename = f"guest_upload_{int(time.time())}.bin"
     raw_rel_path = str(body_data.get("rel_path") or "").strip()
+    raw_batch_id = str(body_data.get("batch_id") or "").strip()[:64] or None
     try:
         total_size = int(body_data.get("size", -1))
     except (TypeError, ValueError):
@@ -714,6 +740,7 @@ async def _handle_resumable_init(
         created_at=now,
         updated_at=now,
         last_prog_t=now,
+        batch_id=raw_batch_id,
     )
 
     if self.on_upload_start:
@@ -1007,14 +1034,25 @@ async def _handle_resumable_finish(
                 cookie_pid, peer_name, sess.display_name, sess.received_bytes, final_path
             )
 
+    upload_rec = self._record_upload(
+        peer_id=cookie_pid,
+        name=final_path.name,
+        rel_path=sess.display_name,
+        size=sess.received_bytes,
+        batch_id=sess.batch_id,
+    )
+
     await self._send_json(
         writer,
         200,
         {
             "ok": True,
+            "upload_id": upload_rec["id"],
             "filename": final_path.name,
             "rel_path": sess.display_name,
             "size": sess.received_bytes,
+            "created_at": upload_rec["created_at"],
+            "batch_id": sess.batch_id,
             "sha256": digest,
         },
     )

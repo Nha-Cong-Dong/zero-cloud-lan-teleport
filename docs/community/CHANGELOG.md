@@ -5,6 +5,14 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-31
+
+### Added
+- **Đồng bộ trải nghiệm chat Web Guest & Web LAN Hub ngang bằng bản máy tính (`net/web_guest*.py`, `net/web_hub_css.py`, `net/web_hub_js.py`, `tools/web_design_sync.py`):** bổ sung thanh tìm kiếm tin nhắn (`Ctrl+F` / `Esc`), hộp thoại Ảnh/Tệp/Liên kết đã chia sẻ 3 thẻ, nút cuộn xuống cuối kèm bộ đếm tin mới, menu `+` thống nhất (chọn thư mục, chụp ảnh, dán nội dung bảng tạm, tạo nhóm), tự lưu bản nháp, bộ đếm dung lượng 64 KiB, trạng thái đang gửi / lỗi kèm nút Thử lại, xóa tin nhắn văn bản qua `DELETE /api/text/<id>` (đồng bộ thời gian thực qua SSE) và lưu lại lịch sử tệp đã tải lên trong phiên (`uploads` trên `/api/info`).
+
+### Changed
+- **Thiết kế lại thẻ tệp, ảnh và cụm nút thao tác gọn theo bản máy tính (`net/web_hub_css.py`, `net/web_hub_js.py`, `android/net/src/main/resources/web_guest/*`):** chuyển thẻ tệp sang kiểu ngang trung tính theo bảng màu Sáng/Tối, giữ đúng tỉ lệ ảnh đơn và gom nhóm ảnh gửi liên tiếp trên Web ↔ Web; ẩn cụm nút thao tác phụ (Tải xuống, `...`) cho đến khi di chuột vào thẻ tệp/ảnh, mở xem nhanh trực tiếp khi bấm vào thẻ, và gom ô chọn nhiều tệp sau nút bật `Chọn tệp`.
+
 ## [1.17.0] - 2026-12-30
 
 ### Added
