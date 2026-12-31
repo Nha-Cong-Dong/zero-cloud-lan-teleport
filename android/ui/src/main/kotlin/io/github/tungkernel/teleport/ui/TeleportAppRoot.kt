@@ -877,6 +877,7 @@ private fun SettingsPagePane(
         onVerifySavedReceipt = { file -> host.verifySavedReceipt(file) },
         onVerifyExternalReceipt = { uri -> host.verifyExternalReceipt(uri) },
         onExportDiagnosticLog = { uri -> host.exportDiagnosticLog(uri, copy) },
+        onOpenIssues = { host.openIssuesPage(copy) },
         onOpenBatterySettings = { host.openBatteryOptimizationSettings() },
         onCopiedValue = { v -> host.showNotice(String.format(Locale.US, copy.copiedTextTemplate, v)) },
     )

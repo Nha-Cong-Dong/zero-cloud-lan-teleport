@@ -198,6 +198,12 @@ fun TeleportAppHost.openBatteryOptimizationSettings() {
     runCatching { appContext.startActivity(intent) }
 }
 
+fun TeleportAppHost.openIssuesPage(copy: UiCopy) {
+    if (!openExternalWebUrl(appContext, GITHUB_ISSUES_URL)) {
+        postNotice(String.format(Locale.US, copy.issuesLaunchErrorTemplate, GITHUB_ISSUES_URL))
+    }
+}
+
 fun TeleportAppHost.connectPeer(
     deviceId: String,
     addresses: List<String>,
@@ -403,6 +409,7 @@ private fun pruneOldCameraPhotos(dir: File) {
     }
 }
 
+internal const val GITHUB_ISSUES_URL = "https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/issues"
 private const val CAMERA_PHOTO_DIR = "camera_photos"
 private const val FILE_PROVIDER_SUFFIX = ".fileprovider"
 private const val MAX_CAMERA_PHOTOS = 10
