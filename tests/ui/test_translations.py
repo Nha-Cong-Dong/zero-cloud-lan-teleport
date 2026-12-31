@@ -520,6 +520,10 @@ VIETNAMESE_KNOWN_GAPS: dict[tuple[str, str], str] = {
     ("app.py", "chỉ hiện ở khay hệ thống (khi khởi động cùng máy)"): _E1C_3,
     ("app.py", "dựng giao diện rồi thoát (kiểm tra bản build)"): _E1C_3,
     ("app.py", "mở hộp gửi các file này tới một máy đã ghép đôi (không tự gửi)"): _E1C_3,
+    (
+        "app.py",
+        "tệp UTF-8 chứa danh sách đường dẫn cần gửi (mỗi dòng một đường dẫn, dùng cho shell extension)",
+    ): _E1C_3,
 }
 
 

@@ -1,0 +1,4 @@
+LIBRARY TeleportShellExt
+EXPORTS
+    DllCanUnloadNow     PRIVATE
+    DllGetClassObject   PRIVATE

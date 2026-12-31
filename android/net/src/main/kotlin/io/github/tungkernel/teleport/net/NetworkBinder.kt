@@ -220,28 +220,48 @@ internal fun isHotspotInterface(name: String): Boolean {
     return HOTSPOT_IFACE_PREFIXES.any { lower.startsWith(it) }
 }
 
-/** Liệt kê các địa chỉ IPv4 LAN đang hoạt động trên máy (bỏ loopback và link-local). */
+/** Kiểm tra interface thuộc đường truyền cáp USB (RNDIS/NCM/USB Ethernet). */
+internal fun isUsbTetheringInterface(name: String): Boolean {
+    val lower = name.lowercase()
+    return USB_IFACE_PREFIXES.any { lower.startsWith(it) }
+}
+
+/** Liệt kê các địa chỉ IPv4 LAN đang hoạt động trên máy (ưu tiên Cáp USB > Dây LAN > Hotspot > Wi-Fi). */
 fun listLocalLanIpv4Addresses(): List<String> {
     val interfaces = runCatching { NetworkInterface.getNetworkInterfaces() }.getOrNull() ?: return emptyList()
-    val preferred = mutableListOf<String>()
+    val usb = mutableListOf<String>()
+    val wired = mutableListOf<String>()
+    val hotspot = mutableListOf<String>()
+    val wifi = mutableListOf<String>()
     val others = mutableListOf<String>()
     for (nif in Collections.list(interfaces)) {
         val addrs = if (isExcludedNonLanInterface(nif.name)) emptyList() else collectLanIpv4Addresses(nif)
         if (addrs.isEmpty()) {
             continue
         }
-        if (isPreferredLanInterface(nif.name)) {
-            preferred.addAll(addrs)
-        } else {
-            others.addAll(addrs)
+        val lower = nif.name.lowercase()
+        when {
+            isUsbTetheringInterface(lower) -> usb.addAll(addrs)
+            lower.startsWith("eth") -> wired.addAll(addrs)
+            isHotspotInterface(lower) -> hotspot.addAll(addrs)
+            lower.startsWith("wlan") -> wifi.addAll(addrs)
+            else -> others.addAll(addrs)
         }
     }
-    return (preferred + others).distinct()
+    return (usb + wired + hotspot + wifi + others).distinct()
 }
 
-private fun isPreferredLanInterface(name: String): Boolean {
-    val lowerName = name.lowercase()
-    return lowerName.startsWith("wlan") || lowerName.startsWith("ap") || lowerName.startsWith("eth")
+/** Liệt kê các địa chỉ IPv4 đang hoạt động trên giao diện cáp USB (RNDIS/NCM/USB). */
+fun listLocalUsbIpv4Addresses(): List<String> {
+    val interfaces = runCatching { NetworkInterface.getNetworkInterfaces() }.getOrNull() ?: return emptyList()
+    val usb = mutableListOf<String>()
+    for (nif in Collections.list(interfaces)) {
+        if (isExcludedNonLanInterface(nif.name) || !isUsbTetheringInterface(nif.name)) {
+            continue
+        }
+        usb.addAll(collectLanIpv4Addresses(nif))
+    }
+    return usb.distinct()
 }
 
 private fun collectLanIpv4Addresses(nif: NetworkInterface): List<String> {
@@ -265,4 +285,6 @@ private const val BYTE_MASK = 0xFF
 private const val BITS_PER_BYTE = 8
 private val EXCLUDED_IFACE_PREFIXES =
     listOf("tun", "tap", "ppp", "rmnet", "ccmni", "pdp", "clat", "v4-", "lo", "dummy", "sit", "ip6tnl", "ip_vti", "wg")
-private val HOTSPOT_IFACE_PREFIXES = listOf("ap", "swlan", "softap", "rndis", "wlan1", "wlan2")
+private val HOTSPOT_IFACE_PREFIXES =
+    listOf("ap", "swlan", "softap", "rndis", "ncm", "usb", "ecm", "p2p-", "wlan1", "wlan2")
+private val USB_IFACE_PREFIXES = listOf("rndis", "ncm", "usb", "ecm")

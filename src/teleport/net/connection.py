@@ -84,6 +84,8 @@ from teleport.core.messages import (
     DataStreamOpen,
     Message,
     PairRequest,
+    QuickDataOpen,
+    QuickOpen,
     SwarmDataOpen,
     allowed_types,
     check_message_kind,
@@ -110,6 +112,12 @@ from teleport.net.connection_client import (
 )
 from teleport.net.connection_client import (
     open_pairing as open_pairing,
+)
+from teleport.net.connection_client import (
+    open_quick_control as open_quick_control,
+)
+from teleport.net.connection_client import (
+    open_quick_data as open_quick_data,
 )
 from teleport.net.connection_client import (
     probe_server_cert as probe_server_cert,
@@ -247,6 +255,7 @@ _DISCARD_LIMIT_CONTROL = 2 * (MAX_MESSAGE_SIZE + HEADER.size)
 _TASK_NAME = "teleport.connection"
 _BROADCAST = ipaddress.IPv4Address("255.255.255.255")
 _CONTROL_OPEN_FRAME = encode_message(to_dict(ControlOpen()))
+_QUICK_OPEN_FRAME = encode_message(to_dict(QuickOpen()))
 
 log = logging.getLogger(__name__)
 
@@ -271,7 +280,14 @@ class Connection:
         kind: ConnectionKind,
         peer: PeerInfo,
         is_server: bool,
-        opening: PairRequest | ControlOpen | DataOpen | DataStreamOpen | SwarmDataOpen | None,
+        opening: PairRequest
+        | ControlOpen
+        | DataOpen
+        | DataStreamOpen
+        | SwarmDataOpen
+        | QuickOpen
+        | QuickDataOpen
+        | None,
         opened_at: float,
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
@@ -323,7 +339,18 @@ class Connection:
         return self._is_server
 
     @property
-    def opening(self) -> PairRequest | ControlOpen | DataOpen | DataStreamOpen | SwarmDataOpen | None:
+    def opening(
+        self,
+    ) -> (
+        PairRequest
+        | ControlOpen
+        | DataOpen
+        | DataStreamOpen
+        | SwarmDataOpen
+        | QuickOpen
+        | QuickDataOpen
+        | None
+    ):
         """Phía server: message mở đầu client gửi (`PairRequest`/`ControlOpen`/`DataOpen`/`SwarmDataOpen`).
 
         Phía client: None (kể cả kết nối do `open_data` mở).
@@ -430,7 +457,7 @@ class Connection:
         (`at_eof()` cần bộ đệm rỗng), nên đọc `_eof` qua getattr; thiếu thì coi như chưa
         đóng gọn (giữ hành vi cũ: abort). Reset hay lỗi TLS đặt `exception()` của reader.
         """
-        if self._kind is ConnectionKind.DATA or self._closed:
+        if self._kind in (ConnectionKind.DATA, ConnectionKind.QUICK_DATA) or self._closed:
             return False
         reader = self._reader
         return getattr(reader, "_eof", False) is True and reader.exception() is None
@@ -455,7 +482,7 @@ class Connection:
         MessageError) thì không abort: khung đã đọc trọn, bên gọi còn đóng gọn được (ví dụ
         `ControlChannel` gửi nốt `pong` đang chờ).
         """
-        if self._kind is ConnectionKind.DATA:
+        if self._kind in (ConnectionKind.DATA, ConnectionKind.QUICK_DATA):
             raise ValueError("kết nối dữ liệu không chở message: dùng read_block / read_raw")
         if self._closed:
             raise ConnectionLostError("kết nối đã đóng")
@@ -516,7 +543,7 @@ class Connection:
     # RuntimeError (chỉ với `read_*`). Mọi lỗi đọc hay ghi khác đều để lại `closed` là True.
 
     def _require_data(self, name: str) -> None:
-        if self._kind is not ConnectionKind.DATA:
+        if self._kind not in (ConnectionKind.DATA, ConnectionKind.QUICK_DATA):
             raise ValueError(
                 f"{name} chỉ dùng trên kết nối dữ liệu, không dùng trên kết nối {self._kind.value}"
             )
@@ -1039,11 +1066,13 @@ class Connection:
             await self._close_done.wait()
             return
         self._closed = True
-        timeout = DRAIN_TIMEOUT if self._kind is ConnectionKind.DATA else CLOSE_TIMEOUT
+        timeout = (
+            DRAIN_TIMEOUT if self._kind in (ConnectionKind.DATA, ConnectionKind.QUICK_DATA) else CLOSE_TIMEOUT
+        )
         try:
             if self._kind is ConnectionKind.PAIRING:
                 _discard_after_close_notify(self._writer, limit=_DISCARD_LIMIT_PAIRING)
-            elif self._kind is ConnectionKind.CONTROL:
+            elif self._kind in (ConnectionKind.CONTROL, ConnectionKind.QUICK_CONTROL):
                 _discard_after_close_notify(self._writer, limit=_DISCARD_LIMIT_CONTROL)
             self._writer.close()
             async with asyncio.timeout(timeout):

@@ -81,6 +81,54 @@ def _copy_payload(source_dir: Path, stage_dir: Path) -> None:
     shutil.copytree(source_dir, stage_dir, ignore=_ignore, dirs_exist_ok=True)
 
 
+SHELL_EXT_XML = """
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop5:ItemType Type="*">
+              <desktop5:Verb Id="SendWithZCLTeleport" Clsid="7E4A6D21-9C3B-4F82-B105-6F8E2A1D4C90" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="SendDirWithZCLTeleport" Clsid="7E4A6D21-9C3B-4F82-B105-6F8E2A1D4C90" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="ZCL Teleport Shell Extension">
+              <com:Class
+                Id="7E4A6D21-9C3B-4F82-B105-6F8E2A1D4C90"
+                Path="TeleportShellExt.dll"
+                ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>"""
+
+SHARE_TARGET_XML = """
+        <uap:Extension
+          Category="windows.shareTarget"
+          Executable="TeleportShareHost.exe"
+          EntryPoint="Windows.FullTrustApplication">
+          <uap:ShareTarget>
+            <uap:SupportedFileTypes>
+              <uap:SupportsAnyFileType />
+            </uap:SupportedFileTypes>
+            <uap:DataFormat>StorageItems</uap:DataFormat>
+            <uap:DataFormat>Text</uap:DataFormat>
+            <uap:DataFormat>WebLink</uap:DataFormat>
+          </uap:ShareTarget>
+        </uap:Extension>"""
+
+
+def render_manifest(msix_version: str, *, has_shell_ext: bool, has_share_host: bool) -> str:
+    """Sinh nội dung `AppxManifest.xml` khớp các thành phần Windows 11 có mặt trong staging."""
+    return (
+        MANIFEST_TEMPLATE.read_text(encoding="utf-8")
+        .replace("@VERSION@", msix_version)
+        .replace("@SHELL_EXT_XML@", SHELL_EXT_XML if has_shell_ext else "")
+        .replace("@SHARE_TARGET_XML@", SHARE_TARGET_XML if has_share_host else "")
+    )
+
+
 def build_msix(
     *,
     source_dir: Path,
@@ -118,7 +166,11 @@ def build_msix(
         for name in REQUIRED_ASSETS:
             shutil.copy2(ASSETS_DIR / name, target_assets / name)
 
-        manifest_text = MANIFEST_TEMPLATE.read_text(encoding="utf-8").replace("@VERSION@", msix_version)
+        manifest_text = render_manifest(
+            msix_version,
+            has_shell_ext=(STAGE_DIR / "TeleportShellExt.dll").is_file(),
+            has_share_host=(STAGE_DIR / "TeleportShareHost.exe").is_file(),
+        )
         (STAGE_DIR / "AppxManifest.xml").write_text(manifest_text, encoding="utf-8")
 
         output_path.parent.mkdir(parents=True, exist_ok=True)

@@ -6,10 +6,11 @@ import asyncio
 import contextlib
 import datetime
 import functools
+import inspect
 import logging
 import ssl
-from collections.abc import Iterable, Sequence
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Iterable, Sequence
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from teleport.app.devices import DeviceRegistry, DeviceView
@@ -31,6 +32,7 @@ from teleport.app.node_types import (
 from teleport.app.pairing import PairingFinished, PairingOutcome
 from teleport.app.settings import SettingsSaveError
 from teleport.core.chat_history import ChatDeliveryStatus, ChatDirection, ChatMessageEntry
+from teleport.core.diagnostics import diagnose_connect_failure
 from teleport.core.discovery import rank_peer_addresses
 from teleport.core.links import (
     CancelConnect,
@@ -56,6 +58,14 @@ from teleport.core.messages import (
     MessageError,
     Ping,
     Pong,
+    RelayFrame,
+    RelayPeers,
+    RelayStatus,
+    SyncDeleteReq,
+    SyncFileChunk,
+    SyncManifestReq,
+    SyncManifestRes,
+    SyncPullReq,
     validate_device_id,
 )
 from teleport.net import connection as net_connection
@@ -577,6 +587,16 @@ async def _on_connection(self: Node, conn: Connection) -> None:
             conn.abort()
         else:
             await self._transfers.serve_data(conn)
+    elif conn.kind is ConnectionKind.QUICK_CONTROL:
+        if self._quick_receive is None:
+            conn.abort()
+        else:
+            await self._quick_receive.handle_incoming_control(conn)
+    elif conn.kind is ConnectionKind.QUICK_DATA:
+        if self._quick_receive is None:
+            conn.abort()
+        else:
+            await self._quick_receive.handle_incoming_data(conn)
 
 
 async def _serve_control(self: Node, conn: Connection) -> None:
@@ -646,6 +666,20 @@ def _on_control_message(self: Node, device_id: str, conn_id: int, msg: object) -
             if should_emit:
                 self._emit(ChatTextReceived(device_id=device_id, msg_id=msg.msg_id, text=msg.text))
         return
+    if isinstance(msg, RelayPeers | RelayFrame | RelayStatus):
+        if self._relay is not None:
+            try:
+                self._relay.on_message(device_id, msg)
+            except Exception:
+                log.exception("lỗi khi xử lý relay từ %s", device_id[:8])
+        return
+    if isinstance(msg, SyncManifestReq | SyncManifestRes | SyncPullReq | SyncDeleteReq | SyncFileChunk):
+        if self._folder_sync is not None:
+            try:
+                self._folder_sync.on_message(device_id, msg)
+            except Exception:
+                log.exception("lỗi khi xử lý đồng bộ thư mục từ %s", device_id[:8])
+        return
     if self._transfers is None:
         return
     try:
@@ -666,6 +700,20 @@ def _transfer_hold(self: Node, device_id: str, held: bool) -> None:
         self._apply(self._links.hold(device_id, held, self._now()))
 
 
+_WIRED_HEAD_START = 0.25  # giây ưu tiên cáp USB / dây LAN xuất phát trước Wi-Fi
+
+
+def _open_control_supports_head_start(fn: Callable[..., Any]) -> bool:
+    """Kiểm tra hàm `open_control` có nhận tham số keyword `head_start` không (tương thích mock)."""
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return "head_start" in sig.parameters or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
+
+
 async def _link_out(self: Node, action: Connect) -> None:
     """Một lần thử của tracker: mở kết nối điều khiển, báo kết quả, rồi chạy kết nối đó."""
     import teleport.app.node as _node
@@ -681,10 +729,24 @@ async def _link_out(self: Node, action: Connect) -> None:
     else:
         try:
             # Gọi trực tiếp (không bọc task): không có khe hở giữa lúc trả về và lúc đăng ký.
-            ranked_addrs, _ = rank_peer_addresses(action.addresses, self._wired_ips)
-            conn = await _node.open_control(
-                list(ranked_addrs), action.port, self._identity, self._hello, device.cert_pem
-            )
+            ranked_addrs, prioritized = rank_peer_addresses(action.addresses, self._wired_ips, self._usb_ips)
+            if (
+                prioritized
+                and len(ranked_addrs) > 1
+                and _open_control_supports_head_start(_node.open_control)
+            ):
+                conn = await _node.open_control(
+                    list(ranked_addrs),
+                    action.port,
+                    self._identity,
+                    self._hello,
+                    device.cert_pem,
+                    head_start=_WIRED_HEAD_START,
+                )
+            else:
+                conn = await _node.open_control(
+                    list(ranked_addrs), action.port, self._identity, self._hello, device.cert_pem
+                )
         except ConnectError as e:
             for cls, value in _CONNECT_RESULTS:
                 if isinstance(e, cls):
@@ -817,6 +879,10 @@ def _notify(self: Node, event: LinkEvent) -> None:
         self._clipboard_link_up(event.device_id, event.conn_id)
         if self._watch_portals is not None:
             self._watch_portals.on_peer_connected(event.device_id)
+        if self._relay is not None:
+            self._relay.on_peer_connected(event.device_id)
+        if self._folder_sync is not None:
+            self._folder_sync.on_peer_connected(event.device_id)
         if self._chat_history is not None and self._chat_history.queued_for(event.device_id):
             self._spawn(self._flush_queued_chat(event.device_id), f"{_TASK_NAME}.chat-flush")
         registry.set_connected(event.device_id, True)
@@ -832,6 +898,8 @@ def _notify(self: Node, event: LinkEvent) -> None:
                 self._clipboard.link_down(event.device_id, event.conn_id)
             except Exception:
                 log.exception("lỗi khi báo mất kết nối cho đồng bộ clipboard")
+        if self._relay is not None:
+            self._relay.on_peer_disconnected(event.device_id)
         registry.set_connected(event.device_id, False)
         log.info("mất kết nối với %s", event.device_id[:8])
         view = registry.get(event.device_id)
@@ -862,6 +930,14 @@ def _notify(self: Node, event: LinkEvent) -> None:
             address = event.addresses[0]
         view = registry.get(event.device_id)
         if view is not None:
+            diagnosis = diagnose_connect_failure(
+                seen_via_mdns=view.online,
+                result=event.result,
+                local_addresses=self._local_ips,
+                peer_addresses=event.addresses,
+                local_usb_ips=self._usb_ips,
+                local_wired_ips=self._wired_ips,
+            )
             self._emit(
                 ConnectFailed(
                     view,
@@ -871,6 +947,7 @@ def _notify(self: Node, event: LinkEvent) -> None:
                     port=port,
                     actual_device_id=actual_device_id,
                     actual_name=actual_name,
+                    diagnosis=diagnosis,
                 )
             )
 
@@ -981,20 +1058,57 @@ def _cancel_rename_timers(self: Node) -> None:
 
 
 def _remember_saved_addresses(self: Node) -> None:
-    """Lúc khởi động: đưa địa chỉ đã lưu (`trusted.json`) của thiết bị `_auto_target` vào tracker.
+    """Lúc khởi động: đưa địa chỉ ghim (`pinned_addresses`) và địa chỉ đã lưu (`last_address`) vào tracker.
 
     Bỏ qua địa chỉ Internet công khai (`is_saveable`). Lỗi của một thiết bị chỉ ghi log.
     """
     if self._store is None or self._links is None:
         return
     for device in self._store.devices():
+        if not self._auto_target(device.device_id):
+            continue
+        pinned = [ep for ep in device.pinned_addresses if is_saveable(ep[0])]
+        if pinned:
+            first_port = pinned[0][1]
+            same_port_ips = [ip for ip, port in pinned if port == first_port]
+            try:
+                self._apply(self._links.hint(device.device_id, same_port_ips, first_port, self._now()))
+            except Exception:
+                log.exception("không nạp được địa chỉ ghim của %s", device.device_id[:8])
         address = device.last_address
-        if address is None or not self._auto_target(device.device_id) or not is_saveable(address[0]):
+        if address is None or not is_saveable(address[0]):
             continue
         try:
             self._apply(self._links.remember(device.device_id, address[0], address[1], self._now()))
         except Exception:
             log.exception("không nạp được địa chỉ đã lưu của %s", device.device_id[:8])
+
+
+def pin_address(self: Node, device_id: str, ip: str, port: int) -> TrustedDevice:
+    """Ghim một địa chỉ cố định `(ip, port)` cho thiết bị tin cậy và thử kết nối ngay."""
+    if not self._running or self._closing or self._links is None or self._store is None:
+        raise RuntimeError("node chưa chạy")
+    assert self._identity is not None
+    validate_device_id(device_id)
+    if device_id == self._identity.device_id:
+        raise ValueError("không thể ghim địa chỉ cho chính máy này")
+    updated = self._store.add_pinned_address(device_id, ip, port)
+    if self._registry is not None:
+        self._registry.set_trusted(self._store.devices())
+    if is_saveable(ip):
+        self._apply(self._links.hint(device_id, [ip], port, self._now()))
+    return updated
+
+
+def unpin_address(self: Node, device_id: str, ip: str, port: int) -> TrustedDevice:
+    """Gỡ một địa chỉ ghim `(ip, port)` khỏi thiết bị tin cậy."""
+    if not self._running or self._closing or self._store is None:
+        raise RuntimeError("node chưa chạy")
+    validate_device_id(device_id)
+    updated = self._store.remove_pinned_address(device_id, ip, port)
+    if self._registry is not None:
+        self._registry.set_trusted(self._store.devices())
+    return updated
 
 
 def _learn_address(self: Node, device_id: str, conn: Connection) -> None:

@@ -889,8 +889,9 @@ def _replace_spy(monkeypatch) -> list[str]:
 
 def test_s_trusted_device_last_address_is_last_field_with_default_none():
     fields = dataclasses.fields(TrustedDevice)
-    assert fields[-1].name == "last_address"
-    assert fields[-1].default is None
+    by_name = {f.name: f for f in fields}
+    assert by_name["last_address"].default is None
+    assert by_name["pinned_addresses"].default == ()
     assert [f.name for f in fields[:5]] == ["device_id", "name", "fingerprint", "cert_pem", "paired_at"]
 
 
@@ -984,7 +985,7 @@ _S3_BAD = [
     ({"ip": "1.2.3.4", "port": "47474"}, "47474", "port-chuoi"),
     ({"ip": "1.2.3.4", "port": True}, "1.2.3.4", "port-true"),
     ({"ip": "1.2.3.4", "port": 47474.0}, "47474", "port-float"),
-    ({"ip": "::1", "port": 47474}, "::1", "ipv6"),
+    ({"ip": "::", "port": 47474}, "::", "ipv6-unspecified"),
     ({"ip": "224.0.0.1", "port": 47474}, "224.0.0.1", "multicast"),
     ({"ip": "0.0.0.0", "port": 47474}, "0.0.0.0", "unspecified"),
     ({"ip": "255.255.255.255", "port": 47474}, "255.255.255.255", "broadcast"),
@@ -1123,7 +1124,8 @@ def test_s5_set_last_address_invalid_value_raises_value_error(cfg, peer):
     store.set_last_address(peer.device_id, "10.0.0.7", 50123)
     before = (cfg / TRUSTED_FILE).read_bytes()
     for ip, port in [
-        ("::1", PORT),
+        ("::", PORT),
+        ("ff02::1", PORT),
         ("0.0.0.0", PORT),
         ("224.0.0.251", PORT),
         ("255.255.255.255", PORT),

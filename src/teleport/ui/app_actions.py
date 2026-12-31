@@ -211,6 +211,23 @@ def _on_tray_open_receive_dir(self: GuiApp) -> None:
         self._on_open_receive_dir(path)
 
 
+def _on_quick_receive_toggled(self: GuiApp, enabled: bool) -> None:
+    host = self.host
+    if host is None or self._quitting:
+        return
+    if enabled:
+        host.call(lambda n: n.quick_receive.enable(ttl=300.0, one_shot=True))
+    else:
+        host.call(lambda n: n.quick_receive.disable())
+
+
+def _on_quick_receive_changed(self: GuiApp, host: NodeHost, status: object) -> None:
+    if host is not self.host or self._quitting:
+        return
+    active = bool(getattr(status, "active", False))
+    self.tray.set_quick_receive(active)
+
+
 def _on_machine_hidden_toggled(self: GuiApp, hidden: bool) -> None:
     host = self.host
     visible = not bool(hidden)

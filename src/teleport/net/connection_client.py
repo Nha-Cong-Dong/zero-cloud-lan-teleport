@@ -15,6 +15,7 @@ from teleport.core.messages import (
     DataStreamOpen,
     Hello,
     MessageError,
+    QuickDataOpen,
     SwarmDataOpen,
     parse_message,
     to_dict,
@@ -93,6 +94,60 @@ async def open_pairing(addresses: Sequence[str], port: int, hello: Hello) -> Con
     return await _open_any(addrs, port, tls.client_context(), hello, ConnectionKind.PAIRING, None)
 
 
+async def open_quick_control(
+    addresses: Sequence[str],
+    port: int,
+    hello: Hello,
+    *,
+    head_start: float = 0.0,
+) -> Connection:
+    """Mở kết nối điều khiển tạm thời (`quick-recv-v1`, ẩn danh TLS 1.3) tới máy đang bật nhận tạm."""
+    addrs = _check_addresses(addresses)
+    _check_port(port, 1)
+    _check_hello(hello)
+    return await _open_any(
+        addrs, port, tls.client_context(), hello, ConnectionKind.QUICK_CONTROL, None, head_start=head_start
+    )
+
+
+async def open_quick_data(
+    address: str,
+    port: int,
+    hello: Hello,
+    expected_server_fingerprint: str,
+    opening: QuickDataOpen,
+) -> Connection:
+    """Mở kết nối dữ liệu tạm thời (`quick-recv-v1`) ghim chặt `expected_server_fingerprint`.
+
+    Kiểm fingerprint server trước khi gửi `hello` và `quick_data_open` nên `session_token`
+    không bao giờ bị gửi tới máy giả mạo.
+    """
+    import teleport.net.connection as _conn
+
+    ip = _check_ipv4(address, "address")
+    if ip.is_unspecified or ip.is_multicast or ip == _conn._BROADCAST:
+        raise ValueError(f"address không phải địa chỉ của một máy: {address!r}")
+    _check_port(port, 1)
+    _check_hello(hello)
+    if not isinstance(opening, QuickDataOpen):
+        raise ValueError("opening phải là QuickDataOpen")
+    opening_frame = encode_message(to_dict(opening))
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _conn.OPENING_TIMEOUT
+    hello_frame = encode_message(to_dict(hello))
+    conn = await _attempt(
+        address,
+        port,
+        tls.client_context(),
+        hello_frame,
+        ConnectionKind.QUICK_DATA,
+        expected_server_fingerprint,
+    )
+    await _send_opening(conn, opening_frame, deadline)
+    conn._opened_at = loop.time()
+    return conn
+
+
 async def probe_server_cert(address: str, port: int) -> PeerCert | None:
     """Mở kết nối TLS ẩn danh tới `address:port` để đọc chứng chỉ server, rồi cắt ngay.
 
@@ -131,7 +186,13 @@ async def probe_server_cert(address: str, port: int) -> PeerCert | None:
 
 
 async def open_control(
-    addresses: Sequence[str], port: int, identity: Identity, hello: Hello, expected_cert_pem: str
+    addresses: Sequence[str],
+    port: int,
+    identity: Identity,
+    hello: Hello,
+    expected_cert_pem: str,
+    *,
+    head_start: float = 0.0,
 ) -> Connection:
     """Mở kết nối điều khiển (mTLS) tới một thiết bị tin cậy; thử song song mọi địa chỉ.
 
@@ -153,7 +214,9 @@ async def open_control(
         raise ValueError(f"expected_cert_pem không phải chứng chỉ thiết bị hợp lệ: {e}") from e
     # PEM đã chuẩn hóa: đúng một chứng chỉ làm anchor, fingerprint không lệch PEM.
     ctx = tls.trusted_client_context(identity, expected.pem)
-    return await _open_any(addrs, port, ctx, hello, ConnectionKind.CONTROL, expected.fingerprint)
+    return await _open_any(
+        addrs, port, ctx, hello, ConnectionKind.CONTROL, expected.fingerprint, head_start=head_start
+    )
 
 
 async def _open_any(
@@ -217,6 +280,8 @@ async def _open_any(
     if winner is not None:
         if kind is ConnectionKind.CONTROL:
             await _send_opening(winner, _conn._CONTROL_OPEN_FRAME, deadline)
+        elif kind is ConnectionKind.QUICK_CONTROL:
+            await _send_opening(winner, _conn._QUICK_OPEN_FRAME, deadline)
         winner._opened_at = loop.time()
         return winner
 
@@ -340,7 +405,7 @@ async def _attempt(
                     "ssl": ctx,
                     "ssl_shutdown_timeout": _ssl_shutdown_timeout(kind),
                 }
-                if kind is ConnectionKind.DATA:
+                if kind in (ConnectionKind.DATA, ConnectionKind.QUICK_DATA):
                     open_kwargs["limit"] = DATA_READER_LIMIT
                 reader, writer = await asyncio.open_connection(address, port, **open_kwargs)  # type: ignore[arg-type]
                 _configure_tcp_socket(writer.get_extra_info("socket"))
@@ -407,7 +472,7 @@ async def _attempt(
             _abort(writer)
         raise
 
-    if kind is ConnectionKind.DATA:
+    if kind in (ConnectionKind.DATA, ConnectionKind.QUICK_DATA):
         _tune_data_transport(writer)
     return _conn.Connection(
         kind=kind,

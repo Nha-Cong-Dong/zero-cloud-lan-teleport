@@ -126,7 +126,10 @@ Mọi message trong bảng đã có kiểu và kiểm tra hợp lệ (`teleport.
 
 | `type` | Hướng | Kết nối | Trường |
 |---|---|---|---|
-| `hello` | ↔ | mọi loại | `protocol` (int ≥ 1), `device_id`, `name`, `app_version`, `os`, `capabilities` (tùy chọn, `"swarm-v1"` bật Chuyền tay nội bộ) |
+| `hello` | ↔ | mọi loại | `protocol` (int ≥ 1), `device_id`, `name`, `app_version`, `os`, `capabilities` (tùy chọn: `"swarm-v1"`, `"pause-v1"`, `"stream-v1"`, `"multi-stream-v1"`, `"selective-v1"`, `"zstd-v1"`, `"quick-recv-v1"`) |
+| `quick_open` | client → server | điều khiển tạm (`quick_control`) | (không có trường) — mở phiên gửi tạm thời một lần tới máy đang bật nhận tạm (`quick-recv-v1`, ẩn danh TLS 1.3) |
+| `quick_ready` | server → client | điều khiển tạm (`quick_control`) | `session_token` (64 hex = 32 byte bí mật), `expires_in` (1–3600 giây) — xác nhận phiên nhận tạm thời |
+| `quick_data_open` | client → server | dữ liệu tạm (`quick_data`) | `transfer_id`, `file_index`, `resume_seq`, `session_token` (64 hex) — mở kênh dữ liệu tạm thời ghim fingerprint server |
 | `pair_request` | khởi xướng → trả lời | ghép đôi | `cert` (PEM) |
 | `pair_commit` | trả lời → khởi xướng | ghép đôi | `commitment` (64 hex) — cam kết cho n_B |
 | `pair_nonce` | khởi xướng → trả lời | ghép đôi | `nonce` (64 hex = 32 byte) — n_A; `signature` (128 hex = 64 byte) — chữ ký chứng minh giữ khóa (mục 5.2) |

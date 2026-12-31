@@ -60,6 +60,7 @@ from teleport.core.discovery import (
     InterfaceAddress,
     ResolvedService,
     TrackerOutput,
+    TransportKind,
     build_txt,
     device_id_from_service_name,
     filter_addresses,
@@ -101,14 +102,21 @@ def _check_port(port: object) -> int:
 
 
 def build_service_info(
-    *, device_id: str, name: str, os: str, port: int, addresses: Sequence[str], stealth: bool = False
+    *,
+    device_id: str,
+    name: str,
+    os: str,
+    port: int,
+    addresses: Sequence[str],
+    stealth: bool = False,
+    quick_receive: bool = False,
 ) -> AsyncServiceInfo:
     """`AsyncServiceInfo` để quảng bá máy này (SRV, TXT, A; mọi bản ghi TTL `RECORD_TTL`)."""
     return AsyncServiceInfo(
         SERVICE_TYPE,
         service_name(device_id),
         port=_check_port(port),
-        properties=build_txt(device_id, name, os, stealth=stealth),
+        properties=build_txt(device_id, name, os, stealth=stealth, quick_receive=quick_receive),
         server=f"teleport-{device_id}.local.",
         host_ttl=RECORD_TTL,
         other_ttl=RECORD_TTL,
@@ -166,23 +174,24 @@ def local_ipv4_interfaces() -> tuple[tuple[str, str], ...]:
     label_by_ip: dict[str, str] = {}
     for adapter in ifaddr.get_adapters():
         for ip in adapter.ips:
-            if isinstance(ip.ip, str):  # IPv4; IPv6 là tuple (ip, flowinfo, scope_id)
-                names = tuple(
-                    n for n in (adapter.name, adapter.nice_name, ip.nice_name) if isinstance(n, str)
+            if isinstance(ip.ip, str):  # IPv4
+                addr_str = ip.ip
+            elif isinstance(ip.ip, tuple) and ip.ip and isinstance(ip.ip[0], str):  # IPv6 tuple
+                addr_str = ip.ip[0]
+            else:
+                continue
+            names = tuple(n for n in (adapter.name, adapter.nice_name, ip.nice_name) if isinstance(n, str))
+            interfaces.append(InterfaceAddress(addr_str, names))
+            if addr_str not in label_by_ip:
+                fallback = (
+                    ip.nice_name if isinstance(ip.nice_name, str) and ip.nice_name.strip() else adapter.name
                 )
-                interfaces.append(InterfaceAddress(ip.ip, names))
-                if ip.ip not in label_by_ip:
-                    fallback = (
-                        ip.nice_name
-                        if isinstance(ip.nice_name, str) and ip.nice_name.strip()
-                        else adapter.name
-                    )
-                    nice = (
-                        adapter.nice_name
-                        if isinstance(adapter.nice_name, str) and adapter.nice_name.strip()
-                        else fallback
-                    )
-                    label_by_ip[ip.ip] = str(nice or ip.ip)
+                nice = (
+                    adapter.nice_name
+                    if isinstance(adapter.nice_name, str) and adapter.nice_name.strip()
+                    else fallback
+                )
+                label_by_ip[addr_str] = str(nice or addr_str)
     selected = select_local_addresses(interfaces, _preferred_source())
     return tuple((label_by_ip.get(addr, addr), addr) for addr in selected)
 
@@ -212,6 +221,44 @@ def local_wired_ipv4_addresses() -> tuple[str, ...]:
                     seen.add(ip.ip)
                     wired.append(ip.ip)
     return filter_addresses(wired)
+
+
+def local_usb_ipv4_addresses() -> tuple[str, ...]:
+    """Các IPv4 dùng được thuộc card cáp USB (USB tethering RNDIS/NCM, USB Ethernet)."""
+    from teleport.core.discovery import filter_addresses, is_usb_interface
+
+    usb: list[str] = []
+    seen: set[str] = set()
+    for adapter in ifaddr.get_adapters():
+        for ip in adapter.ips:
+            if isinstance(ip.ip, str) and ip.ip not in seen:
+                names = tuple(
+                    n for n in (adapter.name, adapter.nice_name, ip.nice_name) if isinstance(n, str)
+                )
+                if is_usb_interface(names):
+                    seen.add(ip.ip)
+                    usb.append(ip.ip)
+    return filter_addresses(usb)
+
+
+def local_ipv4_transports() -> tuple[tuple[str, TransportKind], ...]:
+    """Danh sách `(IPv4, loại đường truyền)` theo đúng thứ tự ưu tiên quảng bá."""
+    from teleport.core.discovery import TransportKind, classify_interface
+
+    interfaces = []
+    kind_by_ip: dict[str, TransportKind] = {}
+    for adapter in ifaddr.get_adapters():
+        for ip in adapter.ips:
+            if isinstance(ip.ip, str):
+                names = tuple(
+                    n for n in (adapter.name, adapter.nice_name, ip.nice_name) if isinstance(n, str)
+                )
+                interfaces.append(InterfaceAddress(ip.ip, names))
+                kind = classify_interface(names)
+                if ip.ip not in kind_by_ip or kind is TransportKind.USB:
+                    kind_by_ip[ip.ip] = kind
+    selected = select_local_addresses(interfaces, _preferred_source())
+    return tuple((addr, kind_by_ip.get(addr, TransportKind.OTHER)) for addr in selected)
 
 
 def _check_seconds(name: str, value: object) -> float:
@@ -277,7 +324,12 @@ class MdnsDiscovery:
             raise RuntimeError("MdnsDiscovery chỉ start được một lần")
         self._started = True
         interfaces = self._interfaces if self._interfaces is not None else InterfaceChoice.All
-        self._aiozc = AsyncZeroconf(interfaces=interfaces, ip_version=IPVersion.V4Only)
+        ip_ver = (
+            IPVersion.V4Only
+            if self._interfaces is not None and all(":" not in addr for addr in self._interfaces)
+            else IPVersion.All
+        )
+        self._aiozc = AsyncZeroconf(interfaces=interfaces, ip_version=ip_ver)
 
     async def close(self) -> None:
         """Ngừng duyệt, gửi goodbye, đóng socket. Gọi nhiều lần không lỗi."""
@@ -345,6 +397,7 @@ class MdnsDiscovery:
         port: int,
         addresses: Sequence[str] | None = None,
         stealth: bool = False,
+        quick_receive: bool = False,
     ) -> None:
         """Quảng bá (lần đầu) hoặc cập nhật tên/cổng/địa chỉ (các lần sau) của máy này.
 
@@ -376,6 +429,7 @@ class MdnsDiscovery:
                 port=port,
                 addresses=selected,
                 stealth=stealth,
+                quick_receive=quick_receive,
             )
             aiozc = self._running_zeroconf()  # có thể đã close trong lúc chờ
             if self._info is None:
@@ -572,7 +626,7 @@ class MdnsDiscovery:
                     name=name,
                     txt=dict(info.properties),
                     port=info.port,
-                    addresses=tuple(info.parsed_addresses(IPVersion.V4Only)),
+                    addresses=tuple(info.parsed_addresses(IPVersion.All)),
                 )
         except Exception as e:  # CancelledError là BaseException nên vẫn lan ra ngoài
             log.debug("resolve %r thất bại: %r", name, e)

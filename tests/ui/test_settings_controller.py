@@ -1573,3 +1573,20 @@ def test_delta_routing_watch_load_toggle_remove_and_add_dialogs(env, tmp_path: P
     remove_btns[0].click()
     env.host.run_calls()
     assert [r.name for r in env.node.routing_rules] == ["Docs"]
+
+
+def test_open_issues_launches_github_issues_and_handles_failure(env):
+    from teleport.ui.settings_controller import ISSUES_URL
+    from teleport.ui.widgets import InfoLevel
+
+    env.start()
+    env.page.issues_button.click()
+    assert [u.toString() for u in env.urls] == [ISSUES_URL]
+    assert notice(env.page) is None
+
+    env.urls.clear()
+    env.c._open_url = lambda _url: False
+    env.page.issues_button.click()
+    lvl, txt = notice(env.page)
+    assert lvl is InfoLevel.ERROR
+    assert ISSUES_URL in txt

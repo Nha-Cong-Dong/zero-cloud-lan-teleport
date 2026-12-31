@@ -7,6 +7,7 @@ import io.github.tungkernel.teleport.core.ConnectionKind
 import io.github.tungkernel.teleport.core.DataOpen
 import io.github.tungkernel.teleport.core.DataStreamOpen
 import io.github.tungkernel.teleport.core.DeviceCert
+import io.github.tungkernel.teleport.core.DirectEndpoint
 import io.github.tungkernel.teleport.core.DiscoveredDevice
 import io.github.tungkernel.teleport.core.Hello
 import io.github.tungkernel.teleport.core.Links
@@ -53,6 +54,7 @@ data class TeleportNodeConfig(
         ::defaultSendSourceResolver,
     val deltaBasisOpener: DeltaBasisOpener = LocalFileDeltaBasisOpener,
     val backgroundGraceMs: Long = DEFAULT_BACKGROUND_GRACE_MS,
+    val directWifiDriver: DirectWifiDriver? = null,
 ) {
     companion object {
         const val DEFAULT_APP_VERSION: String = "0.0.0-dev"
@@ -123,6 +125,21 @@ class TeleportNode(
 
     private val _peers = MutableStateFlow<List<PeerStatus>>(emptyList())
     val peers: StateFlow<List<PeerStatus>> = _peers.asStateFlow()
+
+    internal val directModeController: DirectModeController? =
+        config.directWifiDriver?.let { driver ->
+            DirectModeController(
+                driver = driver,
+                scope = scope,
+                onPeerTarget = { endpoint -> handleDirectPeerTarget(endpoint) },
+            )
+        }
+    private val fallbackDirectState = MutableStateFlow(DirectModeState())
+    val directModeState: StateFlow<DirectModeState>
+        get() = directModeController?.state ?: fallbackDirectState.asStateFlow()
+
+    internal val currentBoundPort: Int
+        get() = boundPort
 
     private val discoveryController =
         NodeDiscoveryController(
@@ -299,6 +316,7 @@ class TeleportNode(
 
     /** Dừng cổng lắng nghe, tắt mDNS và giải phóng toàn bộ kết nối + tài nguyên truyền tệp. */
     suspend fun stop() {
+        runCatching { directModeController?.stop("node_stopped") }
         backgroundPresence.cancelPendingSuspend()
         reconnectManager.cancelAll()
         discoveryController.stop()
@@ -467,6 +485,9 @@ class TeleportNode(
 
     /** Người dùng từ chối mã ghép đôi. */
     fun rejectPairing() = pairingCoordinator.reject()
+
+    internal fun findTrustedForDirect(endpoint: DirectEndpoint): String? =
+        synchronized(stateLock) { findTrustedForDirectEndpoint(trustStore, endpoint) }
 
     /** Hủy ghép đôi [deviceId]: xóa khỏi `trusted.json`, dựng lại `SSLContext` và cắt kết nối ngay. */
     suspend fun unpair(deviceId: String) {
@@ -869,6 +890,51 @@ private fun acceptControlLinkUnderLock(
     activeControlLinks.put(deviceId, incoming)?.connection?.abort()
     return true
 }
+
+private const val DIRECT_PREFIX_LENGTH = 8
+
+/** Bật điểm phát Wi-Fi cục bộ không cần router (Host) và trả về thông số bàn giao. */
+suspend fun TeleportNode.startDirectHost(): DirectEndpoint =
+    requireNotNull(directModeController) { "Thiết bị chưa cấu hình chế độ kết nối trực tiếp" }
+        .startHost(
+            port = currentBoundPort.takeIf { it > 0 } ?: TeleportListener.DEFAULT_PORT,
+            deviceIdPrefix = identity.deviceId.take(DIRECT_PREFIX_LENGTH),
+            certFingerprintPrefix = identity.fingerprint.take(DIRECT_PREFIX_LENGTH),
+        )
+
+/** Nối vào điểm phát Wi-Fi cục bộ của máy kia bằng chuỗi URI bàn giao từ mã QR hoặc BLE. */
+suspend fun TeleportNode.connectDirectUri(uri: String): DirectEndpoint =
+    requireNotNull(directModeController) { "Thiết bị chưa cấu hình chế độ kết nối trực tiếp" }
+        .connectViaUri(uri)
+
+/** Dừng chế độ kết nối trực tiếp (tắt điểm phát hoặc ngắt Wi-Fi tạm). */
+suspend fun TeleportNode.stopDirectMode(reason: String = "user_stopped") {
+    directModeController?.stop(reason)
+}
+
+private suspend fun TeleportNode.handleDirectPeerTarget(endpoint: DirectEndpoint) {
+    val matchedId = findTrustedForDirect(endpoint)
+    if (matchedId != null) {
+        runCatching { connectPeer(matchedId, listOf(endpoint.ipv4), endpoint.port) }
+    } else {
+        runCatching { pairWith(listOf(endpoint.ipv4), endpoint.port) }
+    }
+}
+
+private fun findTrustedForDirectEndpoint(
+    trustStore: TrustStore,
+    endpoint: DirectEndpoint,
+): String? =
+    trustStore.devices().firstOrNull { dev ->
+        (
+            endpoint.deviceIdPrefix.isNotEmpty() &&
+                dev.deviceId.startsWith(endpoint.deviceIdPrefix, ignoreCase = true)
+        ) ||
+            (
+                endpoint.certFingerprintPrefix.isNotEmpty() &&
+                    dev.fingerprint.startsWith(endpoint.certFingerprintPrefix, ignoreCase = true)
+            )
+    }?.deviceId
 
 private fun stripPeerFromSettings(
     cur: AppSettings,

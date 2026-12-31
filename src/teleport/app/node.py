@@ -94,6 +94,7 @@ from teleport.app.devices import DeviceNotFound as DeviceNotFound
 from teleport.app.devices import DeviceRegistry
 from teleport.app.devices import DeviceView as DeviceView
 from teleport.app.devices import resolve_trusted as resolve_trusted
+from teleport.app.direct_mode import DirectModeController, DirectModeEvent
 from teleport.app.diskio import DiskExecutor as DiskExecutor
 from teleport.app.diskio import DiskJob, DiskTimeout
 from teleport.app.node_offline import (
@@ -276,11 +277,14 @@ from teleport.app.node_types import (
 from teleport.app.pairing import PairingFinished, PairingPrompt
 from teleport.app.pairing import PairingOutcome as PairingOutcome
 from teleport.app.pairing import PairingService as PairingService
+from teleport.app.quick_receive import QuickReceiveService as QuickReceiveService
+from teleport.app.relay import RelayPayloadCallback, RelayService
 from teleport.app.settings import DeviceSettings as DeviceSettings
 from teleport.app.settings import Settings, SettingsSaveError
 from teleport.app.settings import WindowGeometry as WindowGeometry
 from teleport.app.storage import ReceiveDir as ReceiveDir
 from teleport.app.storage import TempKind as TempKind
+from teleport.app.sync_service import FolderSyncService, SyncRoundSummary
 from teleport.app.transfers import ReceiveDirBusy as ReceiveDirBusy
 from teleport.app.transfers import TransferManager, TransferUpdate
 from teleport.app.watch import WatchPortalEvent, WatchPortalService
@@ -312,10 +316,14 @@ from teleport.core.links import is_saveable as is_saveable
 from teleport.core.messages import (
     CAP_MULTI_STREAM_V1,
     CAP_PAUSE_V1,
+    CAP_QUICK_RECV_V1,
     CAP_SELECTIVE_V1,
     CAP_STREAM_V1,
     CAP_SWARM_V1,
     CAP_ZSTD_V1,
+    CAPABILITY_FOLDER_SYNC_V1,
+    CAPABILITY_RELAY_V2,
+    CAPABILITY_STEALTH_V2,
     PROTOCOL_VERSION,
     Hello,
     validate_device_id,
@@ -329,6 +337,7 @@ from teleport.core.messages import MessageError as MessageError
 from teleport.core.messages import Ping as Ping
 from teleport.core.messages import Pong as Pong
 from teleport.core.messages import validate_os as validate_os
+from teleport.core.quick_receive import QuickReceiveStatus
 from teleport.core.resume_state import TombstoneRecord as TombstoneRecord
 from teleport.core.routing import RoutingRule as RoutingRule
 from teleport.core.transfer import Direction
@@ -380,6 +389,7 @@ class Node:
         auto_accept: bool = False,
         rate_limit: int | None = None,
         on_transfer_event: Callable[[TransferUpdate], None] | None = None,
+        on_quick_receive_changed: Callable[[QuickReceiveStatus], None] | None = None,
         save_args: bool = False,
         clipboard: ClipboardBackend | None = None,
         on_clipboard_event: Callable[[ClipboardEvent], None] | None = None,
@@ -389,6 +399,8 @@ class Node:
         delta_sync: bool | None = None,
         swarm_enabled: bool = True,
         on_watch_event: Callable[[WatchPortalEvent], None] | None = None,
+        allow_relay: bool = False,
+        on_relay_payload: RelayPayloadCallback | None = None,
     ) -> None:
         """`name` sai → MessageError (lớp con ValueError); `port` không phải None hay 0–65535 → ValueError.
 
@@ -504,6 +516,7 @@ class Node:
         self._auto_accept = auto_accept
         self._rate_limit = rate_limit  # None: giới hạn đã lưu
         self._on_transfer_event = on_transfer_event
+        self._on_quick_receive_changed = on_quick_receive_changed
         self._save_args = save_args
         self._clipboard_backend = clipboard
         self._on_clipboard_event = on_clipboard_event or _ignore
@@ -518,8 +531,12 @@ class Node:
         self._delta_sync_arg = delta_sync
         self._swarm_enabled = swarm_enabled
         self._on_watch_event = on_watch_event
+        self._allow_relay = bool(allow_relay)
+        self._on_relay_payload = on_relay_payload
+        self._relay: RelayService | None = None
         self._ipc: Any = None
         self._watch_portals: WatchPortalService | None = None
+        self._folder_sync: FolderSyncService | None = None
         self._chat_history: ChatHistoryStore | None = None
 
         self._started = False  # start() đã được gọi (thành công hay không)
@@ -536,10 +553,13 @@ class Node:
         self._registry: DeviceRegistry | None = None
         self._disk: _node.DiskExecutor | None = None  # I/O đĩa của truyền file; TransferManager đóng nó
         self._transfers: TransferManager | None = None
+        self._quick_receive: QuickReceiveService | None = None
         self._clipboard: ClipboardSync | None = None  # chỉ khi có `clipboard` backend
         self._conns: dict[int, Connection] = {}  # conn_id → kết nối điều khiển đang chạy (vào lẫn ra)
         self._channels: dict[int, ControlChannel] = {}  # conn_id → kênh keepalive + đo RTT
+        self._local_ips: tuple[str, ...] = ()  # IPv4 nội bộ hiện tại để chẩn đoán kết nối
         self._wired_ips: tuple[str, ...] = ()  # IPv4 card dây LAN nội bộ để ưu tiên khi gọi peer
+        self._usb_ips: tuple[str, ...] = ()  # IPv4 card cáp USB (RNDIS/NCM) để ưu tiên cao nhất
         self._next_conn_id = 1
         self._attempts: dict[int, asyncio.Task] = {}  # attempt_id → task của lần thử đang chạy
         self._link_tasks: set[asyncio.Task] = set()  # task `link-out` (thử rồi chạy kết nối ra)
@@ -550,6 +570,8 @@ class Node:
         self._netwatch_task: asyncio.Task | None = None
         self._cleanup_task: asyncio.Task | None = None  # hẹn giờ dọn tạm (chỉ khi có thư mục nhận)
         self._guest_manager: WebGuestManager | None = None
+        self._direct_mode: DirectModeController | None = None
+        self._on_direct_event: Callable[[DirectModeEvent], None] | None = None
         self._mdns: _node.MdnsDiscovery | None = None
         self._mdns_closing: set[_node.MdnsDiscovery] = set()  # instance cũ đang đóng (khởi động lại)
         self._mdns_lock = asyncio.Lock()
@@ -627,11 +649,30 @@ class Node:
                 self._save_settings(dataclasses.replace(self._settings, name=self._name_arg))
             name = self._name_arg or self._settings.name or default_device_name(identity)
             base_caps = (
-                (CAP_SWARM_V1, CAP_PAUSE_V1, CAP_STREAM_V1, CAP_MULTI_STREAM_V1, CAP_SELECTIVE_V1)
+                (
+                    CAP_SWARM_V1,
+                    CAP_PAUSE_V1,
+                    CAP_STREAM_V1,
+                    CAP_MULTI_STREAM_V1,
+                    CAP_SELECTIVE_V1,
+                    CAP_QUICK_RECV_V1,
+                )
                 if self._swarm_enabled
-                else (CAP_PAUSE_V1, CAP_STREAM_V1, CAP_MULTI_STREAM_V1, CAP_SELECTIVE_V1)
+                else (
+                    CAP_PAUSE_V1,
+                    CAP_STREAM_V1,
+                    CAP_MULTI_STREAM_V1,
+                    CAP_SELECTIVE_V1,
+                    CAP_QUICK_RECV_V1,
+                )
             )
-            caps = (*base_caps, CAP_ZSTD_V1) if ZSTD_AVAILABLE else base_caps
+            caps = (
+                *base_caps,
+                CAPABILITY_STEALTH_V2,
+                CAPABILITY_RELAY_V2,
+                CAPABILITY_FOLDER_SYNC_V1,
+                *((CAP_ZSTD_V1,) if ZSTD_AVAILABLE else ()),
+            )
             hello = Hello(
                 PROTOCOL_VERSION,
                 identity.device_id,
@@ -679,7 +720,7 @@ class Node:
                 config_dir=self._config_dir,
                 auto_accept=self._auto_accept,
                 rate_limit=settings.rate_limit if self._rate_limit is None else self._rate_limit,
-                on_event=self._on_transfer_event,
+                on_event=self._dispatch_transfer_event,
                 new_id=self._new_conn_id,
                 set_hold=self._transfer_hold,
                 ask_before_receive=self._asks_before_receive,
@@ -696,6 +737,25 @@ class Node:
                 transfers.set_temp_retention(settings.temp_retention_days * 86400.0)
             self._transfers = transfers
             transfers.start()
+            self._relay = RelayService(
+                self_device_id=identity.device_id,
+                self_fingerprint_hex=identity.fingerprint,
+                get_peer_fingerprint=lambda d: (
+                    dev.fingerprint
+                    if self._store is not None and (dev := self._store.get(d)) is not None
+                    else None
+                ),
+                get_trusted_ids=lambda: (
+                    {d.device_id for d in self._store.devices()} if self._store is not None else set()
+                ),
+                send_control=self._send_control_msg,
+                allow_relay=self._allow_relay,
+                on_payload=self._on_relay_payload,
+            )
+            self._quick_receive = QuickReceiveService(
+                self,
+                on_status_changed=self._on_quick_receive_changed,
+            )
             if self._clipboard_backend is not None:
                 # Sau TransferManager (`paused` đọc nó), trước khi mở cổng (kết nối có thể tới ngay).
                 self._clipboard = ClipboardSync(
@@ -742,6 +802,18 @@ class Node:
             watch.set_rules(settings.watch_portals)
             watch.start()
             self._watch_portals = watch
+            folder_sync = FolderSyncService(
+                executor=disk,
+                state_dir=self._config_dir / "sync_state",
+                is_connected=lambda d: self._links is not None and d in self._links.connected(),
+                send_control=self._send_control_msg,
+                get_peer_name=lambda d: (
+                    dev.name if self._store is not None and (dev := self._store.get(d)) is not None else d[:8]
+                ),
+            )
+            folder_sync.set_rules(settings.sync_pairs)
+            folder_sync.start()
+            self._folder_sync = folder_sync
             if self._enable_ipc:
                 from teleport.app.ipc import IpcServer
 
@@ -945,6 +1017,8 @@ class Node:
                 with contextlib.suppress(Exception):
                     await self._ipc.close()
                 self._ipc = None
+            if self._quick_receive is not None:
+                self._quick_receive.close()
             if transfers is not None:
                 # Đồng bộ, trước await đầu tiên: tạm dừng lượt đang nhận, ngừng nhận offer, hủy lượt khác.
                 transfers.begin_close()
@@ -954,6 +1028,14 @@ class Node:
                 with contextlib.suppress(Exception):
                     await self._watch_portals.close()
                 self._watch_portals = None
+            if self._folder_sync is not None:
+                with contextlib.suppress(Exception):
+                    await self._folder_sync.stop()
+                self._folder_sync = None
+            if self._relay is not None:
+                with contextlib.suppress(Exception):
+                    await self._relay.close()
+                self._relay = None
             await self._stop_tasks([self._timer_task, self._netwatch_task, self._cleanup_task])
             if self._clipboard is not None:
                 # Mảnh clip đang gửi dở giữ khóa gửi của kết nối điều khiển: chờ nó xong trước khi
@@ -977,6 +1059,9 @@ class Node:
             for task in list(self._link_tasks):
                 task.cancel()  # kết nối ra: ControlChannel đóng gọn
             await self._drain_background()
+            if self._direct_mode is not None:
+                with contextlib.suppress(Exception):
+                    await self._direct_mode.stop(reason="node_closing")
             if self._guest_manager is not None:
                 with contextlib.suppress(Exception):
                     await self._guest_manager.stop_session()
@@ -1112,6 +1197,17 @@ class Node:
         """
         return self._need(self._transfers)
 
+    @property
+    def quick_receive(self) -> QuickReceiveService:
+        """Dịch vụ nhận/gửi tạm thời một lần (`app.quick_receive`). Chưa `start()` → RuntimeError."""
+        return self._need(self._quick_receive)
+
+    def _dispatch_transfer_event(self, event: TransferUpdate) -> None:
+        if self._quick_receive is not None:
+            self._quick_receive.on_transfer_event(event)
+        if self._on_transfer_event is not None:
+            self._on_transfer_event(event)
+
     def receipt_path(self, transfer_id: str, direction: Direction | str) -> Path | None:
         """Đường dẫn tệp biên lai đã lưu cho một lượt truyền hoàn tất; None nếu chưa có."""
         candidate = app_receipts.receipt_path_for(self._config_dir, transfer_id, Direction(direction))
@@ -1191,6 +1287,69 @@ class Node:
     def guest_session_info(self) -> GuestSessionInfo | None:
         """Thông tin phiên chế độ khách đang hoạt động (nếu có)."""
         return self._guest_manager.session_info if self._guest_manager else None
+
+    @property
+    def local_usb_ips(self) -> tuple[str, ...]:
+        """Danh sách IPv4 cục bộ đang đi qua cáp USB (RNDIS/NCM/ECM)."""
+        return self._usb_ips
+
+    def _ensure_direct_mode(self) -> DirectModeController:
+        if self._direct_mode is None:
+            self._direct_mode = DirectModeController(
+                on_event=self._emit_direct_event,
+                on_peer_target=self._on_direct_peer_target,
+            )
+        return self._direct_mode
+
+    def _emit_direct_event(self, event: DirectModeEvent) -> None:
+        cb = self._on_direct_event
+        if cb is not None:
+            cb(event)
+
+    def _on_direct_peer_target(self, endpoint: Any) -> None:
+        """Khi Client nối xong vào Wi-Fi tạm, tự động đẩy địa chỉ đích vào `LinkTracker`."""
+        store = self._store
+        if store is None:
+            return
+        dev_prefix = (endpoint.device_id_prefix or "").lower()
+        fp_prefix = (endpoint.cert_fingerprint_prefix or "").lower()
+        for dev in store.devices():
+            if (dev_prefix and dev.device_id.lower().startswith(dev_prefix)) or (
+                fp_prefix and dev.fingerprint.lower().startswith(fp_prefix)
+            ):
+                self.connect_hint(dev.device_id, (endpoint.ipv4,), endpoint.port)
+                return
+
+    @property
+    def direct_mode(self) -> DirectModeController:
+        """Bộ điều phối kết nối trực tiếp không cần router (Wi-Fi Direct / SoftAP)."""
+        return self._ensure_direct_mode()
+
+    async def start_direct_host(self) -> Any:
+        """Bật điểm phát Wi-Fi tạm và trả về `DirectEndpoint` để hiển thị mã QR bàn giao."""
+        identity = self._need(self._identity)
+        listener = self._need(self._listener)
+        ctrl = self._ensure_direct_mode()
+        return await ctrl.start_host(
+            port=listener.port,
+            device_id_prefix=identity.device_id[:8],
+            cert_fingerprint_prefix=identity.fingerprint[:8],
+        )
+
+    async def connect_direct_uri(self, uri: str) -> Any:
+        """Giải mã URI bàn giao (`teleport-direct://v1?...`) và nối vào Wi-Fi tạm của Host."""
+        self._need(self._listener)
+        ctrl = self._ensure_direct_mode()
+        return await ctrl.connect_via_uri(uri)
+
+    async def stop_direct_mode(self, reason: str = "user_stopped") -> None:
+        """Dừng chế độ kết nối trực tiếp hiện tại (tắt SoftAP hoặc ngắt Wi-Fi tạm)."""
+        if self._direct_mode is not None:
+            await self._direct_mode.stop(reason=reason)
+
+    def direct_mode_qr_svg(self) -> str:
+        """Sinh mã QR SVG đơn sắc cho phiên Host trực tiếp đang chạy."""
+        return self._ensure_direct_mode().render_qr_svg()
 
     @property
     def create_subfolder(self) -> bool:
@@ -1354,7 +1513,62 @@ class Node:
     _apply_pending_name = _links._apply_pending_name
     _forget_peer_names = _links._forget_peer_names
     _cancel_rename_timers = _links._cancel_rename_timers
+
+    async def _send_control_msg(self, device_id: str, msg: Any) -> None:
+        """Gửi một bản tin điều khiển tới `device_id` qua kết nối điều khiển đang mở."""
+        if self._links is None:
+            raise RuntimeError("node chưa chạy")
+        conn_id = self._links.connected().get(device_id)
+        if conn_id is None:
+            raise RuntimeError("thiết bị chưa có kết nối điều khiển")
+        conn = self._conns.get(conn_id)
+        if conn is None:
+            raise RuntimeError("kết nối điều khiển không còn mở")
+        await conn.send(msg)
+
+    async def send_via_relay(
+        self,
+        dst_device_id: str,
+        route_id: str,
+        data: bytes,
+        *,
+        via_relay: str | None = None,
+    ) -> int:
+        """Gửi dữ liệu mã hóa đầu-cuối tới `dst_device_id` qua nút trung gian tin cậy."""
+        if not self._running or self._closing or self._relay is None:
+            raise RuntimeError("node chưa chạy")
+        return await self._relay.send_payload(dst_device_id, route_id, data, via_relay=via_relay)
+
+    def set_allow_relay(self, enabled: bool) -> None:
+        """Bật/tắt chế độ chuyển tiếp khung E2E cho các máy tin cậy khác."""
+        self._allow_relay = bool(enabled)
+        if self._relay is not None:
+            self._relay.set_allow_relay(self._allow_relay)
+
+    def relay_reachable_peers(self) -> frozenset[str]:
+        """Tập thiết bị có thể với tới gián tiếp qua nút trung gian tin cậy."""
+        if self._relay is None:
+            return frozenset()
+        return self._relay.reachable_indirect_peers()
+
+    def set_sync_pairs(self, pairs: tuple[Any, ...]) -> None:
+        """Cập nhật danh sách cặp đồng bộ thư mục 2 chiều (lưu nguyên tử vào `settings.json`)."""
+        if not self._running or self._closing or self._settings is None:
+            raise RuntimeError("node chưa chạy")
+        updated = dataclasses.replace(self._settings, sync_pairs=tuple(pairs))
+        self._save_settings(updated)
+        if self._folder_sync is not None:
+            self._folder_sync.set_rules(updated.sync_pairs)
+
+    async def trigger_sync(self, rule_id: str) -> SyncRoundSummary:
+        """Kích hoạt ngay một vòng đồng bộ 2 chiều cho cặp `rule_id`."""
+        if not self._running or self._closing or self._folder_sync is None:
+            raise RuntimeError("node chưa chạy")
+        return await self._folder_sync.sync_rule(rule_id)
+
     _remember_saved_addresses = _links._remember_saved_addresses
+    pin_address = _links.pin_address
+    unpin_address = _links.unpin_address
     _learn_address = _links._learn_address
     _save_address = _links._save_address
     _drop_pending_address = _links._drop_pending_address

@@ -276,7 +276,7 @@ def test_constructor_rejects_bad_port(tmp_path, port):
     assert not (tmp_path / "A").exists()
 
 
-@pytest.mark.parametrize("host", ["localhost", "::1", "", "127.0.0.01"])
+@pytest.mark.parametrize("host", ["localhost", "::ffff:127.0.0.1", "", "127.0.0.01"])
 async def test_bad_host_is_rejected_at_start(tmp_path, fast, host):
     """`host` kiểm như `Listener.start`, lúc `start` → ValueError; khóa được nhả."""
     node = Node(tmp_path / "A", name="A", host=host, port=0)

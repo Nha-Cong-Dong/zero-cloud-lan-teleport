@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import io.github.tungkernel.teleport.app.AndroidDeltaBasisOpener
+import io.github.tungkernel.teleport.app.AndroidDirectWifiDriver
 import io.github.tungkernel.teleport.app.AndroidTransferWakeGuard
 import io.github.tungkernel.teleport.app.AppSettings
 import io.github.tungkernel.teleport.app.AppSettingsStore
@@ -568,6 +569,7 @@ class TeleportAppHost private constructor(
                         osName = OS_NAME,
                         sendSourceResolver = { desc, entry -> resolveHostSendSource(appContext, desc, entry) },
                         deltaBasisOpener = AndroidDeltaBasisOpener(appContext),
+                        directWifiDriver = AndroidDirectWifiDriver(appContext),
                     ),
                 )
             } catch (e: IdentityError) {

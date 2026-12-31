@@ -44,16 +44,69 @@ def _finish_slot(self: TransferManager, slot: _DataSlot, *, abort: bool) -> None
 
 def _open_data(self: TransferManager, a: OpenData) -> None:
     ctl = self._controls.get(a.device_id)
-    device = self._store.get(a.device_id)
-    if self._closing or ctl is None or ctl.control_id != a.control_id or device is None:
-        # Engine không có hạn chờ cho `OpenData`: luôn báo kết quả (giao sau).
+    if self._closing or ctl is None or ctl.control_id != a.control_id:
         self._call(self._engine.outgoing_data_failed, a.device_id, a.control_id, a.message)
         return
     peer = ctl.conn.peer
+    quick = self._quick_targets.get(a.device_id)
+    if quick is not None:
+        server_fp, session_token = quick
+        self._spawn(
+            _open_quick_data_task(self, a, peer.address, peer.port, server_fp, session_token),
+            f"transfer-quick-open {a.message.transfer_id[:8]}",
+        )
+        return
+    device = self._store.get(a.device_id)
+    if device is None:
+        # Engine không có hạn chờ cho `OpenData`: luôn báo kết quả (giao sau).
+        self._call(self._engine.outgoing_data_failed, a.device_id, a.control_id, a.message)
+        return
     self._spawn(
         self._open_data_task(a, peer.address, peer.port, device.cert_pem),
         f"transfer-open {a.message.transfer_id[:8]}",
     )
+
+
+async def _open_quick_data_task(
+    self: TransferManager,
+    a: OpenData,
+    address: str,
+    port: int,
+    server_fingerprint: str,
+    session_token: str,
+) -> None:
+    import teleport.app.transfers as _transfers
+    from teleport.core.messages import QuickDataOpen
+
+    device_id = a.device_id
+    opening = QuickDataOpen(
+        transfer_id=a.message.transfer_id,
+        file_index=a.message.file_index,
+        resume_seq=a.message.resume_seq,
+        session_token=session_token,
+    )
+    try:
+        conn = await _transfers.open_quick_data(address, port, self._hello, server_fingerprint, opening)
+    except (IdentityMismatch, VersionMismatch) as e:
+        log.warning("kết nối dữ liệu tạm tới %s: %s", device_id[:14], type(e).__name__)
+        ctl = self._controls.get(device_id)
+        if ctl is not None and ctl.control_id == a.control_id:
+            ctl.conn.abort()
+        self._call(self._engine.outgoing_data_failed, device_id, a.control_id, a.message)
+        return
+    except Exception as e:
+        log.debug("không mở được kết nối dữ liệu tạm tới %s: %s", device_id[:14], type(e).__name__)
+        self._call(self._engine.outgoing_data_failed, device_id, a.control_id, a.message)
+        return
+    if self._closing:
+        conn.abort()
+        self._call(self._engine.outgoing_data_failed, device_id, a.control_id, a.message)
+        return
+    slot = _DataSlot(self._new_id(), device_id, conn)
+    self._data[slot.data_id] = slot
+    self._call(self._engine.outgoing_data, device_id, a.control_id, slot.data_id, a.message)
+    if slot.task is None and not slot.closed:
+        self._finish_slot(slot, abort=True)
 
 
 async def _open_data_task(self: TransferManager, a: OpenData, address: str, port: int, cert_pem: str) -> None:

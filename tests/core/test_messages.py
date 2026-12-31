@@ -1247,18 +1247,57 @@ CONTROL_TYPES = frozenset(
         "swarm_pull_reject",
         "transfer_pause",
         "transfer_resume",
+        "relay_peers",
+        "relay_frame",
+        "relay_status",
+        "sync_manifest_req",
+        "sync_manifest_res",
+        "sync_pull_req",
+        "sync_delete_req",
+        "sync_file_chunk",
     }
 )
-EXPECTED_ALLOWED = {"pairing": PAIRING_TYPES, "control": CONTROL_TYPES, "data": frozenset()}
-KIND_INPUTS = [*ConnectionKind, "pairing", "control", "data"]
+QUICK_CONTROL_TYPES = frozenset(
+    {
+        "quick_ready",
+        "ping",
+        "pong",
+        "offer",
+        "offer_chunk",
+        "accept",
+        "reject",
+        "resume",
+        "complete",
+        "verified",
+        "cancel",
+        "transfer_pause",
+        "transfer_resume",
+    }
+)
+EXPECTED_ALLOWED = {
+    "pairing": PAIRING_TYPES,
+    "control": CONTROL_TYPES,
+    "data": frozenset(),
+    "quick_control": QUICK_CONTROL_TYPES,
+    "quick_data": frozenset(),
+}
+KIND_INPUTS = [*ConnectionKind, "pairing", "control", "data", "quick_control", "quick_data"]
 
 
 def test_connection_kind_values():
     assert issubclass(ConnectionKind, enum.StrEnum)
-    assert {k.value for k in ConnectionKind} == {"pairing", "control", "data"}
+    assert {k.value for k in ConnectionKind} == {
+        "pairing",
+        "control",
+        "data",
+        "quick_control",
+        "quick_data",
+    }
     assert ConnectionKind.PAIRING == "pairing"
     assert ConnectionKind.CONTROL == "control"
     assert ConnectionKind.DATA == "data"
+    assert ConnectionKind.QUICK_CONTROL == "quick_control"
+    assert ConnectionKind.QUICK_DATA == "quick_data"
 
 
 def test_wrong_connection_kind_is_message_error():

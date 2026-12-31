@@ -1,0 +1,43 @@
+# Mẫu triển khai ZCL Teleport Headless Daemon bằng Docker Compose.
+#
+# Cách 1 (Khuyên dùng trên Linux / NAS / Raspberry Pi): dùng `network_mode: host`
+# để mDNS (IPv4/IPv6) tự tìm thấy thiết bị trong cùng LAN.
+#   docker compose up -d teleport
+#
+# Cách 2 (Môi trường không cho host network / khác VLAN): dùng profile `bridge`
+# kết hợp ghim địa chỉ IP tĩnh trên máy khách.
+#   docker compose --profile bridge up -d teleport-bridge
+
+services:
+  teleport:
+    build:
+      context: ../..
+      dockerfile: packaging/docker/Dockerfile
+    container_name: zcl-teleport
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TELEPORT_HOME: /config
+    volumes:
+      - teleport_config:/config
+      - ./data:/data
+    command: ["--auto-accept", "--dir", "/data", "--allow-relay", "--log-format", "json"]
+
+  teleport-bridge:
+    profiles: ["bridge"]
+    build:
+      context: ../..
+      dockerfile: packaging/docker/Dockerfile
+    container_name: zcl-teleport-bridge
+    restart: unless-stopped
+    ports:
+      - "47474:47474/tcp"
+    environment:
+      TELEPORT_HOME: /config
+    volumes:
+      - teleport_config:/config
+      - ./data:/data
+    command: ["--auto-accept", "--dir", "/data", "--port", "47474", "--log-format", "json"]
+
+volumes:
+  teleport_config:

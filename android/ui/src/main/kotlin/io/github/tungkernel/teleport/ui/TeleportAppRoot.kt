@@ -54,6 +54,7 @@ import io.github.tungkernel.teleport.ui.screens.QrScanPayload
 import io.github.tungkernel.teleport.ui.screens.QrScanScreen
 import io.github.tungkernel.teleport.ui.screens.SettingsScreen
 import io.github.tungkernel.teleport.ui.screens.WebGuestScreen
+import io.github.tungkernel.teleport.ui.screens.connectDirectUri
 import io.github.tungkernel.teleport.ui.theme.Teleport
 import io.github.tungkernel.teleport.ui.theme.TeleportDimens
 import io.github.tungkernel.teleport.ui.theme.TeleportTheme
@@ -719,6 +720,7 @@ private fun FullScreenPage(
                         is QrScanPayload.TeleportPeer ->
                             host.pairWith(listOf(payload.endpoint.ip), payload.endpoint.port, copy)
                         is QrScanPayload.WebGuestUrl -> host.openWebGuestUrl(payload.url, copy)
+                        is QrScanPayload.DirectLink -> host.connectDirectUri(payload.uri)
                     }
                 },
             )

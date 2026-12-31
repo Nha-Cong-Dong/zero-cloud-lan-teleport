@@ -800,6 +800,14 @@ def test_control_allows_exactly_ping_pong_clipboard_and_transfer_messages():
                 "swarm_have",
                 "swarm_pull",
                 "swarm_pull_reject",
+                "relay_peers",
+                "relay_frame",
+                "relay_status",
+                "sync_manifest_req",
+                "sync_manifest_res",
+                "sync_pull_req",
+                "sync_delete_req",
+                "sync_file_chunk",
             }
         )
         | TRANSFER_TYPES

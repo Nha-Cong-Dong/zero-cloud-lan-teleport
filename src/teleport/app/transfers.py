@@ -363,6 +363,7 @@ from teleport.core.messages import Hello as Hello
 from teleport.core.messages import MessageError as MessageError
 from teleport.core.messages import Offer as Offer
 from teleport.core.messages import OfferChunk as OfferChunk
+from teleport.core.messages import QuickDataOpen as QuickDataOpen
 from teleport.core.messages import SwarmDataOpen as SwarmDataOpen
 from teleport.core.messages import SwarmOffer as SwarmOffer
 from teleport.core.messages import split_offer_for_wire as split_offer_for_wire
@@ -408,6 +409,7 @@ from teleport.core.transfer import TransferStatus as TransferStatus
 from teleport.core.transfer import WriteBlock as WriteBlock
 from teleport.net.connection import Connection as Connection
 from teleport.net.connection import open_data as open_data
+from teleport.net.connection import open_quick_data as open_quick_data
 from teleport.trust.identity import Identity as Identity
 from teleport.trust.store import TrustStore as TrustStore
 
@@ -514,6 +516,8 @@ class TransferManager:
         self._dispatching = False
         self._deferred: deque[_Deferred] = deque()
         self._controls: dict[str, _Control] = {}
+        self._quick_targets: dict[str, tuple[str, str]] = {}
+        self._quick_peer_names: dict[str, str] = {}
         self._data: dict[int, _DataSlot] = {}
         self._lanes: dict[tuple[str, str], _DiskLane] = {}
         self._live_lanes: set[_DiskLane] = set()  # hàng đĩa có task chưa xong (kể cả đang dọn)
@@ -1249,7 +1253,9 @@ class TransferManager:
             for (dev, _tid), lane in list(self._lanes.items()):
                 if dev == device_id:
                     self._cancel_delta_waiters(lane)
-        self._peer_caps[device_id] = frozenset(conn.peer.hello.capabilities)
+        self._peer_caps[device_id] = (
+            frozenset() if self.is_quick_peer(device_id) else frozenset(conn.peer.hello.capabilities)
+        )
         outbox = _Outbox(device_id, conn)
         self._tasks.add(outbox.task)
         outbox.task.add_done_callback(self._tasks.discard)
@@ -1323,6 +1329,43 @@ class TransferManager:
         for pkey in [k for k in self._swarm_pipes if k[0] == device_id]:
             self._close_swarm_pipe(pkey, abort=True)
         self._swarm_call(self._swarm.forget_device, device_id)
+
+    def is_quick_peer(self, device_id: str) -> bool:
+        """`device_id` đang chạy trong phiên nhận/gửi tạm thời (không nằm trong `trusted.json`)."""
+        return device_id in self._quick_peer_names or device_id in self._quick_targets
+
+    def register_quick_peer_name(self, peer_id: str, name: str) -> None:
+        self._quick_peer_names[peer_id] = name
+
+    def register_quick_target(self, peer_id: str, server_fingerprint: str, session_token: str) -> None:
+        self._quick_targets[peer_id] = (server_fingerprint, session_token)
+
+    def unregister_quick_peer(self, peer_id: str) -> None:
+        self._quick_targets.pop(peer_id, None)
+        self._quick_peer_names.pop(peer_id, None)
+
+    async def serve_quick_data(self, conn: Connection, peer_id: str, opening: QuickDataOpen) -> None:
+        """Kết nối dữ liệu tạm thời vào (đã xác thực `session_token`): giao cho engine."""
+        if self._closing:
+            conn.abort()
+            return
+        data_open = DataOpen(
+            transfer_id=opening.transfer_id,
+            file_index=opening.file_index,
+            resume_seq=opening.resume_seq,
+        )
+        slot = _DataSlot(self._new_id(), peer_id, conn)
+        self._data[slot.data_id] = slot
+        if not self._call(self._engine.incoming_data, peer_id, slot.data_id, data_open):
+            self._finish_slot(slot, abort=True)
+            return
+        try:
+            await slot.done.wait()
+        finally:
+            if not slot.closed and slot.task is None:
+                self._finish_slot(slot, abort=True)
+                if not slot.engine_closed:
+                    self._call(self._engine.data_closed, peer_id, slot.data_id, False)
 
     async def serve_data(self, conn: Connection) -> None:
         """Kết nối dữ liệu vào (đã qua kiểm tin cậy): báo engine trước `await` đầu, giữ tới khi xong."""
@@ -1681,6 +1724,8 @@ class TransferManager:
         validate_device_id(device_id)
         if device_id == self._identity.device_id:
             raise ValueError("không gửi file cho chính máy này")
+        if device_id in self._quick_targets:
+            return
         if self._store.get(device_id) is None:
             raise KeyError(device_id)
 

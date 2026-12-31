@@ -410,14 +410,14 @@ def test_unpair_with_missing_config_dir_creates_nothing(tmp_path, capsys, json_m
 def test_cl5_pair_bad_address_exits_2_without_side_effects(tmp_path, capsys):
     cases = [
         "1.2.3.4:0",
-        "::1",
+        "::ffff:127.0.0.1",
         "1.2.3.4:65536",
         "0.0.0.0",
         "192.168.1",
         "1.2.3.4:080",
         "12.5",
-        "fe80::1",
-        "[::1]:80",
+        "[::1]:0",
+        "[::1]:65536",
     ]
     for i, address in enumerate(cases):
         d = tmp_path / f"cfg_{i}"
