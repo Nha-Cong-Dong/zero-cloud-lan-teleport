@@ -240,11 +240,17 @@ class DirectModeController:
 
     async def _wait_and_tick(self, delay: float) -> None:
         try:
-            await asyncio.sleep(delay)
+            while True:
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                actions = self._session.tick(self._clock())
+                if actions:
+                    break
+                deadline = self._session.next_deadline()
+                if deadline is None:
+                    return
+                delay = max(0.005, deadline - self._clock())
         except asyncio.CancelledError:
-            return
-        actions = self._session.tick(self._clock())
-        if not actions:
             return
         reason = "timeout"
         for action in actions:
