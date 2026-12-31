@@ -34,11 +34,13 @@ modules:
         /app/venv/bin/pip install --no-cache-dir
         -c packaging/pyinstaller/constraints.txt
         ".[gui]"
-      - install -Dm755 /dev/stdin /app/bin/teleport-gui <<'EOF'
+      - |
+        install -Dm755 /dev/stdin /app/bin/teleport-gui <<'EOF'
         #!/bin/sh
         exec /app/venv/bin/teleport-gui "$@"
         EOF
-      - install -Dm755 /dev/stdin /app/bin/teleport <<'EOF'
+      - |
+        install -Dm755 /dev/stdin /app/bin/teleport <<'EOF'
         #!/bin/sh
         exec /app/venv/bin/teleport "$@"
         EOF
