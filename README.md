@@ -97,7 +97,7 @@ Acceptance criteria for every feature: [mvp.md](docs/product/mvp.md).
 | **Customization** | Rename the device, choose the save folder, toggle options right on a device card, hide from unknown devices, light or dark theme. | Done |
 | **Two languages** | Vietnamese and English. | Done |
 | **Command line** | Commands for quick use and automation. | Done |
-| **Cross-platform packages** | Installers and standalone packages for Windows (Microsoft Store, `.exe`, portable `.zip`), macOS (`.dmg`) and Linux (`AppImage`). | Done |
+| **Cross-platform packages** | Installers and packages for Windows (Microsoft Store, Winget, `.exe`, portable `.zip`), macOS (Homebrew Tap, `.dmg`), Linux (`Flatpak`, `AppImage`), Android (`APK`, F-Droid / Obtainium), and iOS (`Web Guest`, AltStore / SideStore unsigned `.ipa`). | Done |
 
 ### Dark theme (default)
 
@@ -152,6 +152,7 @@ You need **two computers on the same local network (Windows, macOS or Linux — 
 
 ### Windows (10 / 11, x64)
 - **[Microsoft Store](https://apps.microsoft.com/detail/9P97Z0HJFV1W):** paid build signed by Microsoft with automatic updates and no SmartScreen warning (all features are identical to the free GitHub Releases builds; purchasing supports development).
+- **Winget:** `winget install NhaCongDong.ZCLTeleport` (manifest templates in [`packaging/winget/`](packaging/winget/README.md)).
 - `teleport-setup-<version>-x64.exe`: standard installer from GitHub Releases (recommended free option).
 - `teleport-gui-<version>-windows-x64.zip`: portable build, no installation.
 - `teleport-cli-<version>-windows-x64.zip`: command-line build.
@@ -159,11 +160,13 @@ You need **two computers on the same local network (Windows, macOS or Linux — 
 On first launch of the unsigned GitHub Releases builds, Windows SmartScreen may warn that the app is unsigned (choose **More info → Run anyway**), and Windows Firewall may ask for permission — allow access on **Private networks**.
 
 ### macOS (12+)
+- **Homebrew Tap:** `brew install --cask --no-quarantine nha-cong-dong/tap/zcl-teleport` (setup guide in [`packaging/homebrew/`](packaging/homebrew/README.md)).
 - `Teleport-<version>-macOS.dmg`: built on GitHub Actions (`macos-latest`).
 
-Open the `.dmg` and drag `Teleport.app` into **Applications**. Because the app is not notarized yet, macOS Gatekeeper may block the first launch: open **System Settings → Privacy & Security → Open Anyway**. When prompted, allow **Local Network** access so Teleport can find nearby devices.
+Open the `.dmg` and drag `Teleport.app` into **Applications**. Because the app is not notarized yet, macOS Gatekeeper may block the first launch: open **System Settings → Privacy & Security → Open Anyway** (or run `xattr -dr com.apple.quarantine /Applications/Teleport.app`). When prompted, allow **Local Network** access so Teleport can find nearby devices.
 
 ### Linux (Ubuntu 22.04+ / x86_64)
+- **Flatpak:** `Teleport-<version>-x86_64.flatpak` (manifest & Flathub submission guide in [`packaging/flatpak/`](packaging/flatpak/README.md)).
 - `Teleport-<version>-x86_64.AppImage`: standalone AppImage.
 
 ```bash
@@ -172,6 +175,14 @@ chmod +x Teleport-*-x86_64.AppImage
 ```
 
 AppImages require FUSE (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04). If FUSE is not installed, run `./Teleport-*-x86_64.AppImage --appimage-extract-and-run`. If your firewall (`ufw`, `firewalld`) blocks local traffic, allow local network connections and mDNS (UDP 5353).
+
+### Android (10+ / API 29+)
+- **GitHub Releases APK:** download `zcl-teleport-android-<version>.apk` from tags `android-v*`.
+- **Obtainium / F-Droid / IzzyOnDroid:** auto-updating config (`packaging/fdroid/obtainium.json`) and F-Droid recipe (`packaging/fdroid/io.github.tungkernel.teleport.yml`) in [`packaging/fdroid/`](packaging/fdroid/HUONG_DAN_NOP_FDROID.md).
+
+### iOS (16.0+)
+- **Safari / Web Guest (no install required):** scan the QR code from Desktop or Android to send/receive files directly in Safari with screen wake-lock support.
+- **Native app (AltStore / SideStore):** add the source URL `https://nha-cong-dong.github.io/zero-cloud-lan-teleport/altstore-source.json` in AltStore or SideStore for one-tap install and updates of the unsigned `.ipa` (includes iOS Share Extension).
 
 ---
 

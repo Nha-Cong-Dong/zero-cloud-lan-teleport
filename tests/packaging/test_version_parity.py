@@ -11,6 +11,7 @@ Bắt sớm các vị trí hay quên khi nâng bản Desktop (`src/teleport/__in
 from __future__ import annotations
 
 import ast
+import json
 import re
 import struct
 import xml.etree.ElementTree as ET
@@ -19,7 +20,13 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 INIT_PY = REPO / "src" / "teleport" / "__init__.py"
 METAINFO_XML = REPO / "packaging" / "linux" / "io.github.nhacongdong.teleport.metainfo.xml"
+DESKTOP_ENTRY = REPO / "packaging" / "linux" / "io.github.nhacongdong.teleport.desktop"
+FLATPAK_MANIFEST = REPO / "packaging" / "flatpak" / "io.github.nhacongdong.teleport.yml"
 ANDROID_GRADLE = REPO / "android" / "ui" / "build.gradle.kts"
+FDROID_RECIPE = REPO / "packaging" / "fdroid" / "io.github.tungkernel.teleport.yml"
+OBTAINIUM_JSON = REPO / "packaging" / "fdroid" / "obtainium.json"
+IOS_PROJECT_YML = REPO / "ios" / "project.yml"
+ALTSTORE_JSON = REPO / "site" / "altstore-source.json"
 SITE_INDEX = REPO / "site" / "index.html"
 SITE_APP_JS = REPO / "site" / "assets" / "app.js"
 FASTLANE_DIR = REPO / "android" / "fastlane" / "metadata" / "android"
@@ -103,3 +110,40 @@ def test_android_fastlane_changelogs_and_icons_match_version() -> None:
         assert raw.startswith(_PNG_SIGNATURE), f"{icon} không phải tệp PNG hợp lệ"
         width, height = struct.unpack(">II", raw[16:24])
         assert (width, height) == (512, 512), f"{icon} phải có kích thước 512x512 (đang là {width}x{height})"
+
+
+def test_flatpak_and_desktop_entry_app_id_parity() -> None:
+    app_id = "io.github.nhacongdong.teleport"
+    assert FLATPAK_MANIFEST.is_file(), "Thiếu manifest Flatpak"
+    manifest = FLATPAK_MANIFEST.read_text(encoding="utf-8")
+    assert f"app-id: {app_id}" in manifest
+    desktop = DESKTOP_ENTRY.read_text(encoding="utf-8")
+    assert f"Icon={app_id}" in desktop
+    root = ET.fromstring(METAINFO_XML.read_text(encoding="utf-8"))
+    assert root.findtext("id") == app_id
+    assert root.find("content_rating") is not None
+
+
+def test_fdroid_and_obtainium_configs_match_android_version() -> None:
+    version_code, version_name = _android_version()
+    recipe = FDROID_RECIPE.read_text(encoding="utf-8")
+    assert f"CurrentVersion: {version_name}" in recipe
+    assert f"CurrentVersionCode: {version_code}" in recipe
+    assert f"commit: android-v{version_name}" in recipe
+
+    obtainium = json.loads(OBTAINIUM_JSON.read_text(encoding="utf-8"))
+    assert obtainium["id"] == "io.github.tungkernel.teleport"
+    assert "zero-cloud-lan-teleport" in obtainium["url"]
+
+
+def test_altstore_source_matches_ios_marketing_version() -> None:
+    ios_yml = IOS_PROJECT_YML.read_text(encoding="utf-8")
+    match = re.search(r'MARKETING_VERSION:\s*"([^"]+)"', ios_yml)
+    assert match is not None, "Thiếu MARKETING_VERSION trong ios/project.yml"
+    ios_ver = match.group(1)
+
+    source = json.loads(ALTSTORE_JSON.read_text(encoding="utf-8"))
+    assert source["apps"], "altstore-source.json thiếu danh sách apps"
+    latest = source["apps"][0]["versions"][0]
+    assert latest["version"] == ios_ver
+    assert f"ios-v{ios_ver}/zcl-teleport-ios-{ios_ver}-unsigned.ipa" in latest["downloadURL"]

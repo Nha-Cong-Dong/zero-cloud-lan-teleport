@@ -20,8 +20,35 @@
 
   <url type="homepage">https://tungkernel.github.io/#apps/teleport</url>
   <url type="bugtracker">https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/issues</url>
+  <url type="vcs-browser">https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport</url>
+  <url type="donation">https://github.com/sponsors/tungkernel</url>
 
-  <developer_name>Nguyễn Hoàng Tùng</developer_name>
+  <developer id="io.github.nhacongdong">
+    <name>Nguyễn Hoàng Tùng</name>
+  </developer>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#edf4f1</color>
+    <color type="primary" scheme_preference="dark">#1c2220</color>
+  </branding>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Tìm thiết bị trong mạng nội bộ và ghép đôi an toàn</caption>
+      <caption xml:lang="en">Discover LAN devices and pair securely with a 6-digit code</caption>
+      <image>https://raw.githubusercontent.com/Nha-Cong-Dong/zero-cloud-lan-teleport/main/docs/assets/en-device-discovery.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Gửi nhận tệp dung lượng lớn và nhắn tin trực tiếp</caption>
+      <caption xml:lang="en">Transfer large files and exchange direct messages over LAN</caption>
+      <image>https://raw.githubusercontent.com/Nha-Cong-Dong/zero-cloud-lan-teleport/main/docs/assets/en-receive-prompt.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Chia sẻ qua trình duyệt (Web Guest) bằng mã QR cho điện thoại</caption>
+      <caption xml:lang="en">Share files with phones via browser using Web Guest QR</caption>
+      <image>https://raw.githubusercontent.com/Nha-Cong-Dong/zero-cloud-lan-teleport/main/docs/assets/en-web-guest.png</image>
+    </screenshot>
+  </screenshots>
 
   <provides>
     <binary>teleport-gui</binary>

@@ -120,6 +120,27 @@ jobs:
             rm -rf Payload
             shasum -a 256 *.ipa > SHA256SUMS.txt
           )
+          python3 - "$VERSION" <<'PYEOF'
+          import datetime, json, pathlib, sys
+          version = sys.argv[1]
+          ipa = pathlib.Path(f"dist-ios/zcl-teleport-ios-{version}-unsigned.ipa")
+          src = pathlib.Path("site/altstore-source.json")
+          data = json.loads(src.read_text(encoding="utf-8"))
+          entry = {
+              "version": version,
+              "date": datetime.date.today().isoformat(),
+              "localizedDescription": f"ZCL Teleport iOS v{version} (unsigned IPA). Kiểm tra toàn vẹn bằng SHA256SUMS.txt trên GitHub Release.",
+              "downloadURL": f"https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases/download/ios-v{version}/{ipa.name}",
+              "size": ipa.stat().st_size,
+              "minOSVersion": "16.0",
+          }
+          versions = [v for v in data["apps"][0]["versions"] if v.get("version") != version]
+          data["apps"][0]["versions"] = [entry, *versions]
+          pathlib.Path("dist-ios/altstore-source.json").write_text(
+              json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          PYEOF
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4

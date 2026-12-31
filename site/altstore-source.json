@@ -1,0 +1,39 @@
+{
+  "name": "ZCL Teleport",
+  "identifier": "io.github.tungkernel.teleport.source",
+  "subtitle": "Chuyển tệp trực tiếp trong mạng nội bộ không qua đám mây",
+  "description": "Nguồn cài đặt chính thức bản iOS (unsigned IPA) của ZCL Teleport cho AltStore và SideStore.",
+  "website": "https://tungkernel.github.io/#apps/teleport",
+  "sourceURL": "https://nha-cong-dong.github.io/zero-cloud-lan-teleport/altstore-source.json",
+  "tintColor": "#2a9d8f",
+  "apps": [
+    {
+      "name": "ZCL Teleport",
+      "bundleIdentifier": "io.github.tungkernel.teleport.ios",
+      "developerName": "Nguyễn Hoàng Tùng",
+      "subtitle": "Chuyển file LAN tốc độ cao, không đám mây",
+      "localizedDescription": "Chuyển tệp dung lượng lớn, thư mục và nhắn tin trực tiếp giữa iPhone/iPad với máy tính và Android trong cùng mạng Wi-Fi/LAN qua TLS 1.3 mTLS. Mã nguồn mở GPL-3.0-or-later, không máy chủ trung gian.",
+      "iconURL": "https://raw.githubusercontent.com/Nha-Cong-Dong/zero-cloud-lan-teleport/main/docs/assets/logo.png",
+      "tintColor": "#2a9d8f",
+      "category": "utilities",
+      "versions": [
+        {
+          "version": "1.1.0",
+          "date": "2026-12-31",
+          "localizedDescription": "Bản iOS v1.1.0: song ngữ Việt/Anh, 6 màu nhấn, luồng bền vững stream-v1, tạm dừng/tiếp tục pause-v1, gửi thư mục đệ quy, quét mã QR, Share Extension và đồng bộ giao diện Desktop.",
+          "downloadURL": "https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases/download/ios-v1.1.0/zcl-teleport-ios-1.1.0-unsigned.ipa",
+          "size": 0,
+          "minOSVersion": "16.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "Tìm và truyền tệp trực tiếp với các thiết bị trong cùng mạng LAN.",
+          "NSCameraUsageDescription": "Quét mã QR ghép đôi nhanh giữa các thiết bị trong mạng nội bộ."
+        }
+      }
+    }
+  ],
+  "news": []
+}

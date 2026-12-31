@@ -1,0 +1,66 @@
+# Manifest Flatpak chuẩn Flathub cho ZCL Teleport.
+# Dùng trên CI (.github/workflows/build-flatpak.yml) và làm nền nộp PR vào flathub/flathub.
+# Lưu ý Flathub: khi nộp vào flathub/flathub, thay `type: dir` ở module cuối bằng
+# `type: git` (tag + commit cố định) và sinh danh sách wheel offline từ
+# `packaging/pyinstaller/constraints.txt` (xem packaging/flatpak/README.md).
+app-id: io.github.nhacongdong.teleport
+runtime: org.freedesktop.Platform
+runtime-version: "24.08"
+sdk: org.freedesktop.Sdk
+command: teleport-gui
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --filesystem=xdg-download
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --env=QT_QPA_PLATFORM=wayland;xcb
+
+modules:
+  - name: zcl-teleport
+    buildsystem: simple
+    build-options:
+      build-args:
+        # Cho phép tải wheel đúng bản ghim trong constraints.txt khi build CI cục bộ.
+        # Khi nộp Flathub, bỏ dòng này và đính kèm pypi-dependencies.yaml offline.
+        - --share=network
+    build-commands:
+      - python3 -m venv /app/venv
+      - >-
+        /app/venv/bin/pip install --no-cache-dir
+        -c packaging/pyinstaller/constraints.txt
+        ".[gui]"
+      - install -Dm755 /dev/stdin /app/bin/teleport-gui <<'EOF'
+        #!/bin/sh
+        exec /app/venv/bin/teleport-gui "$@"
+        EOF
+      - install -Dm755 /dev/stdin /app/bin/teleport <<'EOF'
+        #!/bin/sh
+        exec /app/venv/bin/teleport "$@"
+        EOF
+      - install -Dm644 packaging/linux/io.github.nhacongdong.teleport.desktop /app/share/applications/io.github.nhacongdong.teleport.desktop
+      - install -Dm644 packaging/linux/io.github.nhacongdong.teleport.metainfo.xml /app/share/metainfo/io.github.nhacongdong.teleport.metainfo.xml
+      - >-
+        /app/venv/bin/python -c
+        "from pathlib import Path; from teleport.ui import logo;
+        p = Path('/app/share/icons/hicolor/scalable/apps/io.github.nhacongdong.teleport.svg');
+        p.parent.mkdir(parents=True, exist_ok=True);
+        p.write_bytes(logo.SVG)"
+      - install -Dm644 LICENSE /app/share/licenses/io.github.nhacongdong.teleport/LICENSE
+      - >-
+        /app/venv/bin/python -c
+        "import importlib.metadata as md, pathlib;
+        out = pathlib.Path('/app/share/licenses/io.github.nhacongdong.teleport');
+        pkgs = ['cryptography', 'zeroconf', 'ifaddr', 'PySide6-Essentials', 'shiboken6'];
+        lines = ['ZCL Teleport — Thông báo giấy phép bên thứ ba (Linux Flatpak)\n',
+                 'Phát hành theo GPL-3.0-or-later.\n'];
+        [lines.append(f'\n=== {d.metadata[\"Name\"]} {d.version} ({d.metadata.get(\"License-Expression\") or d.metadata.get(\"License\") or \"\"}) ===\n')
+         for n in pkgs for d in [md.distribution(n)]];
+        (out / 'THIRD-PARTY-NOTICES.txt').write_text(''.join(lines), encoding='utf-8')"
+    sources:
+      - type: dir
+        path: ../..

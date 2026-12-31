@@ -1,0 +1,65 @@
+# Build và kiểm định gói Flatpak (.flatpak) cho Linux.
+# Chạy tay (workflow_dispatch) hoặc được release.yml gọi lại (workflow_call).
+name: Build Linux Flatpak
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        default: ""
+    outputs:
+      artifact:
+        description: Tên artifact chứa file .flatpak
+        value: ${{ jobs.build-flatpak.outputs.artifact }}
+
+permissions:
+  contents: read
+
+jobs:
+  build-flatpak:
+    name: ubuntu-24.04 / Flatpak
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      artifact: teleport-flatpak-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha7 }}-linux
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Lấy phiên bản và commit
+        id: meta
+        shell: bash
+        run: |
+          version="$(python3 -c 'import pathlib, re; m = re.search(r"__version__\s*=\s*\"([^\"]+)\"", pathlib.Path("src/teleport/__init__.py").read_text(encoding="utf-8")); print(m.group(1))')"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "sha7=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Kiểm định AppStream metainfo và tệp .desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y appstream desktop-file-utils
+          desktop-file-validate packaging/linux/io.github.nhacongdong.teleport.desktop
+          appstreamcli validate --no-net packaging/linux/io.github.nhacongdong.teleport.metainfo.xml
+
+      - name: Dựng bundle Flatpak
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: Teleport-${{ steps.meta.outputs.version }}-x86_64.flatpak
+          manifest-path: packaging/flatpak/io.github.nhacongdong.teleport.yml
+          cache-key: flatpak-builder-${{ hashFiles('packaging/flatpak/io.github.nhacongdong.teleport.yml', 'packaging/pyinstaller/constraints.txt') }}
+
+      - name: Kiểm tra bundle đã tạo
+        run: |
+          mkdir -p dist
+          mv "Teleport-${{ steps.meta.outputs.version }}-x86_64.flatpak" dist/
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teleport-flatpak-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha7 }}-linux
+          path: dist/Teleport-*-x86_64.flatpak
+          retention-days: 14
+          if-no-files-found: error

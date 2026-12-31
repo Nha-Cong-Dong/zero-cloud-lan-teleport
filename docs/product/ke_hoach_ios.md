@@ -1,8 +1,8 @@
-# Kế hoạch bản iOS (`v1.0.0`, unsigned `.ipa`) — ZCL Teleport
+# Kế hoạch bản iOS (`v1.1.0`, unsigned `.ipa` & AltStore Source) — ZCL Teleport
 
-> **Vai trò:** nguồn duy nhất cho các quyết định kỹ thuật đã chốt, kiến trúc SwiftPM, các bẫy kỹ thuật đặc thù của iOS và lộ trình phát triển bản iOS (`v1.0.0` và các mốc sau).
+> **Vai trò:** nguồn duy nhất cho các quyết định kỹ thuật đã chốt, kiến trúc SwiftPM, các bẫy kỹ thuật đặc thù của iOS và lộ trình phát triển bản iOS (`v1.0.0` – `v1.1.0` và các mốc sau).
 > **Bản chính thức về kỹ thuật dùng chung:** đặc tả giao thức [protocol.md](../technical/protocol.md), phân tầng kiến trúc desktop [architecture.md](../technical/architecture.md), kế hoạch tổng thể [ke_hoach.md](ke_hoach.md) và bộ vector kiểm thử [`tests/vectors/protocol_v1/`](../../tests/vectors/protocol_v1/README.md).
-> **Cập nhật:** 2026-12-20
+> **Cập nhật:** 2026-12-31
 
 ---
 
@@ -40,4 +40,4 @@
 | **G2** | Mạng mTLS & Bonjour | Cài đặt `TeleportNet` (`NWListener`/`NWConnection` TLS 1.3 mTLS, Bonjour `_teleport._tcp.`) và test liên thông Python ↔ Swift. | Xong (chờ xác minh CI macOS) |
 | **G3** | Điều phối & Truyền file | Cài đặt `TeleportApp` (`TeleportNode`, `DiskActor`, `PairingService`, `TransferManager`, nối lại `.part.state`). | Xong (chờ xác minh CI macOS) |
 | **G4** | Giao diện SwiftUI | Cài đặt `ios/App/` đồng bộ giao diện Desktop, song ngữ VI/EN, xuất unsigned `.ipa` trên CI. | Xong (chờ xác minh CI macOS) |
-| **G5** | Hoàn thiện vận hành `v1.1.0` | Song ngữ VI/EN đầy đủ (`AppCopy`), đồng bộ 6 màu nhấn + `createSubfolderPerTransfer`, hàng đợi ngoại tuyến, `resume`/`verified`, `pause-v1`, luồng bền vững `stream-v1` (khung `0x04`), gửi thư mục đệ quy, quét mã QR (`AVCaptureSession`) và sao chép chẩn đoán an toàn. | Xong (chờ xác minh CI macOS) |
+| **G5** | Hoàn thiện vận hành `v1.1.0` | Song ngữ VI/EN đầy đủ (`AppCopy`), đồng bộ 6 màu nhấn + `createSubfolderPerTransfer`, hàng đợi ngoại tuyến, `resume`/`verified`, `pause-v1`, luồng bền vững `stream-v1` (khung `0x04`), gửi thư mục đệ quy, quét mã QR (`AVCaptureSession`), Share Extension (`ios/ShareExtension/` + URL scheme `zclteleport://share`), nguồn AltStore/SideStore 1-chạm (`site/altstore-source.json` tự động sinh trong `release-ios.yml`) và sao chép chẩn đoán an toàn. | Xong (chờ xác minh CI macOS) |

@@ -1,0 +1,34 @@
+# Recipe chuẩn fdroiddata cho ZCL Teleport Android.
+# Dùng khi mở Merge Request vào https://gitlab.com/fdroid/fdroiddata (metadata/io.github.tungkernel.teleport.yml).
+Categories:
+  - Connectivity
+  - System
+License: GPL-3.0-or-later
+AuthorName: Nguyễn Hoàng Tùng
+AuthorWebSite: https://tungkernel.github.io/#apps/teleport
+WebSite: https://tungkernel.github.io/#apps/teleport
+SourceCode: https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport
+IssueTracker: https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/issues
+Changelog: https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/blob/HEAD/docs/CHANGELOG.md
+Donate: https://github.com/sponsors/tungkernel
+
+AutoName: ZCL Teleport
+
+RepoType: git
+Repo: https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport.git
+
+Builds:
+  - versionName: 2.6.1
+    versionCode: 20601
+    commit: android-v2.6.1
+    subdir: android/ui
+    gradle:
+      - yes
+    prebuild:
+      # Đảm bảo quá trình dựng trên máy chủ F-Droid chỉ dùng mã nguồn thuần mở.
+      - sed -i '/includeInApk/!b;n;c\        includeInApk = false' build.gradle.kts
+
+AutoUpdateMode: Version android-v%v
+UpdateCheckMode: Tags ^android-v[0-9]+\.[0-9]+\.[0-9]+$
+CurrentVersion: 2.6.1
+CurrentVersionCode: 20601
