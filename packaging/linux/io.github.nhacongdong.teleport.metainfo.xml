@@ -29,6 +29,11 @@
   </provides>
 
   <releases>
+    <release version="1.18.0" date="2026-12-31">
+      <description>
+        <p>Đồng bộ toàn diện giao diện và tính năng luồng chat Web Guest &amp; Web LAN Hub ngang bằng bản máy tính: bổ sung tìm kiếm tin nhắn, hộp thoại Ảnh/Tệp/Liên kết đã chia sẻ, nút cuộn xuống cuối kèm số tin mới, thanh soạn tin thống nhất có lưu bản nháp, xóa tin nhắn văn bản và khôi phục lịch sử tệp tải lên; thiết kế lại thẻ tệp/ảnh gọn gàng với nút thao tác hiện khi di chuột.</p>
+      </description>
+    </release>
     <release version="1.17.0" date="2026-12-30">
       <description>
         <p>Nâng giới hạn gửi thư mục lên 100.000 tệp nhờ cơ chế chia mảnh đề nghị (Offer Chunking) kèm tùy chọn tự bỏ thư mục rác dự án, tích hợp thanh tiêu đề hiện đại trên Windows 10/11 với 4 góc cửa sổ bo tròn và đường kẻ mềm mại, thiết kế lại thao tác bong bóng chat và hộp ảnh/file đã chia sẻ, nâng cấp hệ thống âm thanh và tăng tốc chuyển đổi chế độ sáng/tối.</p>
