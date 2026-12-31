@@ -4,7 +4,7 @@
   <metadata_license>FSFAP</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>ZCL Teleport</name>
-  <summary>Chuyển file dung lượng lớn và đồng bộ văn bản giữa các máy tính trong cùng mạng nội bộ</summary>
+  <summary>Chuyển file tốc độ cao và đồng bộ văn bản trong mạng nội bộ</summary>
   <summary xml:lang="en">High-speed LAN file transfer and clipboard sync between computers</summary>
 
   <description>
@@ -63,7 +63,7 @@
     </release>
     <release version="1.18.0" date="2026-12-31">
       <description>
-        <p>Đồng bộ toàn diện giao diện và tính năng luồng chat Web Guest &amp; Web LAN Hub ngang bằng bản máy tính: bổ sung tìm kiếm tin nhắn, hộp thoại Ảnh/Tệp/Liên kết đã chia sẻ, nút cuộn xuống cuối kèm số tin mới, thanh soạn tin thống nhất có lưu bản nháp, xóa tin nhắn văn bản và khôi phục lịch sử tệp tải lên; thiết kế lại thẻ tệp/ảnh gọn gàng với nút thao tác hiện khi di chuột.</p>
+        <p>Hoàn thiện đồng bộ toàn diện giao diện và tính năng luồng chat Web Guest &amp; Web LAN Hub ngang bằng bản máy tính: bổ sung tìm kiếm tin nhắn, hộp thoại Ảnh/Tệp/Liên kết đã chia sẻ, nút cuộn xuống cuối kèm số tin mới, thanh soạn tin thống nhất có lưu bản nháp, xóa tin nhắn văn bản và khôi phục lịch sử tệp tải lên; thiết kế lại thẻ tệp/ảnh gọn gàng với nút thao tác hiện khi di chuột.</p>
       </description>
     </release>
     <release version="1.17.0" date="2026-12-30">
@@ -73,7 +73,7 @@
     </release>
     <release version="1.16.1" date="2026-12-29">
       <description>
-        <p>Đợt rà soát toàn diện và khắc phục 70 điểm lỗi, bảo mật và hiệu năng trên Máy tính, Web Guest/Web Hub, Android và bộ đóng gói: gia cố máy chủ Web Guest và xác thực mã PIN, chống rò rỉ tài nguyên khi đóng phiên, tăng tốc khởi chạy CLI (--version và --help nhanh gấp nhiều lần), tối ưu ghi đĩa nguyên tử và cuộn danh sách tin nhắn, sửa lỗi bố cục/khoảng cách chat và đồng bộ toàn diện tài nguyên Web sang Android.</p>
+        <p>Rà soát toàn diện và khắc phục 70 điểm lỗi, bảo mật và hiệu năng trên Máy tính, Web Guest/Web Hub, Android và bộ đóng gói: gia cố máy chủ Web Guest và xác thực mã PIN, chống rò rỉ tài nguyên khi đóng phiên, tăng tốc khởi chạy CLI (--version và --help nhanh gấp nhiều lần), tối ưu ghi đĩa nguyên tử và cuộn danh sách tin nhắn, sửa lỗi bố cục/khoảng cách chat và đồng bộ toàn diện tài nguyên Web sang Android.</p>
       </description>
     </release>
     <release version="1.16.0" date="2026-12-27">
@@ -88,7 +88,7 @@
     </release>
     <release version="1.14.2" date="2026-12-27">
       <description>
-        <p>Đồng bộ khung lưới ảnh không viền mở rộng ngang, bổ sung chế độ xem lưới Tất cả ảnh và cửa sổ xem ảnh mở tối đa, hỗ trợ xóa từng ảnh/file cục bộ trong lịch sử trò chuyện, khử giật chớp khi di chuột và cuộn chat, bỏ viền focus trắng thừa khi bấm chuột và đồng bộ bo tròn hiện đại đa nền tảng.</p>
+        <p>Cập nhật khung lưới ảnh không viền mở rộng ngang, bổ sung chế độ xem lưới Tất cả ảnh và cửa sổ xem ảnh mở tối đa, hỗ trợ xóa từng ảnh/file cục bộ trong lịch sử trò chuyện, khử giật chớp khi di chuột và cuộn chat, bỏ viền focus trắng thừa khi bấm chuột và đồng bộ bo tròn hiện đại đa nền tảng.</p>
       </description>
     </release>
     <release version="1.14.1" date="2026-12-26">
@@ -113,7 +113,7 @@
     </release>
     <release version="1.11.0" date="2026-12-13">
       <description>
-        <p>Đồng bộ tự động hệ thiết kế Web từ bản máy tính, gom Cài đặt còn 4 mục, tinh giản giao diện chính và thống nhất thuật ngữ.</p>
+        <p>Tự động đồng bộ hệ thiết kế Web từ bản máy tính, gom Cài đặt còn 4 mục, tinh giản giao diện chính và thống nhất thuật ngữ.</p>
       </description>
     </release>
     <release version="1.8.5" date="2026-12-02">

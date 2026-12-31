@@ -160,7 +160,7 @@ You need **two computers on the same local network (Windows, macOS or Linux — 
 On first launch of the unsigned GitHub Releases builds, Windows SmartScreen may warn that the app is unsigned (choose **More info → Run anyway**), and Windows Firewall may ask for permission — allow access on **Private networks**.
 
 ### macOS (12+)
-- **Homebrew Tap:** `brew install --cask --no-quarantine nha-cong-dong/tap/zcl-teleport` (setup guide in [`packaging/homebrew/`](packaging/homebrew/README.md)).
+- **Homebrew Tap:** `brew install --cask --no-quarantine tungkernel/tap/zcl-teleport` (setup guide in [`packaging/homebrew/`](packaging/homebrew/README.md)).
 - `Teleport-<version>-macOS.dmg`: built on GitHub Actions (`macos-latest`).
 
 Open the `.dmg` and drag `Teleport.app` into **Applications**. Because the app is not notarized yet, macOS Gatekeeper may block the first launch: open **System Settings → Privacy & Security → Open Anyway** (or run `xattr -dr com.apple.quarantine /Applications/Teleport.app`). When prompted, allow **Local Network** access so Teleport can find nearby devices.
