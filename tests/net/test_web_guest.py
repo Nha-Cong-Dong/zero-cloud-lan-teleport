@@ -1413,7 +1413,7 @@ def test_web_guest_assets_have_keep_awake_and_background_hooks() -> None:
         "keepAwakeBtn",
         "bgModeBtn",
         "hubGlobalTransferBar",
-        "hubFileFilter",
+        "hub-search-inp",
         "/api/download-zip?ids=",
         "onUploadProgressTick",
         "getActiveRelayCount",
@@ -1564,3 +1564,83 @@ async def test_web_guest_security_headers_extend_guard_and_download_callbacks(
             assert ("start", 16384) in dl_events and ("done", 16384) in dl_events
     finally:
         await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_web_guest_delete_text_and_upload_history_isolation(
+    temp_dirs: tuple[Path, Path],
+) -> None:
+    """DELETE /api/text/<id> và lịch sử uploads trong /api/info cô lập chặt theo peer_id."""
+    upload_dir, _share_dir = temp_dirs
+    server = WebGuestHttpServer(token="hist_tok", upload_dir=upload_dir)
+    port = await server.start(host="127.0.0.1", port=0)
+    try:
+        hdr_a = {"Cookie": "teleport_peer=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+        hdr_b = {"Cookie": "teleport_peer=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+        async with (
+            SimpleHttpClient(base_url=f"http://127.0.0.1:{port}") as client_a,
+            SimpleHttpClient(base_url=f"http://127.0.0.1:{port}") as client_b,
+        ):
+            # Client A gửi tin nhắn và tải tệp kèm batch_id
+            post_txt = await client_a.post(
+                "/api/text?token=hist_tok",
+                content=json.dumps({"text": "Tin nhắn riêng của A"}).encode("utf-8"),
+                headers={**hdr_a, "Content-Type": "application/json"},
+            )
+            assert post_txt.status_code == 200
+            txt_item = post_txt.json()["item"]
+            assert isinstance(txt_item["created_at"], float)
+
+            up_a = await client_a.post(
+                "/api/upload?token=hist_tok&name=bao_cao.pdf&batch_id=b1",
+                content=b"%PDF-1.4 demo",
+                headers=hdr_a,
+            )
+            assert up_a.status_code == 200
+            up_data = up_a.json()
+            assert up_data["ok"] is True and up_data["batch_id"] == "b1" and up_data["upload_id"]
+
+            # /api/info của A thấy upload của A; của B không thấy upload hay tin của A
+            info_a = (await client_a.get("/api/info", params={"token": "hist_tok"}, headers=hdr_a)).json()
+            info_b = (await client_b.get("/api/info", params={"token": "hist_tok"}, headers=hdr_b)).json()
+            assert len(info_a["uploads"]) == 1
+            assert info_a["uploads"][0]["name"] == "bao_cao.pdf"
+            assert info_a["uploads"][0]["batch_id"] == "b1"
+            assert info_b["uploads"] == []
+
+            # Client B không được phép xóa tin nhắn của Client A
+            del_forbidden = await client_b.delete(
+                f"/api/text/{txt_item['id']}", params={"token": "hist_tok"}, headers=hdr_b
+            )
+            assert del_forbidden.status_code == 403
+
+            # Client A xóa tin nhắn của chính mình thành công; xóa lại trả 404
+            del_ok = await client_a.delete(
+                f"/api/text/{txt_item['id']}", params={"token": "hist_tok"}, headers=hdr_a
+            )
+            assert del_ok.status_code == 200 and del_ok.json()["ok"] is True
+            del_again = await client_a.delete(
+                f"/api/text/{txt_item['id']}", params={"token": "hist_tok"}, headers=hdr_a
+            )
+            assert del_again.status_code == 404
+
+            info_a_after = (
+                await client_a.get("/api/info", params={"token": "hist_tok"}, headers=hdr_a)
+            ).json()
+            assert all(m["id"] != txt_item["id"] for m in info_a_after["texts"])
+    finally:
+        await server.stop()
+
+
+def test_web_chat_desktop_sync_ui_hooks() -> None:
+    """Đảm bảo ngân sách dung lượng HTML và các thành phần giao diện luồng chat chuẩn Desktop."""
+    from teleport.net.web_hub_assets import WEB_HUB_CSS, WEB_HUB_JS
+
+    assert len(WEB_GUEST_HTML.encode("utf-8")) < 50 * 1024
+    assert len(WEB_GUEST_PIN_HTML.encode("utf-8")) < 10 * 1024
+    for marker in ("hdrSearchBtn", "hdrMediaBtn"):
+        assert marker in WEB_GUEST_HTML
+    for css_cls in (".hub-search-bar", ".hub-scroll-fab", ".hub-shared-modal", ".hub-plus-menu"):
+        assert css_cls in WEB_HUB_CSS
+    for js_hook in ("buildUnifiedComposer", "openSharedMediaModal", "buildSearchBar", "syncScrollFab"):
+        assert js_hook in WEB_HUB_JS

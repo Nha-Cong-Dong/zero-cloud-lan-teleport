@@ -70,6 +70,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 </div>
 <div class="hdr-actions">
 <span class="awake-pill hidden" id="awakePill"><span class="awake-dot"></span><span id="awakePillLabel"></span></span>
+<button type="button" class="hdr-icon-btn" id="hdrSearchBtn" onclick="window.ZclHub&&window.ZclHub.toggleSearch()" aria-label="Tìm kiếm" aria-pressed="false"></button>
+<button type="button" class="hdr-icon-btn" id="hdrMediaBtn" onclick="window.ZclHub&&window.ZclHub.openSharedMedia()" aria-label="Phương tiện và tệp"></button>
 <button type="button" class="hdr-icon-btn hidden" id="hdrUnpairBtn" onclick="window.ZclHub&&window.ZclHub.requestUnpair()"></button>
 <div class="hdr-menu-wrap" id="hdrMenuWrap">
 <button type="button" class="hdr-icon-btn hdr-more-btn" id="hdrMoreBtn" onclick="toggleHdrMenu(event)" aria-label="Tùy chọn" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" class="zcl-ico"><path d="M6.25 10C6.25 10.6904 5.69036 11.25 5 11.25C4.30964 11.25 3.75 10.6904 3.75 10C3.75 9.30964 4.30964 8.75 5 8.75C5.69036 8.75 6.25 9.30964 6.25 10ZM11.25 10C11.25 10.6904 10.6904 11.25 10 11.25C9.30964 11.25 8.75 10.6904 8.75 10C8.75 9.30964 9.30964 8.75 10 8.75C10.6904 8.75 11.25 9.30964 11.25 10ZM15 11.25C15.6904 11.25 16.25 10.6904 16.25 10C16.25 9.30964 15.6904 8.75 15 8.75C14.3096 8.75 13.75 9.30964 13.75 10C13.75 10.6904 14.3096 11.25 15 11.25Z"/></svg></button>
@@ -99,6 +101,7 @@ if (token && window.history && window.history.replaceState) {
 let currentLang = (() => { try { const s = localStorage.getItem('zcl_lang'); if (s === 'vi' || s === 'en') return s; } catch (_) {} return (navigator.language || '').toLowerCase().startsWith('vi') ? 'vi' : 'en'; })();
 let lastFiles = [];
 let lastTexts = [];
+let serverUploads = [];
 let seenFileIds = null;
 let seenTextIds = null;
 let hostUnread = 0;
@@ -499,6 +502,7 @@ async function fetchInfo() {
     applyScope(data.scope, data.one_shot);
     syncFilesAndUnread(data.files || []);
     if (Array.isArray(data.texts)) syncTextsAndUnread(data.texts);
+    if (Array.isArray(data.uploads)) serverUploads = data.uploads;
     window._zclLastInfo = data;
     if (window.ZclHub && window.ZclHub.initFromInfo) window.ZclHub.initFromInfo(data);
   } catch (_) {}
@@ -984,6 +988,7 @@ async function uploadFile(entry) {
         if (xhr.status >= 200 && xhr.status < 300) {
           entry.loaded = entry.total; entry.status = 'done'; entry.eta = '';
           entry._blob = null; entry._blobPromise = null;
+          try { const r = JSON.parse(xhr.responseText || ''); if (r && r.upload_id) entry.serverId = r.upload_id; } catch (_) {}
           if (!uploadQueue.some((e) => e.status === 'queued' || e.status === 'uploading' || e.status === 'waiting_approval')) {
             playSfx('done');
             notifyTransferDone();
@@ -1009,6 +1014,7 @@ async function uploadFile(entry) {
       };
       let targetUrl = '/api/upload?name=' + enc(file.name) + '&token=' + enc(token);
       if (relPath && relPath.includes('/')) targetUrl += '&rel_path=' + enc(relPath);
+      if (entry.batchId) targetUrl += '&batch_id=' + enc(entry.batchId);
       xhr.open('POST', targetUrl, true);
       xhr.setRequestHeader('Content-Type', 'application/octet-stream');
       xhr.send(payload);
@@ -1055,11 +1061,13 @@ function connectEvents() {
       if (payload.scope || typeof payload.one_shot === 'boolean') applyScope(payload.scope, payload.one_shot);
       if (payload.files) syncFilesAndUnread(payload.files);
       if (Array.isArray(payload.texts)) syncTextsAndUnread(payload.texts);
+      if (Array.isArray(payload.uploads)) serverUploads = payload.uploads;
     } catch (_) {}
   };
   es.addEventListener('init', (ev) => { onInit(ev); try { if (window.ZclHub) window.ZclHub.onEvent('init', JSON.parse(ev.data)); } catch (_) {} });
   es.addEventListener('files_updated', (ev) => { touchSse(); try { const p = JSON.parse(ev.data); if (p.files) syncFilesAndUnread(p.files); } catch (_) {} });
   es.addEventListener('text_message', (ev) => { touchSse(); try { const p = JSON.parse(ev.data); if (p.item && !lastTexts.some((x) => x.id === p.item.id)) syncTextsAndUnread([...lastTexts, p.item]); } catch (_) {} });
+  es.addEventListener('text_deleted', (ev) => { touchSse(); try { const p = JSON.parse(ev.data); if (p && p.id) { lastTexts = lastTexts.filter((x) => x.id !== p.id); hubNotify(); } } catch (_) {} });
   es.addEventListener('appearance', (ev) => { touchSse(); try { const p = JSON.parse(ev.data); applyHostAppearance(p.theme, p.accent); } catch (_) {} });
   es.addEventListener('auto_accept', (ev) => { touchSse(); try { const p = JSON.parse(ev.data); if (typeof p.auto_accept === 'boolean') hostAutoAccept = p.auto_accept; } catch (_) {} });
   es.addEventListener('session_expired', (ev) => {
@@ -1119,11 +1127,19 @@ window.ZclGuest = {
   openCameraPicker: () => { const p = $('cameraInput'); if (p) p.click(); },
   clearHostUnread: () => { hostUnread = 0; syncDocTitleAndMedia(); },
   getHostState: () => ({
-    files: lastFiles, texts: lastTexts, uploads: uploadQueue, scope: currentScope,
+    files: lastFiles, texts: lastTexts, uploads: uploadQueue, serverUploads, scope: currentScope,
     oneShot: currentOneShot, autoAccept: hostAutoAccept, expired: sessionExpired,
     expiredReason, connLost, hostUnread, sessionId, hubEnabled,
     deviceName: peerDeviceName, resumableChunkSize, lastSseActivityAt,
   }),
+  deleteHostText: async (id) => {
+    lastTexts = lastTexts.filter((x) => x.id !== id);
+    hubNotify();
+    try {
+      const r = await fetch('/api/text/' + enc(id) + '?token=' + enc(token), { method: 'DELETE' });
+      return r.ok || r.status === 404 || r.status === 405;
+    } catch (_) { return false; }
+  },
   hasActiveTransfers,
   getTransferSummary,
   processUploadQueue,

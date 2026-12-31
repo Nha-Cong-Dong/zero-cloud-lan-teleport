@@ -44,6 +44,7 @@ _ZIP_MAX_UINT32 = 0xFFFFFFFF
 
 MAX_TEXT_BYTES = 64 * 1024  # 64 KiB mỗi tin nhắn văn bản
 MAX_TEXT_HISTORY = 50
+MAX_UPLOAD_HISTORY = 100
 TEXT_RATE_LIMIT_WINDOW = 10.0
 TEXT_RATE_LIMIT_MAX = 20
 ONE_SHOT_STOP_DELAY = 0.2
@@ -89,6 +90,7 @@ class ResumableUploadSession:
     received_bytes: int = 0
     last_prog_t: float = 0.0
     last_prog_bytes: int = 0
+    batch_id: str | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
