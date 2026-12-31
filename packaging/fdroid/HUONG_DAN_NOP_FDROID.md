@@ -14,7 +14,7 @@ Người dùng cài ứng dụng **Obtainium** trên Android có thể nhập tr
 
 ## 3. Kênh trung gian nhanh (vài ngày): IzzyOnDroid
 
-1. Truy cập <https://gitlab.com/IzzyOnDroid/repo/-/issues> và mở issue theo mẫu **Request for Inclusion**.
+1. Truy cập <https://izzyondroid.org/contact/> để mở issue tracker chính thức của IzzyOnDroid trên **Codeberg** và tạo issue theo mẫu **Request for Inclusion** (repo cũ trên GitLab đã lưu trữ).
 2. Điền thông tin:
    - **App ID:** `io.github.tungkernel.teleport`
    - **Source / Releases:** `https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport`

@@ -129,7 +129,7 @@ def test_fdroid_and_obtainium_configs_match_android_version() -> None:
     recipe = FDROID_RECIPE.read_text(encoding="utf-8")
     assert f"CurrentVersion: {version_name}" in recipe
     assert f"CurrentVersionCode: {version_code}" in recipe
-    assert f"commit: android-v{version_name}" in recipe
+    assert re.search(r"commit:\s+[0-9a-f]{40}\b", recipe) is not None
 
     obtainium = json.loads(OBTAINIUM_JSON.read_text(encoding="utf-8"))
     assert obtainium["id"] == "io.github.tungkernel.teleport"

@@ -228,7 +228,7 @@ public final class AppViewModel: ObservableObject {
         let filesCount = Int(components?.queryItems?.first(where: { $0.name == "files" })?.value ?? "0") ?? 0
         let hasText = components?.queryItems?.first(where: { $0.name == "text" })?.value == "1"
         if filesCount > 0 || hasText {
-            statusBanner = settings.language == "en"
+            statusBanner = settings.language == .en
                 ? "Received shared content. Select a trusted device to send."
                 : "Đã nhận nội dung chia sẻ. Chọn một máy tin cậy để gửi."
         }

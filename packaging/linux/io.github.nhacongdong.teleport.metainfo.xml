@@ -18,7 +18,7 @@
 
   <launchable type="desktop-id">io.github.nhacongdong.teleport.desktop</launchable>
 
-  <url type="homepage">https://tungkernel.github.io/#apps/teleport</url>
+  <url type="homepage">https://nha-cong-dong.github.io/zero-cloud-lan-teleport/</url>
   <url type="bugtracker">https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/issues</url>
   <url type="vcs-browser">https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport</url>
   <url type="donation">https://github.com/sponsors/tungkernel</url>
