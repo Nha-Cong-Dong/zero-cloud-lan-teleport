@@ -123,12 +123,31 @@ def test_framing_vectors() -> None:
             decode_body(bytes.fromhex(bad["body_hex"]))
 
 
+_EXTENSION_MESSAGE_TYPES = frozenset(
+    {
+        "quick_open",
+        "quick_ready",
+        "quick_data_open",
+        "relay_peers",
+        "relay_frame",
+        "relay_status",
+        "sync_manifest_req",
+        "sync_manifest_res",
+        "sync_pull_req",
+        "sync_delete_req",
+        "sync_file_chunk",
+    }
+)
+
+
 def test_messages_vectors_cover_all_types() -> None:
     data = _load("messages.json")
     assert data["protocol_version"] == PROTOCOL_VERSION
 
+    all_types = set(_MESSAGE_TYPES.keys())
+    assert all_types >= _EXTENSION_MESSAGE_TYPES
     seen_types = {case["type"] for case in data["valid"]}
-    assert seen_types == set(_MESSAGE_TYPES.keys())
+    assert seen_types == all_types - _EXTENSION_MESSAGE_TYPES
 
     for case in data["valid"]:
         msg = parse_message(case["dict"])

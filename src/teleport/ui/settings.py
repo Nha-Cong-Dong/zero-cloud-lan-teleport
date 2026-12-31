@@ -508,6 +508,7 @@ class SettingsPage(QWidget):
     unpair_requested = Signal(str)
     clear_history_requested = Signal()
     export_logs_requested = Signal()
+    open_issues_requested = Signal()
     verify_receipt_requested = Signal()
     check_update_requested = Signal()
     download_update_requested = Signal()
@@ -576,6 +577,8 @@ class SettingsPage(QWidget):
         _watch_layout: QVBoxLayout
         export_row: SettingsRow
         export_button: QPushButton
+        issues_row: SettingsRow
+        issues_button: QPushButton
         shortcuts_row: SettingsRow
         shortcuts_toggle_button: QPushButton
         shortcuts_table: _ShortcutTable

@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import socket
 import ssl
 from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING, Self, cast
 
 from teleport.core.admission import AdmissionGate, Refusal, Ticket
 from teleport.core.framing import MAX_PAIRING_MESSAGE_SIZE, FramingError, encode_message
+from teleport.core.links import format_host_port
 from teleport.core.messages import (
     PROTOCOL_VERSION,
     ConnectionKind,
@@ -20,6 +22,8 @@ from teleport.core.messages import (
     Hello,
     MessageError,
     PairRequest,
+    QuickDataOpen,
+    QuickOpen,
     SwarmDataOpen,
     opening_kind,
     parse_message,
@@ -101,16 +105,26 @@ def _check_port(port: object, lo: int) -> int:
     return port
 
 
-def _check_ipv4(value: object, field: str) -> ipaddress.IPv4Address:
-    """IPv4 dạng chấm, viết chuẩn (không số 0 đầu, không khoảng trắng)."""
+def _check_ipv4(value: object, field: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """IPv4 hoặc IPv6 viết chuẩn (hỗ trợ `%scope_id` cho IPv6 link-local)."""
     if not isinstance(value, str):
-        raise ValueError(f"{field} phải là chuỗi IPv4 dạng chấm")
+        raise ValueError(f"{field} phải là chuỗi IPv4 hoặc IPv6")
+    ip_part = value.split("%", 1)[0]
+    scope = value.split("%", 1)[1] if "%" in value else None
     try:
-        ip = ipaddress.IPv4Address(value)
+        ip = ipaddress.ip_address(ip_part)
     except ValueError as e:
-        raise ValueError(f"{field} phải là IPv4 dạng chấm: {value!r}") from e
-    if str(ip) != value:
-        raise ValueError(f"{field} phải là IPv4 dạng chấm: {value!r}")
+        raise ValueError(f"{field} phải là IPv4 hoặc IPv6 viết chuẩn: {value!r}") from e
+    if str(ip) != ip_part:
+        raise ValueError(f"{field} phải là IPv4 hoặc IPv6 viết chuẩn: {value!r}")
+    if isinstance(ip, ipaddress.IPv4Address):
+        if scope is not None:
+            raise ValueError(f"{field}: địa chỉ IPv4 không có scope_id: {value!r}")
+        return ip
+    if ip.ipv4_mapped is not None:
+        raise ValueError(f"{field}: không dùng IPv4-mapped IPv6: {value!r}")
+    if scope is not None and (not scope or not ip.is_link_local):
+        raise ValueError(f"{field}: scope_id chỉ hợp lệ với IPv6 link-local: {value!r}")
     return ip
 
 
@@ -170,6 +184,7 @@ class Listener:
         self._allow_anonymous = allow_anonymous
         self._on_connection = on_connection
         self._server: asyncio.Server | None = None
+        self._extra_servers: list[asyncio.Server] = []
         self._port: int | None = None
         self._starting = False
         self._closed = False
@@ -182,7 +197,9 @@ class Listener:
     async def start(self, host: str = "0.0.0.0", port: int = _DEFAULT_PORT) -> int:
         """Bắt đầu lắng nghe; trả về cổng thật (`port=0` để hệ điều hành chọn).
 
-        `host` phải là IPv4 dạng chấm; `port` 0–65535 → ValueError. Cổng bận → OSError.
+        `host` phải là IPv4 hoặc IPv6 viết chuẩn; khi `host == "0.0.0.0"`, ngoài socket IPv4 sẽ
+        tự động mở thêm socket IPv6 (`::`, `IPV6_V6ONLY=1`) trên cùng cổng nếu hệ điều hành hỗ
+        trợ IPv6. `port` 0–65535 → ValueError. Cổng bận → OSError.
         Gọi lần hai, hoặc sau `close()` → RuntimeError.
         """
         _check_ipv4(host, "host")
@@ -200,20 +217,39 @@ class Listener:
             self._starting = False  # cho phép thử lại (ví dụ với cổng khác)
             raise
         self._server = server  # close() chạy song song từ đây cũng đóng được cổng
+        actual_port = server.sockets[0].getsockname()[1]
+        v6_server: asyncio.Server | None = None
+        if host == "0.0.0.0" and socket.has_ipv6:
+            v6_sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+            try:
+                v6_sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                v6_sock.bind(("::", actual_port))
+                v6_server = await asyncio.start_server(
+                    self._handle, sock=v6_sock, start_serving=False, limit=LISTENER_READER_LIMIT
+                )
+                self._extra_servers.append(v6_server)
+            except OSError as e:
+                v6_sock.close()
+                log.debug("không mở thêm socket IPv6 [::]:%d (%s); tiếp tục IPv4", actual_port, e)
         try:
             if self._closed:  # close() chạy trong lúc đang mở cổng
                 raise RuntimeError("Listener đã đóng")
             await server.start_serving()
+            if v6_server is not None:
+                await v6_server.start_serving()
             if self._closed:
                 raise RuntimeError("Listener đã đóng")
         except BaseException:
             server.close()
+            for extra in self._extra_servers:
+                extra.close()
             if not self._closed:
                 self._server = None
+                self._extra_servers.clear()
                 self._starting = False  # cho phép thử lại
             raise
-        self._port = server.sockets[0].getsockname()[1]
-        log.debug("lắng nghe trên %s:%d", host, self._port)
+        self._port = actual_port
+        log.debug("lắng nghe trên %s", format_host_port(host, self._port))
         return self._port
 
     @property
@@ -306,8 +342,10 @@ class Listener:
         try:
             if self._server is not None:
                 self._server.close()
+            for extra in self._extra_servers:
+                extra.close()
             for delivered in list(self._connections):
-                if delivered.kind is ConnectionKind.DATA:
+                if delivered.kind in (ConnectionKind.DATA, ConnectionKind.QUICK_DATA):
                     delivered.abort()  # không đóng gọn: không chờ tới DRAIN_TIMEOUT
             tasks = dict(self._tasks)
             for task in tasks:
@@ -324,11 +362,13 @@ class Listener:
                         # Qua Connection để `ControlChannel.run` (nếu có) báo LOCAL, không PEER_CLOSED.
                         conn._close_called = True
                         conn._abort()
-            if self._server is not None:
+            all_servers = [s for s in (self._server, *self._extra_servers) if s is not None]
+            if all_servers:
                 # Từ Python 3.12.1, wait_closed chờ mọi kết nối đóng: phải có giới hạn.
                 try:
                     async with asyncio.timeout(close_timeout):
-                        await self._server.wait_closed()
+                        for srv in all_servers:
+                            await srv.wait_closed()
                 except TimeoutError:
                     log.warning("server chưa đóng hết kết nối sau %.1f s", close_timeout)
         finally:
@@ -353,9 +393,16 @@ class Listener:
 
         peername = writer.get_extra_info("peername")
         ip, port = (peername[0], peername[1]) if isinstance(peername, tuple) else ("", 0)
+        if isinstance(ip, str) and ":" in ip:
+            try:
+                parsed_peer = ipaddress.IPv6Address(ip.split("%", 1)[0])
+                if parsed_peer.ipv4_mapped is not None:
+                    ip = str(parsed_peer.ipv4_mapped)
+            except ValueError:
+                pass
         task = asyncio.current_task()
         assert task is not None
-        task.set_name(f"{_conn._TASK_NAME} {ip}:{port}")
+        task.set_name(f"{_conn._TASK_NAME} {format_host_port(ip, port)}")
         if self._closed:
             _abort(writer)
             return
@@ -415,7 +462,7 @@ class Listener:
             # on_connection: app ghi nhận được kết nối trước khi lệnh hủy ghép đôi nào chạy xen.
             loop = asyncio.get_running_loop()
             self._gate.finish(ticket, loop.time())
-            if kind is ConnectionKind.DATA:
+            if kind in (ConnectionKind.DATA, ConnectionKind.QUICK_DATA):
                 _tune_data_transport(writer)
             conn = _conn.Connection(
                 kind=kind,
@@ -441,7 +488,7 @@ class Listener:
             except Exception:
                 log.exception("on_connection raise với %r", conn)
             else:
-                if conn.kind is ConnectionKind.DATA and not conn.closed:
+                if conn.kind in (ConnectionKind.DATA, ConnectionKind.QUICK_DATA) and not conn.closed:
                     log.debug("%r: handler trả về mà kết nối dữ liệu chưa đóng, cắt", conn)
         finally:
             if handle:
@@ -450,7 +497,7 @@ class Listener:
                 _abort(writer)  # từ chối: không đóng gọn, kẻ tấn công không giữ được socket
             else:
                 try:
-                    if conn.kind is ConnectionKind.DATA and not conn.closed:
+                    if conn.kind in (ConnectionKind.DATA, ConnectionKind.QUICK_DATA) and not conn.closed:
                         # Handler kết thúc (trả về, raise hay bị hủy) mà chưa đóng: bỏ dở → cắt,
                         # không đóng gọn (protocol mục 2.3, 4.1), không để socket sống tới DRAIN_TIMEOUT.
                         conn.abort()
@@ -464,7 +511,7 @@ class Listener:
         ConnectionKind,
         PeerCert | None,
         Hello,
-        PairRequest | ControlOpen | DataOpen | DataStreamOpen | SwarmDataOpen,
+        PairRequest | ControlOpen | DataOpen | DataStreamOpen | SwarmDataOpen | QuickOpen | QuickDataOpen,
     ]:
         """Bắt tay TLS, trao `hello`, đọc message mở đầu.
 
@@ -524,7 +571,7 @@ class Listener:
             raise _Refused("EOF trước message mở đầu")
         opening = parse_message(obj)
         kind = opening_kind(opening, has_client_cert=cert is not None)
-        if kind is not ConnectionKind.PAIRING:
+        if kind in (ConnectionKind.CONTROL, ConnectionKind.DATA):
             assert cert is not None
             # Bắt tay có thể đã dùng context cũ, trước khi máy này bị hủy ghép đôi (protocol mục 7).
             if not self._still_trusted(cert.fingerprint):
@@ -533,7 +580,16 @@ class Listener:
             kind,
             cert,
             hello,
-            cast(PairRequest | ControlOpen | DataOpen | DataStreamOpen | SwarmDataOpen, opening),
+            cast(
+                PairRequest
+                | ControlOpen
+                | DataOpen
+                | DataStreamOpen
+                | SwarmDataOpen
+                | QuickOpen
+                | QuickDataOpen,
+                opening,
+            ),
         )
 
     def _anonymous_allowed(self, ip: str) -> bool:

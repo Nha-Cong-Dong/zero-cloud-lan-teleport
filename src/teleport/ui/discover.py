@@ -1274,6 +1274,7 @@ class DiscoverPage(QWidget):
     view_preference_changed = Signal(str)  # "radar" | "list", chỉ khi người dùng bấm `view_button`
     wait_pairing_requested = Signal()  # nút “Chờ ghép đôi” (`ui.wait_pairing` nối)
     rescan_requested = Signal()  # bấm “Quét lại” hoặc bấm tâm “Bạn” trên radar
+    direct_link_requested = Signal()  # nút “Kết nối trực tiếp” (Wi-Fi Direct / USB)
 
     def __init__(self, model: DeviceListModel, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1291,6 +1292,9 @@ class DiscoverPage(QWidget):
         self._seen_ids: set[str] | None = None
 
         self.header = PageHeader(page_title(), self)
+        self.direct_link_button = AnimatedButton("", self.header)
+        self.direct_link_button.setObjectName("discoverDirectLinkButton")
+        self.direct_link_button.clicked.connect(self.direct_link_requested.emit)
         self.manual_ip_button = AnimatedButton("", self.header)
         self.manual_ip_button.setObjectName("discoverManualIpButton")
         self.manual_ip_button.setCheckable(True)
@@ -1308,6 +1312,7 @@ class DiscoverPage(QWidget):
         self.header.add_trailing(self.manual_ip_button)
         self.header.add_trailing(self.address_edit)
         self.header.add_trailing(self.address_submit)
+        self.header.add_trailing(self.direct_link_button)
 
         self.info_bar = InfoBar(self)
         self.info_bar.setObjectName("discoverInfo")
@@ -1482,6 +1487,7 @@ class DiscoverPage(QWidget):
         show = bool(visible)
         self.address_edit.setVisible(show)
         self.address_submit.setVisible(show)
+        self.direct_link_button.setVisible(not show)
         if show:
             self.address_edit.setFocus(Qt.FocusReason.OtherFocusReason)
         self._update_tab_order()
@@ -1491,6 +1497,9 @@ class DiscoverPage(QWidget):
         title = page_title()
         self.header.set_title(title)
         self.setAccessibleName(title)
+        direct_btn = t("Discover", "Kết nối trực tiếp")
+        self.direct_link_button.setText(direct_btn)
+        self.direct_link_button.setAccessibleName(direct_btn)
         ip_btn = t("Discover", "Kết nối bằng IP")
         self.manual_ip_button.setText(ip_btn)
         self.manual_ip_button.setAccessibleName(ip_btn)
@@ -1624,6 +1633,7 @@ class DiscoverPage(QWidget):
             *self.canvas.bubbles(),
             self.list_view,
             self.empty_label,
+            self.direct_link_button,
             self.rescan_button,
         ]
         for first, second in itertools.pairwise(chain):

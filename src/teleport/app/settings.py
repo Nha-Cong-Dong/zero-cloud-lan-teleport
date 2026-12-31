@@ -38,6 +38,7 @@ from teleport.core.routing import (
     routing_rule_from_dict,
     routing_rule_to_dict,
 )
+from teleport.core.sync import MAX_SYNC_PAIRS, SyncPairRule
 from teleport.core.watch import (
     MAX_WATCH_PORTALS,
     WatchPortalRule,
@@ -78,6 +79,7 @@ _FIELDS = (
     "delta_sync",
     "routing_rules",
     "watch_portals",
+    "sync_pairs",
     "visible",
     "stealth",
     "rate_limit",
@@ -329,6 +331,22 @@ def _check_watch_portals(value: object) -> tuple[WatchPortalRule, ...]:
     return items
 
 
+def _check_sync_pairs(value: object) -> tuple[SyncPairRule, ...]:
+    if isinstance(value, str | bytes | bytearray) or not isinstance(value, Sequence):
+        raise TypeError("sync_pairs phải là dãy SyncPairRule")
+    if len(value) > MAX_SYNC_PAIRS:
+        raise ValueError(f"sync_pairs tối đa {MAX_SYNC_PAIRS} mục")
+    items = tuple(value)
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, SyncPairRule):
+            raise TypeError("mỗi phần tử của sync_pairs phải là SyncPairRule")
+        if item.id in seen:
+            raise ValueError("sync_pairs có id trùng lặp")
+        seen.add(item.id)
+    return items
+
+
 @dataclass(frozen=True, slots=True)
 class WindowGeometry:
     """Hình học cửa sổ chính đã lưu (pixel logic). Sai kiểu → TypeError, sai giá trị → ValueError.
@@ -453,6 +471,7 @@ class Settings:
     delta_sync: bool = True  # True = bật Smart Delta Teleport tái sử dụng phần không đổi
     routing_rules: tuple[RoutingRule, ...] = ()
     watch_portals: tuple[WatchPortalRule, ...] = ()
+    sync_pairs: tuple[SyncPairRule, ...] = ()
     visible: bool = True
     stealth: bool = False
     rate_limit: int | None = None  # byte/giây; None = không giới hạn
@@ -491,6 +510,7 @@ class Settings:
         )
         object.__setattr__(self, "routing_rules", _check_routing_rules(self.routing_rules))
         object.__setattr__(self, "watch_portals", _check_watch_portals(self.watch_portals))
+        object.__setattr__(self, "sync_pairs", _check_sync_pairs(self.sync_pairs))
         object.__setattr__(self, "extra", _check_extra(self.extra, _FIELDS))
         if self.window is not None and not isinstance(self.window, WindowGeometry):
             raise TypeError("window phải là None hoặc WindowGeometry")
@@ -530,8 +550,15 @@ class Settings:
         stale_conversation = self.last_conversation is not None and self.last_conversation not in keep
         stale_bubble = self.floating_bubble_device is not None and self.floating_bubble_device not in keep
         stale_watch = any(w.device_id not in keep for w in self.watch_portals)
+        stale_sync = any(s.peer_device_id not in keep for s in self.sync_pairs)
         all_devices_kept = all(device_id in keep for device_id in self.devices)
-        if not stale_conversation and not stale_bubble and not stale_watch and all_devices_kept:
+        if (
+            not stale_conversation
+            and not stale_bubble
+            and not stale_watch
+            and not stale_sync
+            and all_devices_kept
+        ):
             return self
         return replace(
             self,
@@ -539,6 +566,7 @@ class Settings:
             last_conversation=None if stale_conversation else self.last_conversation,
             floating_bubble_device=None if stale_bubble else self.floating_bubble_device,
             watch_portals=tuple(w for w in self.watch_portals if w.device_id in keep),
+            sync_pairs=tuple(s for s in self.sync_pairs if s.peer_device_id in keep),
         )
 
     # ---- Đọc / ghi --------------------------------------------------------------------------
@@ -609,6 +637,8 @@ class Settings:
             data["routing_rules"] = [routing_rule_to_dict(r) for r in self.routing_rules]
         if self.watch_portals:
             data["watch_portals"] = [watch_portal_to_dict(w) for w in self.watch_portals]
+        if self.sync_pairs:
+            data["sync_pairs"] = [s.to_dict() for s in self.sync_pairs]
         if self.stealth:
             data["stealth"] = True
         if self.autostart:
@@ -713,6 +743,9 @@ def _parse(raw: bytes) -> tuple[Settings, list[str]]:
         elif key == "watch_portals":
             if value is not None:
                 values["watch_portals"] = _parse_watch_portals(value, problems)
+        elif key == "sync_pairs":
+            if value is not None:
+                values["sync_pairs"] = _parse_sync_pairs(value, problems)
         elif key in _CHECKS:
             if value is None and key not in _BOOL_FIELDS:
                 continue  # `null` = mặc định
@@ -804,6 +837,29 @@ def _parse_watch_portals(value: object, problems: list[str]) -> tuple[WatchPorta
             continue
         if rule.id in seen or len(rules) >= MAX_WATCH_PORTALS:
             problems.append("trường watch_portals vượt trần hoặc trùng id, bỏ qua mục thừa")
+            continue
+        seen.add(rule.id)
+        rules.append(rule)
+    return tuple(rules)
+
+
+def _parse_sync_pairs(value: object, problems: list[str]) -> tuple[SyncPairRule, ...]:
+    if not isinstance(value, list):
+        problems.append("trường sync_pairs không phải mảng, bỏ qua")
+        return ()
+    rules: list[SyncPairRule] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, dict):
+            problems.append("trường sync_pairs có mục không hợp lệ, bỏ qua")
+            continue
+        try:
+            rule = SyncPairRule.from_dict(item)
+        except (ValueError, TypeError):
+            problems.append("trường sync_pairs có mục không hợp lệ, bỏ qua")
+            continue
+        if rule.id in seen or len(rules) >= MAX_SYNC_PAIRS:
+            problems.append("trường sync_pairs vượt trần hoặc trùng id, bỏ qua mục thừa")
             continue
         seen.add(rule.id)
         rules.append(rule)

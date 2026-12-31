@@ -415,6 +415,8 @@ def _allows_anonymous(self: Node, ip: str) -> bool:
     """
     if self._visible:
         return True
+    if self._quick_receive is not None and self._quick_receive.allows_anonymous():
+        return True
     pairing = self._pairing
     return pairing is not None and (pairing.accepting or pairing.expects_anonymous_from(ip))
 

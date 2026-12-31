@@ -108,7 +108,7 @@ def test_mdns_options_defaults_and_validation():
         {"interfaces": LOCAL},
         {"interfaces": ["localhost"]},
         {"advertise_addresses": "192.0.2.1"},
-        {"advertise_addresses": ["::1"]},
+        {"advertise_addresses": ["::ffff:127.0.0.1"]},
         {"probe_interval": 0},
         {"resolve_timeout": -1.0},
         {"probe_tick": math.nan},
@@ -1374,7 +1374,7 @@ async def test_l5_connect_hint_before_start_is_runtime_error(node_factory, app_h
     ("addresses", "port"),
     [
         ([], 47474),
-        (["::1"], 47474),
+        (["::ffff:127.0.0.1"], 47474),
         (["localhost"], 47474),
         (["0.0.0.0"], 47474),
         (["224.0.0.251"], 47474),

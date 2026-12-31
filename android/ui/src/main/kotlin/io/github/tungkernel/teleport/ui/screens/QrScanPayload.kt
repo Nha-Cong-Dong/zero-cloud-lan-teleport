@@ -1,5 +1,6 @@
 package io.github.tungkernel.teleport.ui.screens
 
+import io.github.tungkernel.teleport.core.DirectLinkUri
 import io.github.tungkernel.teleport.core.Discovery
 import io.github.tungkernel.teleport.ui.ManualEndpoint
 import io.github.tungkernel.teleport.ui.parseManualHostPort
@@ -14,6 +15,10 @@ sealed interface QrScanPayload {
     data class WebGuestUrl(
         val url: String,
     ) : QrScanPayload
+
+    data class DirectLink(
+        val uri: String,
+    ) : QrScanPayload
 }
 
 /** Phân tích chuỗi QR thành địa chỉ ghép đôi (`teleport://ip:port` hoặc `ip:port`) hoặc URL Web LAN Hub nội bộ. */
@@ -21,6 +26,11 @@ fun parseTeleportQrPayload(raw: String): QrScanPayload? {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) {
         return null
+    }
+    if (trimmed.startsWith("teleport-direct://", ignoreCase = true)) {
+        return runCatching { DirectLinkUri.decode(trimmed) }.getOrNull()?.let {
+            QrScanPayload.DirectLink(trimmed)
+        }
     }
     if (trimmed.startsWith("teleport://", ignoreCase = true)) {
         val stripped = trimmed.substringAfter("://").substringBefore('/').substringBefore('?')

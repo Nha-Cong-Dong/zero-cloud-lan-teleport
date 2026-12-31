@@ -66,6 +66,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+ISSUES_URL = f"https://github.com/{updater.DEFAULT_REPO}/issues"
+
 
 class _ExportRelay(QObject):
     """Mang kết quả xuất log từ thread xuất về thread Qt (signal `QueuedConnection`)."""
@@ -231,6 +233,7 @@ class SettingsController(QObject):
         page.clipboard_toggled.connect(self._on_clipboard)
         page.clear_history_requested.connect(self.request_clear_history)
         page.export_logs_requested.connect(self.request_export)
+        page.open_issues_requested.connect(self.request_open_issues)
         page.verify_receipt_requested.connect(self.request_verify_receipt)
         page.check_update_requested.connect(self.request_check_update)
         page.download_update_requested.connect(self.request_download_update)
@@ -988,6 +991,21 @@ class SettingsController(QObject):
         ev = self._download_cancel
         if ev is not None:
             ev.set()
+
+    def request_open_issues(self) -> None:
+        """Mở trang GitHub Issues để góp ý hoặc báo lỗi trong trình duyệt mặc định."""
+        if self._open_url(QUrl(ISSUES_URL)) is False:
+            log.warning("không mở được trang góp ý / báo lỗi")
+            self._show_notice(
+                InfoLevel.ERROR,
+                texts.fill(
+                    QCoreApplication.translate(
+                        "Settings",
+                        "Không mở được trình duyệt. Hãy truy cập thủ công: {url}",
+                    ),
+                    url=ISSUES_URL,
+                ),
+            )
 
     def request_open_release_notes(self) -> None:
         """Mở trang ghi chú phát hành trên GitHub trong trình duyệt mặc định."""

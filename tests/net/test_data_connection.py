@@ -609,7 +609,7 @@ async def call_open_data(ids, address=LOCAL, port=47474, **overrides):
 BAD_ADDRESSES = [
     [LOCAL],
     (LOCAL,),
-    "::1",
+    "::ffff:127.0.0.1",
     "0.0.0.0",
     "224.0.0.1",
     "224.0.0.251",

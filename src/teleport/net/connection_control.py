@@ -99,7 +99,7 @@ class ControlChannel:
 
         if not isinstance(conn, _conn.Connection):
             raise TypeError("conn phải là Connection")
-        if conn.kind is not ConnectionKind.CONTROL:
+        if conn.kind not in (ConnectionKind.CONTROL, ConnectionKind.QUICK_CONTROL):
             raise ValueError("ControlChannel chỉ dùng cho kết nối điều khiển")
         Keepalive(0.0, ping_interval=ping_interval, dead_after=dead_after)  # chỉ để kiểm tham số
         self._conn = conn

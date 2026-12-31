@@ -236,3 +236,52 @@ class RelayForwarder:
         else:
             self._route_bytes[env.route_id] = rem
         return env
+
+
+class RelayRouter:
+    """Bảng định tuyến sans-IO chọn nút trung gian tin cậy để tới thiết bị ở subnet khác."""
+
+    def __init__(self, self_device_id: str) -> None:
+        self._self_id = self_device_id
+        self._neighbors: dict[str, frozenset[str]] = {}
+
+    def update_relay_peers(
+        self,
+        relay_device_id: str,
+        reachable_peers: set[str] | frozenset[str] | tuple[str, ...],
+    ) -> None:
+        """Cập nhật danh sách thiết bị mà `relay_device_id` đang kết nối trực tiếp."""
+        if relay_device_id == self._self_id:
+            return
+        cleaned = frozenset(p for p in reachable_peers if p != self._self_id and p != relay_device_id)
+        if cleaned:
+            self._neighbors[relay_device_id] = cleaned
+        else:
+            self._neighbors.pop(relay_device_id, None)
+
+    def remove_relay(self, relay_device_id: str) -> None:
+        """Gỡ một nút trung gian khi mất kết nối điều khiển tới nó."""
+        self._neighbors.pop(relay_device_id, None)
+
+    def next_hop(
+        self,
+        dst_device_id: str,
+        *,
+        exclude: set[str] | frozenset[str] = frozenset(),
+    ) -> str | None:
+        """Chọn tất định `device_id` của một nút trung gian đang nhìn thấy `dst_device_id`."""
+        if dst_device_id == self._self_id:
+            return None
+        candidates = sorted(
+            relay_id
+            for relay_id, peers in self._neighbors.items()
+            if relay_id not in exclude and dst_device_id in peers
+        )
+        return candidates[0] if candidates else None
+
+    def reachable_indirect_peers(self) -> frozenset[str]:
+        """Tập mọi thiết bị đích có thể với tới qua ít nhất một nút trung gian."""
+        result: set[str] = set()
+        for peers in self._neighbors.values():
+            result.update(peers)
+        return frozenset(result)

@@ -175,6 +175,23 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes", action="store_true", help="tự nhận mọi file từ mọi thiết bị đã ghép đôi, không hỏi"
     )
     receive.add_argument(
+        "--quick",
+        action="store_true",
+        help="bật chế độ nhận tạm thời một lần cho máy chưa ghép đôi (không lưu vào trusted.json)",
+    )
+    receive.add_argument(
+        "--quick-ttl",
+        type=int,
+        default=300,
+        metavar="<giây>",
+        help="thời gian mở chế độ nhận tạm thời tính bằng giây (30–1800, mặc định 300)",
+    )
+    receive.add_argument(
+        "--quick-keep-open",
+        action="store_true",
+        help="giữ chế độ nhận tạm thời mở cho nhiều lượt trong hạn giờ thay vì tự tắt sau 1 lượt",
+    )
+    receive.add_argument(
         "--no-delta",
         action="store_true",
         help="tắt chế độ dò và tái sử dụng phần không đổi từ tệp cũ",
@@ -411,5 +428,101 @@ def build_parser() -> argparse.ArgumentParser:
     clip_push.add_argument("--to", required=True, metavar="<thiết bị>", help="tên hoặc tiền tố mã thiết bị")
     clip_push.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
     clip_push.set_defaults(handler=_lazy_handler("cmd_clipboard_push"))
+
+    daemon_p = sub.add_parser("daemon", help="chế độ máy chủ chạy nền không giao diện (NAS / Linux / Docker)")
+    daemon_sub = daemon_p.add_subparsers(dest="daemon_command", required=True, metavar="<thao tác>")
+
+    daemon_run = daemon_sub.add_parser("run", help="chạy dịch vụ nền lâu dài kèm IPC và đồng bộ tự động")
+    daemon_run.add_argument("--dir", metavar="<thư mục>", help="thư mục lưu file nhận mặc định")
+    daemon_run.add_argument(
+        "--auto-accept",
+        action="store_true",
+        help="tự động nhận tệp từ thiết bị đã ghép đôi mà không cần hỏi",
+    )
+    daemon_run.add_argument(
+        "--allow-relay",
+        action="store_true",
+        help="cho phép làm nút trung gian chuyển tiếp khung mã hóa đầu-cuối (protocol = 2)",
+    )
+    daemon_run.add_argument(
+        "--log-format",
+        choices=("plain", "json"),
+        default="plain",
+        help="định dạng nhật ký ra stdout (plain hoặc json cho journald/Docker)",
+    )
+    _add_node_options(daemon_run)
+    daemon_run.set_defaults(handler=_lazy_handler("cmd_daemon_run"))
+
+    daemon_status = daemon_sub.add_parser("status", help="xem trạng thái dịch vụ đang chạy nền qua IPC")
+    daemon_status.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    daemon_status.set_defaults(handler=_lazy_handler("cmd_daemon_status"))
+
+    daemon_pair_open = daemon_sub.add_parser(
+        "pair-open", help="mở cửa sổ nhận ghép đôi tạm thời trên daemon (tối đa 300 giây)"
+    )
+    daemon_pair_open.add_argument(
+        "--timeout", type=int, default=120, metavar="<giây>", help="thời gian mở (10–300 giây, mặc định 120)"
+    )
+    daemon_pair_open.add_argument("--qr", action="store_true", help="in mã QR địa chỉ kết nối ra terminal")
+    daemon_pair_open.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    daemon_pair_open.set_defaults(handler=_lazy_handler("cmd_daemon_pair_open"))
+
+    daemon_pair_close = daemon_sub.add_parser("pair-close", help="đóng ngay cửa sổ nhận ghép đôi")
+    daemon_pair_close.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    daemon_pair_close.set_defaults(handler=_lazy_handler("cmd_daemon_pair_close"))
+
+    daemon_pair_list = daemon_sub.add_parser("pair-list", help="xem các yêu cầu ghép đôi và mã SAS đang chờ")
+    daemon_pair_list.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    daemon_pair_list.set_defaults(handler=_lazy_handler("cmd_daemon_pair_list"))
+
+    daemon_pair_accept = daemon_sub.add_parser(
+        "pair-accept", help="chấp nhận một phiên ghép đôi theo mã phiên"
+    )
+    daemon_pair_accept.add_argument("session_id", type=int, metavar="<session_id>", help="mã phiên ghép đôi")
+    daemon_pair_accept.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    daemon_pair_accept.set_defaults(handler=_lazy_handler("cmd_daemon_pair_accept"))
+
+    daemon_pair_reject = daemon_sub.add_parser("pair-reject", help="từ chối một phiên ghép đôi theo mã phiên")
+    daemon_pair_reject.add_argument("session_id", type=int, metavar="<session_id>", help="mã phiên ghép đôi")
+    daemon_pair_reject.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    daemon_pair_reject.set_defaults(handler=_lazy_handler("cmd_daemon_pair_reject"))
+
+    sync_p = sub.add_parser("sync", help="quản lý đồng bộ thư mục hai chiều liên tục 1↔1")
+    sync_sub = sync_p.add_subparsers(dest="sync_command", required=True, metavar="<thao tác>")
+
+    sync_list = sync_sub.add_parser("list", help="liệt kê các cặp đồng bộ thư mục hai chiều")
+    sync_list.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    sync_list.set_defaults(handler=_lazy_handler("cmd_sync_list"))
+
+    sync_add = sync_sub.add_parser("add", help="thêm một cặp đồng bộ thư mục hai chiều mới")
+    sync_add.add_argument("--id", metavar="<mã>", help="mã định danh dùng chung giữa hai máy (tùy chọn)")
+    sync_add.add_argument("--name", required=True, metavar="<tên>", help="tên gợi nhớ cho cặp đồng bộ")
+    sync_add.add_argument("--dir", required=True, metavar="<thư mục>", help="thư mục cục bộ cần đồng bộ")
+    sync_add.add_argument("--to", required=True, metavar="<thiết bị>", help="thiết bị tin cậy đối ứng")
+    sync_add.add_argument(
+        "--sync-deletes",
+        action="store_true",
+        help="cho phép lan truyền thao tác xóa tệp giữa hai phía (mặc định tắt)",
+    )
+    sync_add.add_argument(
+        "--exclude",
+        action="append",
+        metavar="<mẫu>",
+        help="mẫu tên tệp loại trừ (ví dụ *.tmp, node_modules/*)",
+    )
+    sync_add.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    sync_add.set_defaults(handler=_lazy_handler("cmd_sync_add"))
+
+    sync_remove = sync_sub.add_parser("remove", help="xóa một cặp đồng bộ theo mã")
+    sync_remove.add_argument("rule_id", metavar="<mã>", help="mã hoặc tiền tố mã cặp đồng bộ")
+    sync_remove.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    sync_remove.set_defaults(handler=_lazy_handler("cmd_sync_remove"))
+
+    sync_now = sync_sub.add_parser("now", help="kích hoạt đồng bộ ngay qua daemon đang chạy")
+    sync_now.add_argument(
+        "rule_id", nargs="?", default="", metavar="<mã>", help="mã cặp đồng bộ (bỏ trống = tất cả)"
+    )
+    sync_now.add_argument("--json", action="store_true", help="in kết quả dạng JSON")
+    sync_now.set_defaults(handler=_lazy_handler("cmd_sync_now"))
 
     return parser

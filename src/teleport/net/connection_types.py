@@ -286,7 +286,7 @@ def _ssl_shutdown_timeout(kind: ConnectionKind | None) -> float:
     """
     import teleport.net.connection as _conn
 
-    if kind is ConnectionKind.PAIRING or kind is ConnectionKind.CONTROL:
+    if kind in (ConnectionKind.PAIRING, ConnectionKind.CONTROL, ConnectionKind.QUICK_CONTROL):
         return _conn.CLOSE_TIMEOUT
     return max(_conn.CLOSE_TIMEOUT, _conn.DRAIN_TIMEOUT)
 
@@ -430,4 +430,6 @@ def _idle_timeout(value: object) -> float:
 def _max_size(kind: ConnectionKind) -> int:
     import teleport.net.connection as _conn
 
-    return _conn.MAX_MESSAGE_SIZE if kind is ConnectionKind.CONTROL else MAX_PAIRING_MESSAGE_SIZE
+    if kind in (ConnectionKind.CONTROL, ConnectionKind.QUICK_CONTROL):
+        return _conn.MAX_MESSAGE_SIZE
+    return MAX_PAIRING_MESSAGE_SIZE

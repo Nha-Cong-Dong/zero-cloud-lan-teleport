@@ -37,6 +37,9 @@ class TrustStoreError(Exception):
     """`trusted.json` hỏng, có phiên bản mới hơn, hoặc không ghi được."""
 
 
+MAX_PINNED_ADDRESSES = 8
+
+
 @dataclass(frozen=True)
 class TrustedDevice:
     device_id: str
@@ -44,7 +47,8 @@ class TrustedDevice:
     fingerprint: str  # 64 ký tự hex thường
     cert_pem: str  # PEM đã chuẩn hóa
     paired_at: datetime.datetime  # UTC, làm tròn xuống giây
-    last_address: tuple[str, int] | None = None  # (IPv4, cổng) của kết nối điều khiển ra gần nhất
+    last_address: tuple[str, int] | None = None  # (IPv4/IPv6, cổng) của kết nối điều khiển ra gần nhất
+    pinned_addresses: tuple[tuple[str, int], ...] = ()  # danh sách (IP, cổng) ghim cố định xuyên VLAN/subnet
 
 
 class TrustStore:
@@ -140,6 +144,7 @@ class TrustStore:
             cert_pem=peer.pem,
             paired_at=now.astimezone(datetime.UTC).replace(microsecond=0),
             last_address=old.last_address if old is not None and keep_address else None,
+            pinned_addresses=old.pinned_addresses if old is not None and keep_address else (),
         )
         devices = {
             k: d
@@ -187,6 +192,52 @@ class TrustStore:
         self._save(devices)
         return updated
 
+    def set_pinned_addresses(
+        self,
+        device_id: str,
+        addresses: list[tuple[str, int]] | tuple[tuple[str, int], ...],
+    ) -> TrustedDevice:
+        """Gán danh sách địa chỉ ghim cố định `(ip, port)` cho thiết bị tin cậy."""
+        device = self.get(device_id)
+        if device is None:
+            raise KeyError(device_id)
+        cleaned: list[tuple[str, int]] = []
+        for item in addresses:
+            if not isinstance(item, tuple | list) or len(item) != 2:
+                raise ValueError("mỗi địa chỉ ghim phải là cặp (ip, port)")
+            ep = check_endpoint(item[0], item[1])
+            if ep not in cleaned:
+                cleaned.append(ep)
+        if len(cleaned) > MAX_PINNED_ADDRESSES:
+            raise ValueError(f"mỗi thiết bị tối đa {MAX_PINNED_ADDRESSES} địa chỉ ghim")
+        pinned = tuple(cleaned)
+        if device.pinned_addresses == pinned:
+            return device
+        updated = dataclasses.replace(device, pinned_addresses=pinned)
+        devices = dict(self._devices)
+        devices[device.device_id] = updated
+        self._save(devices)
+        return updated
+
+    def add_pinned_address(self, device_id: str, ip: str, port: int) -> TrustedDevice:
+        """Thêm một địa chỉ ghim `(ip, port)` vào danh sách của thiết bị."""
+        ep = check_endpoint(ip, port)
+        device = self.get(device_id)
+        if device is None:
+            raise KeyError(device_id)
+        if ep in device.pinned_addresses:
+            return device
+        return self.set_pinned_addresses(device_id, [*device.pinned_addresses, ep])
+
+    def remove_pinned_address(self, device_id: str, ip: str, port: int) -> TrustedDevice:
+        """Gỡ một địa chỉ ghim `(ip, port)` khỏi danh sách của thiết bị."""
+        ep = check_endpoint(ip, port)
+        device = self.get(device_id)
+        if device is None:
+            raise KeyError(device_id)
+        remaining = [a for a in device.pinned_addresses if a != ep]
+        return self.set_pinned_addresses(device_id, remaining)
+
     def remove(self, device_id: str) -> TrustedDevice:
         """Xóa một thiết bị và ghi xuống đĩa. Không có → KeyError."""
         device = self.get(device_id)
@@ -218,6 +269,8 @@ def _device_entry(d: TrustedDevice) -> dict[str, object]:
     }
     if d.last_address is not None:
         entry["last_address"] = {"ip": d.last_address[0], "port": d.last_address[1]}
+    if d.pinned_addresses:
+        entry["pinned_addresses"] = [{"ip": ip, "port": port} for ip, port in d.pinned_addresses]
     return entry
 
 
@@ -271,6 +324,28 @@ def _parse_last_address(value: object, index: int) -> tuple[str, int] | None:
     return None
 
 
+def _parse_pinned_addresses(value: object, index: int) -> tuple[tuple[str, int], ...]:
+    """Trường tùy chọn `pinned_addresses`: danh sách `{ip, port}` cố định xuyên VLAN/subnet."""
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        log.warning("trusted.json: mục %d: bỏ pinned_addresses không hợp lệ", index)
+        return ()
+    result: list[tuple[str, int]] = []
+    for item in value[:MAX_PINNED_ADDRESSES]:
+        if isinstance(item, dict):
+            try:
+                ep = check_endpoint(item.get("ip"), item.get("port"))
+            except ValueError:
+                log.warning("trusted.json: mục %d: bỏ một phần tử pinned_addresses không hợp lệ", index)
+                continue
+            if ep not in result:
+                result.append(ep)
+        else:
+            log.warning("trusted.json: mục %d: bỏ một phần tử pinned_addresses không hợp lệ", index)
+    return tuple(result)
+
+
 def _parse_device(entry: object, index: int) -> TrustedDevice:
     if not isinstance(entry, dict):
         raise TrustStoreError("mỗi mục phải là một JSON object")
@@ -307,6 +382,7 @@ def _parse_device(entry: object, index: int) -> TrustedDevice:
         cert_pem=peer.pem,
         paired_at=paired_at,
         last_address=_parse_last_address(entry.get("last_address"), index),
+        pinned_addresses=_parse_pinned_addresses(entry.get("pinned_addresses"), index),
     )
 
 

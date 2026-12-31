@@ -289,6 +289,7 @@ không có handler ra stderr.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import functools
 import logging.handlers
 import os
@@ -301,7 +302,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QFileOpenEvent
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QWidget
 
 from teleport import paths
@@ -638,6 +639,12 @@ class GuiApp(QObject):
         self._session_timer.timeout.connect(self._end_session_grace)
         self.address_timer = QTimer(self)  # đọc lại địa chỉ máy này mỗi `ADDRESS_REFRESH_MS`
         self.address_timer.timeout.connect(self._refresh_addresses)
+        self._file_open_paths: list[Path] = []
+        self._file_open_timer = QTimer(self)
+        self._file_open_timer.setSingleShot(True)
+        self._file_open_timer.setInterval(150)
+        self._file_open_timer.timeout.connect(self._flush_file_open_paths)
+        self._app.installEventFilter(self)
 
         self.window.retry_requested.connect(self._on_retry)
         self.window.start_requested.connect(self._on_start_requested)
@@ -665,6 +672,7 @@ class GuiApp(QObject):
         self.tray.send_to_requested.connect(self._on_tray_send)
         self.tray.discover_requested.connect(self._on_tray_discover)
         self.tray.pause_toggled.connect(self._on_pause_toggled)
+        self.tray.quick_receive_toggled.connect(self._on_quick_receive_toggled)
         self.tray.web_guest_requested.connect(self._open_web_guest)
         self.tray.open_receive_dir_requested.connect(self._on_tray_open_receive_dir)
         self.tray.floating_bubble_toggled.connect(self._on_floating_bubble_toggled)
@@ -751,6 +759,8 @@ class GuiApp(QObject):
         discover.send_files_requested.connect(self._on_discover_drop_files)
         discover.rescan_requested.connect(self._on_discover_rescan)
         discover.view_preference_changed.connect(self._on_view_preference)
+        discover.direct_link_requested.connect(self._open_direct_link_dialog)
+        self._direct_link_dialog: Any = None
         self.pairing.notice.connect(discover.show_notice)
         self._wire_wait_pairing()
         self.web_guest_page = WebGuestPage(self.window.pages)
@@ -778,6 +788,25 @@ class GuiApp(QObject):
         self.settings.visibility_changed.connect(self.wait_pairing.set_visible)
         self.pairing.notice.connect(self.wait_pairing.show_notice)
         self.wait_pairing.refresh_addresses_requested.connect(self._refresh_addresses)
+
+    def _open_direct_link_dialog(self) -> None:
+        """Mở hộp thoại kết nối trực tiếp không cần Wi-Fi chung và xem trạng thái cáp USB."""
+        host = self.host
+        if host is None:
+            return
+        import shiboken6
+
+        from teleport.ui.direct_link_dialog import DirectLinkDialog
+
+        dlg = self._direct_link_dialog
+        if dlg is None or not shiboken6.isValid(dlg):
+            dlg = DirectLinkDialog(host, self.window)
+            self._direct_link_dialog = dlg
+        else:
+            dlg.refresh_usb_status()
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
 
     def _device_model(self) -> DeviceListModel:
         """Model thiết bị dùng chung cho trang Cài đặt (một chỗ duy nhất; B2 đổi nguồn ở đây)."""
@@ -850,6 +879,7 @@ class GuiApp(QObject):
         host.node_event.connect(functools.partial(self._on_node_event, host))
         host.clipboard_event.connect(functools.partial(self._on_clipboard_event, host))
         host.watch_event.connect(functools.partial(self._on_watch_event, host))
+        host.quick_receive_changed.connect(functools.partial(self._on_quick_receive_changed, host))
         self.host = host
         self._receive_dir_notice = None
         self._settings_dir_notice = None
@@ -943,6 +973,8 @@ class GuiApp(QObject):
         self.clipboard_history.clear()
         self._cleanup_ui_wave1()
         self.window.removeEventFilter(self)
+        self._app.removeEventFilter(self)
+        self._file_open_timer.stop()
         self.floating_bubble.dispose()
         self.floating_bubble.deleteLater()
         self.transfers.view.shutdown_thumbnails()
@@ -1025,8 +1057,15 @@ class GuiApp(QObject):
         self._session_ending = False
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if watched is self.window and not self._quitting:
-            etype = event.type()
+        etype = event.type()
+        if etype == QEvent.Type.FileOpen and watched is getattr(self, "_app", None):
+            file_event = cast(QFileOpenEvent, event)
+            file_path = file_event.file()
+            if file_path:
+                self._file_open_paths.append(Path(file_path))
+                self._file_open_timer.start()
+                return True
+        if watched is getattr(self, "window", None) and not getattr(self, "_quitting", True):
             if etype == QEvent.Type.Hide:
                 self._sync_floating_bubble_visibility(window_shown=False)
             elif etype == QEvent.Type.Show:
@@ -1060,6 +1099,7 @@ class GuiApp(QObject):
         )
         self.tray.set_has_receive_dir(controller.receive_dir is not None)
         self.tray.set_running(not self._quitting)
+        self.tray.set_quick_receive(False)
         host.call(lambda node: node.devices(), functools.partial(self._on_devices, host))
         self._view_chosen = False
         host.call(lambda node: node.settings.radar_view, functools.partial(self._on_radar_view, host))
@@ -1411,6 +1451,18 @@ class GuiApp(QObject):
     _on_message_clicked = _actions._on_message_clicked
     _on_open_receive_dir = _actions._on_open_receive_dir
     _on_tray_open_receive_dir = _actions._on_tray_open_receive_dir
+    _on_quick_receive_toggled = _actions._on_quick_receive_toggled
+    _on_quick_receive_changed = _actions._on_quick_receive_changed
+
+    def _flush_file_open_paths(self) -> None:
+        if not self._file_open_paths or self._quitting:
+            self._file_open_paths.clear()
+            return
+        paths_batch = tuple(self._file_open_paths)
+        self._file_open_paths.clear()
+        self.window.bring_to_front()
+        self.send_picker.request(paths_batch)
+
     _on_machine_hidden_toggled = _actions._on_machine_hidden_toggled
     _choose_receive_dir = _actions._choose_receive_dir
     _choose_receive_dir_for_offer = _actions._choose_receive_dir_for_offer
@@ -1498,7 +1550,29 @@ def _parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="mở hộp gửi các file này tới một máy đã ghép đôi (không tự gửi)",
     )
+    parser.add_argument(
+        "--send-list",
+        metavar="MANIFEST",
+        help="tệp UTF-8 chứa danh sách đường dẫn cần gửi (mỗi dòng một đường dẫn, dùng cho shell extension)",
+    )
+    parser.add_argument(
+        "--delete-send-list",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
     return parser
+
+
+def _read_send_list(manifest_path: str, *, delete_after: bool) -> list[str]:
+    """Đọc danh sách đường dẫn từ tệp `--send-list` (UTF-8, mỗi dòng một đường dẫn)."""
+    path = Path(manifest_path)
+    try:
+        raw = path.read_text(encoding="utf-8-sig")
+    finally:
+        if delete_after:
+            with contextlib.suppress(OSError):
+                path.unlink()
+    return [line.strip() for line in raw.splitlines() if line.strip()]
 
 
 def _application() -> QApplication:
@@ -1563,8 +1637,21 @@ def _run(
     ui_tray.set_notifications_enabled(saved.tray_notifications)
     message: bytes | None = None  # None: lệnh `show` mặc định của `acquire`
     try:
-        if send_paths is None and getattr(args, "send", None):
-            send_paths = ipc.prepare_send(args.send, cwd=_current_dir())
+        if send_paths is None:
+            raw_send: list[str] = list(getattr(args, "send", None) or ())
+            send_list_file = getattr(args, "send_list", None)
+            if send_list_file:
+                try:
+                    raw_send.extend(
+                        _read_send_list(
+                            send_list_file,
+                            delete_after=bool(getattr(args, "delete_send_list", False)),
+                        )
+                    )
+                except OSError:
+                    raise ipc.SendArgsError(ipc.SendArgsErrorKind.BAD_PATH, send_list_file) from None
+            if raw_send:
+                send_paths = ipc.prepare_send(raw_send, cwd=_current_dir())
         if send_paths:
             message = ipc.encode_send(send_paths)
     except ipc.SendArgsError as e:

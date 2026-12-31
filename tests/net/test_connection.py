@@ -394,7 +394,8 @@ def no_io(monkeypatch):
 
 BAD_ADDRESSES = [
     [],
-    ["::1"],
+    ["::"],
+    ["ff02::1"],
     ["localhost"],
     ["0.0.0.0"],
     ["224.0.0.251"],
@@ -403,7 +404,7 @@ BAD_ADDRESSES = [
     ["1.2.3"],
     ["1.2.3.256"],
     [" 127.0.0.1"],
-    ["127.0.0.1", "::1"],
+    ["127.0.0.1", "::ffff:127.0.0.1"],
     [f"10.0.0.{i}" for i in range(1, 18)],  # 17 địa chỉ
     "127.0.0.1",  # chuỗi trần, không phải danh sách
     [127],
@@ -515,7 +516,7 @@ def test_open_control_has_no_expected_fingerprint_parameter():
     import inspect
 
     params = list(inspect.signature(open_control).parameters)
-    assert params == ["addresses", "port", "identity", "hello", "expected_cert_pem"]
+    assert params == ["addresses", "port", "identity", "hello", "expected_cert_pem", "head_start"]
 
 
 async def _noop_handler(conn):
@@ -544,7 +545,7 @@ async def test_listener_rejects_bad_trusted_pem_at_construction(ids, bad_pem):
         Listener(ids.server, hello_of(ids.server), [bad_pem], lambda fp: False, _noop_handler)
 
 
-@pytest.mark.parametrize("host", ["::", "::1", "localhost", "", "0", "127.1", None], ids=repr)
+@pytest.mark.parametrize("host", ["[::1]", "localhost", "", "0", "127.1", "::ffff:127.0.0.1", None], ids=repr)
 async def test_listener_start_rejects_non_ipv4_host(no_io, ids, host):
     listener = Listener(ids.server, hello_of(ids.server), [], lambda fp: False, _noop_handler)
     try:

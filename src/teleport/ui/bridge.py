@@ -278,6 +278,7 @@ class NodeHost(QObject):
     pairing_finished = Signal(object)  # PairingFinished
     clipboard_event = Signal(object)  # ClipboardEvent
     watch_event = Signal(object)  # WatchPortalEvent
+    quick_receive_changed = Signal(object)  # QuickReceiveStatus
     stopped = Signal()
 
     _relay = Signal(object)  # hàm không tham số, chạy trên thread Qt
@@ -528,6 +529,7 @@ class NodeHost(QObject):
                 receive_dir=opts.receive_dir,
                 auto_accept=False,
                 on_transfer_event=self._transfer_callback,
+                on_quick_receive_changed=self._quick_receive_callback,
                 save_args=opts.save_args,
                 clipboard=opts.clipboard,
                 on_clipboard_event=self._clipboard_callback,
@@ -657,6 +659,9 @@ class NodeHost(QObject):
 
     def _transfer_callback(self, update: TransferUpdate) -> None:
         self._post(functools.partial(self.transfer_event.emit, update))
+
+    def _quick_receive_callback(self, status: object) -> None:
+        self._post(functools.partial(self.quick_receive_changed.emit, status))
 
     def _clipboard_callback(self, event: ClipboardEvent) -> None:
         self._post(functools.partial(self.clipboard_event.emit, event))

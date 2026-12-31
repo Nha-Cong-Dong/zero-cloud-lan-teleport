@@ -31,9 +31,11 @@ MIN_ID_PREFIX = 4
 
 # Lớp ký tự ASCII và re.fullmatch: `\d` nhận cả chữ số Unicode, `$` khớp cả trước "\n" cuối.
 _ADDRESS_RE = re.compile(r"([0-9.]+)(?::([1-9][0-9]{0,4}))?")
+_BRACKET_IPV6_RE = re.compile(r"\[([0-9a-fA-F:]+(?:%[a-zA-Z0-9_.-]{1,32})?)\](?::([1-9][0-9]{0,4}))?")
+_BARE_IPV6_RE = re.compile(r"([0-9a-fA-F:]+(?:%[a-zA-Z0-9_.-]{1,32})?)")
 _HEX_RE = re.compile(r"[0-9a-f]+")
 _ASCII_SPACE = " \t\n\r\x0b\x0c"
-_ADDRESS_HINT = "ví dụ 192.168.1.5 hoặc 192.168.1.5:47474"
+_ADDRESS_HINT = "ví dụ 192.168.1.5, 192.168.1.5:47474 hoặc [fd00::1]:47474"
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,8 +52,9 @@ class DeviceView:
     connected: bool  # có kết nối điều khiển (chỉ có thể True khi paired)
     addresses: tuple[str, ...]  # từ mDNS; () nếu không thấy
     port: int | None  # từ mDNS; None nếu không thấy
-    # Đã ghép đôi: (IPv4, cổng) của kết nối điều khiển ra gần nhất (`TrustedDevice.last_address`).
+    # Đã ghép đôi: (IP, cổng) của kết nối điều khiển ra gần nhất (`TrustedDevice.last_address`).
     last_address: tuple[str, int] | None = None
+    pinned_addresses: tuple[tuple[str, int], ...] = ()
 
 
 class DeviceLookupError(Exception):
@@ -174,6 +177,7 @@ class DeviceRegistry:
             addresses=seen.addresses if seen is not None else (),
             port=seen.port if seen is not None else None,
             last_address=trusted.last_address if trusted is not None else None,
+            pinned_addresses=trusted.pinned_addresses if trusted is not None else (),
         )
 
     def views(self) -> tuple[DeviceView, ...]:
@@ -186,30 +190,58 @@ class DeviceRegistry:
 
 
 def parse_manual_address(text: str, default_port: int = DEFAULT_PORT) -> tuple[str, int]:
-    """Đọc `ip` hoặc `ip:cổng` người dùng nhập; trả `(ip, cổng)`.
+    """Đọc địa chỉ IPv4/IPv6 người dùng nhập; trả `(ip, cổng)`.
 
-    `ip` là IPv4 dạng chấm viết chuẩn, không phải 0.0.0.0, multicast hay 255.255.255.255
-    (loopback được phép). Không phân giải tên miền, không nhận IPv6. Sai → ValueError
+    Hỗ trợ: `192.168.1.5`, `192.168.1.5:47474`, `fd00::1`, `[fd00::1]:47474`,
+    `[fe80::1%eth0]:47474`, `fe80::1%eth0`. Không phân giải tên miền. Sai → ValueError
     với thông điệp tiếng Việt kèm ví dụ đúng.
     """
     if not isinstance(text, str):
         raise ValueError(f"địa chỉ phải là chuỗi, {_ADDRESS_HINT}")
     value = text.strip(_ASCII_SPACE)
-    match = _ADDRESS_RE.fullmatch(value)
-    if match is None:
-        raise ValueError(f"địa chỉ không hợp lệ: {text!r}; hãy nhập địa chỉ IP, {_ADDRESS_HINT}")
-    ip_text, port_text = match.group(1), match.group(2)
-    try:
-        ip = ipaddress.IPv4Address(ip_text)
-    except ValueError as e:
-        raise ValueError(f"địa chỉ IP không hợp lệ: {ip_text!r}; {_ADDRESS_HINT}") from e
-    if str(ip) != ip_text:
-        raise ValueError(f"địa chỉ IP không hợp lệ: {ip_text!r}; {_ADDRESS_HINT}")
+    ip_text: str
+    port_text: str | None
+    if value.startswith("["):
+        match = _BRACKET_IPV6_RE.fullmatch(value)
+        if match is None:
+            raise ValueError(f"địa chỉ không hợp lệ: {text!r}; hãy nhập địa chỉ IP, {_ADDRESS_HINT}")
+        ip_text, port_text = match.group(1), match.group(2)
+        ip_part, scope = (
+            (ip_text.split("%", 1)[0], ip_text.split("%", 1)[1]) if "%" in ip_text else (ip_text, None)
+        )
+        try:
+            ip_v6 = ipaddress.IPv6Address(ip_part)
+        except ValueError as e:
+            raise ValueError(f"địa chỉ IP không hợp lệ: {ip_text!r}; {_ADDRESS_HINT}") from e
+        ip_text = f"{ip_v6}%{scope}" if scope is not None else str(ip_v6)
+    elif value.count(":") >= 2:
+        match = _BARE_IPV6_RE.fullmatch(value)
+        if match is None:
+            raise ValueError(f"địa chỉ không hợp lệ: {text!r}; hãy nhập địa chỉ IP, {_ADDRESS_HINT}")
+        ip_text, port_text = match.group(1), None
+        ip_part, scope = (
+            (ip_text.split("%", 1)[0], ip_text.split("%", 1)[1]) if "%" in ip_text else (ip_text, None)
+        )
+        try:
+            ip_v6 = ipaddress.IPv6Address(ip_part)
+        except ValueError as e:
+            raise ValueError(f"địa chỉ IP không hợp lệ: {ip_text!r}; {_ADDRESS_HINT}") from e
+        ip_text = f"{ip_v6}%{scope}" if scope is not None else str(ip_v6)
+    else:
+        match = _ADDRESS_RE.fullmatch(value)
+        if match is None:
+            raise ValueError(f"địa chỉ không hợp lệ: {text!r}; hãy nhập địa chỉ IP, {_ADDRESS_HINT}")
+        ip_text, port_text = match.group(1), match.group(2)
+        try:
+            ip_v4 = ipaddress.IPv4Address(ip_text)
+        except ValueError as e:
+            raise ValueError(f"địa chỉ IP không hợp lệ: {ip_text!r}; {_ADDRESS_HINT}") from e
+        if str(ip_v4) != ip_text:
+            raise ValueError(f"địa chỉ IP không hợp lệ: {ip_text!r}; {_ADDRESS_HINT}")
     port = default_port if port_text is None else int(port_text)
     if not 1 <= port <= 65535:
         raise ValueError(f"cổng phải trong 1–65535; {_ADDRESS_HINT}")
     try:
-        # Cùng luật với địa chỉ đưa vào `core.links` (`hint`, địa chỉ đã lưu).
         return check_endpoint(ip_text, port)
     except ValueError as e:
         raise ValueError(f"{ip_text} không phải địa chỉ của một máy; {_ADDRESS_HINT}") from e

@@ -1,0 +1,15 @@
+[Unit]
+Description=ZCL Teleport (User Daemon) — Dịch vụ truyền tệp và đồng bộ mạng nội bộ
+Documentation=https://tungkernel.github.io/#apps/teleport
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/teleport daemon run --auto-accept --log-format plain
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=default.target

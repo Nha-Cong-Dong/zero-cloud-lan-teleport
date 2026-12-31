@@ -21,8 +21,10 @@ from teleport.core.discovery import (
     DiscoveredDevice,
     NetworkChange,
     NetworkWatch,
+    usb_subnet_probe_targets,
 )
 from teleport.net import discovery as net_discovery
+from teleport.net.connection import DEFAULT_PORT
 from teleport.net.discovery import DiscoveryError
 
 if TYPE_CHECKING:
@@ -53,6 +55,8 @@ def _advertise_args(self: Node) -> dict[str, Any]:
     }
     if self._stealth:
         kw["stealth"] = True
+    if self._quick_receive is not None and self._quick_receive.is_active():
+        kw["quick_receive"] = True
     return kw
 
 
@@ -193,11 +197,17 @@ async def _netwatch(self: Node) -> None:
     assert opts is not None
     try:
         addresses = tuple(await asyncio.to_thread(net_discovery.local_ipv4_addresses))
+        self._local_ips = addresses
         self._wired_ips = tuple(await asyncio.to_thread(net_discovery.local_wired_ipv4_addresses))
+        self._usb_ips = tuple(await asyncio.to_thread(net_discovery.local_usb_ipv4_addresses))
     except Exception as e:
         log.debug("không đọc được địa chỉ IPv4 (%s)", type(e).__name__)
         addresses = ()
+        self._local_ips = ()
         self._wired_ips = ()
+        self._usb_ips = ()
+    if self._usb_ips:
+        _trigger_usb_hints(self, self._usb_ips)
     watch = NetworkWatch(addresses, _node._mono_clock(), _node._wall_clock())
     mdns_retry_failures = 0
     mdns_next_retry = 0.0
@@ -212,13 +222,20 @@ async def _netwatch(self: Node) -> None:
         change = watch.sample(addresses, now_mono, _node._wall_clock(), interval=_node.NETWORK_CHECK_INTERVAL)
         if self._closing:
             return
+        self._local_ips = addresses
         if change is not NetworkChange.NONE:
             mdns_retry_failures = 0
             mdns_next_retry = 0.0
+            prev_usb_ips = self._usb_ips
             try:
                 self._wired_ips = tuple(await asyncio.to_thread(net_discovery.local_wired_ipv4_addresses))
+                self._usb_ips = tuple(await asyncio.to_thread(net_discovery.local_usb_ipv4_addresses))
             except Exception:
                 self._wired_ips = ()
+                self._usb_ips = ()
+            new_usb_ips = tuple(ip for ip in self._usb_ips if ip not in prev_usb_ips)
+            if new_usb_ips:
+                _trigger_usb_hints(self, new_usb_ips)
             for ch in list(self._channels.values()):
                 if hasattr(ch, "probe_now"):
                     ch.probe_now()
@@ -255,6 +272,36 @@ async def _netwatch(self: Node) -> None:
                 mdns_next_retry = _node._mono_clock() + delay
         if change is not NetworkChange.NONE and self._auto_connect and self._links is not None:
             self._apply(self._links.network_changed(self._now()))
+
+
+def _same_ipv4_subnet24(ip_a: str, ip_b: str) -> bool:
+    parts_a = ip_a.split(".")
+    parts_b = ip_b.split(".")
+    return len(parts_a) == 4 and len(parts_b) == 4 and parts_a[:3] == parts_b[:3]
+
+
+def _trigger_usb_hints(self: Node, new_usb_ips: tuple[str, ...]) -> None:
+    """Chủ động gợi ý kết nối qua subnet cáp USB cho thiết bị tin cậy.
+
+    Bao gồm cả thiết bị chưa kết nối và thiết bị đang đi qua Wi-Fi (USB hot-switch):
+    nếu đường cáp USB mở được, `LinkTracker` sẽ phát `LinkSwitched` để nâng cấp sang cáp.
+    """
+    if self._closing or not self._auto_connect or self._links is None or self._store is None:
+        return
+    targets = usb_subnet_probe_targets(new_usb_ips)
+    if not targets:
+        return
+    connected = self._links.connected()
+    for device in self._store.devices():
+        conn_id = connected.get(device.device_id)
+        if conn_id is not None:
+            conn = self._conns.get(conn_id)
+            peer_ip = getattr(conn, "peer_address", None)
+            if isinstance(peer_ip, str) and any(_same_ipv4_subnet24(peer_ip, u) for u in new_usb_ips):
+                continue  # Đã đi qua chính cáp USB này
+        port = device.last_address[1] if device.last_address is not None else DEFAULT_PORT
+        log.debug("gợi ý kết nối qua cáp USB tới %s (%s:%d)", device.device_id[:8], targets[0], port)
+        self._apply(self._links.hint(device.device_id, targets, port, self._now()))
 
 
 async def _readvertise(self: Node) -> None:

@@ -346,11 +346,12 @@ def _forget_transfer(self: TransferManager, key: TransferKey) -> None:
 
 def _ask_user(self: TransferManager, a: AskUser) -> None:
     key = TransferKey(a.device_id, Direction.RECEIVE, a.transfer_id)
-    device = self._store.get(a.device_id)
-    # Chính sách đọc đúng lúc này; chỉ `False` mới là "Luôn nhận" (lỗi → hỏi).
-    auto = (self._auto_accept or not self._asks(a.device_id)) and not self._closing
+    is_quick = self.is_quick_peer(a.device_id)
+    device = None if is_quick else self._store.get(a.device_id)
+    # Nhận tạm thời: luôn hỏi người dùng xác nhận, tuyệt đối không tự động nhận.
+    auto = False if is_quick else ((self._auto_accept or not self._asks(a.device_id)) and not self._closing)
     total = sum(entry.size for entry in a.offer.files)
-    name = None if device is None else device.name
+    name = self._quick_peer_names.get(a.device_id) if is_quick else (None if device is None else device.name)
     self._emit(OfferReceived(key, name, a.offer.files, a.names, total, auto))
     if auto:
         self._loop.call_soon(self._auto_decide, a.device_id, a.transfer_id)

@@ -223,7 +223,7 @@ class _Run:
 
 
 def _check_addresses(addresses: object) -> list[str]:
-    """1–16 IPv4 dạng chấm viết chuẩn, không phải 0.0.0.0, multicast hay broadcast."""
+    """1–16 địa chỉ IPv4 hoặc IPv6 cục bộ viết chuẩn, không phải 0.0.0.0, multicast hay broadcast."""
     if isinstance(addresses, str | bytes) or not isinstance(addresses, Sequence):
         raise ValueError("addresses phải là một dãy địa chỉ, không phải một chuỗi")
     items = list(addresses)
@@ -231,15 +231,27 @@ def _check_addresses(addresses: object) -> list[str]:
         raise ValueError(f"addresses phải có 1–{_MAX_ADDRESSES} địa chỉ")
     for value in items:
         if not isinstance(value, str):
-            raise ValueError("địa chỉ phải là chuỗi IPv4 dạng chấm")
+            raise ValueError("địa chỉ phải là chuỗi IPv4 hoặc IPv6 cục bộ")
+        if "%" in value:
+            ip_part, scope = value.split("%", 1)
+            if not scope:
+                raise ValueError(f"địa chỉ IPv6 có scope rỗng: {value!r}")
+        else:
+            ip_part, scope = value, ""
         try:
-            ip = ipaddress.IPv4Address(value)
+            ip = ipaddress.ip_address(ip_part)
         except ValueError as e:
-            raise ValueError(f"địa chỉ phải là IPv4 dạng chấm: {value!r}") from e
-        if str(ip) != value:
-            raise ValueError(f"địa chỉ phải là IPv4 dạng chấm: {value!r}")
-        if ip.is_unspecified or ip.is_multicast or ip == _BROADCAST:
-            raise ValueError(f"{value} không phải địa chỉ của một máy")
+            raise ValueError(f"địa chỉ phải là IPv4 hoặc IPv6 cục bộ: {value!r}") from e
+        if str(ip) != ip_part:
+            raise ValueError(f"địa chỉ phải viết ở dạng chuẩn: {value!r}")
+        if isinstance(ip, ipaddress.IPv4Address):
+            if scope or ip.is_unspecified or ip.is_multicast or ip == _BROADCAST:
+                raise ValueError(f"{value} không phải địa chỉ của một máy")
+        else:
+            if ip.ipv4_mapped is not None or ip.is_unspecified or ip.is_multicast:
+                raise ValueError(f"{value} không phải địa chỉ IPv6 hợp lệ của một máy")
+            if scope and not ip.is_link_local:
+                raise ValueError(f"scope id chỉ hợp lệ với IPv6 link-local: {value!r}")
     return items
 
 

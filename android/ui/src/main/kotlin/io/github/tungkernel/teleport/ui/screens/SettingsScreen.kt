@@ -181,6 +181,7 @@ private data class SettingsActions(
     val onRequestClearAllHistory: () -> Unit,
     val onOpenReceipts: () -> Unit,
     val onExportLogs: () -> Unit,
+    val onOpenIssues: () -> Unit,
     val onOpenBatterySettings: () -> Unit,
     val onCopiedValue: (String) -> Unit,
 )
@@ -224,6 +225,7 @@ fun SettingsScreen(
     onVerifySavedReceipt: (File) -> ReceiptVerification? = { null },
     onVerifyExternalReceipt: (Uri) -> ReceiptVerification? = { null },
     onExportDiagnosticLog: (Uri) -> Unit = {},
+    onOpenIssues: () -> Unit = {},
     onOpenBatterySettings: () -> Unit,
     onCopiedValue: (String) -> Unit,
 ) {
@@ -247,7 +249,7 @@ fun SettingsScreen(
             onDiscardPendingReceives, { folderLauncher.launch(null) }, { onSelectFolderUri(null) }, onSelectTheme,
             onSelectAccent, onSelectLanguage, onOpenPeerInfo, { unpairTarget = it }, { confirmClearHistory = true },
             { showReceiptsSheet = true }, { logLauncher.launch("zcl-teleport-diagnostics.txt") },
-            onOpenBatterySettings, onCopiedValue,
+            onOpenIssues, onOpenBatterySettings, onCopiedValue,
         )
 
     Column(modifier = modifier.background(Teleport.tokens.surface).imePadding()) {
@@ -817,6 +819,19 @@ private fun LazyListScope.advancedDiagnosticsItems(
     }
     item {
         SettingRow(
+            title = copy.issuesTitle,
+            description = copy.issuesHint,
+            below = {
+                SecondaryButton(
+                    text = copy.issuesOpenLabel,
+                    icon = R.drawable.ic_globe,
+                    onClick = actions.onOpenIssues,
+                )
+            },
+        )
+    }
+    item {
+        SettingRow(
             title = copy.batteryOptimizationLabel,
             description = copy.batteryOptimizationHint,
             below = {
@@ -830,6 +845,10 @@ private fun LazyListScope.advancedDiagnosticsItems(
     }
     item { LocalEndpointsSettingRow(data.localEndpoints, copy, actions.onCopiedValue) }
     item { IdentitySettingRow(data.shortFingerprint, copy, actions.onCopiedValue) }
+    advancedAppInfoItems(copy)
+}
+
+private fun LazyListScope.advancedAppInfoItems(copy: UiCopy) {
     item {
         SettingRow(
             title = copy.appVersionLabel,

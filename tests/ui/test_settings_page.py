@@ -1317,6 +1317,16 @@ def test_notices_button_only_when_file_exists(qtbot, monkeypatch, tmp_path, exis
         assert Path(target) == tmp_path / "THIRD-PARTY-NOTICES.txt"
 
 
+def test_issues_button_emits_open_issues_requested(ui):
+    page = ui.page
+    open_section(page, "ADVANCED")
+    assert page.issues_button.isVisibleTo(page)
+    hits: list[bool] = []
+    page.open_issues_requested.connect(lambda: hits.append(True))
+    page.issues_button.click()
+    assert hits == [True]
+
+
 # =================================================================================================
 # Bàn phím, ngôn ngữ, thông báo, cỡ
 # =================================================================================================

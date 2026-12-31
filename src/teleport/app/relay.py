@@ -8,9 +8,12 @@ thông qua [RelayForwarder] trong RAM ở nút trung gian, bảo đảm nút tru
 from __future__ import annotations
 
 import asyncio
+import base64
+import contextlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from teleport.core.messages import RelayFrame
 from teleport.core.relay import (
     DEFAULT_MAX_HOPS,
     MAX_PENDING_BYTES_TOTAL,
@@ -19,10 +22,43 @@ from teleport.core.relay import (
     RelayEnvelope,
     RelayError,
     RelayForwarder,
+    RelayRouter,
     derive_e2e_relay_key,
     open_relay_envelope,
     seal_relay_envelope,
 )
+
+
+def envelope_to_frame(envelope: RelayEnvelope) -> RelayFrame:
+    """Đổi `RelayEnvelope` sang bản tin điều khiển `RelayFrame` trên dây."""
+    return RelayFrame(
+        route_id=envelope.route_id,
+        src_device_id=envelope.src_device_id,
+        dst_device_id=envelope.dst_device_id,
+        hop_limit=envelope.hop_limit,
+        seq=envelope.seq,
+        nonce_b64=base64.b64encode(envelope.nonce).decode("ascii"),
+        ciphertext_b64=base64.b64encode(envelope.ciphertext).decode("ascii"),
+    )
+
+
+def frame_to_envelope(frame: RelayFrame) -> RelayEnvelope:
+    """Đổi `RelayFrame` nhận từ dây sang `RelayEnvelope`."""
+    try:
+        nonce = base64.b64decode(frame.nonce_b64.encode("ascii"), validate=True)
+        ciphertext = base64.b64decode(frame.ciphertext_b64.encode("ascii"), validate=True)
+    except Exception as e:
+        raise RelayError("Khung relay chứa base64 không hợp lệ") from e
+    return RelayEnvelope(
+        route_id=frame.route_id,
+        src_device_id=frame.src_device_id,
+        dst_device_id=frame.dst_device_id,
+        hop_limit=frame.hop_limit,
+        seq=frame.seq,
+        nonce=nonce,
+        ciphertext=ciphertext,
+    )
+
 
 DeliveryCallback = Callable[[RelayEnvelope], Awaitable[None]]
 
@@ -136,6 +172,17 @@ class LanRelayBroker:
     def buffered_bytes(self) -> int:
         return self._forwarder.buffered_bytes
 
+    def set_trusted_device_ids(self, trusted_device_ids: set[str]) -> None:
+        """Cập nhật tập thiết bị tin cậy đồng bộ; gỡ sink của thiết bị không còn tin cậy."""
+        self._trusted = set(trusted_device_ids)
+        for did in list(self._sinks):
+            if did not in self._trusted:
+                self._sinks.pop(did, None)
+
+    def reachable_peers(self) -> tuple[str, ...]:
+        """Danh sách thiết bị tin cậy đang có kênh kết nối trực tiếp tới nút trung gian này."""
+        return tuple(sorted(did for did in self._sinks if did in self._trusted))
+
     def register_peer_sink(self, device_id: str, callback: DeliveryCallback) -> None:
         """Đăng ký kênh giao khung tới một thiết bị tin cậy đang kết nối."""
         if device_id not in self._trusted:
@@ -173,3 +220,181 @@ class LanRelayBroker:
             await sink(pending)
             delivered += 1
         return delivered
+
+
+SendControlFn = Callable[[str, object], Awaitable[None]]
+RelayPayloadCallback = Callable[[str, str, bytes], None]
+
+
+class RelayService:
+    """Điều phối truyền tiếp nhiều chặng E2E (`protocol = 2`) gắn vào `Node`.
+
+    Kết hợp `RelayPeerEndpoint` (mã hóa/giải mã đầu cuối), `LanRelayBroker` (chuyển tiếp
+    chạy RAM không chạm đĩa khi `allow_relay=True`) và `RelayRouter` (chọn chặng trung gian).
+    """
+
+    def __init__(
+        self,
+        *,
+        self_device_id: str,
+        self_fingerprint_hex: str,
+        get_peer_fingerprint: Callable[[str], str | None],
+        get_trusted_ids: Callable[[], set[str]],
+        send_control: SendControlFn,
+        allow_relay: bool = False,
+        on_payload: RelayPayloadCallback | None = None,
+    ) -> None:
+        self._self_id = self_device_id
+        self._get_peer_fp = get_peer_fingerprint
+        self._get_trusted_ids = get_trusted_ids
+        self._send_control = send_control
+        self._allow_relay = bool(allow_relay)
+        self._on_payload = on_payload
+        self._endpoint = RelayPeerEndpoint(
+            device_id=self_device_id,
+            fingerprint_hex=self_fingerprint_hex,
+        )
+        self._router = RelayRouter(self_device_id)
+        self._broker = LanRelayBroker(
+            self_device_id=self_device_id,
+            trusted_device_ids=get_trusted_ids(),
+        )
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    @property
+    def allow_relay(self) -> bool:
+        return self._allow_relay
+
+    def set_allow_relay(self, enabled: bool) -> None:
+        self._allow_relay = bool(enabled)
+        self._spawn(self._broadcast_relay_peers())
+
+    def sync_trusted(self) -> None:
+        self._broker.set_trusted_device_ids(self._get_trusted_ids())
+
+    def reachable_indirect_peers(self) -> frozenset[str]:
+        return self._router.reachable_indirect_peers()
+
+    def next_hop(self, dst_device_id: str) -> str | None:
+        return self._router.next_hop(dst_device_id)
+
+    def _spawn(self, coro: Awaitable[None]) -> None:
+        task: asyncio.Task[None] = asyncio.create_task(coro)  # type: ignore[arg-type]
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def on_peer_connected(self, device_id: str) -> None:
+        self.sync_trusted()
+        if device_id in self._get_trusted_ids():
+
+            async def _sink(env: RelayEnvelope, target: str = device_id) -> None:
+                await self._send_control(target, envelope_to_frame(env))
+
+            self._broker.register_peer_sink(device_id, _sink)
+            if self._allow_relay:
+                self._spawn(self._broadcast_relay_peers())
+
+    def on_peer_disconnected(self, device_id: str) -> None:
+        self._broker.unregister_peer_sink(device_id)
+        self._router.remove_relay(device_id)
+        if self._allow_relay:
+            self._spawn(self._broadcast_relay_peers())
+
+    async def _broadcast_relay_peers(self) -> None:
+        from teleport.core.messages import RelayPeers
+
+        peers = self._broker.reachable_peers() if self._allow_relay else ()
+        for target in self._broker.reachable_peers():
+            others = tuple(p for p in peers if p != target)
+            with contextlib.suppress(Exception):
+                await self._send_control(target, RelayPeers(peers=others))
+
+    def on_message(self, from_device_id: str, msg: object) -> None:
+        from teleport.core.messages import RelayFrame, RelayPeers, RelayStatus
+
+        if isinstance(msg, RelayPeers):
+            self._router.update_relay_peers(from_device_id, msg.peers)
+            return
+        if isinstance(msg, RelayStatus):
+            return
+        if not isinstance(msg, RelayFrame):
+            return
+        try:
+            env = frame_to_envelope(msg)
+        except RelayError:
+            return
+        if env.dst_device_id == self._self_id:
+            src_fp = self._get_peer_fp(env.src_device_id)
+            if src_fp is None:
+                return
+            try:
+                plaintext = self._endpoint.unpack_envelope(env, src_fingerprint_hex=src_fp)
+            except RelayError:
+                return
+            if self._on_payload is not None:
+                self._on_payload(env.src_device_id, env.route_id, plaintext)
+            return
+        if not self._allow_relay:
+            self._spawn(
+                self._send_control(
+                    from_device_id,
+                    RelayStatus(route_id=env.route_id, seq=env.seq, code="relay_disabled"),
+                )
+            )
+            return
+        self._spawn(self._forward_frame(from_device_id, env))
+
+    async def _forward_frame(self, from_device_id: str, env: RelayEnvelope) -> None:
+        from teleport.core.messages import RelayStatus
+        from teleport.core.relay import RelayBufferFullError
+
+        self.sync_trusted()
+        try:
+            delivered = await self._broker.handle_incoming(env)
+            if not delivered:
+                await self._send_control(
+                    from_device_id,
+                    RelayStatus(route_id=env.route_id, seq=env.seq, code="route_unreachable"),
+                )
+        except RelayBufferFullError:
+            await self._send_control(
+                from_device_id,
+                RelayStatus(route_id=env.route_id, seq=env.seq, code="buffer_full"),
+            )
+        except RelayError:
+            await self._send_control(
+                from_device_id,
+                RelayStatus(route_id=env.route_id, seq=env.seq, code="hop_limit_exceeded"),
+            )
+
+    async def send_payload(
+        self,
+        dst_device_id: str,
+        route_id: str,
+        data: bytes,
+        *,
+        via_relay: str | None = None,
+    ) -> int:
+        """Mã hóa đầu-cuối `data` và gửi tới `dst_device_id` qua nút trung gian tin cậy."""
+        dst_fp = self._get_peer_fp(dst_device_id)
+        if dst_fp is None:
+            raise RelayError("Thiết bị đích chưa nằm trong danh sách tin cậy")
+        hop = via_relay or self._router.next_hop(dst_device_id)
+        if hop is None:
+            raise RelayError("Không tìm thấy nút trung gian kết nối tới thiết bị đích")
+        envelopes = self._endpoint.pack_chunks(
+            route_id=route_id,
+            dst_device_id=dst_device_id,
+            dst_fingerprint_hex=dst_fp,
+            data=data,
+        )
+        for env in envelopes:
+            await self._send_control(hop, envelope_to_frame(env))
+        return len(envelopes)
+
+    async def close(self) -> None:
+        for task in list(self._tasks):
+            task.cancel()
+        if self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)
+        self._tasks.clear()

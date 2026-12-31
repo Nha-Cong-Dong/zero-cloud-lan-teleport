@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from teleport.core.links import format_host_port
 from teleport.core.qr import (
     encode_qr,
     encode_wifi_qr,
@@ -204,7 +205,7 @@ class WebGuestManager:
 
         # Chọn địa chỉ IP mạng nội bộ tốt nhất
         local_ip = self._select_local_ip(preferred_ip)
-        short_url = f"http://{local_ip}:{bound_port}"
+        short_url = f"http://{format_host_port(local_ip, bound_port)}"
         url = f"{short_url}/?token={token}"
 
         qr_matrix = encode_qr(url, level="L")
@@ -312,9 +313,9 @@ class WebGuestManager:
         """Đổi địa chỉ IP hiển thị trên URL và mã QR mà không cần khởi động lại máy chủ HTTP."""
         if self._server is None or self._session_info is None:
             raise RuntimeError("Phiên chế độ khách chưa được khởi động")
-        canonical = str(ipaddress.IPv4Address(ip.strip()))
+        canonical = str(ipaddress.ip_address(ip.strip()))
         cur = self._session_info
-        short_url = f"http://{canonical}:{cur.port}"
+        short_url = f"http://{format_host_port(canonical, cur.port)}"
         url = f"{short_url}/?token={cur.token}"
         qr_matrix = encode_qr(url, level="L")
         qr_ascii = render_ascii(qr_matrix, border=2)

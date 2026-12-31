@@ -19,6 +19,7 @@ from teleport.app import clipboard as app_clipboard
 from teleport.app import pairing as app_pairing
 from teleport.app import transfers as app_transfers
 from teleport.app.devices import DeviceView
+from teleport.core.diagnostics import NetworkDiagnosis
 from teleport.core.discovery import PROBE_INTERVAL, RESOLVE_TIMEOUT
 from teleport.core.links import ConnectResult
 from teleport.core.messages import validate_device_name, validate_os
@@ -137,23 +138,26 @@ class ReceiveDirUnavailable(Exception):
 
 
 def _check_ipv4_list(name: str, value: object) -> tuple[str, ...] | None:
-    """None, hoặc dãy (không phải chuỗi) 1–16 IPv4 dạng chấm viết chuẩn."""
+    """None, hoặc dãy (không phải chuỗi) 1–16 địa chỉ IPv4/IPv6 viết chuẩn."""
     if value is None:
         return None
     if isinstance(value, str | bytes) or not isinstance(value, Iterable):
-        raise ValueError(f"{name} phải là một dãy địa chỉ IPv4, không phải một chuỗi")
+        raise ValueError(f"{name} phải là một dãy địa chỉ IP, không phải một chuỗi")
     items = tuple(value)
     if not 1 <= len(items) <= _MAX_INTERFACES:
         raise ValueError(f"{name} phải có 1–{_MAX_INTERFACES} địa chỉ")
     for item in items:
         if not isinstance(item, str):
-            raise ValueError(f"{name}: địa chỉ phải là chuỗi IPv4 dạng chấm")
+            raise ValueError(f"{name}: địa chỉ phải là chuỗi IPv4 hoặc IPv6")
+        ip_part = item.split("%", 1)[0]
         try:
-            canonical = str(ipaddress.IPv4Address(item))
+            addr = ipaddress.ip_address(ip_part)
         except ValueError as e:
-            raise ValueError(f"{name}: địa chỉ phải là IPv4 dạng chấm: {item!r}") from e
-        if canonical != item:
-            raise ValueError(f"{name}: địa chỉ phải là IPv4 dạng chấm: {item!r}")
+            raise ValueError(f"{name}: địa chỉ phải là IPv4 hoặc IPv6 viết chuẩn: {item!r}") from e
+        if str(addr) != ip_part:
+            raise ValueError(f"{name}: địa chỉ phải là IPv4 hoặc IPv6 viết chuẩn: {item!r}")
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            raise ValueError(f"{name}: không dùng IPv4-mapped IPv6: {item!r}")
     return items
 
 
@@ -232,6 +236,7 @@ class ConnectFailed:
     port: int | None = None
     actual_device_id: str | None = None
     actual_name: str | None = None
+    diagnosis: NetworkDiagnosis = NetworkDiagnosis.NONE
 
 
 @dataclass(frozen=True, slots=True)

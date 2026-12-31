@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import MISSING, dataclass, field, fields
 from enum import StrEnum
 from typing import Any, ClassVar
@@ -37,12 +38,56 @@ from teleport.core.blocks import BLOCK_SIZE, DIGEST_SIZE, MAX_BLOCKS, MAX_FILE_S
 from teleport.core.pairing_code import PROOF_SIGNATURE_SIZE
 
 PROTOCOL_VERSION = 1
+PROTOCOL_VERSION_V2 = 2
+SUPPORTED_PROTOCOLS = (PROTOCOL_VERSION, PROTOCOL_VERSION_V2)
+
+CAPABILITY_STEALTH_V2 = "stealth-v2"
+CAPABILITY_RELAY_V2 = "relay-v2"
+CAPABILITY_FOLDER_SYNC_V1 = "folder-sync-v1"
+
+MAX_RELAY_PEERS = 64
+MAX_RELAY_ROUTE_ID_LEN = 64
+MAX_RELAY_HOPS = 8
+MAX_RELAY_CIPHERTEXT_B64_LEN = 360_000  # ~256 KiB payload + tag mã hóa base64
+RELAY_STATUS_CODES = frozenset(
+    {"ok", "route_unreachable", "hop_limit_exceeded", "buffer_full", "relay_disabled"}
+)
+
+
+def negotiate_protocol(
+    local_supported: Sequence[int],
+    peer_protocol: int,
+    peer_capabilities: Sequence[str] = (),
+) -> int:
+    """Đàm phán phiên bản giao thức hiệu dụng với peer (0 = không tương thích).
+
+    - Hai máy cùng hỗ trợ `2` và peer gửi `protocol=2` → `2`.
+    - Peer gửi `protocol=1` (tương thích ngược Android/Desktop v1) nhưng mang capability
+      `relay-v2` hoặc `stealth-v2` khi máy này hỗ trợ `2` → trả `2` (nâng cấp tính năng
+      mềm trên đường dây v1).
+    - Peer gửi `protocol=1` thuần → `1`.
+    - Peer gửi phiên bản không có trong `local_supported` → `0`.
+    """
+    if type(peer_protocol) is not int or peer_protocol < 1:
+        return 0
+    if peer_protocol not in local_supported:
+        return 0
+    if peer_protocol == PROTOCOL_VERSION_V2:
+        return PROTOCOL_VERSION_V2
+    if PROTOCOL_VERSION_V2 in local_supported and (
+        CAPABILITY_RELAY_V2 in peer_capabilities or CAPABILITY_STEALTH_V2 in peer_capabilities
+    ):
+        return PROTOCOL_VERSION_V2
+    return peer_protocol
+
+
 CAP_SWARM_V1 = "swarm-v1"
 CAP_PAUSE_V1 = "pause-v1"
 CAP_STREAM_V1 = "stream-v1"
 CAP_MULTI_STREAM_V1 = "multi-stream-v1"
 CAP_SELECTIVE_V1 = "selective-v1"
 CAP_ZSTD_V1 = "zstd-v1"
+CAP_QUICK_RECV_V1 = "quick-recv-v1"
 MAX_DATA_STREAMS = 4
 MAX_CAPABILITIES = 16
 MAX_CAPABILITY_LEN = 32
@@ -444,6 +489,51 @@ class ControlOpen:
     """Client mở đầu kết nối điều khiển (protocol.md mục 2.1). Không có trường."""
 
     TYPE: ClassVar[str] = "control_open"
+
+
+@dataclass(frozen=True, slots=True)
+class QuickOpen:
+    """Client chưa ghép đôi mở đầu phiên gửi tạm thời (`quick-recv-v1`). Không có trường."""
+
+    TYPE: ClassVar[str] = "quick_open"
+
+
+@dataclass(frozen=True, slots=True)
+class QuickReady:
+    """Server xác nhận mở phiên nhận tạm thời và cấp mã phiên cho kênh dữ liệu (`quick-recv-v1`).
+
+    `session_token` là 64 ký tự hex thường (32 byte bí mật), không hiện trong `repr` (N9).
+    """
+
+    TYPE: ClassVar[str] = "quick_ready"
+
+    session_token: str = field(repr=False)
+    expires_in: int
+
+    def __post_init__(self) -> None:
+        _validate_hex32(self.session_token, "session_token")
+        _validate_int(self.expires_in, "expires_in", 1, 3600)
+
+
+@dataclass(frozen=True, slots=True)
+class QuickDataOpen:
+    """Client mở đầu kết nối dữ liệu trong phiên gửi tạm thời (`quick-recv-v1`).
+
+    `session_token` phải khớp mã server cấp trong `quick_ready`, không hiện trong `repr` (N9).
+    """
+
+    TYPE: ClassVar[str] = "quick_data_open"
+
+    transfer_id: str
+    file_index: int
+    resume_seq: int
+    session_token: str = field(repr=False)
+
+    def __post_init__(self) -> None:
+        _validate_transfer_id(self.transfer_id)
+        _validate_file_index(self.file_index)
+        _validate_int(self.resume_seq, "resume_seq", 1, MAX_SAFE_INTEGER)
+        _validate_hex32(self.session_token, "session_token")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1206,6 +1296,198 @@ class TransferResume:
         object.__setattr__(self, "transfer_id", validate_transfer_id(self.transfer_id))
 
 
+@dataclass(frozen=True, slots=True)
+class RelayPeers:
+    """Nút trung gian báo danh sách `device_id` tin cậy đang nối trực tiếp (protocol = 2)."""
+
+    TYPE: ClassVar[str] = "relay_peers"
+
+    peers: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if isinstance(self.peers, str | bytes) or not isinstance(self.peers, Sequence):
+            raise MessageError("peers phải là danh sách device_id")
+        if len(self.peers) > MAX_RELAY_PEERS:
+            raise MessageError(f"peers tối đa {MAX_RELAY_PEERS} thiết bị")
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for item in self.peers:
+            did = validate_device_id(item)
+            if did not in seen:
+                seen.add(did)
+                cleaned.append(did)
+        object.__setattr__(self, "peers", tuple(cleaned))
+
+
+@dataclass(frozen=True, slots=True)
+class RelayFrame:
+    """Khung truyền tiếp nhiều chặng mang `RelayEnvelope` mã hóa AEAD đầu-cuối (protocol = 2)."""
+
+    TYPE: ClassVar[str] = "relay_frame"
+
+    route_id: str
+    src_device_id: str
+    dst_device_id: str
+    hop_limit: int
+    seq: int
+    nonce_b64: str
+    ciphertext_b64: str
+
+    def __post_init__(self) -> None:
+        _validate_text(self.route_id, "route_id", MAX_RELAY_ROUTE_ID_LEN)
+        validate_device_id(self.src_device_id)
+        validate_device_id(self.dst_device_id)
+        if self.src_device_id == self.dst_device_id:
+            raise MessageError("src_device_id không được trùng dst_device_id")
+        if type(self.hop_limit) is not int or not 1 <= self.hop_limit <= MAX_RELAY_HOPS:
+            raise MessageError(f"hop_limit phải là số nguyên 1–{MAX_RELAY_HOPS}")
+        if type(self.seq) is not int or self.seq < 0 or self.seq > MAX_SAFE_INTEGER:
+            raise MessageError("seq phải là số nguyên không âm")
+        if not isinstance(self.nonce_b64, str) or not 1 <= len(self.nonce_b64) <= 32:
+            raise MessageError("nonce_b64 không hợp lệ")
+        if (
+            not isinstance(self.ciphertext_b64, str)
+            or not 1 <= len(self.ciphertext_b64) <= MAX_RELAY_CIPHERTEXT_B64_LEN
+        ):
+            raise MessageError("ciphertext_b64 không hợp lệ")
+
+
+@dataclass(frozen=True, slots=True)
+class RelayStatus:
+    """Phản hồi trạng thái định tuyến truyền tiếp từ nút trung gian hoặc đích."""
+
+    TYPE: ClassVar[str] = "relay_status"
+
+    route_id: str
+    seq: int
+    code: str
+    detail: str | None = None
+
+    def __post_init__(self) -> None:
+        _validate_text(self.route_id, "route_id", MAX_RELAY_ROUTE_ID_LEN)
+        if type(self.seq) is not int or self.seq < 0 or self.seq > MAX_SAFE_INTEGER:
+            raise MessageError("seq phải là số nguyên không âm")
+        if not isinstance(self.code, str) or self.code not in RELAY_STATUS_CODES:
+            raise MessageError(f"code không hợp lệ: {self.code!r}")
+        if self.detail is not None:
+            _validate_text(self.detail, "detail", 256)
+
+
+MAX_SYNC_RULE_ID_LEN = 32
+MAX_SYNC_MANIFEST_CHUNK_ENTRIES = 500
+MAX_SYNC_PULL_PATHS = 500
+MAX_SYNC_CHUNK_B64_LEN = 200_000  # ~128 KiB mảnh tệp mã hóa base64
+
+
+@dataclass(frozen=True, slots=True)
+class SyncManifestReq:
+    """Yêu cầu peer gửi manifest hiện tại của cặp đồng bộ `rule_id` (`folder-sync-v1`)."""
+
+    TYPE: ClassVar[str] = "sync_manifest_req"
+
+    rule_id: str
+
+    def __post_init__(self) -> None:
+        _validate_text(self.rule_id, "rule_id", MAX_SYNC_RULE_ID_LEN)
+
+
+@dataclass(frozen=True, slots=True)
+class SyncManifestRes:
+    """Phản hồi một mảnh manifest của cặp đồng bộ `rule_id`."""
+
+    TYPE: ClassVar[str] = "sync_manifest_res"
+
+    rule_id: str
+    seq: int
+    total: int
+    entries: tuple[dict[str, Any], ...] = ()
+
+    def __post_init__(self) -> None:
+        _validate_text(self.rule_id, "rule_id", MAX_SYNC_RULE_ID_LEN)
+        if type(self.seq) is not int or self.seq < 0:
+            raise MessageError("seq phải là số nguyên không âm")
+        if type(self.total) is not int or self.total < 1 or self.seq >= self.total:
+            raise MessageError("total phải ≥ 1 và seq < total")
+        if isinstance(self.entries, str | bytes) or not isinstance(self.entries, Sequence):
+            raise MessageError("entries phải là danh sách dict")
+        if len(self.entries) > MAX_SYNC_MANIFEST_CHUNK_ENTRIES:
+            raise MessageError(f"mỗi mảnh tối đa {MAX_SYNC_MANIFEST_CHUNK_ENTRIES} mục")
+        cleaned: list[dict[str, Any]] = []
+        for item in self.entries:
+            if not isinstance(item, dict):
+                raise MessageError("mỗi mục trong entries phải là dict")
+            cleaned.append(dict(item))
+        object.__setattr__(self, "entries", tuple(cleaned))
+
+
+@dataclass(frozen=True, slots=True)
+class SyncPullReq:
+    """Yêu cầu peer đẩy danh sách tệp tương đối thuộc cặp đồng bộ `rule_id`."""
+
+    TYPE: ClassVar[str] = "sync_pull_req"
+
+    rule_id: str
+    rel_paths: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _validate_text(self.rule_id, "rule_id", MAX_SYNC_RULE_ID_LEN)
+        if isinstance(self.rel_paths, str | bytes) or not isinstance(self.rel_paths, Sequence):
+            raise MessageError("rel_paths phải là danh sách đường dẫn")
+        if not 1 <= len(self.rel_paths) <= MAX_SYNC_PULL_PATHS:
+            raise MessageError(f"rel_paths phải có 1–{MAX_SYNC_PULL_PATHS} đường dẫn")
+        cleaned: list[str] = []
+        for p in self.rel_paths:
+            _validate_text(p, "rel_path", 1024)
+            cleaned.append(p)
+        object.__setattr__(self, "rel_paths", tuple(cleaned))
+
+
+@dataclass(frozen=True, slots=True)
+class SyncDeleteReq:
+    """Yêu cầu peer xóa tệp `rel_path` (chỉ áp dụng khi peer bật `sync_deletes` và khớp SHA-256)."""
+
+    TYPE: ClassVar[str] = "sync_delete_req"
+
+    rule_id: str
+    rel_path: str
+    expected_sha256: str
+
+    def __post_init__(self) -> None:
+        _validate_text(self.rule_id, "rule_id", MAX_SYNC_RULE_ID_LEN)
+        _validate_text(self.rel_path, "rel_path", 1024)
+        if not isinstance(self.expected_sha256, str) or len(self.expected_sha256) != 64:
+            raise MessageError("expected_sha256 phải là 64 ký tự hex")
+
+
+@dataclass(frozen=True, slots=True)
+class SyncFileChunk:
+    """Một mảnh dữ liệu tệp thuộc cặp đồng bộ `rule_id` (ghi nguyên tử ở phía nhận)."""
+
+    TYPE: ClassVar[str] = "sync_file_chunk"
+
+    rule_id: str
+    rel_path: str
+    seq: int
+    total: int
+    sha256: str
+    mtime_ns: int
+    data_b64: str
+
+    def __post_init__(self) -> None:
+        _validate_text(self.rule_id, "rule_id", MAX_SYNC_RULE_ID_LEN)
+        _validate_text(self.rel_path, "rel_path", 1024)
+        if type(self.seq) is not int or self.seq < 0:
+            raise MessageError("seq phải là số nguyên không âm")
+        if type(self.total) is not int or self.total < 1 or self.seq >= self.total:
+            raise MessageError("total phải ≥ 1 và seq < total")
+        if not isinstance(self.sha256, str) or len(self.sha256) != 64:
+            raise MessageError("sha256 phải là 64 ký tự hex")
+        if type(self.mtime_ns) is not int or self.mtime_ns < 0:
+            raise MessageError("mtime_ns phải là số nguyên không âm")
+        if not isinstance(self.data_b64, str) or len(self.data_b64) > MAX_SYNC_CHUNK_B64_LEN:
+            raise MessageError("data_b64 vượt quá giới hạn mảnh đồng bộ")
+
+
 Message = (
     Hello
     | PairRequest
@@ -1215,6 +1497,9 @@ Message = (
     | PairConfirm
     | PairAbort
     | ControlOpen
+    | QuickOpen
+    | QuickReady
+    | QuickDataOpen
     | Ping
     | Pong
     | DataOpen
@@ -1241,6 +1526,14 @@ Message = (
     | ChatText
     | TransferPause
     | TransferResume
+    | RelayPeers
+    | RelayFrame
+    | RelayStatus
+    | SyncManifestReq
+    | SyncManifestRes
+    | SyncPullReq
+    | SyncDeleteReq
+    | SyncFileChunk
 )
 
 _MESSAGE_TYPES: dict[str, type[Message]] = {
@@ -1254,6 +1547,9 @@ _MESSAGE_TYPES: dict[str, type[Message]] = {
         PairConfirm,
         PairAbort,
         ControlOpen,
+        QuickOpen,
+        QuickReady,
+        QuickDataOpen,
         Ping,
         Pong,
         DataOpen,
@@ -1280,6 +1576,14 @@ _MESSAGE_TYPES: dict[str, type[Message]] = {
         ChatText,
         TransferPause,
         TransferResume,
+        RelayPeers,
+        RelayFrame,
+        RelayStatus,
+        SyncManifestReq,
+        SyncManifestRes,
+        SyncPullReq,
+        SyncDeleteReq,
+        SyncFileChunk,
     )
 }
 
@@ -1359,6 +1663,8 @@ class ConnectionKind(StrEnum):
     PAIRING = "pairing"
     CONTROL = "control"
     DATA = "data"
+    QUICK_CONTROL = "quick_control"
+    QUICK_DATA = "quick_data"
 
 
 class WrongConnectionKind(MessageError):
@@ -1397,10 +1703,39 @@ _ALLOWED_TYPES: dict[ConnectionKind, frozenset[str]] = {
             ChatText,
             TransferPause,
             TransferResume,
+            RelayPeers,
+            RelayFrame,
+            RelayStatus,
+            SyncManifestReq,
+            SyncManifestRes,
+            SyncPullReq,
+            SyncDeleteReq,
+            SyncFileChunk,
         )
     ),
-    # Sau `data_open` / `swarm_data_open` chỉ có khung khối nhị phân (protocol.md mục 4.2).
+    # Sau `data_open` / `swarm_data_open` / `quick_data_open` chỉ có khung khối nhị phân (mục 4.2).
     ConnectionKind.DATA: frozenset(),
+    # Kênh điều khiển tạm thời (`quick-recv-v1`): chỉ cho phép truyền file cốt lõi,
+    # tuyệt đối không cho phép clipboard, chat, swarm hay delta.
+    ConnectionKind.QUICK_CONTROL: frozenset(
+        cls.TYPE
+        for cls in (
+            QuickReady,
+            Ping,
+            Pong,
+            Offer,
+            OfferChunk,
+            Accept,
+            Reject,
+            Resume,
+            Complete,
+            Verified,
+            Cancel,
+            TransferPause,
+            TransferResume,
+        )
+    ),
+    ConnectionKind.QUICK_DATA: frozenset(),
 }
 
 
@@ -1421,6 +1756,10 @@ def opening_kind(msg: Message, *, has_client_cert: bool) -> ConnectionKind:
     """
     if isinstance(msg, PairRequest) and not has_client_cert:
         return ConnectionKind.PAIRING
+    if isinstance(msg, QuickOpen) and not has_client_cert:
+        return ConnectionKind.QUICK_CONTROL
+    if isinstance(msg, QuickDataOpen) and not has_client_cert:
+        return ConnectionKind.QUICK_DATA
     if isinstance(msg, ControlOpen) and has_client_cert:
         return ConnectionKind.CONTROL
     if isinstance(msg, DataOpen | DataStreamOpen | SwarmDataOpen) and has_client_cert:

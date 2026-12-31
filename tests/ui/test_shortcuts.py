@@ -1219,6 +1219,9 @@ def test_s18_tab_order_export_table_notices(with_notices, qtbot):
     settle()
     QTest.keyClick(page.export_button, Qt.Key.Key_Tab)
     settle()
+    assert QApplication.focusWidget() is page.issues_button
+    QTest.keyClick(page.issues_button, Qt.Key.Key_Tab)
+    settle()
     assert QApplication.focusWidget() is page.shortcuts_toggle_button
     QTest.keyClick(page.shortcuts_toggle_button, Qt.Key.Key_Tab)
     settle()
@@ -1239,6 +1242,9 @@ def test_s18_tab_order_export_table_notices(with_notices, qtbot):
     settle()
     assert QApplication.focusWidget() is page.shortcuts_toggle_button
     QTest.keyClick(page.shortcuts_toggle_button, Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
+    settle()
+    assert QApplication.focusWidget() is page.issues_button
+    QTest.keyClick(page.issues_button, Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
     settle()
     assert QApplication.focusWidget() is page.export_button, "S17b: Shift+Tab về export_button"
 

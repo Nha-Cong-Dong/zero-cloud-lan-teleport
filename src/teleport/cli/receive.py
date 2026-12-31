@@ -372,6 +372,20 @@ async def _receive_main(
     code = await _start_transfer_node(node, output)
     if code is not None:
         return code
+    if bool(getattr(args, "quick", False)):
+        ttl = float(getattr(args, "quick_ttl", 300))
+        one_shot = not bool(getattr(args, "quick_keep_open", False))
+        st = node.quick_receive.enable(ttl=ttl, one_shot=one_shot)
+        mode_note = "tự tắt sau 1 lượt" if st.one_shot else "giữ mở nhiều lượt"
+        output.text(
+            f"Đã bật chế độ nhận tạm thời ({int(st.remaining_s)} giây, {mode_note}). "
+            "Mọi lượt gửi tới đều yêu cầu xác nhận và không lưu vào danh sách tin cậy."
+        )
+        output.event(
+            "quick_receive_enabled",
+            remaining_s=int(st.remaining_s),
+            one_shot=st.one_shot,
+        )
     error = node.receive_dir_error
     root = node.transfers.receive_dir
     if error is not None or root is None:

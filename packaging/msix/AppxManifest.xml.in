@@ -3,8 +3,11 @@
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap desktop rescap">
+  IgnorableNamespaces="uap desktop desktop4 desktop5 com rescap">
 
   <Identity
     Name="tungkernel.ZCLTeleport"
@@ -55,7 +58,7 @@
             TaskId="TeleportStartup"
             Enabled="false"
             DisplayName="ZCL Teleport" />
-        </desktop:Extension>
+        </desktop:Extension>@SHELL_EXT_XML@@SHARE_TARGET_XML@
       </Extensions>
     </Application>
   </Applications>

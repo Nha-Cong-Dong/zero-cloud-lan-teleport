@@ -290,6 +290,10 @@ class UiCopy internal constructor(
     val exportLogsHint: String = extra.exportLogsHint
     val exportLogsSuccessNotice: String = extra.exportLogsSuccessNotice
     val exportLogsErrorNotice: String = extra.exportLogsErrorNotice
+    val issuesTitle: String = extra.issuesTitle
+    val issuesHint: String = extra.issuesHint
+    val issuesOpenLabel: String = extra.issuesOpenLabel
+    val issuesLaunchErrorTemplate: String = extra.issuesLaunchErrorTemplate
     val cameraCaptureError: String = extra.cameraCaptureError
     val cameraPermissionDeniedNotice: String = extra.cameraPermissionDeniedNotice
     val addMoreFilesLabel: String = extra.addMoreFilesLabel
@@ -588,6 +592,10 @@ internal data class UiCopyExtra(
     val exportLogsHint: String,
     val exportLogsSuccessNotice: String,
     val exportLogsErrorNotice: String,
+    val issuesTitle: String,
+    val issuesHint: String,
+    val issuesOpenLabel: String,
+    val issuesLaunchErrorTemplate: String,
     val cameraCaptureError: String,
     val cameraPermissionDeniedNotice: String,
     val addMoreFilesLabel: String,
@@ -910,6 +918,12 @@ private val VietnameseCopy =
                 exportLogsHint = "Lưu thông tin kết nối và trạng thái truyền (không gồm nội dung chat hay clipboard).",
                 exportLogsSuccessNotice = "Đã xuất log chẩn đoán.",
                 exportLogsErrorNotice = "Không ghi được file log.",
+                issuesTitle = "Góp ý và báo lỗi",
+                issuesHint =
+                    "Mở trang GitHub Issues trên trình duyệt để gửi góp ý hoặc báo lỗi " +
+                        "(có thể đính kèm file log đã xuất ở trên).",
+                issuesOpenLabel = "Mở trang báo lỗi…",
+                issuesLaunchErrorTemplate = "Không mở được trình duyệt. Hãy truy cập thủ công: %s",
                 cameraCaptureError = "Không mở được máy ảnh để chụp ảnh.",
                 cameraPermissionDeniedNotice = "Cần cấp quyền máy ảnh để chụp ảnh.",
                 addMoreFilesLabel = "Thêm ảnh hoặc file vào lượt gửi",
@@ -1240,6 +1254,12 @@ private val EnglishCopy =
                 exportLogsHint = "Save connection and transfer diagnostics (excludes chat text and clipboard).",
                 exportLogsSuccessNotice = "Diagnostic log exported.",
                 exportLogsErrorNotice = "Could not write diagnostic log.",
+                issuesTitle = "Feedback & issues",
+                issuesHint =
+                    "Open GitHub Issues in your browser to send feedback or report a bug " +
+                        "(you can attach the exported log file above).",
+                issuesOpenLabel = "Open issues page…",
+                issuesLaunchErrorTemplate = "Couldn't open the browser. Please visit manually: %s",
                 cameraCaptureError = "Could not launch camera to take photo.",
                 cameraPermissionDeniedNotice = "Camera permission is required to take photos.",
                 addMoreFilesLabel = "Add more photos or files",

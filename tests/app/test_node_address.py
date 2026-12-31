@@ -118,8 +118,9 @@ def test_address_save_min_interval_constant():
 
 
 def test_device_view_and_connect_failed_new_fields():
-    view_fields = dataclasses.fields(DeviceView)
-    assert view_fields[-1].name == "last_address" and view_fields[-1].default is None
+    view_fields = {f.name: f for f in dataclasses.fields(DeviceView)}
+    assert view_fields["last_address"].default is None
+    assert view_fields["pinned_addresses"].default == ()
     failed_fields = {f.name: f for f in dataclasses.fields(ConnectFailed)}
     assert failed_fields["from_hint"].default is False
 
@@ -309,7 +310,7 @@ async def test_n5_connect_address_argument_errors(node_factory, trust_each_other
         with pytest.raises(MessageError):
             await A.connect_address("abc", LOCAL, B.port)
         for ip, port in [
-            ("::1", B.port),
+            ("::ffff:127.0.0.1", B.port),
             ("0.0.0.0", B.port),
             ("224.0.0.251", B.port),
             ("127.000.0.1", B.port),

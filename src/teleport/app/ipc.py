@@ -110,6 +110,33 @@ class IpcServer:
         self._active_writers: set[asyncio.StreamWriter] = set()
         self._rate_override_base: int | None = None
         self._rate_override_count: int = 0
+        self._pending_pairings: dict[int, dict[str, Any]] = {}
+        self._pairing_timer: asyncio.TimerHandle | None = None
+
+    def record_pairing_prompt(self, prompt: Any) -> None:
+        """Ghi nhận một phiên ghép đôi đang chờ xác nhận mã SAS qua IPC (cho headless daemon)."""
+        self._pending_pairings[int(prompt.session_id)] = {
+            "session_id": int(prompt.session_id),
+            "peer_device_id": str(getattr(prompt, "peer_device_id", "")),
+            "peer_name": str(getattr(prompt, "peer_name", "")),
+            "sas": str(getattr(prompt, "code", "")),
+            "incoming": bool(getattr(prompt, "incoming", True)),
+        }
+
+    def clear_pairing_prompt(self, session_id: int) -> None:
+        """Xóa phiên ghép đôi đã kết thúc khỏi hàng đợi chờ xác nhận."""
+        self._pending_pairings.pop(int(session_id), None)
+
+    def _cancel_pairing_timer(self) -> None:
+        timer, self._pairing_timer = self._pairing_timer, None
+        if timer is not None:
+            timer.cancel()
+
+    def _close_pairing_window(self) -> None:
+        self._pairing_timer = None
+        if not self._closing and self._node._running:
+            with contextlib.suppress(Exception):
+                self._node.pairing.accepting = False
 
     @property
     def port(self) -> int | None:
@@ -142,6 +169,8 @@ class IpcServer:
     async def close(self) -> None:
         """Đóng máy chủ IPC và dọn dẹp tệp cấu hình."""
         self._closing = True
+        self._cancel_pairing_timer()
+        self._pending_pairings.clear()
         server, self._server = self._server, None
         if server is not None:
             server.close()
@@ -733,6 +762,178 @@ class IpcServer:
                     {"status": "ok", "removed": watch_portal_to_dict(w_removed)},
                 )
 
+        elif cmd == "daemon_status":
+            from teleport import __version__ as _app_version
+            from teleport.net.discovery import local_ipv4_addresses
+
+            try:
+                addrs = list(await asyncio.to_thread(local_ipv4_addresses))
+            except Exception:
+                addrs = []
+            connected = sorted(self._node.connected_devices())
+            trusted = self._node.store.devices()
+            sync_pairs = getattr(self._node.settings, "sync_pairs", ())
+            await self._write_json(
+                writer,
+                {
+                    "status": "ok",
+                    "version": _app_version,
+                    "device_id": self._node.identity.device_id,
+                    "name": self._node.name,
+                    "port": self._node.port,
+                    "addresses": addrs,
+                    "connected_peers": connected,
+                    "trusted_count": len(trusted),
+                    "allow_relay": bool(getattr(self._node, "_allow_relay", False)),
+                    "pairing_accepting": bool(self._node.pairing.accepting),
+                    "pending_pairings": len(self._pending_pairings),
+                    "watch_portals_count": len(self._node.settings.watch_portals),
+                    "sync_pairs_count": len(sync_pairs),
+                },
+            )
+
+        elif cmd == "pairing_open":
+            from teleport.net.discovery import local_ipv4_addresses
+
+            raw_timeout = cmd_obj.get("timeout", 120)
+            if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, int | float):
+                await self._write_json(writer, {"error": "invalid_timeout"})
+            else:
+                timeout_s = max(10.0, min(float(raw_timeout), 300.0))
+                try:
+                    self._node.pairing.accepting = True
+                except Exception as e:
+                    await self._write_json(writer, {"error": "pairing_unavailable", "detail": str(e)})
+                else:
+                    self._cancel_pairing_timer()
+                    loop = asyncio.get_running_loop()
+                    self._pairing_timer = loop.call_later(timeout_s, self._close_pairing_window)
+                    try:
+                        addrs = list(await asyncio.to_thread(local_ipv4_addresses))
+                    except Exception:
+                        addrs = []
+                    await self._write_json(
+                        writer,
+                        {
+                            "status": "ok",
+                            "timeout": timeout_s,
+                            "port": self._node.port,
+                            "device_id": self._node.identity.device_id,
+                            "name": self._node.name,
+                            "addresses": addrs,
+                        },
+                    )
+
+        elif cmd == "pairing_close":
+            self._cancel_pairing_timer()
+            with contextlib.suppress(Exception):
+                self._node.pairing.accepting = False
+            await self._write_json(writer, {"status": "ok"})
+
+        elif cmd == "pairing_pending":
+            await self._write_json(
+                writer,
+                {
+                    "status": "ok",
+                    "accepting": bool(self._node.pairing.accepting),
+                    "sessions": list(self._pending_pairings.values()),
+                },
+            )
+
+        elif cmd == "pairing_decide":
+            raw_sid = cmd_obj.get("session_id")
+            accept = cmd_obj.get("accept")
+            if type(raw_sid) is not int or type(accept) is not bool:
+                await self._write_json(writer, {"error": "invalid_params"})
+            else:
+                ok = self._node.pairing.decide(raw_sid, accept)
+                self._pending_pairings.pop(raw_sid, None)
+                if ok:
+                    await self._write_json(
+                        writer, {"status": "ok", "session_id": raw_sid, "accepted": accept}
+                    )
+                else:
+                    await self._write_json(writer, {"error": "session_not_found"})
+
+        elif cmd == "sync_list":
+            pairs = self._node.settings.sync_pairs
+            await self._write_json(
+                writer,
+                {"status": "ok", "sync_pairs": [p.to_dict() for p in pairs]},
+            )
+
+        elif cmd == "sync_add":
+            from teleport.core.sync import MAX_SYNC_PAIRS, SyncPairRule
+
+            raw_pair = cmd_obj.get("pair")
+            if not isinstance(raw_pair, dict):
+                await self._write_json(writer, {"error": "invalid_pair"})
+            else:
+                try:
+                    pair = SyncPairRule.from_dict(raw_pair)
+                    s_cur = self._node.settings.sync_pairs
+                    if len(s_cur) >= MAX_SYNC_PAIRS:
+                        await self._write_json(writer, {"error": "limit_reached"})
+                    else:
+                        self._node.set_sync_pairs((*s_cur, pair))
+                        await self._write_json(writer, {"status": "ok", "added": pair.to_dict()})
+                except Exception as e:
+                    await self._write_json(writer, {"error": "invalid_pair", "detail": str(e)})
+
+        elif cmd == "sync_remove":
+            s_query = str(cmd_obj.get("rule_id", "")).strip()
+            s_cur = self._node.settings.sync_pairs
+            s_matches = [s for s in s_cur if s.id == s_query] or [
+                s for s in s_cur if s.id.startswith(s_query)
+            ]
+            if not s_matches:
+                await self._write_json(writer, {"error": "not_found"})
+            elif len(s_matches) > 1:
+                await self._write_json(writer, {"error": "ambiguous"})
+            else:
+                s_removed = s_matches[0]
+                self._node.set_sync_pairs(tuple(s for s in s_cur if s is not s_removed))
+                await self._write_json(writer, {"status": "ok", "removed": s_removed.to_dict()})
+
+        elif cmd == "sync_trigger":
+            rid = str(cmd_obj.get("rule_id", "")).strip()
+            if rid:
+                summary = await self._node.trigger_sync(rid)
+                await self._write_json(
+                    writer,
+                    {
+                        "status": "ok",
+                        "results": [
+                            {
+                                "rule_id": summary.rule_id,
+                                "pushed": summary.pushed,
+                                "pulled": summary.pulled,
+                                "conflicts": summary.conflicts,
+                                "deleted_local": summary.deleted_local,
+                                "deleted_remote": summary.deleted_remote,
+                                "error": summary.error,
+                            }
+                        ],
+                    },
+                )
+            else:
+                sync_results: list[dict[str, Any]] = []
+                for p in self._node.settings.sync_pairs:
+                    if p.enabled:
+                        s = await self._node.trigger_sync(p.id)
+                        sync_results.append(
+                            {
+                                "rule_id": s.rule_id,
+                                "pushed": s.pushed,
+                                "pulled": s.pulled,
+                                "conflicts": s.conflicts,
+                                "deleted_local": s.deleted_local,
+                                "deleted_remote": s.deleted_remote,
+                                "error": s.error,
+                            }
+                        )
+                await self._write_json(writer, {"status": "ok", "results": sync_results})
+
         else:
             await self._write_json(writer, {"error": "unknown_command", "command": cmd})
 
@@ -1062,6 +1263,33 @@ class IpcClient:
 
     async def watch_remove(self, portal_id: str) -> dict[str, Any]:
         return await self._call({"command": "watch_remove", "portal_id": portal_id})
+
+    async def daemon_status(self) -> dict[str, Any]:
+        return await self._call({"command": "daemon_status"})
+
+    async def pairing_open(self, timeout: float = 120.0) -> dict[str, Any]:
+        return await self._call({"command": "pairing_open", "timeout": timeout})
+
+    async def pairing_close(self) -> dict[str, Any]:
+        return await self._call({"command": "pairing_close"})
+
+    async def pairing_pending(self) -> dict[str, Any]:
+        return await self._call({"command": "pairing_pending"})
+
+    async def pairing_decide(self, session_id: int, accept: bool) -> dict[str, Any]:
+        return await self._call({"command": "pairing_decide", "session_id": session_id, "accept": accept})
+
+    async def sync_list(self) -> dict[str, Any]:
+        return await self._call({"command": "sync_list"})
+
+    async def sync_add(self, pair: dict[str, object]) -> dict[str, Any]:
+        return await self._call({"command": "sync_add", "pair": pair})
+
+    async def sync_remove(self, rule_id: str) -> dict[str, Any]:
+        return await self._call({"command": "sync_remove", "rule_id": rule_id})
+
+    async def sync_trigger(self, rule_id: str = "") -> dict[str, Any]:
+        return await self._call({"command": "sync_trigger", "rule_id": rule_id})
 
     async def send(
         self,

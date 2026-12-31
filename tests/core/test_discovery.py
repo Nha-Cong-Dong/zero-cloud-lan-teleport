@@ -609,11 +609,17 @@ def test_property_filter_addresses(items):
     result = filter_addresses(items)
     assert isinstance(result, tuple)
     assert len(result) <= 16
-    parsed = [ipaddress.IPv4Address(a) for a in result]
-    assert parsed == sorted(set(parsed))
+    parsed = [ipaddress.ip_address(a) for a in result]
+    assert parsed == sorted(
+        set(parsed), key=lambda a: (0 if isinstance(a, ipaddress.IPv4Address) else 1, int(a))
+    )
     for a in parsed:
         assert not (a.is_loopback or a.is_link_local or a.is_multicast or a.is_unspecified or a.is_reserved)
-        assert a not in ipaddress.IPv4Network("0.0.0.0/8")
+        if isinstance(a, ipaddress.IPv4Address):
+            assert a not in ipaddress.IPv4Network("0.0.0.0/8")
+        else:
+            assert a.ipv4_mapped is None
+            assert a not in ipaddress.IPv6Network("2001:db8::/32")
     assert all(type(a) is str and a in items for a in result)
 
 

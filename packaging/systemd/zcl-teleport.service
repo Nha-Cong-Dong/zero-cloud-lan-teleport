@@ -1,0 +1,31 @@
+[Unit]
+Description=ZCL Teleport — Dịch vụ truyền tệp và đồng bộ mạng nội bộ không màn hình
+Documentation=https://tungkernel.github.io/#apps/teleport
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=teleport
+Group=teleport
+Environment=TELEPORT_HOME=/var/lib/zcl-teleport
+ExecStart=/usr/local/bin/teleport daemon run --auto-accept --dir /srv/teleport --log-format plain
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+# Tăng cường bảo mật systemd
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+ReadWritePaths=/var/lib/zcl-teleport /srv/teleport
+
+[Install]
+WantedBy=multi-user.target

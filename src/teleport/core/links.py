@@ -87,6 +87,7 @@ Luật chính:
 from __future__ import annotations
 
 import ipaddress
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -314,8 +315,21 @@ def _check_port(port: object) -> int:
     return port
 
 
+_SCOPE_ID_RE = re.compile(r"[a-zA-Z0-9_.-]{1,32}")
+
+
+def _split_scope(value: str) -> tuple[str, str | None]:
+    """Tách địa chỉ và `%scope_id` (nếu có)."""
+    if "%" not in value:
+        return value, None
+    ip_part, scope = value.split("%", 1)
+    if not scope or _SCOPE_ID_RE.fullmatch(scope) is None:
+        raise ValueError("scope_id của địa chỉ IPv6 không hợp lệ")
+    return ip_part, scope
+
+
 def _check_addresses(addresses: object) -> tuple[str, ...]:
-    """1–16 IPv4 dạng chấm viết chuẩn, không phải 0.0.0.0, multicast hay broadcast; bỏ trùng."""
+    """1–16 địa chỉ IPv4/IPv6 viết chuẩn, không phải địa chỉ rỗng/multicast/broadcast; bỏ trùng."""
     if isinstance(addresses, str | bytes) or not isinstance(addresses, Sequence):
         raise ValueError("addresses phải là một dãy địa chỉ, không phải một chuỗi")
     items = list(addresses)
@@ -323,7 +337,7 @@ def _check_addresses(addresses: object) -> tuple[str, ...]:
         raise ValueError(f"addresses phải có 1–{_MAX_ADDRESSES} địa chỉ")
     for value in items:
         if not isinstance(value, str):
-            raise ValueError("địa chỉ phải là chuỗi IPv4 dạng chấm")
+            raise ValueError("địa chỉ phải là chuỗi IPv4 hoặc IPv6")
         try:
             _check_ip(value)
         except ValueError as e:
@@ -333,30 +347,46 @@ def _check_addresses(addresses: object) -> tuple[str, ...]:
 
 
 def _check_ip(value: object) -> str:
-    """Một IPv4 dạng chấm viết chuẩn, không phải 0.0.0.0, multicast hay broadcast.
+    """Một IPv4 hoặc IPv6 viết chuẩn (hỗ trợ `%scope_id` cho IPv6 link-local).
 
     Thông điệp lỗi không chứa giá trị (giá trị có thể đến từ file hay từ máy khác).
     """
     if not isinstance(value, str):
-        raise ValueError("địa chỉ phải là chuỗi IPv4 dạng chấm")
+        raise ValueError("địa chỉ phải là chuỗi IPv4 hoặc IPv6")
+    ip_part, scope = _split_scope(value)
     try:
-        ip = ipaddress.IPv4Address(value)
+        ip = ipaddress.ip_address(ip_part)
     except ValueError:
-        raise ValueError("địa chỉ phải là IPv4 dạng chấm") from None
-    if str(ip) != value:
-        raise ValueError("địa chỉ phải là IPv4 dạng chấm")
-    if ip.is_unspecified or ip.is_multicast or ip == _BROADCAST:
+        raise ValueError("địa chỉ phải là IPv4 hoặc IPv6 viết chuẩn") from None
+    if str(ip) != ip_part:
+        raise ValueError("địa chỉ phải là IPv4 hoặc IPv6 viết chuẩn")
+    if isinstance(ip, ipaddress.IPv4Address):
+        if scope is not None:
+            raise ValueError("địa chỉ IPv4 không có scope_id")
+        if ip.is_unspecified or ip.is_multicast or ip == _BROADCAST:
+            raise ValueError("địa chỉ không phải địa chỉ của một máy")
+        return str(ip)
+    # IPv6
+    if ip.ipv4_mapped is not None:
+        raise ValueError("không dùng IPv4-mapped IPv6, hãy dùng địa chỉ IPv4 chuẩn")
+    if scope is not None and not ip.is_link_local:
+        raise ValueError("scope_id chỉ hợp lệ với địa chỉ IPv6 link-local (fe80::/10)")
+    if ip.is_unspecified or ip.is_multicast:
         raise ValueError("địa chỉ không phải địa chỉ của một máy")
-    return str(ip)
+    return f"{ip}%{scope}" if scope is not None else str(ip)
+
+
+def format_host_port(ip: str, port: int) -> str:
+    """Định dạng `ip:port` cho IPv4 hoặc `[ip]:port` cho IPv6."""
+    return f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
 
 
 def check_endpoint(ip: object, port: object) -> tuple[str, int]:
     """Kiểm một địa chỉ `(ip, port)`; trả `(ip, port)`, sai → ValueError (thông điệp không chứa giá trị).
 
-    `ip`: IPv4 dạng chấm viết chuẩn (`str(IPv4Address(ip)) == ip`, nên chặn luôn khoảng trắng, số 0
-    ở đầu, chuỗi dài), không phải 0.0.0.0, multicast hay 255.255.255.255; loopback và link-local
-    được phép; không IPv6. `port`: `int` (không phải `bool`) 1–65535. Cùng luật với địa chỉ của
-    `hint` / `device_seen`, nên mọi địa chỉ lưu được đều đưa vào tracker được.
+    `ip`: IPv4 dạng chấm hoặc IPv6 viết chuẩn (`fe80::/10` có thể kèm `%scope_id`), không phải
+    0.0.0.0, `::`, multicast, 255.255.255.255 hay IPv4-mapped IPv6; loopback và link-local được phép.
+    `port`: `int` (không phải `bool`) 1–65535.
     """
     return _check_ip(ip), _check_port(port)
 
@@ -364,13 +394,17 @@ def check_endpoint(ip: object, port: object) -> tuple[str, int]:
 def is_saveable(ip: str) -> bool:
     """Địa chỉ được lưu và tự thử lại không: hợp lệ theo `check_endpoint` và không phải Internet công khai.
 
-    True cho RFC 1918, link-local, loopback, 100.64.0.0/10…; False cho địa chỉ công khai
-    (`IPv4Address.is_global`) và giá trị sai. Node không tự gọi ra Internet (mvp N9).
+    True cho IPv4 riêng/link-local/loopback/CGNAT và IPv6 ULA (`fc00::/7`), link-local
+    (`fe80::/10`), loopback (`::1`); False cho địa chỉ công khai (`is_global`) và giá trị sai.
+    Node không tự gọi ra Internet (mvp N9).
     """
     try:
-        return not ipaddress.IPv4Address(_check_ip(ip)).is_global
+        checked = _check_ip(ip)
     except ValueError:
         return False
+    ip_part, _ = _split_scope(checked)
+    addr = ipaddress.ip_address(ip_part)
+    return not addr.is_global
 
 
 class LinkTracker:

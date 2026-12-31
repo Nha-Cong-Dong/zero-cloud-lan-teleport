@@ -146,7 +146,47 @@ _WIFI_SUBSTRINGS = (
 )
 _BLUETOOTH_PREFIXES = ("bnep", "bt-")
 _BLUETOOTH_SUBSTRINGS = ("bluetooth", "bnep")
+_USB_PREFIXES = ("rndis", "usb", "ncm", "ecm")
+_USB_SUBSTRINGS = (
+    "rndis",
+    "remote ndis",
+    "usb ethernet",
+    "usb tethering",
+    "usb gigabit",
+    "apple mobile device ethernet",
+    "android",
+    "cdc_ncm",
+    "cdc_ether",
+    "tether",
+)
+_P2P_PREFIXES = ("p2p-", "direct-", "ap0", "swlan", "softap", "wlan1", "wlan2")
+_P2P_SUBSTRINGS = (
+    "wi-fi direct",
+    "wifi direct",
+    "microsoft wi-fi direct",
+)
 _ZERO_NETWORK = ipaddress.IPv4Network("0.0.0.0/8")
+
+
+class TransportKind(StrEnum):
+    """Phân loại đường truyền của card mạng nội bộ theo mức ưu tiên tốc độ và độ ổn định."""
+
+    USB = "usb"
+    WIRED = "wired"
+    P2P_WIFI = "p2p_wifi"
+    WIFI = "wifi"
+    OTHER = "other"
+
+
+_TRANSPORT_RANK: Mapping[TransportKind, int] = MappingProxyType(
+    {
+        TransportKind.USB: 0,
+        TransportKind.WIRED: 1,
+        TransportKind.P2P_WIFI: 2,
+        TransportKind.WIFI: 3,
+        TransportKind.OTHER: 4,
+    }
+)
 
 
 class DiscoveryRecordError(ValueError):
@@ -161,6 +201,7 @@ class TxtRecord:
     name: str
     os: str
     proto: int  # khác PROTOCOL_VERSION vẫn hợp lệ; so phiên bản là việc của tầng trên
+    quick_receive: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,6 +224,7 @@ class DiscoveredDevice:
     proto: int
     port: int
     addresses: tuple[str, ...]  # 1–16 IPv4 đã lọc, sắp tăng dần
+    quick_receive: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,19 +289,65 @@ def truncate_txt_name(name: str) -> str:
     return validate_device_name(result)
 
 
-def build_txt(device_id: str, name: str, os: str, *, stealth: bool = False) -> dict[str, str]:
+def build_txt(
+    device_id: str,
+    name: str,
+    os: str,
+    *,
+    stealth: bool = False,
+    quick_receive: bool = False,
+) -> dict[str, str]:
     """Bản ghi TXT để quảng bá. Tham số sai → MessageError.
 
     `stealth=True`: phát tên ẩn danh `Teleport-<device_id[:6]>` thay vì tên thực để bảo vệ riêng tư.
+    `quick_receive=True`: thêm cờ `qrecv=1` báo máy đang mở nhận tạm thời một lần.
     """
     validate_device_id(device_id)
     public_name = f"Teleport-{device_id[:6]}" if stealth else name
-    return {
+    txt = {
         "id": device_id,
         "name": truncate_txt_name(public_name),
         "os": validate_os(os),
         "proto": str(PROTOCOL_VERSION),
     }
+    if quick_receive:
+        txt["qrecv"] = "1"
+    return txt
+
+
+def build_stealth_txt(epoch: int, beacons: Sequence[str], *, proto: int = 2) -> dict[bytes, bytes]:
+    """Bản ghi TXT mDNS cho chế độ khám phá ẩn danh (`protocol = 2`): không lộ `device_id` hay tên máy."""
+    if type(epoch) is not int or epoch < 0:
+        raise ValueError("epoch phải là số nguyên không âm")
+    if type(proto) is not int or proto < 2:
+        raise ValueError("proto phải là số nguyên ≥ 2")
+    cleaned = [b.strip().lower() for b in beacons if isinstance(b, str) and len(b.strip()) == 32]
+    joined = ",".join(cleaned[:6])
+    return {
+        b"stealth": b"1",
+        b"proto": str(proto).encode("ascii"),
+        b"epoch": str(epoch).encode("ascii"),
+        b"beacons": joined.encode("ascii"),
+    }
+
+
+def parse_stealth_txt(txt: Mapping[bytes, bytes | None]) -> tuple[int, tuple[str, ...]] | None:
+    """Đọc bản ghi TXT ẩn danh; không phải bản ghi ẩn danh hợp lệ → None."""
+    if not isinstance(txt, Mapping) or txt.get(b"stealth") != b"1":
+        return None
+    raw_epoch = txt.get(b"epoch")
+    raw_beacons = txt.get(b"beacons")
+    if not isinstance(raw_epoch, bytes) or not isinstance(raw_beacons, bytes):
+        return None
+    try:
+        epoch = int(raw_epoch.decode("ascii"))
+        beacons_str = raw_beacons.decode("ascii")
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if epoch < 0:
+        return None
+    tokens = tuple(t for t in beacons_str.split(",") if len(t) == 32)
+    return epoch, tokens
 
 
 def _txt_value(txt: Mapping[bytes, bytes | None], key: bytes) -> bytes:
@@ -291,7 +379,14 @@ def parse_txt(txt: Mapping[bytes, bytes | None]) -> TxtRecord:
             raise DiscoveryRecordError(f"TXT proto phải là số nguyên 1…{MAX_SAFE_INTEGER}")
     except (UnicodeDecodeError, MessageError) as e:
         raise DiscoveryRecordError(f"TXT không hợp lệ: {e}") from e
-    return TxtRecord(device_id=device_id, name=name, os=os, proto=int(raw_proto))
+    quick_receive = txt.get(b"qrecv") == b"1"
+    return TxtRecord(
+        device_id=device_id,
+        name=name,
+        os=os,
+        proto=int(raw_proto),
+        quick_receive=quick_receive,
+    )
 
 
 # ---- Tên dịch vụ và địa chỉ ----------------------------------------------------------------
@@ -321,43 +416,71 @@ def device_id_from_service_name(name: str) -> str | None:
 
 
 def _usable_ipv4(value: object) -> ipaddress.IPv4Address | None:
-    """IPv4 dùng được để kết nối trong LAN; còn lại (kể cả không phải chuỗi) → None."""
+    """Chỉ giữ IPv4 dùng được (dùng cho xếp hạng `/24` LAN/USB)."""
+    addr = _usable_ip(value)
+    return addr if isinstance(addr, ipaddress.IPv4Address) else None
+
+
+def _usable_ip(value: object) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """IPv4 hoặc IPv6 cục bộ dùng được để kết nối trong LAN; còn lại → None.
+
+    IPv6 qua mDNS chỉ giữ địa chỉ unicast định tuyến được (ưu tiên ULA `fc00::/7` khi `lan_only=True`);
+    bỏ loopback (`::1`), link-local (`fe80::/10` không mang zone index của máy nhận), multicast,
+    unspecified, IPv4-mapped (`::ffff:0:0/96`) và dải tài liệu (`2001:db8::/32`).
+    """
     if not isinstance(value, str):
         return None
     try:
-        addr = ipaddress.IPv4Address(value)
+        addr = ipaddress.ip_address(value)
     except ValueError:
         return None
+    if isinstance(addr, ipaddress.IPv4Address):
+        if (
+            addr.is_loopback
+            or addr.is_link_local
+            or addr.is_multicast
+            or addr.is_unspecified
+            or addr.is_reserved
+            or addr in _ZERO_NETWORK
+        ):
+            return None
+        return addr
+    # IPv6
     if (
         addr.is_loopback
         or addr.is_link_local
         or addr.is_multicast
         or addr.is_unspecified
         or addr.is_reserved
-        or addr in _ZERO_NETWORK
+        or addr.ipv4_mapped is not None
+        or addr in _DOC_IPV6_NETWORK
     ):
         return None
     return addr
 
 
-def filter_addresses(addresses: Iterable[object], *, lan_only: bool = False) -> tuple[str, ...]:
-    """Giữ IPv4 dùng được, bỏ trùng, sắp tăng dần theo số, tối đa `MAX_ADDRESSES`.
+_DOC_IPV6_NETWORK = ipaddress.IPv6Network("2001:db8::/32")
 
-    Bị bỏ: phần tử không phải chuỗi, không phải IPv4 (kể cả có số 0 đứng đầu),
-    loopback, link-local, multicast, reserved (240/4, 255.255.255.255) và 0.0.0.0/8.
+
+def _address_sort_key(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> tuple[int, int]:
+    """IPv4 trước, sau đó IPv6; mỗi nhóm tăng dần theo giá trị số."""
+    return (0 if isinstance(addr, ipaddress.IPv4Address) else 1, int(addr))
+
+
+def filter_addresses(addresses: Iterable[object], *, lan_only: bool = False) -> tuple[str, ...]:
+    """Giữ IPv4 và IPv6 cục bộ dùng được, bỏ trùng, sắp IPv4 trước rồi IPv6, tối đa `MAX_ADDRESSES`.
+
     `lan_only` bỏ thêm địa chỉ Internet công khai (`is_global`) trước khi cắt còn
     `MAX_ADDRESSES`: dùng cho bản ghi nhận được, vì node không tự gọi ra Internet
     (mvp N9) mà mDNS không xác thực (protocol mục 8).
-    Chỉ xét `MAX_RAW_ADDRESSES` phần tử đầu của đầu vào; phần sau bị bỏ, để một bản
-    ghi cực lớn từ máy khác không tốn thời gian xử lý tùy ý.
     """
     head = itertools.islice(addresses, MAX_RAW_ADDRESSES)
     usable = {
         addr
         for value in head
-        if (addr := _usable_ipv4(value)) is not None and not (lan_only and addr.is_global)
+        if (addr := _usable_ip(value)) is not None and not (lan_only and addr.is_global)
     }
-    return tuple(str(addr) for addr in sorted(usable)[:MAX_ADDRESSES])
+    return tuple(str(addr) for addr in sorted(usable, key=_address_sort_key)[:MAX_ADDRESSES])
 
 
 def parse_service(resolved: ResolvedService) -> DiscoveredDevice:
@@ -381,6 +504,7 @@ def parse_service(resolved: ResolvedService) -> DiscoveredDevice:
         proto=txt.proto,
         port=port,
         addresses=addresses,
+        quick_receive=txt.quick_receive,
     )
 
 
@@ -431,37 +555,125 @@ def is_bluetooth_interface(names: Iterable[str]) -> bool:
     return False
 
 
-def rank_peer_addresses(
-    addresses: Sequence[str], local_wired_ips: Sequence[str]
-) -> tuple[tuple[str, ...], bool]:
-    """Đưa địa chỉ ngang hàng cùng mạng `/24` với card dây Ethernet nội bộ lên đầu.
+def is_usb_interface(names: Iterable[str]) -> bool:
+    """Card mạng có phải cáp USB tethering / USB Ethernet (RNDIS, NCM, ECM…) không."""
+    for name in names:
+        if not isinstance(name, str):
+            continue
+        n = name.casefold().strip()
+        if n.startswith(_USB_PREFIXES) or any(s in n for s in _USB_SUBSTRINGS):
+            return True
+    return False
 
-    Trả `(danh sách đã sắp, có ưu tiên dây LAN hay không)`. Giữ nguyên thứ tự tương đối trong
-    từng nhóm; nếu mọi địa chỉ đều cùng hoặc không cùng `/24` dây LAN thì giữ nguyên (`False`).
+
+def is_p2p_interface(names: Iterable[str]) -> bool:
+    """Card mạng có phải Wi-Fi Direct / SoftAP tạm thời không."""
+    for name in names:
+        if not isinstance(name, str):
+            continue
+        n = name.casefold().strip()
+        if n.startswith(_P2P_PREFIXES) or any(s in n for s in _P2P_SUBSTRINGS):
+            return True
+    return False
+
+
+def classify_interface(names: Iterable[str]) -> TransportKind:
+    """Phân loại đường truyền của card mạng theo tên (ưu tiên USB > Wired > P2P > Wi-Fi)."""
+    name_list = tuple(names)
+    if is_usb_interface(name_list):
+        return TransportKind.USB
+    if is_p2p_interface(name_list):
+        return TransportKind.P2P_WIFI
+    if is_wifi_interface(name_list):
+        return TransportKind.WIFI
+    if is_virtual_interface(name_list) or is_bluetooth_interface(name_list):
+        return TransportKind.OTHER
+    return TransportKind.WIRED
+
+
+def usb_subnet_probe_targets(local_usb_ips: Sequence[str], *, limit: int = 8) -> tuple[str, ...]:
+    """Suy ra các địa chỉ IPv4 đích khả dĩ (gateway/peer) trên cùng `/24` của card USB.
+
+    Trên nhiều máy Windows/Android, mDNS multicast không truyền qua RNDIS/NCM. Hàm này tạo
+    danh sách địa chỉ thăm dò gọn (loại trừ chính máy này) để tầng `app` chủ động kết nối
+    TLS+mTLS ngay khi phát hiện cắm cáp USB mà không cần quét rộng.
     """
-    if len(addresses) <= 1 or not local_wired_ips:
+    if limit <= 0:
+        return ()
+    seen: set[str] = set()
+    own: set[str] = set()
+    parsed_ips: list[ipaddress.IPv4Address] = []
+    for raw in local_usb_ips:
+        addr = _usable_ip(raw)
+        if isinstance(addr, ipaddress.IPv4Address):
+            text = str(addr)
+            if text not in own:
+                own.add(text)
+                parsed_ips.append(addr)
+    targets: list[str] = []
+    for addr in parsed_ips:
+        a, b, c, d = addr.packed
+        # Android RNDIS/NCM thường lấy .129/.1 hoặc gateway .1; ưu tiên .1, rồi .2, .129.
+        candidates = (1, 129, 2) if d != 1 else (129, 2, 100)
+        for last_octet in candidates:
+            if last_octet == d:
+                continue
+            cand = f"{a}.{b}.{c}.{last_octet}"
+            if cand not in own and cand not in seen:
+                seen.add(cand)
+                targets.append(cand)
+                if len(targets) >= limit:
+                    return tuple(targets)
+    return tuple(targets)
+
+
+def rank_peer_addresses(
+    addresses: Sequence[str],
+    local_wired_ips: Sequence[str],
+    local_usb_ips: Sequence[str] = (),
+) -> tuple[tuple[str, ...], bool]:
+    """Xếp hạng địa chỉ ngang hàng theo độ ưu tiên `/24`: Cáp USB > Dây LAN > còn lại.
+
+    Trả `(danh sách đã sắp, có ưu tiên cáp/dây hay không)`. Giữ nguyên thứ tự tương đối trong
+    từng nhóm; nếu mọi địa chỉ đều nằm trong cùng một nhóm thì giữ nguyên (`False`).
+    """
+    if len(addresses) <= 1 or (not local_wired_ips and not local_usb_ips):
         return tuple(addresses), False
+    usb_prefixes: set[tuple[int, int, int]] = set()
+    for ip in local_usb_ips:
+        parsed = _usable_ip(ip)
+        if isinstance(parsed, ipaddress.IPv4Address):
+            octets = parsed.packed
+            usb_prefixes.add((octets[0], octets[1], octets[2]))
     wired_prefixes: set[tuple[int, int, int]] = set()
     for ip in local_wired_ips:
-        parsed = _usable_ipv4(ip)
-        if parsed is not None:
+        parsed = _usable_ip(ip)
+        if isinstance(parsed, ipaddress.IPv4Address):
             octets = parsed.packed
-            wired_prefixes.add((octets[0], octets[1], octets[2]))
-    if not wired_prefixes:
+            prefix = (octets[0], octets[1], octets[2])
+            if prefix not in usb_prefixes:
+                wired_prefixes.add(prefix)
+    if not usb_prefixes and not wired_prefixes:
         return tuple(addresses), False
+    same_usb: list[str] = []
     same_wired: list[str] = []
     other: list[str] = []
     for addr in addresses:
-        parsed = _usable_ipv4(addr)
-        if parsed is not None:
+        parsed = _usable_ip(addr)
+        if isinstance(parsed, ipaddress.IPv4Address):
             octets = parsed.packed
-            if (octets[0], octets[1], octets[2]) in wired_prefixes:
+            prefix = (octets[0], octets[1], octets[2])
+            if prefix in usb_prefixes:
+                same_usb.append(addr)
+                continue
+            if prefix in wired_prefixes:
                 same_wired.append(addr)
                 continue
         other.append(addr)
-    if not same_wired or not other:
+    non_empty_groups = sum(1 for grp in (same_usb, same_wired, other) if grp)
+    if non_empty_groups <= 1:
         return tuple(addresses), False
-    return tuple(same_wired + other), True
+    return tuple(same_usb + same_wired + other), bool(same_usb or same_wired)
 
 
 def select_local_addresses(
@@ -470,26 +682,29 @@ def select_local_addresses(
     """Chọn địa chỉ IPv4 của máy này để quảng bá (protocol mục 2.1).
 
     Ứng viên là địa chỉ qua bộ lọc của `filter_addresses`. Bỏ địa chỉ chỉ nằm trên
-    card ảo, với hai ngoại lệ: luôn giữ `preferred` nếu nó là ứng viên và không phải
-    chỉ nằm trên card dạng đường hầm (VPN); và nếu mọi ứng viên đều trên card ảo thì
-    dùng tất cả.
+    card ảo (ngoại trừ card USB tethering), với hai ngoại lệ: luôn giữ `preferred` nếu nó là
+    ứng viên và không phải chỉ nằm trên card dạng đường hầm (VPN); và nếu mọi ứng viên đều
+    trên card ảo thì dùng tất cả.
 
     `preferred` là địa chỉ nguồn của tuyến ra ngoài LAN do `net` cung cấp. Nó được
     giữ dù card trông như card ảo vì máy ra ngoài qua chính card đó (Hyper-V External
     vSwitch, máy khách Hyper-V). Ngoại lệ này không áp cho card dạng đường hầm (VPN
-    full-tunnel chiếm tuyến ra ngoài LAN). `preferred` đứng đầu, tiếp đến card dây LAN
-    trước Wi-Fi, còn lại tăng dần; tối đa `MAX_ADDRESSES`.
+    full-tunnel chiếm tuyến ra ngoài LAN). `preferred` đứng đầu, tiếp đến USB, dây LAN,
+    Wi-Fi P2P, Wi-Fi, còn lại tăng dần; tối đa `MAX_ADDRESSES`.
     """
-    real: dict[ipaddress.IPv4Address, bool] = {}
-    is_tunnel: dict[ipaddress.IPv4Address, bool] = {}
-    is_wifi: dict[ipaddress.IPv4Address, bool] = {}
+    real: dict[ipaddress.IPv4Address | ipaddress.IPv6Address, bool] = {}
+    is_tunnel: dict[ipaddress.IPv4Address | ipaddress.IPv6Address, bool] = {}
+    best_rank: dict[ipaddress.IPv4Address | ipaddress.IPv6Address, int] = {}
     for iface in interfaces:
-        addr = _usable_ipv4(iface.ip)
+        addr = _usable_ip(iface.ip)
         if addr is not None:
-            real[addr] = real.get(addr, False) or not is_virtual_interface(iface.names)
+            usb = is_usb_interface(iface.names)
+            real[addr] = real.get(addr, False) or usb or not is_virtual_interface(iface.names)
             is_tunnel[addr] = is_tunnel.get(addr, True) and is_tunnel_interface(iface.names)
-            is_wifi[addr] = is_wifi.get(addr, True) and is_wifi_interface(iface.names)
-    preferred_addr = _usable_ipv4(preferred)
+            rank = _TRANSPORT_RANK[classify_interface(iface.names)]
+            prev = best_rank.get(addr)
+            best_rank[addr] = rank if prev is None else min(prev, rank)
+    preferred_addr = _usable_ip(preferred)
     if preferred_addr not in real:
         preferred_addr = None
     kept = [
@@ -499,7 +714,14 @@ def select_local_addresses(
     ]
     if not kept:
         kept = list(real)
-    ordered = sorted(kept, key=lambda addr: (addr != preferred_addr, is_wifi.get(addr, False), addr))
+    ordered = sorted(
+        kept,
+        key=lambda addr: (
+            addr != preferred_addr,
+            best_rank.get(addr, _TRANSPORT_RANK[TransportKind.OTHER]),
+            _address_sort_key(addr),
+        ),
+    )
     return tuple(str(addr) for addr in ordered[:MAX_ADDRESSES])
 
 

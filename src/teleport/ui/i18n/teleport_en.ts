@@ -1634,6 +1634,144 @@
     </message>
 </context>
 <context>
+    <name>DirectLinkDialog</name>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Bấm “Bắt đầu phát” để tạo mã QR</source>
+        <translation>Click “Start hotspot” to generate a QR code</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Bắt đầu phát</source>
+        <translation>Start hotspot</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Chuỗi bàn giao kết nối trực tiếp</source>
+        <translation>Direct connection handover URI</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Chép mã</source>
+        <translation>Copy code</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Cáp USB đang sẵn sàng (%1) — tự động ưu tiên đường truyền cáp.</source>
+        <translation>USB cable ready (%1) — wired cable link is prioritized automatically.</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Cáp USB: chưa phát hiện. Cắm cáp USB và bật Chia sẻ kết nối USB trên điện thoại để truyền tốc độ cao.</source>
+        <translation>USB cable: not detected. Plug in a USB cable and turn on USB Tethering on your phone for high-speed transfers.</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Cáp USB: cắm cáp và bật Chia sẻ kết nối USB trên điện thoại để truyền tốc độ cao.</source>
+        <translation>USB cable: plug in a USB cable and enable USB Tethering on your phone for high-speed transfers.</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Dán chuỗi kết nối (teleport-direct://v1?...) lấy từ máy đang phát để nối trực tiếp.</source>
+        <translation>Paste the connection URI (teleport-direct://v1?...) from the host device to connect directly.</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Dừng phát</source>
+        <translation>Stop hotspot</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Hãy dán chuỗi kết nối trước khi tiếp tục.</source>
+        <translation>Paste a connection URI before continuing.</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Không thể bật điểm phát Wi-Fi tạm.</source>
+        <translation>Could not start the temporary Wi-Fi hotspot.</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Không thể nối vào Wi-Fi tạm.</source>
+        <translation>Could not connect to the temporary Wi-Fi.</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Kết nối ngay</source>
+        <translation>Connect now</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Kết nối trực tiếp (không cần Wi-Fi chung)</source>
+        <translation>Direct connection (no shared Wi-Fi needed)</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Mã bàn giao sẽ hiện ở đây</source>
+        <translation>Handover URI will appear here</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Ngắt Wi-Fi tạm</source>
+        <translation>Disconnect temporary Wi-Fi</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Nhập chuỗi bàn giao kết nối trực tiếp</source>
+        <translation>Enter direct connection handover URI</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Nối vào máy phát</source>
+        <translation>Join host</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Phát Wi-Fi trực tiếp</source>
+        <translation>Host direct Wi-Fi</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Tạo một mạng Wi-Fi tạm để máy khác quét mã QR và truyền tệp trực tiếp khi không có router hoặc Wi-Fi công cộng bị chặn.</source>
+        <translation>Create a temporary Wi-Fi network so another device can scan the QR code and transfer files directly when there is no router or public Wi-Fi is isolated.</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Đang khởi tạo điểm phát Wi-Fi tạm…</source>
+        <translation>Starting temporary Wi-Fi hotspot…</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Đang nối vào Wi-Fi tạm của máy phát…</source>
+        <translation>Connecting to host temporary Wi-Fi…</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Đang phát mạng %1 — dùng máy kia quét mã QR trong vòng 2 phút.</source>
+        <translation>Hosting %1 — scan the QR code from the other device within 2 minutes.</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Đã chép mã kết nối vào bảng tạm.</source>
+        <translation>Connection URI copied to clipboard.</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Đã dừng chế độ kết nối trực tiếp.</source>
+        <translation>Direct connection mode stopped.</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Đã nối vào %1 (%2:%3). Đang thiết lập kênh truyền bảo mật…</source>
+        <translation>Connected to %1 (%2:%3). Establishing secure channel…</translation>
+    </message>
+    <message>
+        <location filename="../direct_link_dialog.py"/>
+        <source>Đóng</source>
+        <translation>Close</translation>
+    </message>
+</context>
+<context>
     <name>Discover</name>
     <message numerus="yes">
         <location filename="../discover.py"/>
@@ -1715,6 +1853,11 @@
         <location filename="../discover.py"/>
         <source>Kết nối bằng IP</source>
         <translation>Connect by IP</translation>
+    </message>
+    <message>
+        <location filename="../discover.py"/>
+        <source>Kết nối trực tiếp</source>
+        <translation>Direct connect</translation>
     </message>
     <message>
         <location filename="../discover.py"/>
@@ -3511,6 +3654,11 @@
         <translation>Pack diagnostic logs into a zip file for support (contains no file or clipboard contents).</translation>
     </message>
     <message>
+        <location filename="../settings_sync.py"/>
+        <source>Góp ý và báo lỗi</source>
+        <translation>Feedback &amp; issues</translation>
+    </message>
+    <message>
         <location filename="../settings_rules.py"/>
         <source>Hãy ghép đôi với ít nhất một máy trước khi tạo cổng đẩy tự động.</source>
         <translation>Pair with at least one device before adding a watch portal.</translation>
@@ -3586,6 +3734,11 @@
         <location filename="../settings_widgets.py"/>
         <source>Không lưu được file log vào {path}. Hãy chọn thư mục khác mà bạn có quyền ghi.</source>
         <translation>Couldn't save the log file to {path}. Choose another folder you can write to.</translation>
+    </message>
+    <message>
+        <location filename="../settings_controller.py"/>
+        <source>Không mở được trình duyệt. Hãy truy cập thủ công: {url}</source>
+        <translation>Couldn't open the browser. Please visit manually: {url}</translation>
     </message>
     <message>
         <location filename="../settings_sync.py"/>
@@ -3732,6 +3885,16 @@
         <location filename="../settings_sync.py"/>
         <source>Mở thư mục nhận</source>
         <translation>Open receive folder</translation>
+    </message>
+    <message>
+        <location filename="../settings_sync.py"/>
+        <source>Mở trang GitHub Issues trên trình duyệt để gửi góp ý hoặc báo lỗi (có thể đính kèm file nhật ký đã xuất ở trên).</source>
+        <translation>Open GitHub Issues in your browser to send feedback or report a bug (you can attach the exported log file above).</translation>
+    </message>
+    <message>
+        <location filename="../settings_sync.py"/>
+        <source>Mở trang báo lỗi…</source>
+        <translation>Open issues page…</translation>
     </message>
     <message>
         <location filename="../settings_rules.py"/>
@@ -5079,6 +5242,11 @@
     </message>
     <message>
         <location filename="../tray.py"/>
+        <source>Nhận tạm thời (5 phút)</source>
+        <translation>Temporary receive (5 min)</translation>
+    </message>
+    <message>
+        <location filename="../tray.py"/>
         <source>Sẵn sàng nhận</source>
         <translation>Ready to receive</translation>
     </message>
@@ -5096,6 +5264,11 @@
         <location filename="../tray.py"/>
         <source>{name} (ngoại tuyến)</source>
         <translation>{name} (offline)</translation>
+    </message>
+    <message>
+        <location filename="../tray.py"/>
+        <source>Đang nhận tạm thời (Tắt)</source>
+        <translation>Temporary receive active (Turn off)</translation>
     </message>
     <message numerus="yes">
         <location filename="../tray.py"/>

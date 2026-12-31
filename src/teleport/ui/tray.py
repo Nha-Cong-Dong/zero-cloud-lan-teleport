@@ -366,6 +366,7 @@ class Tray(QObject):
     send_to_requested = Signal(str)  # device_id chọn ở menu con “Gửi file…”
     discover_requested = Signal()  # “Tìm máy mới…” của menu con (chưa ghép đôi máy nào)
     pause_toggled = Signal(bool)  # người dùng bấm “Tạm dừng nhận” (True: muốn tạm dừng)
+    quick_receive_toggled = Signal(bool)  # người dùng bật/tắt “Nhận tạm thời (5 phút)”
     web_guest_requested = Signal()
     open_receive_dir_requested = Signal()
     floating_bubble_toggled = Signal(bool)
@@ -385,6 +386,8 @@ class Tray(QObject):
         self._send = self._send_menu.menuAction()
         self._pause = QAction(self._menu)
         self._pause.setCheckable(True)
+        self._quick_receive = QAction(self._menu)
+        self._quick_receive.setCheckable(True)
         self._web_guest = QAction(self._menu)
         self._open_dir = QAction(self._menu)
         self._floating_bubble = QAction(self._menu)
@@ -392,6 +395,7 @@ class Tray(QObject):
         self._quit = QAction(self._menu)
         self._open.triggered.connect(self.open_requested)
         self._pause.triggered.connect(self._on_pause_triggered)
+        self._quick_receive.triggered.connect(self._on_quick_receive_triggered)
         self._web_guest.triggered.connect(self.web_guest_requested)
         self._open_dir.triggered.connect(self.open_receive_dir_requested)
         self._floating_bubble.triggered.connect(self._on_floating_bubble_triggered)
@@ -399,6 +403,7 @@ class Tray(QObject):
         self._menu.addAction(self._open)
         self._menu.addAction(self._send)
         self._menu.addAction(self._pause)
+        self._menu.addAction(self._quick_receive)
         self._menu.addAction(self._web_guest)
         self._menu.addAction(self._open_dir)
         self._menu.addAction(self._floating_bubble)
@@ -527,11 +532,27 @@ class Tray(QObject):
             self._state = state
             self._render()
 
+    def set_quick_receive(self, active: bool) -> None:
+        if self._disposed:
+            return
+        self._quick_receive.setChecked(bool(active))
+        self._retranslate_quick_receive()
+
+    def _on_quick_receive_triggered(self, checked: bool) -> None:
+        self.quick_receive_toggled.emit(bool(checked))
+
+    def _retranslate_quick_receive(self) -> None:
+        if self._quick_receive.isChecked():
+            self._quick_receive.setText(QCoreApplication.translate("Tray", "Đang nhận tạm thời (Tắt)"))
+        else:
+            self._quick_receive.setText(QCoreApplication.translate("Tray", "Nhận tạm thời (5 phút)"))
+
     def _render(self) -> None:
         """Áp `_state` vào mục menu, biểu tượng (chỉ khi dấu đổi) và tooltip."""
         running = self._state.running
         self._send.setEnabled(running)
         self._pause.setEnabled(running)
+        self._quick_receive.setEnabled(running)
         self._web_guest.setEnabled(running)
         self._open_dir.setEnabled(running and self._has_receive_dir)
         badge = tray_badge(self._state)
@@ -549,6 +570,7 @@ class Tray(QObject):
         self._send.setText(texts.menu_send())
         self._send_menu.setTitle(texts.menu_send())
         self._pause.setText(texts.menu_pause())
+        self._retranslate_quick_receive()
         self._web_guest.setText(texts.menu_web_guest())
         self._open_dir.setText(texts.menu_open_receive_dir())
         self._floating_bubble.setText(texts.menu_floating_bubble())

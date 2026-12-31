@@ -161,6 +161,16 @@ def retranslate(self: SettingsPage) -> None:
         ),
     )
     self._update_export_text()
+    self.issues_row.set_text(
+        t("Settings", "Góp ý và báo lỗi"),
+        t(
+            "Settings",
+            "Mở trang GitHub Issues trên trình duyệt để gửi góp ý hoặc báo lỗi "
+            "(có thể đính kèm file nhật ký đã xuất ở trên).",
+        ),
+    )
+    self.issues_button.setText(t("Settings", "Mở trang báo lỗi…"))
+    self.issues_button.setAccessibleName(t("Settings", "Góp ý và báo lỗi"))
     self.version_row.set_text(
         t("Settings", "Phiên bản"),
         texts.fill(
@@ -456,6 +466,7 @@ def _update_tab_order(self: SettingsPage) -> None:
         *self._watch_controls,
         self.verify_receipt_button,
         self.export_button,
+        self.issues_button,
         self.shortcuts_toggle_button,
         self.shortcuts_table,
         self.notices_button,

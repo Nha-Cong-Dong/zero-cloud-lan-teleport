@@ -353,6 +353,12 @@ def _build_advanced(self: SettingsPage) -> None:
     self.export_button.clicked.connect(self.export_logs_requested)
     self.export_row.set_control(self.export_button)
 
+    self.issues_row = self._row(Section.ADVANCED, "issuesRow")
+    self.issues_button = QPushButton(self.issues_row)
+    self.issues_button.setObjectName("openIssuesButton")
+    self.issues_button.clicked.connect(self.open_issues_requested)
+    self.issues_row.set_control(self.issues_button)
+
     self.shortcuts_row = self._row(Section.ADVANCED, "shortcutsRow")
     self.shortcuts_toggle_button = QPushButton(self.shortcuts_row)
     self.shortcuts_toggle_button.setObjectName("shortcutsToggleButton")
