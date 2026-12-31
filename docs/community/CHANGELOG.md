@@ -5,6 +5,12 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+## [1.18.1] - 2026-12-31
+
+### Changed
+- **Thu gọn bố cục bong bóng lời mời nhận file (`ui/chat_bubbles_transfer.py`):** mở rộng bề ngang tối thiểu của `OfferPanel` lên `308 px` để danh sách tệp và đường dẫn thư mục nhận nằm gọn trên một dòng, ẩn thanh tiến trình trống cùng cặp nhãn trạng thái lặp khi đang chờ xác nhận, đồng thời thu gọn nút `Đổi…` và khoảng cách dọc trong thẻ.
+- **Cập nhật bộ 16 ảnh chụp giao diện mới (`docs/assets/*`, `site/assets/screens/*`):** đồng bộ đầy đủ ảnh Sáng/Tối (Tiếng Việt & Tiếng Anh) với thanh tiêu đề Windows tích hợp mới, thẻ thiết bị bo tròn nổi, bong bóng lời mời nhận file gọn hơn và trang Chia sẻ qua trình duyệt.
+
 ## [1.18.0] - 2026-12-31
 
 ### Added

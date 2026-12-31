@@ -29,6 +29,11 @@
   </provides>
 
   <releases>
+    <release version="1.18.1" date="2026-12-31">
+      <description>
+        <p>Thu gọn bố cục bong bóng lời mời nhận file (mở rộng bề ngang tối thiểu để không gãy dòng tên tệp và thư mục nhận, ẩn thanh tiến trình trống cùng nhãn trạng thái lặp khi đang chờ xác nhận) và cập nhật trọn bộ ảnh chụp giao diện mới.</p>
+      </description>
+    </release>
     <release version="1.18.0" date="2026-12-31">
       <description>
         <p>Đồng bộ toàn diện giao diện và tính năng luồng chat Web Guest &amp; Web LAN Hub ngang bằng bản máy tính: bổ sung tìm kiếm tin nhắn, hộp thoại Ảnh/Tệp/Liên kết đã chia sẻ, nút cuộn xuống cuối kèm số tin mới, thanh soạn tin thống nhất có lưu bản nháp, xóa tin nhắn văn bản và khôi phục lịch sử tệp tải lên; thiết kế lại thẻ tệp/ảnh gọn gàng với nút thao tác hiện khi di chuột.</p>
