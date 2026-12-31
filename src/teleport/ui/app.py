@@ -791,7 +791,7 @@ class GuiApp(QObject):
 
     def _open_direct_link_dialog(self) -> None:
         """Mở hộp thoại kết nối trực tiếp không cần Wi-Fi chung và xem trạng thái cáp USB."""
-        host = getattr(self, "_host", None)
+        host = self.host
         if host is None:
             return
         import shiboken6
@@ -973,6 +973,8 @@ class GuiApp(QObject):
         self.clipboard_history.clear()
         self._cleanup_ui_wave1()
         self.window.removeEventFilter(self)
+        self._app.removeEventFilter(self)
+        self._file_open_timer.stop()
         self.floating_bubble.dispose()
         self.floating_bubble.deleteLater()
         self.transfers.view.shutdown_thumbnails()
@@ -1055,15 +1057,15 @@ class GuiApp(QObject):
         self._session_ending = False
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if watched is self._app and event.type() == QEvent.Type.FileOpen:
+        etype = event.type()
+        if etype == QEvent.Type.FileOpen and watched is getattr(self, "_app", None):
             file_event = cast(QFileOpenEvent, event)
             file_path = file_event.file()
             if file_path:
                 self._file_open_paths.append(Path(file_path))
                 self._file_open_timer.start()
                 return True
-        if watched is self.window and not self._quitting:
-            etype = event.type()
+        if watched is getattr(self, "window", None) and not getattr(self, "_quitting", True):
             if etype == QEvent.Type.Hide:
                 self._sync_floating_bubble_visibility(window_shown=False)
             elif etype == QEvent.Type.Show:
