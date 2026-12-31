@@ -87,6 +87,7 @@ class OfferPanel(QWidget):
         super().__init__(parent)
         self.setObjectName("offerPanel")
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setMinimumWidth(308)
         self._entry: OfferEntry | None = None
         self._receive_dir: Path | None = None
         self._pending: Path | None = None
@@ -98,6 +99,8 @@ class OfferPanel(QWidget):
         self.save_label = _peer_text("offerPanelSaveTo")
         self.change_button = QPushButton(self)
         self.change_button.setObjectName("offerChangeDir")
+        self.change_button.setProperty("bubbleAction", "true")
+        self.change_button.setFixedHeight(26)
         self.dir_note = _label(wrap=True, caption=True, tone="muted")
         self.dir_note.setObjectName("offerPanelDirNote")
         self.always_check = QCheckBox(self)
@@ -122,14 +125,14 @@ class OfferPanel(QWidget):
         save_row.addWidget(self.save_label, 1)
         save_row.addWidget(self.change_button, 0, Qt.AlignmentFlag.AlignVCenter)
         buttons = QHBoxLayout()
-        buttons.setContentsMargins(0, theme.SPACING[0], 0, 0)
+        buttons.setContentsMargins(0, 4, 0, 0)
         buttons.setSpacing(theme.SPACING[1])
         buttons.addStretch(1)
         buttons.addWidget(self.reject_button)
         buttons.addWidget(self.accept_button)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, theme.SPACING[0], 0, 0)
-        layout.setSpacing(theme.SPACING[0])
+        layout.setContentsMargins(0, 2, 0, 0)
+        layout.setSpacing(4)
         layout.addWidget(self.files_label)
         layout.addWidget(self.note_label)
         layout.addLayout(save_row)
@@ -469,6 +472,7 @@ class TransferBubble(_Bubble):
             panel.set_entry(entry, receive_dir, pending)
             self.cancel_button.setVisible(False)
             self.pause_button.setVisible(False)
+            self.progress_bar.setVisible(False)
         else:
             panel = self.offer_panel
             if panel is not None:
@@ -479,6 +483,7 @@ class TransferBubble(_Bubble):
                 panel.deleteLater()
                 changed = True
             self.cancel_button.setVisible(not self.finished)
+            self.progress_bar.setVisible(not self.finished)
             self._update_pause_button()
         if changed:
             if self.offer_panel is not None and self._has_thumb and self.thumb_label.is_file_card():
@@ -780,6 +785,15 @@ class TransferBubble(_Bubble):
             self.setToolTip(safe_tooltip(detail) if detail else "")
             if self._is_single_media_bubble() or self._is_photo_grid_only():
                 self._sync_thumb_header()
+        elif self.offer_panel is not None:
+            # Lời mời chờ xác nhận: ẩn thanh tiến trình trống và cặp dòng "Đang chờ / Đang chờ bạn trả lời"
+            # để thẻ gọn gàng theo chiều dọc; nội dung trạng thái vẫn giữ cho trình đọc màn hình.
+            self._status_bar.setVisible(False)
+            self.status_icon.setVisible(False)
+            self.status_label.setVisible(False)
+            self.detail_label.setVisible(False)
+            self.progress_bar.setVisible(False)
+            self.setToolTip("")
         elif self._is_inline_file_card_active():
             # File đơn đang truyền: gom trạng thái, thanh tiến trình và nút điều khiển vào trong thẻ ngang.
             self._status_bar.setVisible(False)
