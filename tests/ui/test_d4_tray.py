@@ -455,7 +455,9 @@ def test_menu_has_four_actions_in_order_all_visible(tray):
     assert [plain(a.text()) for a in actions] == list(M5)
     assert all(a.isVisible() for a in actions), "D4: đủ bảy mục đều hiện"
     menu_items = [a for a in t.menu.actions() if not a.isSeparator()]
-    assert menu_items == actions, "thứ tự trên menu theo M5, có dòng kẻ trước Thoát"
+    assert menu_items == [*actions[:3], t._quick_receive, *actions[3:]], (
+        "thứ tự trên menu theo M5 (kèm Nhận tạm thời sau Tạm dừng nhận), có dòng kẻ trước Thoát"
+    )
     raw = t.menu.actions()
     assert raw[-2].isSeparator() and raw[-1] is actions[-1]
     assert t.menu.defaultAction() is actions[0]
