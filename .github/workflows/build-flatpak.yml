@@ -3,6 +3,11 @@
 name: Build Linux Flatpak
 
 on:
+  pull_request:
+    paths:
+      - "packaging/flatpak/**"
+      - "packaging/linux/**"
+      - ".github/workflows/build-flatpak.yml"
   workflow_dispatch:
   workflow_call:
     inputs:
