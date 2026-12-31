@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 
 from teleport.app.direct_mode import (
@@ -16,6 +14,7 @@ from teleport.app.direct_mode import (
 from teleport.core.direct_link import DirectEndpoint, DirectLinkPhase, encode_direct_uri
 from teleport.net._direct_wifi_win import build_wpa2_profile_xml
 from teleport.net.direct_wifi import DirectWifiError
+from tests.support import wait_until
 
 
 class _FakeDirectWifiBackend:
@@ -73,8 +72,9 @@ async def test_direct_mode_host_qr_and_auto_timeout() -> None:
     svg = controller.render_qr_svg(ep)
     assert svg.startswith("<svg")
 
-    await asyncio.sleep(0.12)
-    assert controller.phase is DirectLinkPhase.IDLE
+    await wait_until(
+        lambda: controller.phase is DirectLinkPhase.IDLE, timeout=2.0, what="direct mode auto timeout"
+    )
     assert backend.host_stopped_calls == 1
     assert any(isinstance(e, DirectStopped) and e.reason == "timeout" for e in events)
 
