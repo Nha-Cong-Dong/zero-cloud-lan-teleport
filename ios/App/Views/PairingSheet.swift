@@ -1,69 +1,108 @@
 import SwiftUI
 import TeleportApp
 
-struct PairingSheet: View {
-    let prompt: PairingPrompt
+/// Hộp xác nhận ghép đôi 6 chữ số tuân thủ bố cục chống giả mã của Desktop (`pairing.py`) & Android (`PairingDialog.kt`):
+/// Mã 6 số cỡ `2.6×` tách 2 cụm 3 số đứng TRƯỚC mọi chuỗi do máy kia gửi.
+public struct PairingSheet: View {
+    public let prompt: PairingPrompt
 
-    @EnvironmentObject private var vm: AppViewModel
+    @EnvironmentObject private var viewModel: AppViewModel
     @Environment(\.colorScheme) private var colorScheme
-    @State private var remainingSeconds: Int = 60
+    @State private var secondsRemaining: Int = 60
 
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    private var copy: AppCopy { vm.copy }
-    private var palette: TeleportPalette {
-        TeleportPalette.forScheme(colorScheme, accent: vm.settings.accent)
+    public init(prompt: PairingPrompt) {
+        self.prompt = prompt
     }
 
-    var body: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "lock.shield")
-                .font(.system(size: 36, weight: .regular))
-                .foregroundStyle(palette.accent)
+    private var formattedCode: String {
+        let digits = prompt.formattedCode.filter { $0.isNumber }
+        if digits.count == 6 {
+            return "\(digits.prefix(3)) \(digits.suffix(3))"
+        }
+        return prompt.formattedCode
+    }
 
-            Text(copy.confirmPairingTitle)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(palette.textPrimary)
+    public var body: some View {
+        let palette = TeleportPalette.forScheme(colorScheme, accent: viewModel.settings.accent)
+        let copy = viewModel.copy
 
-            Text(copy.confirmPairingBody(name: prompt.peerName, osLabel: ByteFormatter.osLabel(prompt.peerOS)))
-                .font(.subheadline)
-                .foregroundStyle(palette.textSecondary)
-                .multilineTextAlignment(.center)
-
-            Text(prompt.formattedCode)
-                .font(.system(size: 38, weight: .bold, design: .monospaced))
-                .tracking(4)
-                .foregroundStyle(palette.textPrimary)
-                .padding(.vertical, 14)
-                .padding(.horizontal, 28)
-                .background(palette.bgElevated, in: RoundedRectangle(cornerRadius: 16))
-
-            Text(copy.shortPinCountdown(pin: prompt.peerShortPin, seconds: remainingSeconds))
-                .font(.caption)
-                .foregroundStyle(palette.textMuted)
-
-            HStack(spacing: 12) {
-                Button(copy.reject, role: .cancel) {
-                    vm.respondPairing(accepted: false)
-                }
-                .buttonStyle(.bordered)
-                .frame(maxWidth: .infinity)
-
-                Button(copy.confirmTrustButton) {
-                    vm.respondPairing(accepted: true)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.accent)
-                .frame(maxWidth: .infinity)
+        VStack(spacing: TeleportDimens.spacing16) {
+            HStack(spacing: TeleportDimens.spacing8) {
+                TeleportIconView(.shieldCheckmark, size: 22)
+                    .foregroundColor(palette.accentStrong)
+                Text(copy.confirmPairingTitle)
+                    .font(TeleportTypography.title)
+                    .foregroundColor(palette.text)
             }
-            .padding(.top, 6)
+
+            // 1. Mã 6 chữ số đứng đầu, cỡ 2.6× tách 2 nhóm 3 số
+            Text(formattedCode)
+                .font(TeleportTypography.pairingCode)
+                .tracking(4)
+                .foregroundColor(palette.text)
+                .padding(.vertical, TeleportDimens.spacing16)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusInner, style: .continuous)
+                        .fill(palette.surfaceRaised)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusInner, style: .continuous)
+                        .stroke(palette.accentStrong, lineWidth: TeleportDimens.primaryBorder)
+                )
+                .accessibilityLabel(formattedCode)
+
+            // 2. Cảnh báo chống giả mã
+            Text(copy.pairingAntiSpoofWarning)
+                .font(TeleportTypography.caption)
+                .foregroundColor(palette.warning)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, TeleportDimens.spacing12)
+                .padding(.vertical, TeleportDimens.spacing8)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: TeleportDimens.radiusControl, style: .continuous)
+                        .fill(palette.warningBg)
+                )
+
+            // 3. Thông tin máy kia trong ngoặc + OS + mã định danh ngắn
+            Text(
+                copy.pairingPeerLine(
+                    name: prompt.peerName,
+                    osLabel: ByteFormatter.osLabel(prompt.peerOS),
+                    deviceId: prompt.peerDeviceId
+                )
+            )
+            .font(TeleportTypography.bodyMedium)
+            .foregroundColor(palette.text)
+            .multilineTextAlignment(.center)
+
+            // 4. Đếm ngược 60s
+            Text(copy.shortPinCountdown(pin: prompt.peerShortPin, seconds: secondsRemaining))
+                .font(TeleportTypography.labelSmall)
+                .foregroundColor(palette.textMuted)
+
+            // 5. Nút an toàn bên trái (Không trùng), nút chính bên phải (Trùng khớp)
+            HStack(spacing: TeleportDimens.spacing12) {
+                SecondaryActionButton(copy.codesDoNotMatch, icon: .dismiss, palette: palette, isDestructive: true) {
+                    viewModel.respondPairing(accepted: false)
+                }
+                PrimaryActionButton(copy.confirmTrustButton, icon: .checkmark, palette: palette) {
+                    viewModel.respondPairing(accepted: true)
+                }
+            }
         }
-        .padding(24)
-        .background(palette.bgCanvas.ignoresSafeArea())
+        .padding(TeleportDimens.spacing24)
+        .background(palette.surface.ignoresSafeArea())
+        .presentationDetents([.medium, .large])
         .interactiveDismissDisabled()
-        .onReceive(timer) { _ in
-            remainingSeconds = max(0, Int(prompt.expiresAt.timeIntervalSinceNow.rounded(.up)))
+        .onAppear {
+            secondsRemaining = max(0, Int(prompt.expiresAt.timeIntervalSinceNow))
         }
-        .presentationDetents([.medium])
+        .onReceive(timer) { _ in
+            secondsRemaining = max(0, Int(prompt.expiresAt.timeIntervalSinceNow))
+        }
     }
 }

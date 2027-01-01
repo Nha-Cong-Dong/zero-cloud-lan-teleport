@@ -1,244 +1,531 @@
 import SwiftUI
 import TeleportApp
 import TeleportTrust
+import UIKit
 
-struct DeviceListView: View {
-    @EnvironmentObject private var vm: AppViewModel
+/// Màn hình chính thích ứng: `NavigationSplitView` trên iPad (2 cột) và `NavigationStack` trên iPhone.
+/// Đồng bộ với `HomeScreen.kt` (Android) và `home.py` (Desktop).
+public struct DeviceListView: View {
+    @EnvironmentObject private var viewModel: AppViewModel
     @Environment(\.colorScheme) private var colorScheme
-    @State private var showIPSheet = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
     @State private var showRadar = false
     @State private var showSettings = false
+    @State private var showLocalAddresses = false
+    @State private var showMyQr = false
+    @State private var searchText = ""
+    @State private var selectedShareDeviceIds: Set<String> = []
+    @State private var infoDevice: TrustedDevice?
 
-    private var copy: AppCopy { vm.copy }
-    private var palette: TeleportPalette {
-        TeleportPalette.forScheme(colorScheme, accent: vm.settings.accent)
+    public init() {}
+
+    public var body: some View {
+        let palette = TeleportPalette.forScheme(colorScheme, accent: viewModel.settings.accent)
+        let copy = viewModel.copy
+
+        Group {
+            if sizeClass == .regular {
+                NavigationSplitView {
+                    listContent(palette: palette, copy: copy, isSplitView: true)
+                } detail: {
+                    if let selectedId = viewModel.selectedDeviceId,
+                       let device = viewModel.trustedDevices.first(where: { $0.deviceId == selectedId }) {
+                        ChatView(device: device)
+                            .id(device.deviceId)
+                    } else {
+                        VStack(spacing: TeleportDimens.spacing12) {
+                            TeleportIconView(.arrowSwap, size: 36)
+                                .foregroundColor(palette.textMuted)
+                            Text(copy.selectDevicePlaceholder)
+                                .font(TeleportTypography.body)
+                                .foregroundColor(palette.textMuted)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(palette.surface.ignoresSafeArea())
+                    }
+                }
+            } else {
+                NavigationStack {
+                    listContent(palette: palette, copy: copy, isSplitView: false)
+                }
+            }
+        }
+        .sheet(isPresented: $showRadar) {
+            RadarView()
+                .environmentObject(viewModel)
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView()
+                .environmentObject(viewModel)
+        }
+        .sheet(isPresented: $showLocalAddresses) {
+            localAddressesSheet(palette: palette, copy: copy)
+        }
+        .sheet(isPresented: $showMyQr) {
+            QrDisplaySheet()
+                .environmentObject(viewModel)
+        }
+        .sheet(item: $infoDevice) { dev in
+            NavigationStack {
+                DeviceInfoView(device: dev)
+                    .environmentObject(viewModel)
+            }
+        }
     }
 
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    if let banner = vm.statusBanner {
-                        HStack(spacing: 10) {
-                            Image(systemName: "info.circle")
-                                .foregroundStyle(palette.accent)
-                            Text(banner)
-                                .font(.footnote)
-                                .foregroundStyle(palette.textPrimary)
-                            Spacer()
-                            Button {
-                                vm.statusBanner = nil
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.caption)
-                                    .foregroundStyle(palette.textMuted)
+    private func listContent(palette: TeleportPalette, copy: AppCopy, isSplitView: Bool) -> some View {
+        let devices = viewModel.sortedTrustedDevices(filter: searchText)
+        let inShareMode = !viewModel.pendingShareURLs.isEmpty
+
+        return ScrollView {
+            VStack(spacing: TeleportDimens.spacing16) {
+                if let banner = viewModel.statusBanner {
+                    statusBannerView(banner, palette: palette, copy: copy)
+                }
+
+                if inShareMode {
+                    shareModeBanner(palette: palette, copy: copy)
+                }
+
+                if viewModel.trustedDevices.count >= 5 {
+                    searchField(palette: palette, copy: copy)
+                }
+
+                // Danh sách máy tin cậy
+                VStack(alignment: .leading, spacing: TeleportDimens.spacing12) {
+                    HStack {
+                        Text(copy.trustedDevicesTitle)
+                            .font(TeleportTypography.section)
+                            .foregroundColor(palette.text)
+                        Spacer()
+                        Button {
+                            showRadar = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                TeleportIconView(.add, size: 16)
+                                Text(copy.findNewDevices)
+                                    .font(TeleportTypography.caption)
                             }
+                            .foregroundColor(palette.accentText)
+                            .padding(.horizontal, TeleportDimens.spacing12)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule().fill(palette.accentSubtle)
+                            )
                         }
-                        .padding(12)
-                        .background(palette.bgSurface, in: RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border, lineWidth: 1))
+                        .accessibilityLabel(copy.findNewDevices)
                     }
 
-                    thisDeviceCard
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text(copy.trustedDevicesTitle)
-                                .font(.headline)
-                                .foregroundStyle(palette.textPrimary)
-                            Spacer()
-                            Button {
-                                showRadar = true
-                            } label: {
-                                Label(copy.findNewDevices, systemImage: "dot.radiowaves.left.and.right")
-                                    .font(.subheadline.weight(.medium))
-                            }
-                            .tint(palette.accent)
-                        }
-
-                        if vm.trustedDevices.isEmpty {
-                            emptyDevicesCard
-                        } else {
-                            ForEach(vm.trustedDevices) { device in
+                    if devices.isEmpty {
+                        emptyDevicesCard(palette: palette, copy: copy)
+                    } else {
+                        ForEach(devices) { device in
+                            if inShareMode {
+                                shareSelectableRow(device: device, palette: palette, copy: copy)
+                            } else if isSplitView {
+                                Button {
+                                    viewModel.selectedDeviceId = device.deviceId
+                                } label: {
+                                    deviceRow(
+                                        device: device,
+                                        palette: palette,
+                                        copy: copy,
+                                        isSelected: viewModel.selectedDeviceId == device.deviceId
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu { peerContextMenu(device: device, copy: copy) }
+                            } else {
                                 NavigationLink {
                                     ChatView(device: device)
                                 } label: {
-                                    deviceRow(device)
+                                    deviceRow(device: device, palette: palette, copy: copy, isSelected: false)
                                 }
                                 .buttonStyle(.plain)
+                                .contextMenu { peerContextMenu(device: device, copy: copy) }
                             }
                         }
                     }
                 }
-                .padding(16)
+
+                // Thẻ "Máy này" ở chân trang (ẩn IP thô trên mặt tiền — chạm mở sheet IP + QR + Web Guest)
+                thisDeviceCard(palette: palette, copy: copy)
             }
-            .background(palette.bgCanvas.ignoresSafeArea())
-            .navigationTitle(copy.appName)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+            .padding(TeleportDimens.spacing16)
+        }
+        .background(palette.surface.ignoresSafeArea())
+        .navigationTitle(copy.appName)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                HStack(spacing: TeleportDimens.spacing12) {
+                    Button {
+                        viewModel.showWebGuest = true
+                    } label: {
+                        TeleportIconView(.globe, size: 20)
+                            .foregroundColor(palette.text)
+                    }
+                    .accessibilityLabel(copy.webGuestTitle)
+
+                    Button {
+                        showRadar = true
+                    } label: {
+                        TeleportIconView(.add, size: 20)
+                            .foregroundColor(palette.text)
+                    }
+                    .accessibilityLabel(copy.findNewDevices)
+
                     Button {
                         showSettings = true
                     } label: {
-                        Image(systemName: "gearshape")
-                            .foregroundStyle(palette.textPrimary)
+                        TeleportIconView(.settings, size: 20)
+                            .foregroundColor(palette.text)
                     }
+                    .accessibilityLabel(copy.settingsTitle)
                 }
-            }
-            .sheet(isPresented: $showIPSheet) {
-                localAddressesSheet
-            }
-            .sheet(isPresented: $showRadar) {
-                RadarView()
-                    .environmentObject(vm)
-            }
-            .sheet(isPresented: $showSettings) {
-                SettingsView()
-                    .environmentObject(vm)
             }
         }
-        .tint(palette.accent)
     }
 
-    private var thisDeviceCard: some View {
-        Button {
-            showIPSheet = true
-        } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(palette.accentSoft)
-                        .frame(width: 44, height: 44)
-                    Image(systemName: "iphone")
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(palette.accent)
+    private func searchField(palette: TeleportPalette, copy: AppCopy) -> some View {
+        HStack(spacing: TeleportDimens.spacing8) {
+            TeleportIconView(.search, size: 18)
+                .foregroundColor(palette.textMuted)
+            TextField(copy.filterDevicesPlaceholder, text: $searchText)
+                .font(TeleportTypography.body)
+                .foregroundColor(palette.text)
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    TeleportIconView(.dismiss, size: 16)
+                        .foregroundColor(palette.textMuted)
                 }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(vm.settings.deviceName)
-                            .font(.headline)
-                            .foregroundStyle(palette.textPrimary)
-                        Text(copy.thisDeviceBadge)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(palette.accentSoft, in: Capsule())
-                            .foregroundStyle(palette.accent)
-                    }
-                    Text(vm.settings.visible ? copy.visibleSubtitle : copy.hiddenSubtitle)
-                        .font(.caption)
-                        .foregroundStyle(palette.textSecondary)
-                }
-
-                Spacer()
-
-                Image(systemName: "network")
-                    .foregroundStyle(palette.textMuted)
+                .accessibilityLabel(copy.close)
             }
-            .padding(14)
-            .background(palette.bgSurface, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.border, lineWidth: 1))
+        }
+        .padding(.horizontal, TeleportDimens.spacing12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusControl, style: .continuous)
+                .fill(palette.surfaceRaised)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusControl, style: .continuous)
+                .stroke(palette.border, lineWidth: TeleportDimens.hairline)
+        )
+    }
+
+    private func shareModeBanner(palette: TeleportPalette, copy: AppCopy) -> some View {
+        VStack(alignment: .leading, spacing: TeleportDimens.spacing12) {
+            HStack {
+                TeleportIconView(.shareAndroid, size: 18)
+                    .foregroundColor(palette.accentStrong)
+                Text("\(copy.shareModeBannerTitle) (\(viewModel.pendingShareURLs.count))")
+                    .font(TeleportTypography.bodyMedium)
+                    .foregroundColor(palette.text)
+                Spacer()
+                Button(copy.cancel) {
+                    selectedShareDeviceIds.removeAll()
+                    viewModel.clearPendingShare()
+                }
+                .font(TeleportTypography.caption)
+                .foregroundColor(palette.danger)
+            }
+            if !selectedShareDeviceIds.isEmpty {
+                PrimaryActionButton(
+                    copy.shareModeSendCount(selectedShareDeviceIds.count),
+                    icon: .arrowUpload,
+                    palette: palette
+                ) {
+                    let targets = Array(selectedShareDeviceIds)
+                    selectedShareDeviceIds.removeAll()
+                    viewModel.sendPendingShare(to: targets)
+                }
+            }
+        }
+        .padding(TeleportDimens.spacing12)
+        .background(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusCard, style: .continuous)
+                .fill(palette.accentSubtle)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusCard, style: .continuous)
+                .stroke(palette.accentStrong, lineWidth: TeleportDimens.hairline)
+        )
+    }
+
+    private func shareSelectableRow(device: TrustedDevice, palette: TeleportPalette, copy: AppCopy) -> some View {
+        let isPicked = selectedShareDeviceIds.contains(device.deviceId)
+        return Button {
+            if isPicked {
+                selectedShareDeviceIds.remove(device.deviceId)
+            } else {
+                selectedShareDeviceIds.insert(device.deviceId)
+            }
+        } label: {
+            HStack(spacing: TeleportDimens.spacing12) {
+                TeleportIconView(isPicked ? .checkmarkCircle : .add, size: 22)
+                    .foregroundColor(isPicked ? palette.accentStrong : palette.textMuted)
+                deviceRow(device: device, palette: palette, copy: copy, isSelected: isPicked)
+            }
         }
         .buttonStyle(.plain)
     }
 
-    private var emptyDevicesCard: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "laptopcomputer.and.iphone")
-                .font(.system(size: 32, weight: .light))
-                .foregroundStyle(palette.textMuted)
+    private func statusBannerView(_ text: String, palette: TeleportPalette, copy: AppCopy) -> some View {
+        HStack(spacing: TeleportDimens.spacing8) {
+            TeleportIconView(.info, size: 18)
+                .foregroundColor(palette.accentStrong)
+            Text(text)
+                .font(TeleportTypography.caption)
+                .foregroundColor(palette.text)
+            Spacer()
+            Button {
+                viewModel.statusBanner = nil
+            } label: {
+                TeleportIconView(.dismiss, size: 16)
+                    .foregroundColor(palette.textMuted)
+            }
+            .accessibilityLabel(copy.close)
+        }
+        .padding(TeleportDimens.spacing12)
+        .background(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusInner, style: .continuous)
+                .fill(palette.surfaceRaised)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusInner, style: .continuous)
+                .stroke(palette.border, lineWidth: TeleportDimens.hairline)
+        )
+    }
+
+    private func thisDeviceCard(palette: TeleportPalette, copy: AppCopy) -> some View {
+        let visibilityText: String = switch viewModel.settings.visibilityMode {
+        case .everyone: copy.visibleSubtitle
+        case .trustedOnly: copy.trustedOnlySubtitle
+        case .stealth: copy.stealthSubtitle
+        }
+
+        return Button {
+            showLocalAddresses = true
+        } label: {
+            HStack(spacing: TeleportDimens.spacing12) {
+                ZStack {
+                    Circle()
+                        .fill(palette.accentSubtle)
+                        .frame(width: TeleportDimens.avatarSmall, height: TeleportDimens.avatarSmall)
+                    TeleportIconView(.phone, size: 20)
+                        .foregroundColor(palette.accentStrong)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: TeleportDimens.spacing8) {
+                        Text(viewModel.settings.deviceName)
+                            .font(TeleportTypography.bodySemibold)
+                            .foregroundColor(palette.text)
+                        Text(copy.thisDeviceBadge)
+                            .font(TeleportTypography.labelSmall)
+                            .foregroundColor(palette.accentText)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(palette.accentSubtle))
+                    }
+                    Text(visibilityText)
+                        .font(TeleportTypography.labelSmall)
+                        .foregroundColor(palette.textMuted)
+                }
+                Spacer()
+                TeleportIconView(.qrCode, size: 18)
+                    .foregroundColor(palette.textMuted)
+            }
+            .padding(TeleportDimens.spacing12)
+            .background(
+                RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusCard, style: .continuous)
+                    .fill(palette.surfaceRaised)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusCard, style: .continuous)
+                    .stroke(palette.border, lineWidth: TeleportDimens.hairline)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(viewModel.settings.deviceName), \(visibilityText)")
+    }
+
+    private func deviceRow(
+        device: TrustedDevice,
+        palette: TeleportPalette,
+        copy: AppCopy,
+        isSelected: Bool
+    ) -> some View {
+        let isOnline = viewModel.connectedDeviceIds.contains(device.deviceId)
+        return HStack(spacing: TeleportDimens.spacing12) {
+            ZStack {
+                Circle()
+                    .fill(isOnline ? palette.accentSubtle : palette.selected)
+                    .frame(width: TeleportDimens.avatarSmall, height: TeleportDimens.avatarSmall)
+                TeleportIconView(ByteFormatter.osIcon(device.os), size: 20)
+                    .foregroundColor(isOnline ? palette.accentStrong : palette.offline)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(device.displayName)
+                        .font(TeleportTypography.bodySemibold)
+                        .foregroundColor(palette.text)
+                        .lineLimit(1)
+                    if device.pinned {
+                        TeleportIconView(.checkmarkCircle, size: 14)
+                            .foregroundColor(palette.accentStrong)
+                    }
+                }
+                HStack(spacing: TeleportDimens.spacing8) {
+                    StatusBadge(
+                        isOnline: isOnline,
+                        label: isOnline ? copy.online : copy.offline,
+                        palette: palette
+                    )
+                    Text("· \(ByteFormatter.osLabel(device.os))")
+                        .font(TeleportTypography.labelSmall)
+                        .foregroundColor(palette.textMuted)
+                }
+            }
+            Spacer()
+            if viewModel.hasActiveTransfer(deviceId: device.deviceId) {
+                TeleportIconView(.arrowSync, size: 18)
+                    .foregroundColor(palette.accentStrong)
+            }
+        }
+        .padding(TeleportDimens.spacing12)
+        .background(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusCard, style: .continuous)
+                .fill(isSelected ? palette.selected : palette.surfaceRaised)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusCard, style: .continuous)
+                .stroke(isSelected ? palette.accentStrong : palette.border, lineWidth: TeleportDimens.hairline)
+        )
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func peerContextMenu(device: TrustedDevice, copy: AppCopy) -> some View {
+        Button {
+            viewModel.updateDevice(device.deviceId) { $0.pinned.toggle() }
+        } label: {
+            Text(device.pinned ? copy.unpinDevice : copy.pinDevice)
+        }
+        Button {
+            infoDevice = device
+        } label: {
+            Text(copy.deviceInfo)
+        }
+        Button {
+            viewModel.reconnect(deviceId: device.deviceId)
+        } label: {
+            Text(copy.reconnectDevice)
+        }
+        Button(role: .destructive) {
+            viewModel.unpair(deviceId: device.deviceId)
+        } label: {
+            Text(copy.unpair)
+        }
+    }
+
+    private func emptyDevicesCard(palette: TeleportPalette, copy: AppCopy) -> some View {
+        VStack(spacing: TeleportDimens.spacing12) {
+            TeleportIconView(.arrowSwap, size: 32)
+                .foregroundColor(palette.accentStrong)
             Text(copy.noPairedDevicesTitle)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(palette.textPrimary)
+                .font(TeleportTypography.section)
+                .foregroundColor(palette.text)
             Text(copy.noPairedDevicesBody)
-                .font(.caption)
-                .foregroundStyle(palette.textSecondary)
+                .font(TeleportTypography.caption)
+                .foregroundColor(palette.textMuted)
                 .multilineTextAlignment(.center)
-            Button(copy.findNewDevices) {
+            PrimaryActionButton(copy.findNewDevices, icon: .add, palette: palette, fullWidth: false) {
                 showRadar = true
             }
-            .buttonStyle(.borderedProminent)
-            .tint(palette.accent)
         }
         .frame(maxWidth: .infinity)
-        .padding(24)
-        .background(palette.bgSurface, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.border, lineWidth: 1))
+        .padding(TeleportDimens.spacing24)
+        .background(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusBlock, style: .continuous)
+                .fill(palette.surfaceRaised)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusBlock, style: .continuous)
+                .stroke(palette.border, lineWidth: TeleportDimens.hairline)
+        )
     }
 
-    private func deviceRow(_ device: TrustedDevice) -> some View {
-        let isOnline = vm.connectedDeviceIds.contains(device.deviceId)
-        return HStack(spacing: 12) {
-            ZStack(alignment: .bottomTrailing) {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(palette.bgElevated)
-                    .frame(width: 44, height: 44)
-                Image(systemName: ByteFormatter.osSymbol(device.os))
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(palette.textPrimary)
-                    .frame(width: 44, height: 44)
-                Circle()
-                    .fill(isOnline ? palette.success : palette.textMuted)
-                    .frame(width: 10, height: 10)
-                    .overlay(Circle().stroke(palette.bgSurface, lineWidth: 2))
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.nickname?.isEmpty == false ? device.nickname! : device.name)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(palette.textPrimary)
-                Text("\(ByteFormatter.osLabel(device.os)) · \(isOnline ? copy.online : copy.offline)")
-                    .font(.caption)
-                    .foregroundStyle(isOnline ? palette.success : palette.textSecondary)
-            }
-
-            Spacer()
-
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.textMuted)
-        }
-        .padding(12)
-        .background(palette.bgSurface, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border, lineWidth: 1))
-    }
-
-    private var localAddressesSheet: some View {
+    private func localAddressesSheet(palette: TeleportPalette, copy: AppCopy) -> some View {
         NavigationStack {
             List {
                 Section(copy.localAddressesSection) {
-                    if vm.localAddresses.isEmpty {
+                    if viewModel.localAddresses.isEmpty {
                         Text(copy.noLocalAddress)
-                            .foregroundStyle(.secondary)
+                            .foregroundColor(palette.textMuted)
                     } else {
-                        ForEach(vm.localAddresses, id: \.self) { ip in
-                            let endpoint = vm.boundPort > 0 ? "\(ip):\(vm.boundPort)" : ip
+                        ForEach(viewModel.localAddresses, id: \.self) { ip in
+                            let endpoint = viewModel.boundPort > 0 ? "\(ip):\(viewModel.boundPort)" : ip
                             HStack {
                                 Text(endpoint)
-                                    .font(.system(.body, design: .monospaced))
+                                    .font(TeleportTypography.monoCaption)
                                 Spacer()
                                 Button {
                                     UIPasteboard.general.string = endpoint
+                                    viewModel.statusBanner = copy.copied
                                 } label: {
-                                    Image(systemName: "doc.on.doc")
+                                    TeleportIconView(.copy, size: 18)
+                                        .foregroundColor(palette.accentStrong)
                                 }
+                                .accessibilityLabel(copy.copyText)
                             }
                         }
                     }
                 }
+                Section {
+                    Button {
+                        showLocalAddresses = false
+                        showMyQr = true
+                    } label: {
+                        HStack {
+                            TeleportIconView(.qrCode, size: 18)
+                            Text(copy.showMyQrButton)
+                        }
+                    }
+                    Button {
+                        showLocalAddresses = false
+                        viewModel.showWebGuest = true
+                    } label: {
+                        HStack {
+                            TeleportIconView(.globe, size: 18)
+                            Text(copy.webGuestTitle)
+                        }
+                    }
+                }
                 Section(copy.securityDetailsSection) {
-                    LabeledContent(copy.shortPinLabel, value: vm.localShortPin)
-                    LabeledContent(copy.deviceIdLabel, value: String(vm.localDeviceId.prefix(12)))
+                    HStack {
+                        Text(copy.shortPinLabel)
+                        Spacer()
+                        Text(viewModel.localShortPin).font(TeleportTypography.monoCaption)
+                    }
+                    HStack {
+                        Text(copy.deviceIdLabel)
+                        Spacer()
+                        Text(String(viewModel.localDeviceId.prefix(12))).font(TeleportTypography.monoCaption)
+                    }
                 }
             }
             .navigationTitle(copy.localAddressesTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(copy.done) { showIPSheet = false }
+                    Button(copy.done) { showLocalAddresses = false }
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 }

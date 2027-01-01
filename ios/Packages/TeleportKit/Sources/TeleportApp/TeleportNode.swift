@@ -373,6 +373,70 @@ public actor TeleportNode {
         }
     }
 
+    /// Hủy một lượt truyền đang chạy, đang tạm dừng hoặc đang chờ xác nhận.
+    public func cancelTransfer(transferId: String, deviceId: String) async {
+        pausedTransfers.remove(transferId)
+        activeSendTasks.removeValue(forKey: transferId)?.cancel()
+        if let dataConn = activeDataConnections.removeValue(forKey: transferId) {
+            await dataConn.close()
+        }
+        activeOutgoingTransfers.removeValue(forKey: transferId)
+        activeIncomingTransfers.removeValue(forKey: transferId)
+        if var queued = queuedOutgoingTransfersByDevice[deviceId] {
+            queued.removeAll { $0.transferId == transferId }
+            queuedOutgoingTransfersByDevice[deviceId] = queued
+        }
+        await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {
+            $0.status = .cancelled
+            $0.speedBytesPerSec = 0
+        }
+        emit(.chatUpdated(deviceId: deviceId))
+        if let ctrl = controlLinks[deviceId] {
+            try? await ctrl.sendMessage(.cancel(transferId: transferId, reason: "user_cancelled"))
+        }
+        emit(.transferStateChanged(isActive: !activeOutgoingTransfers.isEmpty || !activeIncomingTransfers.isEmpty))
+    }
+
+    /// Gửi cùng một danh sách tệp tới nhiều máy tin cậy (đồng bộ luồng Share Sheet nhiều máy).
+    public func sendFilesToMultiple(deviceIds: [String], urls: [URL]) async {
+        for deviceId in deviceIds {
+            try? await sendFiles(to: deviceId, urls: urls)
+        }
+    }
+
+    /// Xóa một tin nhắn/mục lịch sử cụ thể.
+    public func deleteChatItem(deviceId: String, itemId: String) async {
+        await chatHistory.deleteItem(deviceId: deviceId, itemId: itemId)
+        emit(.chatUpdated(deviceId: deviceId))
+    }
+
+    /// Xóa toàn bộ lịch sử trò chuyện của một máy.
+    public func clearHistory(deviceId: String) async {
+        await chatHistory.clear(deviceId: deviceId)
+        emit(.chatUpdated(deviceId: deviceId))
+    }
+
+    /// Xóa toàn bộ lịch sử trò chuyện của mọi máy.
+    public func clearAllHistory() async {
+        await chatHistory.clearAll()
+        emit(.stateChanged)
+    }
+
+    /// Thử kết nối lại với máy tin cậy theo địa chỉ gần nhất hoặc bản ghi Bonjour hiện tại.
+    public func reconnect(deviceId: String) async {
+        guard let trusted = trustStore.device(forId: deviceId) else { return }
+        if let rec = discoveredById[deviceId], let firstIP = rec.addresses.first {
+            await ensureControlConnection(for: trusted, host: firstIP, port: rec.port)
+            return
+        }
+        if let addr = trusted.lastAddress {
+            let parts = addr.split(separator: ":")
+            if parts.count == 2, let port = UInt16(parts[1]) {
+                await ensureControlConnection(for: trusted, host: String(parts[0]), port: port)
+            }
+        }
+    }
+
     private func flushOfflineQueues(for deviceId: String, connection: TeleportConnection) async {
         if let texts = queuedTextsByDevice.removeValue(forKey: deviceId) {
             for item in texts {
@@ -508,6 +572,7 @@ public actor TeleportNode {
                 maxSize: Framing.maxPairingMessageSize
             )
             try await conn.sendMessage(.controlOpen, maxSize: Framing.maxPairingMessageSize)
+            try? trustStore.updateDevice(peer.deviceId) { $0.lastAddress = "\(host):\(port)" }
             registerControlLink(deviceId: peer.deviceId, connection: conn, isOutbound: true)
         } catch {
             // Sẽ thử lại ở chu kỳ khám phá kế tiếp.

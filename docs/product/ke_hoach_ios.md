@@ -1,8 +1,8 @@
-# Kế hoạch bản iOS (`v1.1.0`, unsigned `.ipa` & AltStore Source) — ZCL Teleport
+# Kế hoạch bản iOS (`v1.2.0`, unsigned `.ipa` & AltStore Source) — ZCL Teleport
 
-> **Vai trò:** nguồn duy nhất cho các quyết định kỹ thuật đã chốt, kiến trúc SwiftPM, các bẫy kỹ thuật đặc thù của iOS và lộ trình phát triển bản iOS (`v1.0.0` – `v1.1.0` và các mốc sau).
+> **Vai trò:** nguồn duy nhất cho các quyết định kỹ thuật đã chốt, kiến trúc SwiftPM, các bẫy kỹ thuật đặc thù của iOS và lộ trình phát triển bản iOS (`v1.0.0` – `v1.2.0` và các mốc sau).
 > **Bản chính thức về kỹ thuật dùng chung:** đặc tả giao thức [protocol.md](../technical/protocol.md), phân tầng kiến trúc desktop [architecture.md](../technical/architecture.md), kế hoạch tổng thể [ke_hoach.md](ke_hoach.md) và bộ vector kiểm thử [`tests/vectors/protocol_v1/`](../../tests/vectors/protocol_v1/README.md).
-> **Cập nhật:** 2026-12-31
+> **Cập nhật:** 2027-01-01
 
 ---
 
@@ -24,9 +24,9 @@
 |---|---|
 | **`TeleportCore`** | Swift thuần sans-IO (không `Network`, `UIKit`, `SwiftUI`). Cài `Framing`, `Messages`, `Blocks`, `Merkle`, `Bitfield`, `PairingCode`, `PairingStateMachine`, `DiscoveryCore`, `Filenames`, `TransferCore`, `ResumeState`, `Keepalive`, `LinkTracker`, `AdmissionGate`, `ClipboardCore`, `ReceiptsCore`. Kiểm thử trực tiếp bằng 10 tệp vector `tests/vectors/protocol_v1/`. |
 | **`TeleportTrust`** | ECDSA P-256 (`CryptoKit`), dựng & xác thực chứng chỉ X.509 v3 tự ký (`2000-01-01T00:00:00Z` → `9999-12-31T23:59:59Z`, `CN=teleport-<device_id>`) qua `swift-certificates`, lưu danh tính an toàn trong iOS Keychain (`SecIdentity`) và `trusted.json` nguyên tử. |
-| **`TeleportNet`** | `Network.framework` (`NWListener`, `NWConnection`, `NWBrowser`). TLS 1.3 + mTLS (`CERT_OPTIONAL` cho server, ghim fingerprint cho client, bỏ kiểm ngày hiệu lực, tắt TLS session tickets), lọc IPv4 LAN qua `getifaddrs()`, chặn cellular cho kết nối LAN. |
+| **`TeleportNet`** | `Network.framework` (`NWListener`, `NWConnection`, `NWBrowser`). TLS 1.3 + mTLS (`CERT_OPTIONAL` cho server, ghim fingerprint cho client, bỏ kiểm ngày hiệu lực, tắt TLS session tickets), lọc IPv4 LAN qua `getifaddrs()`, chặn cellular cho kết nối LAN, và máy chủ HTTP LAN nhẹ `WebGuestServer` cho Web Guest. |
 | **`TeleportApp`** | `TeleportNode` (`actor`), `DiskActor` (đọc/ghi đĩa tuần tự 1 MiB, `.part`/`.part.state` ở `Caches/.teleport/`, `moveItem` sang `Documents/ZCL Teleport/`), `PairingService`, `TransferManager`, `SettingsStore`, `ChatHistoryStore`, quản lý `beginBackgroundTask` & `isIdleTimerDisabled`. |
-| **`ZCLTeleport` (UI)** | SwiftUI đồng bộ 24 token màu sáng/tối + 6 màu nhấn (`mint` mặc định), không emoji, song ngữ Việt/Anh (`vi.lproj` / `en.lproj`), gồm Danh sách máy + thẻ Máy này, Luồng chat + gửi/nhận file (`fileImporter`/`PhotosPicker`), Radar + Kết nối bằng IP, Hộp ghép đôi 6 số và Cài đặt 4 mục. |
+| **`ZCLTeleport` (UI)** | SwiftUI đồng bộ 1:1 với Desktop/Android qua `tools/ios_icons.py` và `tests/packaging/test_ios_design_parity.py`: đủ 24 token màu sáng/tối (`#FAF7F2`/`#1B1A14`), 6 màu nhấn (`graphite` mặc định), 46 biểu tượng Fluent UI nét đơn, font tiêu đề `Bricolage Grotesque`, không emoji, song ngữ Việt/Anh (`AppCopy.swift`). Gồm `OnboardingView`, điều hướng thích ứng `NavigationSplitView`/`NavigationStack`, Danh sách máy (lọc/ghim/Share Sheet), Luồng chat & media (QuickLook, xem ảnh vuốt ngang, tìm kiếm, khay chờ, chụp ảnh, clipboard), `DeviceInfoView`, Radar + `QrDisplaySheet`/`QrScannerView`, `PairingSheet` chống giả mã, `IncomingOfferSheet`, `ReceiptViewerSheet`, `WebGuestView` và Cài đặt 4 mục. |
 
 ---
 
@@ -40,4 +40,5 @@
 | **G2** | Mạng mTLS & Bonjour | Cài đặt `TeleportNet` (`NWListener`/`NWConnection` TLS 1.3 mTLS, Bonjour `_teleport._tcp.`) và test liên thông Python ↔ Swift. | Xong (chờ xác minh CI macOS) |
 | **G3** | Điều phối & Truyền file | Cài đặt `TeleportApp` (`TeleportNode`, `DiskActor`, `PairingService`, `TransferManager`, nối lại `.part.state`). | Xong (chờ xác minh CI macOS) |
 | **G4** | Giao diện SwiftUI | Cài đặt `ios/App/` đồng bộ giao diện Desktop, song ngữ VI/EN, xuất unsigned `.ipa` trên CI. | Xong (chờ xác minh CI macOS) |
-| **G5** | Hoàn thiện vận hành `v1.1.0` | Song ngữ VI/EN đầy đủ (`AppCopy`), đồng bộ 6 màu nhấn + `createSubfolderPerTransfer`, hàng đợi ngoại tuyến, `resume`/`verified`, `pause-v1`, luồng bền vững `stream-v1` (khung `0x04`), gửi thư mục đệ quy, quét mã QR (`AVCaptureSession`), Share Extension (`ios/ShareExtension/` + URL scheme `zclteleport://share`), nguồn AltStore/SideStore 1-chạm (`site/altstore-source.json` tự động sinh trong `release-ios.yml`) và sao chép chẩn đoán an toàn. | Xong (chờ xác minh CI macOS) |
+| **G5** | Hoàn thiện vận hành `v1.1.0` | Song ngữ VI/EN đầy đủ (`AppCopy`), đồng bộ 6 màu nhấn + `createSubfolderPerTransfer`, hàng đợi ngoại tuyến, `resume`/`verified`, `pause-v1`, luồng bền vững `stream-v1` (khung `0x04`), gửi thư mục đệ quy, quét mã QR (`AVCaptureSession`), Share Extension (`ios/ShareExtension/` + URL scheme `zclteleport://share-import`), nguồn AltStore/SideStore 1-chạm (`site/altstore-source.json` tự động sinh trong `release-ios.yml`) và sao chép chẩn đoán an toàn. | Xong (chờ xác minh CI macOS) |
+| **G6** | Đồng bộ giao diện & tính năng `v1.2.0` | Khóa Design System 24 token + 46 icon Fluent UI + font `Bricolage Grotesque` + `AppIcon` (`tools/ios_icons.py`, `tests/packaging/test_ios_design_parity.py`); sửa `PhotosPicker` (giữ định dạng ảnh/video gốc) và khép kín Share Extension + App Groups; thêm `OnboardingView`, điều hướng thích ứng iPad/iPhone, lọc/ghim thiết bị, `QrDisplaySheet`, `PairingSheet` chống giả mã, `IncomingOfferSheet` + Luôn nhận, tìm kiếm chat, QuickLook, `MediaViewerView` vuốt ngang, chụp ảnh, khay xếp chờ, `DeviceInfoView` 3 tab thư viện, Cài đặt 4 mục đầy đủ, `ClipboardCore`, `ReceiptsCore`/`ReceiptViewerSheet`, và `WebGuestServer`/`WebGuestView`. | Xong (chờ xác minh CI macOS) |

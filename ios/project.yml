@@ -34,9 +34,10 @@ targets:
       base:
         PRODUCT_NAME: ZCLTeleport
         PRODUCT_BUNDLE_IDENTIFIER: io.github.tungkernel.teleport.ios
-        MARKETING_VERSION: "1.1.0"
-        CURRENT_PROJECT_VERSION: "10100"
+        MARKETING_VERSION: "1.2.0"
+        CURRENT_PROJECT_VERSION: "10200"
         INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/ZCLTeleport.entitlements
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_VERSION: "5.10"
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -62,9 +63,10 @@ targets:
       base:
         PRODUCT_NAME: ZCLTeleportShareExtension
         PRODUCT_BUNDLE_IDENTIFIER: io.github.tungkernel.teleport.ios.ShareExtension
-        MARKETING_VERSION: "1.1.0"
-        CURRENT_PROJECT_VERSION: "10100"
+        MARKETING_VERSION: "1.2.0"
+        CURRENT_PROJECT_VERSION: "10200"
         INFOPLIST_FILE: ShareExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ShareExtension/ZCLTeleportShareExtension.entitlements
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_VERSION: "5.10"
         TARGETED_DEVICE_FAMILY: "1,2"

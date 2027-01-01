@@ -2,72 +2,186 @@ import PhotosUI
 import SwiftUI
 import TeleportApp
 import TeleportTrust
+import UIKit
 import UniformTypeIdentifiers
 
-struct ChatView: View {
-    let device: TrustedDevice
+/// Tải ảnh/video từ `PhotosPicker` bằng `FileRepresentation` để giữ nguyên đuôi gốc (`.heic`/`.jpg`/`.png`/`.mov`/`.mp4`)
+/// và không nạp toàn bộ video lớn vào RAM.
+private struct PickedMediaFile: Transferable {
+    let url: URL
 
-    @EnvironmentObject private var vm: AppViewModel
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .item) { received in
+            let ext = received.file.pathExtension.isEmpty ? "bin" : received.file.pathExtension
+            let dest = FileManager.default.temporaryDirectory
+                .appendingPathComponent("media_\(UUID().uuidString.prefix(8)).\(ext)")
+            try FileManager.default.copyItem(at: received.file, to: dest)
+            return Self(url: dest)
+        }
+    }
+}
+
+/// Luồng trò chuyện và truyền tệp đồng bộ với `ChatScreen.kt` (Android) và `chat.py` (Desktop).
+public struct ChatView: View {
+    public let device: TrustedDevice
+
+    @EnvironmentObject private var viewModel: AppViewModel
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
 
-    @State private var draftText = ""
-    @State private var showFileImporter = false
-    @State private var showFolderImporter = false
-    @State private var selectedPhotos: [PhotosPickerItem] = []
-    @State private var showUnpairConfirm = false
+    @State private var draftText: String = ""
+    @State private var pendingAttachments: [URL] = []
+    @State private var showSearchBar: Bool = false
+    @State private var searchQuery: String = ""
+    @State private var showFileImporter: Bool = false
+    @State private var showFolderImporter: Bool = false
+    @State private var showPhotosPicker: Bool = false
+    @State private var showCameraPicker: Bool = false
+    @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @State private var showDeviceInfo: Bool = false
+    @State private var showUnpairConfirm: Bool = false
+    @State private var quickLookURL: URL?
+    @State private var mediaViewerIndex: Int?
+    @State private var showJumpToLatest: Bool = false
 
-    private var copy: AppCopy { vm.copy }
-    private var palette: TeleportPalette {
-        TeleportPalette.forScheme(colorScheme, accent: vm.settings.accent)
+    public init(device: TrustedDevice) {
+        self.device = device
     }
 
-    private var items: [ChatItem] {
-        vm.chatItemsByDevice[device.deviceId] ?? []
+    private var liveDevice: TrustedDevice {
+        viewModel.trustedDevices.first(where: { $0.deviceId == device.deviceId }) ?? device
     }
 
-    private var isOnline: Bool {
-        vm.connectedDeviceIds.contains(device.deviceId)
-    }
+    public var body: some View {
+        let palette = TeleportPalette.forScheme(colorScheme, accent: viewModel.settings.accent)
+        let copy = viewModel.copy
+        let dev = liveDevice
+        let isOnline = viewModel.connectedDeviceIds.contains(dev.deviceId)
+        let allItems = viewModel.chatItemsByDevice[dev.deviceId] ?? []
+        let filteredItems = filterItems(allItems, query: searchQuery)
+        let allMediaURLs = collectMediaURLs(from: allItems)
 
-    var body: some View {
         VStack(spacing: 0) {
+            if showSearchBar {
+                searchBar(palette: palette, copy: copy)
+            }
+
+            if !isOnline {
+                offlineBanner(palette: palette, copy: copy, deviceId: dev.deviceId)
+            }
+
+            // Lời mời nhận tệp đến trực tiếp trong luồng chat khi đang mở đúng máy gửi
+            if let offer = viewModel.activeIncomingOffer, offer.deviceId == dev.deviceId {
+                inlineOfferCard(offer: offer, palette: palette, copy: copy)
+                    .padding(.horizontal, TeleportDimens.spacing12)
+                    .padding(.top, TeleportDimens.spacing8)
+            }
+
+            // Danh sách tin nhắn & thẻ truyền tệp
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        ForEach(items) { item in
-                            bubble(for: item)
+                ZStack(alignment: .bottomTrailing) {
+                    ScrollView {
+                        LazyVStack(spacing: TeleportDimens.spacing12) {
+                            ForEach(filteredItems) { item in
+                                chatRow(
+                                    item: item,
+                                    palette: palette,
+                                    copy: copy,
+                                    allMediaURLs: allMediaURLs,
+                                    deviceId: dev.deviceId
+                                )
                                 .id(item.id)
+                            }
+                            Color.clear
+                                .frame(height: 1)
+                                .id("CHAT_BOTTOM")
+                                .onAppear { showJumpToLatest = false }
+                                .onDisappear { showJumpToLatest = filteredItems.count > 4 }
                         }
+                        .padding(TeleportDimens.spacing12)
                     }
-                    .padding(14)
-                }
-                .onChange(of: items.count) { _ in
-                    if let last = items.last {
-                        withAnimation {
-                            proxy.scrollTo(last.id, anchor: .bottom)
+                    .onChange(of: allItems.count) { _ in
+                        withAnimation { proxy.scrollTo("CHAT_BOTTOM", anchor: .bottom) }
+                    }
+                    .onAppear {
+                        proxy.scrollTo("CHAT_BOTTOM", anchor: .bottom)
+                    }
+
+                    if showJumpToLatest {
+                        Button {
+                            withAnimation { proxy.scrollTo("CHAT_BOTTOM", anchor: .bottom) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                TeleportIconView(.arrowDown, size: 14)
+                                Text(copy.jumpToLatest)
+                                    .font(TeleportTypography.labelSmall)
+                            }
+                            .foregroundColor(palette.accentText)
+                            .padding(.horizontal, TeleportDimens.spacing12)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(palette.accent))
+                            .overlay(Capsule().stroke(palette.accentStrong, lineWidth: TeleportDimens.hairline))
                         }
+                        .padding(TeleportDimens.spacing12)
+                        .accessibilityLabel(copy.jumpToLatest)
                     }
                 }
             }
 
+            // Khay xếp chờ đính kèm trước khi gửi
+            if !pendingAttachments.isEmpty {
+                pendingAttachmentsTray(palette: palette, copy: copy)
+            }
+
             Divider()
 
-            composerBar
+            // Thanh nhập liệu
+            composerBar(palette: palette, copy: copy, deviceId: dev.deviceId)
         }
-        .background(palette.bgCanvas.ignoresSafeArea())
-        .navigationTitle(device.nickname?.isEmpty == false ? device.nickname! : device.name)
+        .background(palette.surface.ignoresSafeArea())
+        .navigationTitle(dev.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Text(copy.statusPrefix(isOnline))
-                    Button(copy.unpair, role: .destructive) {
-                        showUnpairConfirm = true
+                HStack(spacing: TeleportDimens.spacing12) {
+                    Button {
+                        withAnimation {
+                            showSearchBar.toggle()
+                            if !showSearchBar { searchQuery = "" }
+                        }
+                    } label: {
+                        TeleportIconView(.search, size: 20)
+                            .foregroundColor(palette.text)
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                    .accessibilityLabel(copy.search)
+
+                    Button {
+                        showDeviceInfo = true
+                    } label: {
+                        TeleportIconView(.info, size: 20)
+                            .foregroundColor(palette.text)
+                    }
+                    .accessibilityLabel(copy.deviceInfo)
                 }
+            }
+        }
+        .onAppear {
+            viewModel.activeChatDeviceId = dev.deviceId
+        }
+        .onDisappear {
+            if viewModel.activeChatDeviceId == dev.deviceId {
+                viewModel.activeChatDeviceId = nil
+            }
+        }
+        .sheet(isPresented: $showDeviceInfo) {
+            NavigationStack {
+                DeviceInfoView(device: dev)
+                    .environmentObject(viewModel)
+            }
+        }
+        .sheet(isPresented: $showCameraPicker) {
+            CameraPicker { url in
+                pendingAttachments.append(url)
             }
         }
         .fileImporter(
@@ -75,8 +189,8 @@ struct ChatView: View {
             allowedContentTypes: [.item],
             allowsMultipleSelection: true
         ) { result in
-            if case let .success(urls) = result, !urls.isEmpty {
-                vm.sendFiles(urls, to: device.deviceId)
+            if case let .success(urls) = result {
+                pendingAttachments.append(contentsOf: urls)
             }
         }
         .fileImporter(
@@ -84,44 +198,400 @@ struct ChatView: View {
             allowedContentTypes: [.folder],
             allowsMultipleSelection: false
         ) { result in
-            if case let .success(urls) = result, !urls.isEmpty {
-                vm.sendFiles(urls, to: device.deviceId)
+            if case let .success(urls) = result {
+                pendingAttachments.append(contentsOf: urls)
             }
         }
-        .onChange(of: selectedPhotos) { newItems in
+        .photosPicker(
+            isPresented: $showPhotosPicker,
+            selection: $selectedPhotoItems,
+            maxSelectionCount: 20,
+            matching: .any(of: [.images, .videos])
+        )
+        .onChange(of: selectedPhotoItems) { newItems in
             guard !newItems.isEmpty else { return }
+            let picked = newItems
+            selectedPhotoItems = []
             Task {
-                var tempURLs: [URL] = []
-                for item in newItems {
-                    if let data = try? await item.loadTransferable(type: Data.self) {
-                        let tmp = FileManager.default.temporaryDirectory
-                            .appendingPathComponent("photo_\(UUID().uuidString.prefix(8)).jpg")
-                        try? data.write(to: tmp, options: .atomic)
-                        tempURLs.append(tmp)
+                var urls: [URL] = []
+                for item in picked {
+                    if let media = try? await item.loadTransferable(type: PickedMediaFile.self) {
+                        urls.append(media.url)
                     }
                 }
-                if !tempURLs.isEmpty {
-                    vm.sendFiles(tempURLs, to: device.deviceId)
+                if !urls.isEmpty {
+                    await MainActor.run {
+                        pendingAttachments.append(contentsOf: urls)
+                    }
                 }
-                selectedPhotos = []
             }
         }
-        .confirmationDialog(
-            copy.unpairConfirmTitle(device.name),
-            isPresented: $showUnpairConfirm,
-            titleVisibility: .visible
+        .fullScreenCover(
+            isPresented: Binding(
+                get: { mediaViewerIndex != nil },
+                set: { if !$0 { mediaViewerIndex = nil } }
+            )
         ) {
+            if let idx = mediaViewerIndex {
+                MediaViewerView(urls: allMediaURLs, initialIndex: idx)
+                    .environmentObject(viewModel)
+            }
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { quickLookURL != nil },
+                set: { if !$0 { quickLookURL = nil } }
+            )
+        ) {
+            if let url = quickLookURL {
+                QuickLookPreview(urls: [url])
+            }
+        }
+        .confirmationDialog(copy.unpairConfirmTitle(dev.displayName), isPresented: $showUnpairConfirm, titleVisibility: .visible) {
             Button(copy.unpair, role: .destructive) {
-                vm.unpair(deviceId: device.deviceId)
+                viewModel.unpair(deviceId: dev.deviceId)
                 dismiss()
             }
-            Button(copy.close, role: .cancel) {}
         }
     }
 
-    private var composerBar: some View {
-        HStack(spacing: 10) {
+    // MARK: - Subviews
+
+    private func searchBar(palette: TeleportPalette, copy: AppCopy) -> some View {
+        HStack(spacing: TeleportDimens.spacing8) {
+            TeleportIconView(.search, size: 16)
+                .foregroundColor(palette.textMuted)
+            TextField(copy.searchMessagesPlaceholder, text: $searchQuery)
+                .font(TeleportTypography.caption)
+                .foregroundColor(palette.text)
+            if !searchQuery.isEmpty {
+                Button { searchQuery = "" } label: {
+                    TeleportIconView(.dismiss, size: 14)
+                        .foregroundColor(palette.textMuted)
+                }
+            }
+        }
+        .padding(.horizontal, TeleportDimens.spacing12)
+        .padding(.vertical, TeleportDimens.spacing8)
+        .background(palette.sidebar)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func offlineBanner(palette: TeleportPalette, copy: AppCopy, deviceId: String) -> some View {
+        HStack(spacing: TeleportDimens.spacing8) {
+            TeleportIconView(.plugDisconnected, size: 16)
+                .foregroundColor(palette.warning)
+            Text(copy.offlineBannerText)
+                .font(TeleportTypography.labelSmall)
+                .foregroundColor(palette.text)
+            Spacer()
+            Button(copy.reconnectDevice) {
+                viewModel.reconnect(deviceId: deviceId)
+            }
+            .font(TeleportTypography.labelSmall)
+            .foregroundColor(palette.accentText)
+        }
+        .padding(.horizontal, TeleportDimens.spacing12)
+        .padding(.vertical, TeleportDimens.spacing8)
+        .background(palette.warningBg)
+    }
+
+    private func inlineOfferCard(offer: IncomingOfferPrompt, palette: TeleportPalette, copy: AppCopy) -> some View {
+        VStack(alignment: .leading, spacing: TeleportDimens.spacing8) {
+            HStack(spacing: TeleportDimens.spacing8) {
+                TeleportIconView(.arrowDownload, size: 18)
+                    .foregroundColor(palette.accentStrong)
+                Text(
+                    copy.incomingOfferMessage(
+                        name: offer.deviceName,
+                        count: offer.files.count,
+                        sizeText: ByteFormatter.format(offer.totalBytes)
+                    )
+                )
+                .font(TeleportTypography.caption)
+                .foregroundColor(palette.text)
+            }
+            HStack(spacing: TeleportDimens.spacing8) {
+                SecondaryActionButton(copy.reject, palette: palette, isDestructive: true) {
+                    viewModel.respondOffer(transferId: offer.transferId, accept: false)
+                }
+                PrimaryActionButton(copy.accept, palette: palette) {
+                    viewModel.respondOffer(transferId: offer.transferId, accept: true)
+                }
+            }
+            Button(copy.alwaysAcceptFromDevice) {
+                viewModel.respondOffer(
+                    transferId: offer.transferId,
+                    accept: true,
+                    alwaysAcceptDeviceId: offer.deviceId
+                )
+            }
+            .font(TeleportTypography.labelSmall)
+            .foregroundColor(palette.accentText)
+        }
+        .padding(TeleportDimens.spacing12)
+        .background(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusCard, style: .continuous)
+                .fill(palette.surfaceRaised)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusCard, style: .continuous)
+                .stroke(palette.accentStrong, lineWidth: TeleportDimens.hairline)
+        )
+    }
+
+    @ViewBuilder
+    private func chatRow(
+        item: ChatItem,
+        palette: TeleportPalette,
+        copy: AppCopy,
+        allMediaURLs: [URL],
+        deviceId: String
+    ) -> some View {
+        HStack {
+            if item.isOutgoing { Spacer(minLength: 44) }
+            if let text = item.text, !text.isEmpty {
+                Text(text)
+                    .font(TeleportTypography.body)
+                    .foregroundColor(palette.text)
+                    .padding(.horizontal, TeleportDimens.spacing12)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusBubble, style: .continuous)
+                            .fill(item.isOutgoing ? palette.bubbleOut : palette.bubbleIn)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusBubble, style: .continuous)
+                            .stroke(palette.border, lineWidth: item.isOutgoing ? 0 : TeleportDimens.hairline)
+                    )
+                    .contextMenu {
+                        Button {
+                            UIPasteboard.general.string = text
+                            viewModel.statusBanner = copy.copied
+                        } label: {
+                            Text(copy.copyText)
+                        }
+                        Button(role: .destructive) {
+                            viewModel.deleteChatItem(deviceId: deviceId, itemId: item.id)
+                        } label: {
+                            Text(copy.delete)
+                        }
+                    }
+            } else {
+                transferBubble(
+                    item: item,
+                    palette: palette,
+                    copy: copy,
+                    allMediaURLs: allMediaURLs,
+                    deviceId: deviceId
+                )
+            }
+            if !item.isOutgoing { Spacer(minLength: 44) }
+        }
+    }
+
+    private func transferBubble(
+        item: ChatItem,
+        palette: TeleportPalette,
+        copy: AppCopy,
+        allMediaURLs: [URL],
+        deviceId: String
+    ) -> some View {
+        let savedURLs = item.savedFilePaths
+            .map { URL(fileURLWithPath: $0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        let mediaURLs = savedURLs.filter { MediaFileHelper.isMedia($0.path) }
+        let docURLs = savedURLs.filter { !MediaFileHelper.isMedia($0.path) }
+        let ratio = item.totalBytes > 0 ? Double(item.transferredBytes) / Double(item.totalBytes) : 0
+        let remainingBytes = max(0, item.totalBytes - item.transferredBytes)
+        let etaText: String? = (item.status == .transferring && item.speedBytesPerSec > 0)
+            ? ByteFormatter.eta(Double(remainingBytes) / item.speedBytesPerSec, isVietnamese: copy.isVi)
+            : nil
+
+        return VStack(alignment: .leading, spacing: TeleportDimens.spacing8) {
+            // Lưới ảnh/video thu nhỏ nếu tệp đã lưu có ảnh/video
+            if !mediaURLs.isEmpty {
+                let cols = mediaURLs.count == 1 ? 1 : 2
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: cols),
+                    spacing: 4
+                ) {
+                    ForEach(mediaURLs.prefix(4), id: \.self) { url in
+                        Button {
+                            if let idx = allMediaURLs.firstIndex(of: url) {
+                                mediaViewerIndex = idx
+                            }
+                        } label: {
+                            MediaThumbnailView(url: url, palette: palette)
+                                .frame(height: cols == 1 ? 180 : 100)
+                                .clipShape(
+                                    RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusThumb, style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            // Thẻ tiêu đề tệp + biểu tượng loại file
+            HStack(spacing: TeleportDimens.spacing8) {
+                FileTypeBadge(fileName: item.fileNames.first ?? "file", palette: palette)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(copy.fileCountLabel(item.fileNames.count, singleName: item.fileNames.first))
+                        .font(TeleportTypography.bodyMedium)
+                        .foregroundColor(palette.text)
+                        .lineLimit(1)
+                    Text(ByteFormatter.format(item.totalBytes))
+                        .font(TeleportTypography.labelSmall)
+                        .foregroundColor(palette.textMuted)
+                }
+                Spacer(minLength: 0)
+            }
+
+            if item.status == .transferring || item.status == .paused {
+                ProgressTrackBar(progress: ratio, palette: palette)
+                HStack {
+                    if item.speedBytesPerSec > 0 {
+                        Text(ByteFormatter.speed(item.speedBytesPerSec))
+                            .font(TeleportTypography.labelSmall)
+                            .foregroundColor(palette.textMuted)
+                    }
+                    if let etaText {
+                        Text("· \(etaText)")
+                            .font(TeleportTypography.labelSmall)
+                            .foregroundColor(palette.textMuted)
+                    }
+                    Spacer()
+                    Text("\(Int((ratio * 100).rounded()))%")
+                        .font(TeleportTypography.labelSmall)
+                        .foregroundColor(palette.textMuted)
+                }
+            }
+
+            if let status = item.status {
+                Text(copy.transferStatusLabel(status))
+                    .font(TeleportTypography.labelSmall)
+                    .foregroundColor(statusColor(status, palette: palette))
+            }
+
+            // Nút điều khiển lượt truyền: Tạm dừng / Tiếp tục / Hủy
+            if let tid = item.transferId,
+               item.status == .transferring || item.status == .paused || item.status == .pendingOffer || item.status == .queued {
+                HStack(spacing: TeleportDimens.spacing8) {
+                    if item.status == .transferring {
+                        Button(copy.pause) {
+                            viewModel.pauseTransfer(tid, deviceId: deviceId)
+                        }
+                        .font(TeleportTypography.labelSmall)
+                        .foregroundColor(palette.accentText)
+                    } else if item.status == .paused {
+                        Button(copy.resume) {
+                            viewModel.resumeTransfer(tid, deviceId: deviceId)
+                        }
+                        .font(TeleportTypography.labelSmall)
+                        .foregroundColor(palette.accentText)
+                    }
+                    Button(copy.cancel) {
+                        viewModel.cancelTransfer(tid, deviceId: deviceId)
+                    }
+                    .font(TeleportTypography.labelSmall)
+                    .foregroundColor(palette.danger)
+                }
+            }
+
+            // Nút mở nhanh tài liệu đã nhận bằng QuickLook
+            if let firstDoc = docURLs.first {
+                Button {
+                    quickLookURL = firstDoc
+                } label: {
+                    HStack(spacing: 6) {
+                        TeleportIconView(.folderOpen, size: 14)
+                        Text(copy.open)
+                            .font(TeleportTypography.labelSmall)
+                    }
+                    .foregroundColor(palette.accentText)
+                }
+            }
+        }
+        .padding(TeleportDimens.spacing12)
+        .frame(maxWidth: 290, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusCard, style: .continuous)
+                .fill(item.isOutgoing ? palette.bubbleOut : palette.bubbleIn)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusCard, style: .continuous)
+                .stroke(palette.border, lineWidth: TeleportDimens.hairline)
+        )
+        .contextMenu {
+            if let first = savedURLs.first {
+                Button {
+                    quickLookURL = first
+                } label: {
+                    Text(copy.open)
+                }
+            }
+            Button(role: .destructive) {
+                viewModel.deleteChatItem(deviceId: deviceId, itemId: item.id)
+            } label: {
+                Text(copy.delete)
+            }
+        }
+    }
+
+    private func pendingAttachmentsTray(palette: TeleportPalette, copy: AppCopy) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("\(copy.pendingAttachmentsLabel) (\(pendingAttachments.count))")
+                    .font(TeleportTypography.labelSmall)
+                    .foregroundColor(palette.textMuted)
+                Spacer()
+                Button(copy.cancel) {
+                    pendingAttachments.removeAll()
+                }
+                .font(TeleportTypography.labelSmall)
+                .foregroundColor(palette.danger)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: TeleportDimens.spacing8) {
+                    ForEach(Array(pendingAttachments.enumerated()), id: \.offset) { idx, url in
+                        HStack(spacing: 6) {
+                            Text(url.lastPathComponent)
+                                .font(TeleportTypography.labelSmall)
+                                .foregroundColor(palette.text)
+                                .lineLimit(1)
+                            Button {
+                                pendingAttachments.remove(at: idx)
+                            } label: {
+                                TeleportIconView(.dismiss, size: 12)
+                                    .foregroundColor(palette.textMuted)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule().fill(palette.surfaceRaised)
+                        )
+                        .overlay(Capsule().stroke(palette.border, lineWidth: TeleportDimens.hairline))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, TeleportDimens.spacing12)
+        .padding(.vertical, TeleportDimens.spacing8)
+        .background(palette.sidebar)
+    }
+
+    private func composerBar(palette: TeleportPalette, copy: AppCopy, deviceId: String) -> some View {
+        let canSend = !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingAttachments.isEmpty
+
+        return HStack(alignment: .bottom, spacing: TeleportDimens.spacing8) {
             Menu {
+                Button {
+                    showPhotosPicker = true
+                } label: {
+                    Label(copy.choosePhotosVideos, systemImage: "photo.on.rectangle")
+                }
                 Button {
                     showFileImporter = true
                 } label: {
@@ -132,134 +602,99 @@ struct ChatView: View {
                 } label: {
                     Label(copy.chooseFolder, systemImage: "folder")
                 }
-                PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 20, matching: .any(of: [.images, .videos])) {
-                    Label(copy.choosePhotosVideos, systemImage: "photo.on.rectangle")
+                Button {
+                    showCameraPicker = true
+                } label: {
+                    Label(copy.takePhoto, systemImage: "camera")
+                }
+                Button {
+                    viewModel.sendClipboard(to: deviceId)
+                } label: {
+                    Label(copy.sendClipboard, systemImage: "doc.on.clipboard")
                 }
             } label: {
-                Image(systemName: "plus.circle")
-                    .font(.system(size: 24, weight: .regular))
-                    .foregroundStyle(palette.accent)
+                ZStack {
+                    Circle()
+                        .fill(palette.surfaceRaised)
+                        .frame(width: 40, height: 40)
+                        .overlay(Circle().stroke(palette.border, lineWidth: TeleportDimens.hairline))
+                    TeleportIconView(.add, size: 20)
+                        .foregroundColor(palette.text)
+                }
             }
+            .accessibilityLabel(copy.chooseFiles)
 
             TextField(copy.messagePlaceholder, text: $draftText, axis: .vertical)
+                .font(TeleportTypography.body)
                 .lineLimit(1...4)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(palette.bgSurface, in: RoundedRectangle(cornerRadius: 18))
-                .overlay(RoundedRectangle(cornerRadius: 18).stroke(palette.border, lineWidth: 1))
+                .padding(.horizontal, TeleportDimens.spacing12)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusControl, style: .continuous)
+                        .fill(palette.surfaceRaised)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusControl, style: .continuous)
+                        .stroke(palette.border, lineWidth: TeleportDimens.hairline)
+                )
 
             Button {
-                let text = draftText
-                draftText = ""
-                vm.sendText(text, to: device.deviceId)
+                let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty {
+                    draftText = ""
+                    viewModel.sendText(text, to: deviceId)
+                }
+                if !pendingAttachments.isEmpty {
+                    let urls = pendingAttachments
+                    pendingAttachments = []
+                    viewModel.sendFiles(urls, to: deviceId)
+                }
             } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 28))
-                    .foregroundStyle(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? palette.textMuted : palette.accent)
-            }
-            .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(palette.bgCanvas)
-    }
-
-    @ViewBuilder
-    private func bubble(for item: ChatItem) -> some View {
-        HStack {
-            if item.isOutgoing { Spacer(minLength: 48) }
-
-            VStack(alignment: .leading, spacing: 6) {
-                if let text = item.text {
-                    Text(text)
-                        .font(.body)
-                        .foregroundStyle(item.isOutgoing ? Color.white : palette.textPrimary)
-                } else {
-                    transferCard(item)
+                ZStack {
+                    Circle()
+                        .fill(canSend ? palette.accent : palette.selected)
+                        .frame(width: 40, height: 40)
+                        .overlay(
+                            Circle().stroke(
+                                canSend ? palette.accentStrong : palette.border,
+                                lineWidth: canSend ? TeleportDimens.primaryBorder : TeleportDimens.hairline
+                            )
+                        )
+                    TeleportIconView(.arrowUpload, size: 18)
+                        .foregroundColor(canSend ? palette.accentText : palette.textMuted)
                 }
             }
-            .padding(12)
-            .background(
-                item.isOutgoing ? palette.accent : palette.bgSurface,
-                in: RoundedRectangle(cornerRadius: 16)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .stroke(item.isOutgoing ? Color.clear : palette.border, lineWidth: 1)
-            )
+            .disabled(!canSend)
+            .accessibilityLabel(copy.send)
+        }
+        .padding(.horizontal, TeleportDimens.spacing12)
+        .padding(.vertical, TeleportDimens.spacing8)
+        .background(palette.sidebar)
+    }
 
-            if !item.isOutgoing { Spacer(minLength: 48) }
+    // MARK: - Helpers
+
+    private func filterItems(_ items: [ChatItem], query: String) -> [ChatItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return items }
+        return items.filter { item in
+            if let text = item.text, text.lowercased().contains(q) { return true }
+            return item.fileNames.contains { $0.lowercased().contains(q) }
         }
     }
 
-    private func transferCard(_ item: ChatItem) -> some View {
-        let fg: Color = item.isOutgoing ? .white : palette.textPrimary
-        let sub: Color = item.isOutgoing ? .white.opacity(0.85) : palette.textSecondary
-        let progress = item.totalBytes > 0 ? min(1.0, Double(item.transferredBytes) / Double(item.totalBytes)) : 0
+    private func collectMediaURLs(from items: [ChatItem]) -> [URL] {
+        items.flatMap(\.savedFilePaths)
+            .map { URL(fileURLWithPath: $0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) && MediaFileHelper.isMedia($0.path) }
+    }
 
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: "doc")
-                    .foregroundStyle(fg)
-                Text(copy.fileCountLabel(item.fileNames.count, singleName: item.fileNames.first))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(fg)
-                    .lineLimit(1)
-            }
-            Text(ByteFormatter.format(item.totalBytes))
-                .font(.caption)
-                .foregroundStyle(sub)
-
-            if item.status == .transferring {
-                ProgressView(value: progress)
-                    .tint(item.isOutgoing ? .white : palette.accent)
-                HStack(spacing: 10) {
-                    if item.speedBytesPerSec > 0 {
-                        Text(ByteFormatter.speed(item.speedBytesPerSec))
-                            .font(.caption2)
-                            .foregroundStyle(sub)
-                    }
-                    Spacer()
-                    if let tid = item.transferId {
-                        Button(copy.pause) {
-                            vm.pauseTransfer(tid, deviceId: device.deviceId)
-                        }
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(fg)
-                    }
-                }
-            } else if item.status == .paused, let tid = item.transferId {
-                ProgressView(value: progress)
-                    .tint(sub)
-                HStack(spacing: 10) {
-                    Text(copy.transferStatusLabel(.paused))
-                        .font(.caption2)
-                        .foregroundStyle(sub)
-                    Spacer()
-                    Button(copy.resume) {
-                        vm.resumeTransfer(tid, deviceId: device.deviceId)
-                    }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(fg)
-                }
-            } else if item.status == .pendingOffer, !item.isOutgoing, let tid = item.transferId {
-                HStack(spacing: 8) {
-                    Button(copy.accept) {
-                        vm.respondOffer(transferId: tid, accept: true)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    Button(copy.reject) {
-                        vm.respondOffer(transferId: tid, accept: false)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-            } else if let status = item.status {
-                Text(copy.transferStatusLabel(status))
-                    .font(.caption2)
-                    .foregroundStyle(sub)
-            }
+    private func statusColor(_ status: TransferStatus, palette: TeleportPalette) -> Color {
+        switch status {
+        case .completed: return palette.success
+        case .failed, .rejected, .cancelled: return palette.danger
+        case .paused, .queued, .pendingOffer: return palette.warning
+        case .transferring: return palette.accentText
         }
     }
 }
