@@ -71,6 +71,9 @@ where = ["src"]
 # Bản dịch đã biên dịch kèm nguồn `.ts` của nó (thư mục chưa có file nào thì glob không khớp gì, build vẫn
 # chạy); icon SVG và font của ui kèm file giấy phép của chúng (assets/ không có __init__.py, đọc qua
 # importlib.resources).
+"teleport.net" = [
+    "web_hub_static/*.js",
+]
 "teleport.ui" = [
     "i18n/*.qm",
     "i18n/*.ts",

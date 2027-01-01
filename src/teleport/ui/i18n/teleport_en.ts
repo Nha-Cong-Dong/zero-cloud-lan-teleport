@@ -5456,7 +5456,7 @@
         <translation>Wi-Fi security type</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>Chép link trực tiếp</source>
         <translation>Copy direct link</translation>
     </message>
@@ -5471,7 +5471,7 @@
         <translation>Accept</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_session.py"/>
         <source>Chế độ hiện tại chỉ nhận tệp từ trình duyệt; đổi quyền sang Hai chiều hoặc Chỉ gửi để chia sẻ tệp.</source>
         <translation>Current scope only receives files from browsers; switch to Two-way or Send only to share files.</translation>
     </message>
@@ -5492,6 +5492,7 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>Chọn file chia sẻ qua trình duyệt</source>
         <translation>Choose files to share via browser</translation>
     </message>
@@ -5502,6 +5503,7 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>Chọn thư mục chia sẻ qua trình duyệt</source>
         <translation>Choose folder to share via browser</translation>
     </message>
@@ -5526,7 +5528,7 @@
         <translation>Waiting for approval</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>Còn {mm}:{ss}</source>
         <translation>{mm}:{ss} left</translation>
     </message>
@@ -5548,6 +5550,7 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>Dán hoặc chọn từ clipboard</source>
         <translation>Paste or pick from clipboard</translation>
     </message>
@@ -5582,7 +5585,7 @@
         <translation>Two-way</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>Hiện mật khẩu</source>
         <translation>Show password</translation>
     </message>
@@ -5593,11 +5596,12 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>Hiện/ẩn bảng mã QR</source>
         <translation>Show/hide QR panel</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_session.py"/>
         <source>Không gửi được tin nhắn: </source>
         <translation>Could not send message: </translation>
     </message>
@@ -5607,7 +5611,7 @@
         <translation>No password</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_session.py"/>
         <source>Không thể khởi động phiên khách: </source>
         <translation>Failed to start guest session: </translation>
     </message>
@@ -5617,7 +5621,7 @@
         <translation>Never auto-close</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>Mã QR chia sẻ qua trình duyệt</source>
         <translation>Browser sharing QR code</translation>
     </message>
@@ -5658,6 +5662,7 @@
     </message>
     <message>
         <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>PIN:</source>
         <translation>PIN:</translation>
     </message>
@@ -5672,7 +5677,7 @@
         <translation>Play video</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_session.py"/>
         <source>Phòng thu tệp</source>
         <translation>Drop-only room</translation>
     </message>
@@ -5714,12 +5719,12 @@ then drop files or type a message below</translation>
         <translation>Copy</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>Sao chép mã PIN</source>
         <translation>Copy PIN</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>Sao chép địa chỉ</source>
         <translation>Copy address</translation>
     </message>
@@ -5757,17 +5762,17 @@ then drop files or type a message below</translation>
         <translation>Session inactivity timeout</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_session.py"/>
         <source>Tin nhắn vượt quá giới hạn 64 KB. Hãy chia ngắn hoặc gửi dưới dạng tệp.</source>
         <translation>Message exceeds the 64 KB limit. Shorten it or send it as a file.</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_session.py"/>
         <source>Trình duyệt</source>
         <translation>Browser</translation>
     </message>
     <message numerus="yes">
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_session.py"/>
         <source>Trình duyệt đang tải %n file: {percent}% {size_info}</source>
         <translation>
             <numerusform>Browser downloading %n file: {percent}% {size_info}</numerusform>
@@ -5775,7 +5780,7 @@ then drop files or type a message below</translation>
         </translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_session.py"/>
         <source>Trình duyệt đang tải {filename}: {percent}% {size_info}</source>
         <translation>Browser downloading {filename}: {percent}% {size_info}</translation>
     </message>
@@ -5795,7 +5800,7 @@ then drop files or type a message below</translation>
         <translation>Wi-Fi network name (SSID)</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>Tên mạng hoặc mật khẩu Wi-Fi không hợp lệ.</source>
         <translation>Invalid Wi-Fi network name or password.</translation>
     </message>
@@ -5853,7 +5858,7 @@ then drop files or type a message below</translation>
         <translation>Waiting for device to connect</translation>
     </message>
     <message numerus="yes">
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_session.py"/>
         <source>Đang nhận %n file: {percent}% {size_info}</source>
         <translation>
             <numerusform>Receiving %n file: {percent}% {size_info}</numerusform>
@@ -5861,7 +5866,7 @@ then drop files or type a message below</translation>
         </translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_session.py"/>
         <source>Đang nhận {filename}: {percent}% {size_info}</source>
         <translation>Receiving {filename}: {percent}% {size_info}</translation>
     </message>
@@ -5887,13 +5892,13 @@ then drop files or type a message below</translation>
         </translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <location filename="../web_guest_timeline.py"/>
         <source>Đã chép</source>
         <translation>Copied</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>Đã chép link</source>
         <translation>Link copied</translation>
     </message>
@@ -5940,12 +5945,12 @@ then drop files or type a message below</translation>
         <translation>Declined</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>Đã đổi quyền phiên — mã QR mới đã được tạo, mã cũ không còn hiệu lực.</source>
         <translation>Session permissions changed — a new QR code has been created and the old one is no longer valid.</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>Đóng</source>
         <translation>Close</translation>
     </message>
@@ -5970,7 +5975,7 @@ then drop files or type a message below</translation>
         <translation>Change…</translation>
     </message>
     <message>
-        <location filename="../web_guest_page.py"/>
+        <location filename="../web_guest_panel.py"/>
         <source>Ẩn mật khẩu</source>
         <translation>Hide password</translation>
     </message>

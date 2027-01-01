@@ -248,6 +248,307 @@ async def _send_static_asset(
     )
 
 
+def _build_session_snapshot(
+    self: WebGuestHttpServer,
+    peer_id: str,
+    peer_name: str,
+    cookie_pid: str | None,
+    *,
+    include_resumable: bool = False,
+) -> dict[str, Any]:
+    """Dựng payload trạng thái phiên dùng chung cho `/api/info` và sự kiện `init` SSE."""
+    data: dict[str, Any] = {
+        "session_id": self.session_id,
+        "hub_enabled": self.scope is not GuestScope.DROP_ONLY,
+        "device_name": self.device_name,
+        "files": self._get_files_meta(cookie_pid),
+        "scope": self.scope.value,
+        "one_shot": self.one_shot,
+        "auto_accept": self.auto_accept,
+        "inactivity_timeout": self.inactivity_timeout,
+        "expires_at": self.expires_at(),
+        "remaining": self.remaining_seconds(),
+        "texts": self._get_texts_for(cookie_pid),
+        "uploads": self._get_uploads_for(cookie_pid or peer_id),
+        "theme": self.theme,
+        "accent": self.accent,
+        "peer_id": peer_id,
+        "peer_name": peer_name,
+        "peers": self._hub.list_peers_for(peer_id),
+    }
+    if include_resumable:
+        data["resumable_threshold"] = RESUMABLE_UPLOAD_THRESHOLD
+        data["resumable_chunk_size"] = RESUMABLE_CHUNK_SIZE
+    return data
+
+
+async def _get_index(
+    self: WebGuestHttpServer,
+    client_ip: str,
+    peer_id: str,
+    headers: dict[str, str],
+    writer: asyncio.StreamWriter,
+) -> None:
+    self._hub.ensure_peer(peer_id, client_ip)
+    body = self._inject_appearance(WEB_GUEST_HTML)
+    extra_hdrs: dict[str, str] = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
+    if "gzip" in headers.get("accept-encoding", "").lower():
+        body = gzip.compress(body, compresslevel=6)
+        extra_hdrs["Content-Encoding"] = "gzip"
+    await self._send_response(
+        writer,
+        200,
+        "text/html; charset=utf-8",
+        body,
+        extra_headers=extra_hdrs,
+        set_cookies=[
+            f"teleport_peer={peer_id}; Path=/; HttpOnly; SameSite=Strict",
+            f"teleport_token={self.token}; Path=/; HttpOnly; SameSite=Strict",
+        ],
+    )
+
+
+async def _get_info(
+    self: WebGuestHttpServer,
+    client_ip: str,
+    peer_id: str,
+    headers: dict[str, str],
+    writer: asyncio.StreamWriter,
+) -> None:
+    peer = self._hub.ensure_peer(peer_id, client_ip)
+    cookie_pid = self._cookie_peer_id(headers)
+    data = _build_session_snapshot(self, peer_id, peer.name, cookie_pid, include_resumable=True)
+    body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    await self._send_response(writer, 200, "application/json; charset=utf-8", body)
+
+
+async def _get_shared_tree(
+    self: WebGuestHttpServer,
+    path: str,
+    headers: dict[str, str],
+    writer: asyncio.StreamWriter,
+) -> None:
+    if self.scope in (GuestScope.RECEIVE_ONLY, GuestScope.DROP_ONLY):
+        await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+        return
+    file_id = path[len("/api/shared/") : -len("/tree")].strip("/")
+    if file_id not in self.shared_files or file_id not in self._shared_dirs:
+        await self._send_response(writer, 404, "text/plain", b"Not Found\n")
+        return
+    target_pid = self._shared_targets.get(file_id)
+    cookie_pid = self._cookie_peer_id(headers)
+    if target_pid is not None and cookie_pid != target_pid:
+        await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+        return
+    folder_name, folder_path, _ = self.shared_files[file_id]
+    if not folder_path.is_dir():
+        await self._send_response(writer, 404, "text/plain", b"Directory Missing\n")
+        return
+    tree_items, truncated = await asyncio.to_thread(_scan_shared_dir_tree, folder_path)
+    payload = json.dumps(
+        {"id": file_id, "name": folder_name, "files": tree_items, "truncated": truncated},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    await self._send_response(writer, 200, "application/json; charset=utf-8", payload)
+
+
+async def _get_download_zip(
+    self: WebGuestHttpServer,
+    query: dict[str, list[str]],
+    headers: dict[str, str],
+    writer: asyncio.StreamWriter,
+) -> None:
+    if self.scope in (GuestScope.RECEIVE_ONLY, GuestScope.DROP_ONLY):
+        await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+        return
+    cookie_pid = self._cookie_peer_id(headers)
+    raw_ids = query.get("ids", [""])[0].strip()
+    wanted_ids = {part.strip() for part in raw_ids.split(",") if part.strip()} if raw_ids else None
+    items = [
+        (name, p, fid in self._shared_dirs)
+        for fid, (name, p, _) in self.shared_files.items()
+        if self._shared_targets.get(fid) in (None, cookie_pid) and (wanted_ids is None or fid in wanted_ids)
+    ]
+    if not items:
+        await self._send_response(writer, 404, "text/plain", b"No Files Shared\n")
+        return
+    entries = await asyncio.to_thread(_collect_zip_files, items)
+    if not entries:
+        await self._send_response(writer, 404, "text/plain", b"No Files Available\n")
+        return
+    await self._serve_zip_stream("teleport-files.zip", entries, writer)
+    self._consume_one_shot()
+
+
+async def _get_download_file(
+    self: WebGuestHttpServer,
+    peer_id: str,
+    path: str,
+    query: dict[str, list[str]],
+    headers: dict[str, str],
+    writer: asyncio.StreamWriter,
+) -> None:
+    if self.scope in (GuestScope.RECEIVE_ONLY, GuestScope.DROP_ONLY):
+        await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+        return
+    file_id = path.split("/api/download/", 1)[1].strip("/")
+    if file_id not in self.shared_files:
+        await self._send_response(writer, 404, "text/plain", b"Not Found\n")
+        return
+    target_pid = self._shared_targets.get(file_id)
+    cookie_pid = self._cookie_peer_id(headers)
+    if target_pid is not None and cookie_pid != target_pid:
+        await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+        return
+
+    filename, file_path, file_size = self.shared_files[file_id]
+    inline_req = query.get("inline", [""])[0] == "1"
+    subpath_raw = query.get("subpath", [""])[0].strip()
+    if file_id in self._shared_dirs:
+        if not file_path.is_dir():
+            await self._send_response(writer, 404, "text/plain", b"Directory Missing\n")
+            return
+        if subpath_raw:
+            clean_sub = urllib.parse.unquote(subpath_raw).replace("\\", "/").lstrip("/")
+            if ".." in clean_sub.split("/") or "\x00" in clean_sub:
+                await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+                return
+            dir_root = file_path.resolve()
+            candidate = (file_path / clean_sub).resolve()
+            if not candidate.is_relative_to(dir_root) or not candidate.is_file():
+                await self._send_response(writer, 404, "text/plain", b"File Missing\n")
+                return
+            sub_mime = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
+            is_inline = inline_req and _is_safe_inline_mime(sub_mime)
+            await self._serve_file_download(
+                candidate,
+                candidate.name,
+                candidate.stat().st_size,
+                headers,
+                writer,
+                inline=is_inline,
+                file_id=file_id,
+                peer_id=cookie_pid or peer_id,
+            )
+            if not is_inline:
+                self._consume_one_shot()
+            return
+        entries = await asyncio.to_thread(_collect_zip_files, [(filename, file_path, True)])
+        if not entries:
+            await self._send_response(writer, 404, "text/plain", b"Empty Directory\n")
+            return
+        zip_name = f"{sanitize_filename(filename)}.zip"
+        await self._serve_zip_stream(zip_name, entries, writer)
+        self._consume_one_shot()
+        return
+
+    if not file_path.is_file():
+        await self._send_response(writer, 404, "text/plain", b"File Missing\n")
+        return
+
+    mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    is_inline_media = inline_req and _is_safe_inline_mime(mime_type)
+    await self._serve_file_download(
+        file_path,
+        filename,
+        file_size,
+        headers,
+        writer,
+        inline=is_inline_media,
+        file_id=file_id,
+        peer_id=cookie_pid or peer_id,
+    )
+    if not is_inline_media:
+        self._consume_one_shot()
+
+
+async def _get_preview(
+    self: WebGuestHttpServer,
+    path: str,
+    headers: dict[str, str],
+    writer: asyncio.StreamWriter,
+) -> None:
+    if self.scope in (GuestScope.RECEIVE_ONLY, GuestScope.DROP_ONLY):
+        await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+        return
+    file_id = path.split("/api/preview/", 1)[1].strip("/")
+    if file_id not in self.shared_files or file_id in self._shared_dirs:
+        await self._send_response(writer, 404, "text/plain", b"Not Found\n")
+        return
+    target_pid = self._shared_targets.get(file_id)
+    cookie_pid = self._cookie_peer_id(headers)
+    if target_pid is not None and cookie_pid != target_pid:
+        await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+        return
+    filename, file_path, _ = self.shared_files[file_id]
+    if not file_path.is_file():
+        await self._send_response(writer, 404, "text/plain", b"File Missing\n")
+        return
+    try:
+        preview_data = await asyncio.to_thread(_read_preview_payload, file_path, filename)
+    except OSError:
+        await self._send_response(writer, 500, "text/plain", b"Preview Error\n")
+        return
+    await self._send_json(writer, 200, preview_data)
+
+
+async def _get_events_sse(
+    self: WebGuestHttpServer,
+    client_ip: str,
+    peer_id: str,
+    headers: dict[str, str],
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    # Server-Sent Events: gửi HTTP header và `init` trước khi gắn vào Hub để tránh
+    # broadcast_peers ghi khung SSE đè lên trước dòng trạng thái HTTP/1.1 200 OK.
+    peer = self._hub.ensure_peer(peer_id, client_ip)
+    header_lines = [
+        "HTTP/1.1 200 OK",
+        "Content-Type: text/event-stream",
+        "Cache-Control: no-cache",
+        "Connection: keep-alive",
+        "X-Content-Type-Options: nosniff",
+        "Referrer-Policy: no-referrer",
+        "\r\n",
+    ]
+    writer.write("\r\n".join(header_lines).encode("latin1"))
+    await writer.drain()
+
+    cookie_pid = self._cookie_peer_id(headers)
+    init_data = json.dumps(
+        _build_session_snapshot(self, peer_id, peer.name, cookie_pid),
+        ensure_ascii=False,
+    )
+    writer.write(f"event: init\ndata: {init_data}\n\n".encode())
+    await writer.drain()
+
+    self._sse_writers.add(writer)
+    self._hub.attach_sse(peer_id, client_ip, writer)
+    self._notify_clients_changed()
+    self._notify_peers_changed()
+
+    try:
+        while not self._closed:
+            try:
+                chunk = await asyncio.wait_for(reader.read(1), timeout=_SSE_KEEPALIVE_SEC)
+            except TimeoutError:
+                writer.write(b": keepalive\n\n")
+                await writer.drain()
+                continue
+            if not chunk:
+                break
+    except (asyncio.CancelledError, OSError):
+        pass
+    finally:
+        self._sse_writers.discard(writer)
+        self._hub.detach_sse(peer_id, writer)
+        self._notify_clients_changed()
+        self._notify_peers_changed()
+        await self._close_writer(writer)
+        self._active_connections.discard(writer)
+
+
 async def _handle_get(
     self: WebGuestHttpServer,
     client_ip: str,
@@ -259,30 +560,11 @@ async def _handle_get(
     writer: asyncio.StreamWriter,
 ) -> None:
     if path in ("/", "/index.html"):
-        # Trả về giao diện web khách và cấp cookie định danh thiết bị
-        self._hub.ensure_peer(peer_id, client_ip)
-        body = self._inject_appearance(WEB_GUEST_HTML)
-        extra_hdrs: dict[str, str] = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
-        if "gzip" in headers.get("accept-encoding", "").lower():
-            body = gzip.compress(body, compresslevel=6)
-            extra_hdrs["Content-Encoding"] = "gzip"
-        await self._send_response(
-            writer,
-            200,
-            "text/html; charset=utf-8",
-            body,
-            extra_headers=extra_hdrs,
-            set_cookies=[
-                f"teleport_peer={peer_id}; Path=/; HttpOnly; SameSite=Strict",
-                f"teleport_token={self.token}; Path=/; HttpOnly; SameSite=Strict",
-            ],
-        )
-
+        await _get_index(self, client_ip, peer_id, headers, writer)
     elif path == "/hub.css":
         await _send_static_asset(
             self, "hub.css", "text/css; charset=utf-8", WEB_HUB_CSS.encode("utf-8"), headers, writer
         )
-
     elif path == "/hub.js":
         await _send_static_asset(
             self,
@@ -292,267 +574,30 @@ async def _handle_get(
             headers,
             writer,
         )
-
     elif path == "/api/info":
-        # Thông tin phiên và danh sách tệp + thiết bị cùng mạng
-        peer = self._hub.ensure_peer(peer_id, client_ip)
-        cookie_pid = self._cookie_peer_id(headers)
-        data = {
-            "session_id": self.session_id,
-            "hub_enabled": self.scope is not GuestScope.DROP_ONLY,
-            "device_name": self.device_name,
-            "files": self._get_files_meta(cookie_pid),
-            "scope": self.scope.value,
-            "one_shot": self.one_shot,
-            "auto_accept": self.auto_accept,
-            "inactivity_timeout": self.inactivity_timeout,
-            "expires_at": self.expires_at(),
-            "remaining": self.remaining_seconds(),
-            "texts": self._get_texts_for(cookie_pid),
-            "uploads": self._get_uploads_for(cookie_pid or peer_id),
-            "theme": self.theme,
-            "accent": self.accent,
-            "peer_id": peer_id,
-            "peer_name": peer.name,
-            "peers": self._hub.list_peers_for(peer_id),
-            "resumable_threshold": RESUMABLE_UPLOAD_THRESHOLD,
-            "resumable_chunk_size": RESUMABLE_CHUNK_SIZE,
-        }
-        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-        await self._send_response(writer, 200, "application/json; charset=utf-8", body)
-
+        await _get_info(self, client_ip, peer_id, headers, writer)
     elif path.startswith("/api/shared/") and path.endswith("/tree"):
-        if self.scope in (GuestScope.RECEIVE_ONLY, GuestScope.DROP_ONLY):
-            await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
-            return
-        file_id = path[len("/api/shared/") : -len("/tree")].strip("/")
-        if file_id not in self.shared_files or file_id not in self._shared_dirs:
-            await self._send_response(writer, 404, "text/plain", b"Not Found\n")
-            return
-        target_pid = self._shared_targets.get(file_id)
-        cookie_pid = self._cookie_peer_id(headers)
-        if target_pid is not None and cookie_pid != target_pid:
-            await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
-            return
-        folder_name, folder_path, _ = self.shared_files[file_id]
-        if not folder_path.is_dir():
-            await self._send_response(writer, 404, "text/plain", b"Directory Missing\n")
-            return
-        tree_items, truncated = await asyncio.to_thread(_scan_shared_dir_tree, folder_path)
-        payload = json.dumps(
-            {"id": file_id, "name": folder_name, "files": tree_items, "truncated": truncated},
-            ensure_ascii=False,
-        ).encode("utf-8")
-        await self._send_response(writer, 200, "application/json; charset=utf-8", payload)
-
+        await _get_shared_tree(self, path, headers, writer)
     elif path == "/api/texts":
         cookie_pid = self._cookie_peer_id(headers)
         body = json.dumps({"texts": self._get_texts_for(cookie_pid)}, ensure_ascii=False).encode("utf-8")
         await self._send_response(writer, 200, "application/json; charset=utf-8", body)
-
     elif path == "/api/upload/status":
         await self._handle_resumable_status(peer_id, query, headers, writer)
-
     elif path == "/api/download-zip":
-        if self.scope in (GuestScope.RECEIVE_ONLY, GuestScope.DROP_ONLY):
-            await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
-            return
-        cookie_pid = self._cookie_peer_id(headers)
-        raw_ids = query.get("ids", [""])[0].strip()
-        wanted_ids: set[str] | None = None
-        if raw_ids:
-            wanted_ids = {part.strip() for part in raw_ids.split(",") if part.strip()}
-        items = [
-            (name, p, fid in self._shared_dirs)
-            for fid, (name, p, _) in self.shared_files.items()
-            if self._shared_targets.get(fid) in (None, cookie_pid)
-            and (wanted_ids is None or fid in wanted_ids)
-        ]
-        if not items:
-            await self._send_response(writer, 404, "text/plain", b"No Files Shared\n")
-            return
-        entries = await asyncio.to_thread(_collect_zip_files, items)
-        if not entries:
-            await self._send_response(writer, 404, "text/plain", b"No Files Available\n")
-            return
-        await self._serve_zip_stream("teleport-files.zip", entries, writer)
-        self._consume_one_shot()
-
+        await _get_download_zip(self, query, headers, writer)
     elif path.startswith("/api/download/"):
-        if self.scope in (GuestScope.RECEIVE_ONLY, GuestScope.DROP_ONLY):
-            await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
-            return
-        # Tải tệp hoặc thư mục xuống điện thoại
-        file_id = path.split("/api/download/", 1)[1].strip("/")
-        if file_id not in self.shared_files:
-            await self._send_response(writer, 404, "text/plain", b"Not Found\n")
-            return
-        target_pid = self._shared_targets.get(file_id)
-        cookie_pid = self._cookie_peer_id(headers)
-        if target_pid is not None and cookie_pid != target_pid:
-            await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
-            return
-
-        filename, file_path, file_size = self.shared_files[file_id]
-        inline_req = query.get("inline", [""])[0] == "1"
-        subpath_raw = query.get("subpath", [""])[0].strip()
-        if file_id in self._shared_dirs:
-            if not file_path.is_dir():
-                await self._send_response(writer, 404, "text/plain", b"Directory Missing\n")
-                return
-            if subpath_raw:
-                clean_sub = urllib.parse.unquote(subpath_raw).replace("\\", "/").lstrip("/")
-                if ".." in clean_sub.split("/") or "\x00" in clean_sub:
-                    await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
-                    return
-                dir_root = file_path.resolve()
-                candidate = (file_path / clean_sub).resolve()
-                if not candidate.is_relative_to(dir_root) or not candidate.is_file():
-                    await self._send_response(writer, 404, "text/plain", b"File Missing\n")
-                    return
-                sub_mime = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
-                is_inline = inline_req and _is_safe_inline_mime(sub_mime)
-                await self._serve_file_download(
-                    candidate,
-                    candidate.name,
-                    candidate.stat().st_size,
-                    headers,
-                    writer,
-                    inline=is_inline,
-                    file_id=file_id,
-                    peer_id=cookie_pid or peer_id,
-                )
-                if not is_inline:
-                    self._consume_one_shot()
-                return
-            entries = await asyncio.to_thread(_collect_zip_files, [(filename, file_path, True)])
-            if not entries:
-                await self._send_response(writer, 404, "text/plain", b"Empty Directory\n")
-                return
-            zip_name = f"{sanitize_filename(filename)}.zip"
-            await self._serve_zip_stream(zip_name, entries, writer)
-            self._consume_one_shot()
-            return
-
-        if not file_path.is_file():
-            await self._send_response(writer, 404, "text/plain", b"File Missing\n")
-            return
-
-        mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-        is_inline_media = inline_req and _is_safe_inline_mime(mime_type)
-        await self._serve_file_download(
-            file_path,
-            filename,
-            file_size,
-            headers,
-            writer,
-            inline=is_inline_media,
-            file_id=file_id,
-            peer_id=cookie_pid or peer_id,
-        )
-        if not is_inline_media:
-            self._consume_one_shot()
-
+        await _get_download_file(self, peer_id, path, query, headers, writer)
     elif path.startswith("/api/preview/"):
-        if self.scope in (GuestScope.RECEIVE_ONLY, GuestScope.DROP_ONLY):
-            await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
-            return
-        file_id = path.split("/api/preview/", 1)[1].strip("/")
-        if file_id not in self.shared_files or file_id in self._shared_dirs:
-            await self._send_response(writer, 404, "text/plain", b"Not Found\n")
-            return
-        target_pid = self._shared_targets.get(file_id)
-        cookie_pid = self._cookie_peer_id(headers)
-        if target_pid is not None and cookie_pid != target_pid:
-            await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
-            return
-        filename, file_path, _ = self.shared_files[file_id]
-        if not file_path.is_file():
-            await self._send_response(writer, 404, "text/plain", b"File Missing\n")
-            return
-        try:
-            preview_data = await asyncio.to_thread(_read_preview_payload, file_path, filename)
-        except OSError:
-            await self._send_response(writer, 500, "text/plain", b"Preview Error\n")
-            return
-        await self._send_json(writer, 200, preview_data)
-
+        await _get_preview(self, path, headers, writer)
     elif path.startswith("/api/relay/download/"):
         if self.scope is GuestScope.DROP_ONLY:
             await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
             return
         relay_id = path.split("/api/relay/download/", 1)[1].strip("/")
         await self._handle_relay_download(relay_id, peer_id, writer)
-
     elif path == "/api/events":
-        # Server-Sent Events: gửi HTTP header và `init` trước khi gắn vào Hub để tránh
-        # broadcast_peers ghi khung SSE đè lên trước dòng trạng thái HTTP/1.1 200 OK.
-        peer = self._hub.ensure_peer(peer_id, client_ip)
-        header_lines = [
-            "HTTP/1.1 200 OK",
-            "Content-Type: text/event-stream",
-            "Cache-Control: no-cache",
-            "Connection: keep-alive",
-            "X-Content-Type-Options: nosniff",
-            "Referrer-Policy: no-referrer",
-            "\r\n",
-        ]
-        writer.write("\r\n".join(header_lines).encode("latin1"))
-        await writer.drain()
-
-        cookie_pid = self._cookie_peer_id(headers)
-        # Gửi dữ liệu khởi tạo (gồm danh sách các thiết bị khác đang mở)
-        init_data = json.dumps(
-            {
-                "session_id": self.session_id,
-                "hub_enabled": self.scope is not GuestScope.DROP_ONLY,
-                "device_name": self.device_name,
-                "files": self._get_files_meta(cookie_pid),
-                "scope": self.scope.value,
-                "one_shot": self.one_shot,
-                "auto_accept": self.auto_accept,
-                "inactivity_timeout": self.inactivity_timeout,
-                "expires_at": self.expires_at(),
-                "remaining": self.remaining_seconds(),
-                "theme": self.theme,
-                "accent": self.accent,
-                "texts": self._get_texts_for(cookie_pid),
-                "uploads": self._get_uploads_for(cookie_pid or peer_id),
-                "peer_id": peer_id,
-                "peer_name": peer.name,
-                "peers": self._hub.list_peers_for(peer_id),
-            },
-            ensure_ascii=False,
-        )
-        writer.write(f"event: init\ndata: {init_data}\n\n".encode())
-        await writer.drain()
-
-        self._sse_writers.add(writer)
-        self._hub.attach_sse(peer_id, client_ip, writer)
-        self._notify_clients_changed()
-        self._notify_peers_changed()
-
-        # Giữ kết nối mở, gửi keepalive SSE mỗi 25s để tránh proxy/mobile cắt nhầm
-        try:
-            while not self._closed:
-                try:
-                    chunk = await asyncio.wait_for(reader.read(1), timeout=_SSE_KEEPALIVE_SEC)
-                except TimeoutError:
-                    writer.write(b": keepalive\n\n")
-                    await writer.drain()
-                    continue
-                if not chunk:
-                    break
-        except (asyncio.CancelledError, OSError):
-            pass
-        finally:
-            self._sse_writers.discard(writer)
-            self._hub.detach_sse(peer_id, writer)
-            self._notify_clients_changed()
-            self._notify_peers_changed()
-            await self._close_writer(writer)
-            self._active_connections.discard(writer)
-
+        await _get_events_sse(self, client_ip, peer_id, headers, reader, writer)
     else:
         await self._send_response(writer, 404, "text/plain", b"Not Found\n")
 
