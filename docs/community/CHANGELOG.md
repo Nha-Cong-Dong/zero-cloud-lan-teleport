@@ -5,6 +5,16 @@ Mọi thay đổi đáng chú ý của dự án được ghi ở đây.
 
 ## [Unreleased]
 
+### Added
+- **Kết nối trực tiếp không cần Wi-Fi chung & chẩn đoán mạng (`core/direct_link.py`, `core/ble_protocol.py`, `core/diagnostics.py`, `net/usb_adb.py`, `app/direct_mode*.py`, `ui/direct_link_dialog.py`, `android/`):** ưu tiên đường truyền USB/LAN/P2P, chẩn đoán AP Isolation, hỗ trợ kết nối trực tiếp qua SoftAP/Wi-Fi Direct, BLE handover và USB ADB, kèm hộp thoại kết nối trực tiếp trên cả Desktop và Android.
+- **Đa subnet, IPv6, nền tảng `protocol = 2`, Headless Daemon & Đồng bộ thư mục hai chiều (`core/`, `net/`, `app/`, `cli/`):** hỗ trợ IPv6 dual-stack và địa chỉ ghim, đàm phán `protocol = 2` (khám phá ẩn danh và truyền tiếp E2E nhiều chặng), lệnh `teleport daemon` (kèm cấu hình `systemd` và `Docker`) và đồng bộ thư mục hai chiều liên tục (`teleport sync`).
+- **Nhận tạm thời một lần (`quick-recv-v1`) & tích hợp chia sẻ hệ điều hành (`core/quick_receive.py`, `app/shell_integration.py`, `ui/`, `cli/`, `packaging/windows/`, `packaging/linux/`, `packaging/macos/`, `ios/ShareExtension/`):** bổ sung máy trạng thái `QuickReceiveGate`, nút bật/tắt trên khay hệ thống và cờ CLI `--quick`; tích hợp menu chuột phải & Share Target Windows 11 (COM DLL, C++/WinRT, Sparse MSIX), menu chuột phải Linux (Dolphin/Nautilus), Quick Action macOS và iOS Share Extension.
+- **Mở rộng hạ tầng phân phối 5 nền tảng (`.github/workflows/build-flatpak.yml`, `.github/workflows/release.yml`, `.github/workflows/release-ios.yml`, `packaging/flatpak/`, `packaging/fdroid/`, `packaging/homebrew/`, `packaging/winget/`, `site/altstore-source.json`):** bổ sung manifest Flatpak/Flathub và workflow build CI, recipe F-Droid/IzzyOnDroid/Obtainium, tự động hóa Winget & Homebrew Tap (`tungkernel/homebrew-tap`) khi phát hành, cùng nguồn AltStore/SideStore cho bản iOS.
+- **Lối dẫn Góp ý và báo lỗi trên Android (`android/ui/`):** thêm mục mở trực tiếp trang GitHub Issues trong màn hình Cài đặt Android.
+
+### Fixed
+- **Ổn định vòng đời giao diện và bộ đếm thời gian chế độ kết nối trực tiếp (`ui/`, `app/direct_mode*.py`):** gỡ `eventFilter` của `GuiApp` khỏi `QApplication` khi tắt ứng dụng, sửa tham chiếu `self.host` trong `DirectLinkDialog`, và lặp kiểm tra deadline trong `DirectModeController._wait_and_tick` để tránh thoát sớm khi `sleep` tỉnh trước hạn trên Windows.
+
 ## [1.18.1] - 2026-12-31
 
 ### Changed

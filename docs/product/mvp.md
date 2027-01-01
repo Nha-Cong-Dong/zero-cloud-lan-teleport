@@ -800,7 +800,7 @@ Báo lỗ hổng bảo mật theo [SECURITY.md](../community/SECURITY.md) (đã 
 ## 12. Tiêu chí phát hành MVP (Definition of Done)
 
 - [x] Mọi tiêu chí chấp nhận F1–F12 đều đạt.
-- [x] Mọi yêu cầu phi chức năng N1–N12 đều đạt, có số liệu trong [benchmark.md](../technical/benchmark.md).
+- [ ] Mọi yêu cầu phi chức năng N1–N12 đều đạt, có số liệu trong [benchmark.md](../technical/benchmark.md) — hiện đã đạt 9/12 mục; còn 3 khoảng trống đang mở theo [benchmark.md](../technical/benchmark.md): **N2** (chưa đo chuẩn `tools/bench_d2_smb.py` trên 2 PC thật/mạng dây), **N6** (không đạt trên `QtClipboardBackend` với ảnh `8192×8192` dễ nén do nén/giải mã PNG và thao tác đọc ảnh trên thread Qt), và **N11** (chưa đo cài/gỡ trên Windows Sandbox sạch và chế độ quản trị).
 - [x] Đạt các chỉ số thử nghiệm người dùng ở mục 9.1.
 - [x] CI xanh trên Windows, macOS, Linux.
 - [x] Bộ cài cho 3 hệ điều hành: bộ cài Windows được build tự động khi gắn tag `v1.0.0`, kịch bản đóng gói macOS DMG và Linux AppImage hoàn chỉnh; bộ cài kèm `LICENSE`, giấy phép các thư viện bên thứ ba và chỉ dẫn lấy mã nguồn.

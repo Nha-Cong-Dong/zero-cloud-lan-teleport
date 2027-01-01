@@ -886,7 +886,12 @@ def test_d_unpaired_right_after_paired_before_send_shows_not_paired(
         app.pairing.dialogs()[0].accept_button.click()
         yield gui_wait(lambda: unpaired, 15, "A ghép xong rồi bị hủy ghép đôi")
         seen["unpaired"] = unpaired[0]
-        yield gui_wait(lambda: app.transfers.view.notice_text(), 10, "câu báo lỗi gửi")
+        expected_notice = NOT_PAIRED.format(name="May-B")
+        yield gui_wait(
+            lambda: app.transfers.view.notice_text() == expected_notice,
+            10,
+            "câu báo lỗi gửi",
+        )
         seen["notice"] = app.transfers.view.notice_text() or None
         seen["b_offers"] = p.kinds("OfferReceived")
         run.tray.quit_requested.emit()
