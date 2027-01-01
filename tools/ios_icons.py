@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import struct
 import sys
 from pathlib import Path
 
@@ -92,6 +93,41 @@ def _appicon_contents() -> str:
     )
 
 
+def _png_dimensions(path: Path) -> tuple[int, int] | None:
+    if not path.exists():
+        return None
+    header = path.read_bytes()[:24]
+    if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+        return None
+    w, h = struct.unpack(">II", header[16:24])
+    return (int(w), int(h))
+
+
+def _ensure_appicon_1024(target: Path, *, check: bool, stale: list[str]) -> None:
+    if _png_dimensions(target) == (1024, 1024):
+        return
+    stale.append(str(target.relative_to(ROOT)))
+    if check:
+        return
+    if not SOURCE_LOGO.exists():
+        raise FileNotFoundError(f"Không tìm thấy logo nguồn: {SOURCE_LOGO}")
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage
+
+    img = QImage(str(SOURCE_LOGO))
+    if img.isNull():
+        raise ValueError(f"Không đọc được ảnh nguồn: {SOURCE_LOGO}")
+    scaled = img.scaled(
+        1024,
+        1024,
+        Qt.AspectRatioMode.IgnoreAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not scaled.save(str(target), "PNG"):
+        raise OSError(f"Không lưu được AppIcon 1024x1024: {target}")
+
+
 def _sync_bytes(target: Path, data: bytes, *, check: bool, stale: list[str]) -> None:
     current = target.read_bytes() if target.exists() else None
     if current == data:
@@ -146,11 +182,8 @@ def main(argv: list[str] | None = None) -> int:
                     child.rmdir()
 
     # 2. AppIcon 1024x1024 từ docs/assets/logo.png
-    if SOURCE_LOGO.exists():
-        _sync_bytes(
-            TARGET_APPICON_DIR / "AppIcon.png", SOURCE_LOGO.read_bytes(), check=args.check, stale=stale
-        )
-        _sync_text(TARGET_APPICON_DIR / "Contents.json", _appicon_contents(), check=args.check, stale=stale)
+    _ensure_appicon_1024(TARGET_APPICON_DIR / "AppIcon.png", check=args.check, stale=stale)
+    _sync_text(TARGET_APPICON_DIR / "Contents.json", _appicon_contents(), check=args.check, stale=stale)
 
     # 3. Font Bricolage Grotesque
     if SOURCE_FONT.exists():

@@ -18,6 +18,14 @@
       "category": "utilities",
       "versions": [
         {
+          "version": "1.2.0",
+          "date": "2027-01-01",
+          "localizedDescription": "Bản iOS v1.2.0: đồng bộ 24 token màu sáng/tối + 46 biểu tượng Fluent UI + font Bricolage Grotesque với Desktop & Android, sửa PhotosPicker & Share Extension, thêm Onboarding, điều hướng thích ứng iPad/iPhone, hiển thị QR, DeviceInfo 3 tab, QuickLook, xem ảnh vuốt ngang, Clipboard 2 chiều, biên lai ký số và Web Guest.",
+          "downloadURL": "https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases/download/ios-v1.2.0/zcl-teleport-ios-1.2.0-unsigned.ipa",
+          "size": 0,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "1.1.0",
           "date": "2026-12-31",
           "localizedDescription": "Bản iOS v1.1.0: song ngữ Việt/Anh, 6 màu nhấn, luồng bền vững stream-v1, tạm dừng/tiếp tục pause-v1, gửi thư mục đệ quy, quét mã QR, Share Extension và đồng bộ giao diện Desktop.",
