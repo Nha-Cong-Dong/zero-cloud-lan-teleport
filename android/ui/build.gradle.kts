@@ -1,4 +1,5 @@
 import org.gradle.api.GradleException
+import org.gradle.api.tasks.Copy
 import java.io.File
 
 plugins {
@@ -86,6 +87,15 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
+            val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
+            test.dependsOn(tasks.named("prepareRobolectricDeps"))
+            test.systemProperty("robolectric.offline", "true")
+            test.systemProperty(
+                "robolectric.dependency.dir",
+                robolectricDepsDir.get().asFile.absolutePath,
+            )
+        }
     }
 
     packaging {
@@ -126,4 +136,18 @@ dependencies {
     testImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
+}
+
+val robolectricSdk by configurations.creating {
+    isTransitive = false
+}
+
+dependencies {
+    robolectricSdk(libs.robolectric.android.all.api34)
+    robolectricSdk(libs.robolectric.android.all.api35)
+}
+
+tasks.register<Copy>("prepareRobolectricDeps") {
+    from(robolectricSdk)
+    into(layout.buildDirectory.dir("robolectric-deps"))
 }
