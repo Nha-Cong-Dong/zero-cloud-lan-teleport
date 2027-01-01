@@ -1,65 +1,79 @@
 import SwiftUI
 import TeleportApp
 
-/// Hệ màu Sáng (nền kem ấm) & Tối (#141416) kèm 6 màu nhấn đồng bộ với bản Desktop.
+/// Bảng màu 24 token đồng bộ 1:1 với bản Desktop (`src/teleport/ui/theme.py`)
+/// và bản Android (`TeleportTokens.kt`).
 public struct TeleportPalette: Sendable {
-    public let bgCanvas: Color
-    public let bgSurface: Color
-    public let bgElevated: Color
+    // 17 token trung tính chuẩn
+    public let surface: Color
+    public let surfaceRaised: Color
+    public let sidebar: Color
+    public let selected: Color
     public let border: Color
-    public let textPrimary: Color
-    public let textSecondary: Color
+    public let borderStrong: Color
+    public let text: Color
     public let textMuted: Color
-    public let accent: Color
-    public let accentSoft: Color
+    public let bubbleIn: Color
+    public let track: Color
+    public let offline: Color
     public let success: Color
+    public let successBg: Color
     public let warning: Color
+    public let warningBg: Color
     public let danger: Color
+    public let dangerBg: Color
+
+    // 7 token màu nhấn chuẩn
+    public let accent: Color
+    public let accentHover: Color
+    public let accentPressed: Color
+    public let accentText: Color
+    public let accentStrong: Color
+    public let accentSubtle: Color
+    public let bubbleOut: Color
+
+    // Alias tương thích cho các view đang nâng cấp dần
+    public var bgCanvas: Color { surface }
+    public var bgSurface: Color { surfaceRaised }
+    public var bgElevated: Color { sidebar }
+    public var textPrimary: Color { text }
+    public var textSecondary: Color { textMuted }
+    public var accentSoft: Color { accentSubtle }
 
     public static func forScheme(_ scheme: ColorScheme, accent: AppAccent) -> TeleportPalette {
-        let accentColor = color(for: accent, isDark: scheme == .dark)
-        if scheme == .dark {
-            return TeleportPalette(
-                bgCanvas: Color(hex: 0x141416),
-                bgSurface: Color(hex: 0x1C1D20),
-                bgElevated: Color(hex: 0x25262B),
-                border: Color(hex: 0x2F3137),
-                textPrimary: Color(hex: 0xF4F4F5),
-                textSecondary: Color(hex: 0xB2B5BD),
-                textMuted: Color(hex: 0x7A7E87),
-                accent: accentColor,
-                accentSoft: accentColor.opacity(0.18),
-                success: Color(hex: 0x34D399),
-                warning: Color(hex: 0xFBBF24),
-                danger: Color(hex: 0xF87171)
-            )
-        } else {
-            return TeleportPalette(
-                bgCanvas: Color(hex: 0xFBF9F5),
-                bgSurface: Color(hex: 0xFFFFFF),
-                bgElevated: Color(hex: 0xF3EFE8),
-                border: Color(hex: 0xE6E0D6),
-                textPrimary: Color(hex: 0x1A1B1E),
-                textSecondary: Color(hex: 0x575B64),
-                textMuted: Color(hex: 0x8A8E98),
-                accent: accentColor,
-                accentSoft: accentColor.opacity(0.14),
-                success: Color(hex: 0x0F9D76),
-                warning: Color(hex: 0xD97706),
-                danger: Color(hex: 0xDC2626)
-            )
-        }
+        let isDark = scheme == .dark
+        let set = TeleportTokens.accentSet(for: accent)
+        return TeleportPalette(
+            surface: TeleportTokens.neutral("surface").color(isDark: isDark),
+            surfaceRaised: TeleportTokens.neutral("surface_raised").color(isDark: isDark),
+            sidebar: TeleportTokens.neutral("sidebar").color(isDark: isDark),
+            selected: TeleportTokens.neutral("selected").color(isDark: isDark),
+            border: TeleportTokens.neutral("border").color(isDark: isDark),
+            borderStrong: TeleportTokens.neutral("border_strong").color(isDark: isDark),
+            text: TeleportTokens.neutral("text").color(isDark: isDark),
+            textMuted: TeleportTokens.neutral("text_muted").color(isDark: isDark),
+            bubbleIn: TeleportTokens.neutral("bubble_in").color(isDark: isDark),
+            track: TeleportTokens.neutral("track").color(isDark: isDark),
+            offline: TeleportTokens.neutral("offline").color(isDark: isDark),
+            success: TeleportTokens.neutral("success").color(isDark: isDark),
+            successBg: TeleportTokens.neutral("success_bg").color(isDark: isDark),
+            warning: TeleportTokens.neutral("warning").color(isDark: isDark),
+            warningBg: TeleportTokens.neutral("warning_bg").color(isDark: isDark),
+            danger: TeleportTokens.neutral("danger").color(isDark: isDark),
+            dangerBg: TeleportTokens.neutral("danger_bg").color(isDark: isDark),
+            accent: set.accent.color(isDark: isDark),
+            accentHover: set.accentHover.color(isDark: isDark),
+            accentPressed: set.accentPressed.color(isDark: isDark),
+            accentText: set.accentText.color(isDark: isDark),
+            accentStrong: set.accentStrong.color(isDark: isDark),
+            accentSubtle: set.accentSubtle.color(isDark: isDark),
+            bubbleOut: set.bubbleOut.color(isDark: isDark)
+        )
     }
 
+    /// Màu swatch hiển thị cho bộ màu nhấn (`accent_strong`, đạt ≥ 3:1 trên nền).
     public static func color(for accent: AppAccent, isDark: Bool) -> Color {
-        switch accent {
-        case .mint: return Color(hex: isDark ? 0x34D399 : 0x0F9D76)
-        case .ocean: return Color(hex: isDark ? 0x38BDF8 : 0x0284C7)
-        case .violet: return Color(hex: isDark ? 0xA78BFA : 0x6D28D9)
-        case .rose: return Color(hex: isDark ? 0xFB7185 : 0xE11D48)
-        case .amber: return Color(hex: isDark ? 0xFBBF24 : 0xD97706)
-        case .graphite: return Color(hex: isDark ? 0x94A3B8 : 0x475569)
-        }
+        TeleportTokens.accentSet(for: accent).accentStrong.color(isDark: isDark)
     }
 
     public static func accentLabel(_ accent: AppAccent, language: AppLanguage = .system) -> String {
@@ -102,6 +116,21 @@ public enum ByteFormatter {
         "\(format(Int64(max(0, bytesPerSec))))/s"
     }
 
+    public static func eta(_ seconds: Double, isVietnamese: Bool = true) -> String {
+        let s = max(0, Int(seconds.rounded()))
+        if s < 60 {
+            return isVietnamese ? "còn \(s) giây" : "\(s)s left"
+        }
+        let m = s / 60
+        let rem = s % 60
+        if m < 60 {
+            return isVietnamese ? "còn \(m)p \(rem)s" : "\(m)m \(rem)s left"
+        }
+        let h = m / 60
+        let remM = m % 60
+        return isVietnamese ? "còn \(h)g \(remM)p" : "\(h)h \(remM)m left"
+    }
+
     public static func osLabel(_ os: String) -> String {
         switch os.lowercased() {
         case "windows": return "Windows"
@@ -117,6 +146,14 @@ public enum ByteFormatter {
         switch os.lowercased() {
         case "android", "ios": return "iphone"
         default: return "desktopcomputer"
+        }
+    }
+
+    public static func osIcon(_ os: String) -> TeleportIcon {
+        switch os.lowercased() {
+        case "android", "ios": return .phone
+        case "macos": return .laptop
+        default: return .desktop
         }
     }
 }

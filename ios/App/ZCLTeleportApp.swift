@@ -10,19 +10,21 @@ struct ZCLTeleportApp: App {
         WindowGroup {
             Group {
                 if let error = viewModel.startupError {
-                    VStack(spacing: 16) {
-                        Image(systemName: "exclamationmark.triangle")
-                            .font(.system(size: 40, weight: .regular))
-                            .foregroundStyle(.red)
+                    VStack(spacing: TeleportDimens.spacing16) {
+                        TeleportIconView(.warning, size: 40)
+                            .foregroundColor(.red)
                         Text(viewModel.copy.startupFailedTitle)
-                            .font(.headline)
+                            .font(TeleportTypography.section)
                         Text(error)
-                            .font(.subheadline)
+                            .font(TeleportTypography.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal)
                     }
                     .padding()
+                } else if viewModel.needsOnboarding {
+                    OnboardingView()
+                        .environmentObject(viewModel)
                 } else {
                     DeviceListView()
                         .environmentObject(viewModel)
@@ -33,28 +35,22 @@ struct ZCLTeleportApp: App {
                 PairingSheet(prompt: prompt)
                     .environmentObject(viewModel)
             }
-            .alert(
-                viewModel.copy.incomingOfferTitle,
-                isPresented: Binding(
-                    get: { viewModel.activeIncomingOffer != nil },
-                    set: { if !$0 { viewModel.activeIncomingOffer = nil } }
-                ),
-                presenting: viewModel.activeIncomingOffer
-            ) { offer in
-                Button(viewModel.copy.reject, role: .cancel) {
-                    viewModel.respondOffer(transferId: offer.transferId, accept: false)
-                }
-                Button(viewModel.copy.acceptFiles) {
-                    viewModel.respondOffer(transferId: offer.transferId, accept: true)
-                }
-            } message: { offer in
-                Text(
-                    viewModel.copy.incomingOfferMessage(
-                        name: offer.deviceName,
-                        count: offer.files.count,
-                        sizeText: ByteFormatter.format(offer.totalBytes)
-                    )
+            .sheet(
+                item: Binding<IncomingOfferPrompt?>(
+                    get: {
+                        guard let offer = viewModel.activeIncomingOffer else { return nil }
+                        // Nếu người dùng đang mở trực tiếp cuộc trò chuyện với máy gửi, hiện inline trong ChatView
+                        return viewModel.activeChatDeviceId == offer.deviceId ? nil : offer
+                    },
+                    set: { if $0 == nil { viewModel.activeIncomingOffer = nil } }
                 )
+            ) { offer in
+                IncomingOfferSheet(offer: offer)
+                    .environmentObject(viewModel)
+            }
+            .sheet(isPresented: $viewModel.showWebGuest) {
+                WebGuestView()
+                    .environmentObject(viewModel)
             }
             .onChange(of: scenePhase) { newPhase in
                 viewModel.handleScenePhase(newPhase)

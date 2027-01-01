@@ -12,6 +12,15 @@ public struct TrustedDevice: Codable, Equatable, Identifiable, Sendable {
     public var autoAccept: Bool
     public var nickname: String?
     public var pinned: Bool
+    public var clipboardSync: Bool
+    public var lastAddress: String?
+
+    public var displayName: String {
+        if let nick = nickname?.trimmingCharacters(in: .whitespacesAndNewlines), !nick.isEmpty {
+            return nick
+        }
+        return name
+    }
 
     public init(
         deviceId: String,
@@ -22,7 +31,9 @@ public struct TrustedDevice: Codable, Equatable, Identifiable, Sendable {
         pairedAt: TimeInterval = Date().timeIntervalSince1970,
         autoAccept: Bool = false,
         nickname: String? = nil,
-        pinned: Bool = false
+        pinned: Bool = false,
+        clipboardSync: Bool = false,
+        lastAddress: String? = nil
     ) {
         self.deviceId = deviceId
         self.name = name
@@ -33,6 +44,23 @@ public struct TrustedDevice: Codable, Equatable, Identifiable, Sendable {
         self.autoAccept = autoAccept
         self.nickname = nickname
         self.pinned = pinned
+        self.clipboardSync = clipboardSync
+        self.lastAddress = lastAddress
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        deviceId = try c.decode(String.self, forKey: .deviceId)
+        name = try c.decode(String.self, forKey: .name)
+        fingerprint = try c.decode(String.self, forKey: .fingerprint)
+        certPem = try c.decode(String.self, forKey: .certPem)
+        os = try c.decodeIfPresent(String.self, forKey: .os) ?? "unknown"
+        pairedAt = try c.decodeIfPresent(TimeInterval.self, forKey: .pairedAt) ?? Date().timeIntervalSince1970
+        autoAccept = try c.decodeIfPresent(Bool.self, forKey: .autoAccept) ?? false
+        nickname = try c.decodeIfPresent(String.self, forKey: .nickname)
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        clipboardSync = try c.decodeIfPresent(Bool.self, forKey: .clipboardSync) ?? false
+        lastAddress = try c.decodeIfPresent(String.self, forKey: .lastAddress)
     }
 }
 

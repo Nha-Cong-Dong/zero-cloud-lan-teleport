@@ -99,8 +99,20 @@ public actor ChatHistoryStore {
         persist()
     }
 
+    public func deleteItem(deviceId: String, itemId: String) {
+        guard var list = itemsByDevice[deviceId] else { return }
+        list.removeAll { $0.id == itemId }
+        itemsByDevice[deviceId] = list
+        persist()
+    }
+
     public func clear(deviceId: String) {
         itemsByDevice.removeValue(forKey: deviceId)
+        persist()
+    }
+
+    public func clearAll() {
+        itemsByDevice.removeAll()
         persist()
     }
 
