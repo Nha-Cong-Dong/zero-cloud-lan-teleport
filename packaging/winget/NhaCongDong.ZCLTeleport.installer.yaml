@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 
 PackageIdentifier: NhaCongDong.ZCLTeleport
 PackageVersion: 1.16.1
@@ -20,4 +20,4 @@ Installers:
     InstallerUrl: https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases/download/v1.16.1/teleport-setup-1.16.1-x64.exe
     InstallerSha256: 92E652B0E7342BDCFC914F16A7E3AC8EB1AE3403F568CE811D525BB0C9272B9A
 ManifestType: installer
-ManifestVersion: 1.9.0
+ManifestVersion: 1.28.0
