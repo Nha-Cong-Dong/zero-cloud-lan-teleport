@@ -1,5 +1,6 @@
 import SwiftUI
 import TeleportApp
+import TeleportCore
 import TeleportNet
 
 /// Màn hình Tìm máy mới: vòng radar đồng tâm / danh sách, Quét QR, Mã QR của tôi, Nhập IP và Web Guest.
@@ -27,129 +28,146 @@ public struct RadarView: View {
         }
 
         NavigationStack {
-            ScrollView {
-                VStack(spacing: TeleportDimens.spacing16) {
-                    // Chọn chế độ Radar / Danh sách
-                    Picker("", selection: $isListMode) {
-                        Text(copy.radarMode).tag(false)
-                        Text(copy.listMode).tag(true)
-                    }
-                    .pickerStyle(.segmented)
-
-                    if !isListMode {
-                        radarRings(palette: palette)
-                            .padding(.vertical, TeleportDimens.spacing8)
-                    }
-
-                    // Thanh tác vụ nhanh đồng bộ Android (`DiscoverScreen.kt`)
-                    LazyVGrid(
-                        columns: [GridItem(.flexible()), GridItem(.flexible())],
-                        spacing: TeleportDimens.spacing8
-                    ) {
-                        quickActionTile(title: copy.scanQrTitle, icon: .qrCode, palette: palette) {
-                            showQrScanner = true
-                        }
-                        quickActionTile(title: copy.myQrTitle, icon: .shareAndroid, palette: palette) {
-                            showMyQr = true
-                        }
-                        quickActionTile(title: copy.connectByIpTitle, icon: .globe, palette: palette) {
-                            showManualIP = true
-                        }
-                        quickActionTile(title: copy.webGuestTitle, icon: .arrowSwap, palette: palette) {
-                            dismiss()
-                            viewModel.showWebGuest = true
-                        }
-                    }
-
-                    // Công tắc Chờ ghép đôi (cho phép máy khác kết nối vào ngay cả khi đang ẩn)
-                    Toggle(
-                        isOn: Binding(
-                            get: { viewModel.waitingForPairing },
-                            set: { viewModel.toggleWaitingForPairing($0) }
-                        )
-                    ) {
-                        Text(copy.allowIncomingPairing)
-                            .font(TeleportTypography.caption)
-                            .foregroundColor(palette.text)
-                    }
-                    .tint(palette.accentStrong)
-                    .padding(TeleportDimens.spacing12)
-                    .background(
-                        RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusInner, style: .continuous)
-                            .fill(palette.surfaceRaised)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusInner, style: .continuous)
-                            .stroke(palette.border, lineWidth: TeleportDimens.hairline)
-                    )
-
-                    // Danh sách máy lạ phát hiện qua Bonjour
-                    VStack(alignment: .leading, spacing: TeleportDimens.spacing12) {
-                        Text(copy.devicesOnLanSection)
-                            .font(TeleportTypography.section)
-                            .foregroundColor(palette.text)
-
-                        if candidates.isEmpty {
-                            Text(copy.scanningBonjourHint)
-                                .font(TeleportTypography.caption)
-                                .foregroundColor(palette.textMuted)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(TeleportDimens.spacing16)
-                                .background(
-                                    RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusCard, style: .continuous)
-                                        .fill(palette.surfaceRaised)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusCard, style: .continuous)
-                                        .stroke(palette.border, lineWidth: TeleportDimens.hairline)
-                                )
-                        } else {
-                            ForEach(candidates, id: \.deviceId) { rec in
-                                candidateRow(rec, palette: palette, copy: copy)
-                            }
-                        }
+            radarScrollBody(candidates: candidates, palette: palette, copy: copy)
+                .background(palette.surface.ignoresSafeArea())
+                .navigationTitle(copy.findNewDevices)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(copy.close) { dismiss() }
                     }
                 }
-                .padding(TeleportDimens.spacing16)
-            }
-            .background(palette.surface.ignoresSafeArea())
-            .navigationTitle(copy.findNewDevices)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(copy.close) { dismiss() }
-                }
-            }
-            .sheet(isPresented: $showQrScanner) {
-                QrScannerView { host, port in
-                    viewModel.pairWith(host: host, port: port)
-                    dismiss()
-                }
-                .environmentObject(viewModel)
-            }
-            .sheet(isPresented: $showMyQr) {
-                QrDisplaySheet()
-                    .environmentObject(viewModel)
-            }
-            .alert(copy.connectByIpTitle, isPresented: $showManualIP) {
-                TextField(copy.connectByIpPlaceholder, text: $manualInput)
-                    .keyboardType(.URL)
-                Button(copy.cancel, role: .cancel) {}
-                Button(copy.pair) {
-                    let parsed = parseHostPort(manualInput)
-                    if let (host, port) = parsed {
+                .sheet(isPresented: $showQrScanner) {
+                    QrScannerView { host, port in
                         viewModel.pairWith(host: host, port: port)
                         dismiss()
                     }
+                    .environmentObject(viewModel)
                 }
-            } message: {
-                Text(copy.connectByIpMessage)
-            }
+                .sheet(isPresented: $showMyQr) {
+                    QrDisplaySheet()
+                        .environmentObject(viewModel)
+                }
+                .alert(copy.connectByIpTitle, isPresented: $showManualIP) {
+                    TextField(copy.connectByIpPlaceholder, text: $manualInput)
+                        .keyboardType(.URL)
+                    Button(copy.cancel, role: .cancel) {}
+                    Button(copy.pair) {
+                        if let (host, port) = parseHostPort(manualInput) {
+                            viewModel.pairWith(host: host, port: port)
+                            dismiss()
+                        }
+                    }
+                } message: {
+                    Text(copy.connectByIpMessage)
+                }
         }
         .onAppear {
             if !reduceMotion {
                 withAnimation(.easeInOut(duration: 2.0).repeatForever(autoreverses: true)) {
                     pulse = true
+                }
+            }
+        }
+    }
+
+    private func radarScrollBody(
+        candidates: [DiscoveredServiceRecord],
+        palette: TeleportPalette,
+        copy: AppCopy
+    ) -> some View {
+        ScrollView {
+            VStack(spacing: TeleportDimens.spacing16) {
+                Picker("", selection: $isListMode) {
+                    Text(copy.radarMode).tag(false)
+                    Text(copy.listMode).tag(true)
+                }
+                .pickerStyle(.segmented)
+
+                if !isListMode {
+                    radarRings(palette: palette)
+                        .padding(.vertical, TeleportDimens.spacing8)
+                }
+
+                quickActionsGrid(palette: palette, copy: copy)
+                waitPairingToggle(palette: palette, copy: copy)
+                candidatesSection(candidates: candidates, palette: palette, copy: copy)
+            }
+            .padding(TeleportDimens.spacing16)
+        }
+    }
+
+    private func quickActionsGrid(palette: TeleportPalette, copy: AppCopy) -> some View {
+        LazyVGrid(
+            columns: [GridItem(.flexible()), GridItem(.flexible())],
+            spacing: TeleportDimens.spacing8
+        ) {
+            quickActionTile(title: copy.scanQrTitle, icon: .qrCode, palette: palette) {
+                showQrScanner = true
+            }
+            quickActionTile(title: copy.myQrTitle, icon: .shareAndroid, palette: palette) {
+                showMyQr = true
+            }
+            quickActionTile(title: copy.connectByIpTitle, icon: .globe, palette: palette) {
+                showManualIP = true
+            }
+            quickActionTile(title: copy.webGuestTitle, icon: .arrowSwap, palette: palette) {
+                dismiss()
+                viewModel.showWebGuest = true
+            }
+        }
+    }
+
+    private func waitPairingToggle(palette: TeleportPalette, copy: AppCopy) -> some View {
+        Toggle(
+            isOn: Binding(
+                get: { viewModel.waitingForPairing },
+                set: { viewModel.toggleWaitingForPairing($0) }
+            )
+        ) {
+            Text(copy.allowIncomingPairing)
+                .font(TeleportTypography.caption)
+                .foregroundColor(palette.text)
+        }
+        .tint(palette.accentStrong)
+        .padding(TeleportDimens.spacing12)
+        .background(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusInner, style: .continuous)
+                .fill(palette.surfaceRaised)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusInner, style: .continuous)
+                .stroke(palette.border, lineWidth: TeleportDimens.hairline)
+        )
+    }
+
+    private func candidatesSection(
+        candidates: [DiscoveredServiceRecord],
+        palette: TeleportPalette,
+        copy: AppCopy
+    ) -> some View {
+        VStack(alignment: .leading, spacing: TeleportDimens.spacing12) {
+            Text(copy.devicesOnLanSection)
+                .font(TeleportTypography.section)
+                .foregroundColor(palette.text)
+
+            if candidates.isEmpty {
+                Text(copy.scanningBonjourHint)
+                    .font(TeleportTypography.caption)
+                    .foregroundColor(palette.textMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(TeleportDimens.spacing16)
+                    .background(
+                        RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusCard, style: .continuous)
+                            .fill(palette.surfaceRaised)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: TeleportDimens.mobileRadiusCard, style: .continuous)
+                            .stroke(palette.border, lineWidth: TeleportDimens.hairline)
+                    )
+            } else {
+                ForEach(candidates, id: \.deviceId) { rec in
+                    candidateRow(rec, palette: palette, copy: copy)
                 }
             }
         }

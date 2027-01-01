@@ -17,11 +17,11 @@ public struct PairingSheet: View {
     }
 
     private var formattedCode: String {
-        let digits = prompt.code.filter(\.isNumber)
+        let digits = prompt.formattedCode.filter { $0.isNumber }
         if digits.count == 6 {
             return "\(digits.prefix(3)) \(digits.suffix(3))"
         }
-        return prompt.code
+        return prompt.formattedCode
     }
 
     public var body: some View {
@@ -71,7 +71,7 @@ public struct PairingSheet: View {
             Text(
                 copy.pairingPeerLine(
                     name: prompt.peerName,
-                    osLabel: ByteFormatter.osLabel(prompt.peerOs),
+                    osLabel: ByteFormatter.osLabel(prompt.peerOS),
                     deviceId: prompt.peerDeviceId
                 )
             )
@@ -80,7 +80,7 @@ public struct PairingSheet: View {
             .multilineTextAlignment(.center)
 
             // 4. Đếm ngược 60s
-            Text(copy.shortPinCountdown(pin: prompt.shortPin, seconds: secondsRemaining))
+            Text(copy.shortPinCountdown(pin: prompt.peerShortPin, seconds: secondsRemaining))
                 .font(TeleportTypography.labelSmall)
                 .foregroundColor(palette.textMuted)
 
