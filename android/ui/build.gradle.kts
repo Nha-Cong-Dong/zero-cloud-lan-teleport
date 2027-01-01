@@ -1,5 +1,5 @@
 import org.gradle.api.GradleException
-import org.gradle.api.tasks.Copy
+import org.gradle.api.tasks.Sync
 import java.io.File
 
 plugins {
@@ -138,16 +138,19 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
 }
 
-val robolectricSdk by configurations.creating {
+val robolectricSdk34 by configurations.creating {
+    isTransitive = false
+}
+val robolectricSdk35 by configurations.creating {
     isTransitive = false
 }
 
 dependencies {
-    robolectricSdk(libs.robolectric.android.all.api34)
-    robolectricSdk(libs.robolectric.android.all.api35)
+    robolectricSdk34(libs.robolectric.android.all.api34)
+    robolectricSdk35(libs.robolectric.android.all.api35)
 }
 
-tasks.register<Copy>("prepareRobolectricDeps") {
-    from(robolectricSdk)
+tasks.register<Sync>("prepareRobolectricDeps") {
+    from(robolectricSdk34, robolectricSdk35)
     into(layout.buildDirectory.dir("robolectric-deps"))
 }
