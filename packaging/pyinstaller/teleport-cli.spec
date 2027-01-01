@@ -38,11 +38,18 @@ _release = (tuple(Version(APP_VERSION).release) + (0, 0, 0, 0))[:4]
 # không được PyInstaller tự dò tĩnh; gom đủ toàn bộ module con cho chắc.
 hiddenimports = collect_submodules("zeroconf") + collect_submodules("teleport.cli")
 
+_WEB_HUB_STATIC_DIR = SRC_DIR / "teleport" / "net" / "web_hub_static"
+datas = [
+    (str(f), "teleport/net/web_hub_static")
+    for f in sorted(_WEB_HUB_STATIC_DIR.glob("*.js"))
+    if f.is_file()
+]
+
 a = Analysis(
     [str(SPEC_DIR / "launcher.py")],
     pathex=[str(SRC_DIR)],
     binaries=[],
-    datas=[],
+    datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},

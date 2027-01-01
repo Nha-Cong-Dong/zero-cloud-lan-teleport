@@ -198,117 +198,233 @@ async def _handle_post_text(
     await self._send_response(writer, 200, "application/json; charset=utf-8", body)
 
 
-async def _handle_post(
+_SEND_ONLY_BLOCKED_POST_PATHS = frozenset(
+    {
+        "/api/upload",
+        "/api/upload/init",
+        "/api/upload/chunk",
+        "/api/upload/finish",
+        "/api/upload/cancel",
+        "/api/text",
+    }
+)
+
+
+async def _handle_session_extend(
+    self: WebGuestHttpServer,
+    client_ip: str,
+    writer: asyncio.StreamWriter,
+) -> None:
+    rem = self.remaining_seconds()
+    if rem is None:
+        await self._send_json(
+            writer,
+            400,
+            {"ok": False, "error": "Phiên này không đặt giới hạn tự tắt."},
+        )
+        return
+    if rem > EXTEND_MIN_REMAINING_SECONDS:
+        await self._send_json(
+            writer,
+            400,
+            {"ok": False, "error": "Chỉ có thể gia hạn khi phiên còn dưới 5 phút."},
+        )
+        return
+    now = time.monotonic()
+    last_ext = self._extend_rate.get(client_ip, 0.0)
+    if last_ext > 0.0 and (now - last_ext) < EXTEND_RATE_LIMIT_SECONDS:
+        retry_after = max(1, int(EXTEND_RATE_LIMIT_SECONDS - (now - last_ext)))
+        await self._send_response(
+            writer,
+            429,
+            "application/json; charset=utf-8",
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": "Vui lòng đợi một lát trước khi gia hạn tiếp.",
+                    "retry_after": retry_after,
+                },
+                ensure_ascii=False,
+            ).encode("utf-8"),
+            extra_headers={"Retry-After": str(retry_after)},
+        )
+        return
+    if len(self._extend_rate) >= _MAX_TRACKED_AUTH_IPS:
+        self._extend_rate.clear()
+    self._extend_rate[client_ip] = now
+    await self._send_json(writer, 200, self.extend_session(600.0))
+
+
+async def _await_upload_approval(
+    self: WebGuestHttpServer,
+    client_ip: str,
+    cookie_pid: str,
+    display_name: str,
+    content_length: int,
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> bool:
+    """Chờ người nhận xác nhận tệp khi `auto_accept` tắt. Trả về `True` nếu được phép."""
+    peer_obj = self._hub.get_peer(cookie_pid)
+    peer_name = peer_obj.name if peer_obj is not None else client_ip
+    if self.on_upload_request is None:
+        await self._send_response(
+            writer,
+            403,
+            "application/json; charset=utf-8",
+            json.dumps(
+                {"ok": False, "error": "Người nhận đã tắt tự động nhận file"},
+                ensure_ascii=False,
+            ).encode("utf-8"),
+            extra_headers={"Connection": "close"},
+        )
+        await self._close_writer(writer, reader=reader)
+        return False
+
+    upload_id = secrets.token_hex(8)
+    fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+    self._pending_uploads[upload_id] = fut
+    try:
+        self.on_upload_request(upload_id, cookie_pid, peer_name, display_name, content_length)
+    except Exception as e:
+        log.error("Lỗi callback yêu cầu nhận tệp: %s", e)
+
+    try:
+        accepted = await asyncio.wait_for(fut, timeout=UPLOAD_APPROVAL_TIMEOUT)
+    except TimeoutError:
+        await self._send_response(
+            writer,
+            408,
+            "application/json; charset=utf-8",
+            json.dumps(
+                {"ok": False, "error": "Quá thời gian chờ xác nhận"},
+                ensure_ascii=False,
+            ).encode("utf-8"),
+            extra_headers={"Connection": "close"},
+        )
+        await self._close_writer(writer, reader=reader)
+        return False
+    finally:
+        self._pending_uploads.pop(upload_id, None)
+
+    if not accepted:
+        await self._send_response(
+            writer,
+            403,
+            "application/json; charset=utf-8",
+            json.dumps(
+                {"ok": False, "error": "Người nhận đã từ chối file"},
+                ensure_ascii=False,
+            ).encode("utf-8"),
+            extra_headers={"Connection": "close"},
+        )
+        await self._close_writer(writer, reader=reader)
+        return False
+    return True
+
+
+async def _stream_upload_to_file(
+    self: WebGuestHttpServer,
+    temp_path: Path,
+    target_dir: Path,
+    display_name: str,
+    content_length: int,
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    hasher: Any,
+) -> int:
+    """Đọc luồng HTTP body vào tệp tạm với pipeline ghi đĩa + băm SHA-256."""
+    received = 0
+    fh_up = await asyncio.to_thread(_open_write_binary, temp_path)
+    write_task: asyncio.Task[None] | None = None
+    last_prog_t = time.monotonic()
+    last_prog_bytes = 0
+    try:
+        remaining = content_length if content_length > 0 else float("inf")
+        if content_length <= 0:
+            self._keep_alive_writers.discard(writer)
+        pending_chunks: list[bytes] = []
+        pending_len = 0
+        last_disk_check = 0
+        while remaining > 0:
+            want = CHUNK_SIZE - pending_len
+            read_size = min(want, int(remaining)) if remaining != float("inf") else want
+            try:
+                chunk = await asyncio.wait_for(
+                    reader.read(read_size),
+                    timeout=_HTTP_BODY_READ_TIMEOUT,
+                )
+            except TimeoutError as exc:
+                raise OSError("Hết thời gian chờ dữ liệu tải lên") from exc
+            if not chunk:
+                break
+            pending_chunks.append(chunk)
+            pending_len += len(chunk)
+            received += len(chunk)
+            if remaining == float("inf") and received - last_disk_check >= 4 * 1024 * 1024:
+                last_disk_check = received
+                try:
+                    if shutil.disk_usage(target_dir).free < 16 * 1024 * 1024:
+                        raise OSError("Không đủ chỗ trống trên ổ đĩa")
+                except OSError as exc:
+                    if "Không đủ chỗ trống" in str(exc):
+                        raise
+            now_t = time.monotonic()
+            self._last_activity = now_t
+            if remaining != float("inf"):
+                remaining -= len(chunk)
+
+            if pending_len >= CHUNK_SIZE or remaining == 0:
+                batch = pending_chunks[0] if len(pending_chunks) == 1 else b"".join(pending_chunks)
+                pending_chunks.clear()
+                pending_len = 0
+                if write_task is not None:
+                    await write_task
+                    write_task = None
+                write_task = asyncio.create_task(asyncio.to_thread(_write_and_hash, fh_up, batch, hasher))
+
+            if (
+                self.on_upload_progress
+                and content_length > 0
+                and (
+                    received >= content_length
+                    or (now_t - last_prog_t) >= UPLOAD_PROGRESS_MIN_INTERVAL
+                    or (received - last_prog_bytes) >= UPLOAD_PROGRESS_MIN_BYTES
+                )
+            ):
+                last_prog_t = now_t
+                last_prog_bytes = received
+                with contextlib.suppress(Exception):
+                    self.on_upload_progress(display_name, received, content_length)
+        if pending_chunks:
+            batch = pending_chunks[0] if len(pending_chunks) == 1 else b"".join(pending_chunks)
+            pending_chunks.clear()
+            if write_task is not None:
+                await write_task
+                write_task = None
+            write_task = asyncio.create_task(asyncio.to_thread(_write_and_hash, fh_up, batch, hasher))
+        if write_task is not None:
+            await write_task
+            write_task = None
+    finally:
+        if write_task is not None:
+            with contextlib.suppress(Exception):
+                await write_task
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(fh_up.close)
+    return received
+
+
+async def _handle_direct_upload(
     self: WebGuestHttpServer,
     client_ip: str,
     peer_id: str,
-    path: str,
     query: dict[str, list[str]],
     headers: dict[str, str],
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
-    if (
-        path
-        in (
-            "/api/upload",
-            "/api/upload/init",
-            "/api/upload/chunk",
-            "/api/upload/finish",
-            "/api/upload/cancel",
-            "/api/text",
-        )
-        and self.scope is GuestScope.SEND_ONLY
-    ):
-        await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
-        return
-    if path == "/api/session/extend":
-        rem = self.remaining_seconds()
-        if rem is None:
-            await self._send_json(
-                writer,
-                400,
-                {"ok": False, "error": "Phiên này không đặt giới hạn tự tắt."},
-            )
-            return
-        if rem > EXTEND_MIN_REMAINING_SECONDS:
-            await self._send_json(
-                writer,
-                400,
-                {"ok": False, "error": "Chỉ có thể gia hạn khi phiên còn dưới 5 phút."},
-            )
-            return
-        now = time.monotonic()
-        last_ext = self._extend_rate.get(client_ip, 0.0)
-        if last_ext > 0.0 and (now - last_ext) < EXTEND_RATE_LIMIT_SECONDS:
-            retry_after = max(1, int(EXTEND_RATE_LIMIT_SECONDS - (now - last_ext)))
-            await self._send_response(
-                writer,
-                429,
-                "application/json; charset=utf-8",
-                json.dumps(
-                    {
-                        "ok": False,
-                        "error": "Vui lòng đợi một lát trước khi gia hạn tiếp.",
-                        "retry_after": retry_after,
-                    },
-                    ensure_ascii=False,
-                ).encode("utf-8"),
-                extra_headers={"Retry-After": str(retry_after)},
-            )
-            return
-        if len(self._extend_rate) >= _MAX_TRACKED_AUTH_IPS:
-            self._extend_rate.clear()
-        self._extend_rate[client_ip] = now
-        payload = self.extend_session(600.0)
-        await self._send_json(writer, 200, payload)
-        return
-    if path == "/api/upload/init":
-        await self._handle_resumable_init(client_ip, peer_id, headers, reader, writer)
-        return
-    if path == "/api/upload/chunk":
-        await self._handle_resumable_chunk(client_ip, peer_id, query, headers, reader, writer)
-        return
-    if path == "/api/upload/finish":
-        await self._handle_resumable_finish(client_ip, peer_id, query, headers, reader, writer)
-        return
-    if path == "/api/upload/cancel":
-        await self._handle_resumable_cancel(peer_id, query, headers, reader, writer)
-        return
-    if path == "/api/text":
-        await self._handle_post_text(client_ip, peer_id, headers, reader, writer)
-        return
-    if path.startswith("/api/peers/"):
-        await self._handle_hub_post(client_ip, peer_id, path, headers, reader, writer)
-        return
-    if path.startswith("/api/relay/") and self.scope is GuestScope.DROP_ONLY:
-        await self._send_json(
-            writer,
-            403,
-            {"ok": False, "error": "Chế độ phòng thu tệp không hỗ trợ chuyển tiếp giữa các khách"},
-        )
-        return
-    if path == "/api/relay/offer":
-        await self._handle_relay_offer(client_ip, peer_id, headers, reader, writer)
-        return
-    if path == "/api/relay/offer-group":
-        await self._handle_relay_offer_group(client_ip, peer_id, headers, reader, writer)
-        return
-    if path == "/api/relay/reoffer":
-        await self._handle_relay_reoffer(peer_id, headers, reader, writer)
-        return
-    if path.startswith("/api/relay/upload/"):
-        relay_id = path.split("/api/relay/upload/", 1)[1].strip("/")
-        await self._handle_relay_upload(relay_id, peer_id, headers, reader, writer)
-        return
-    if path.startswith("/api/relay/cancel/"):
-        relay_id = path.split("/api/relay/cancel/", 1)[1].strip("/")
-        await self._handle_relay_cancel(relay_id, peer_id, writer)
-        return
-    if path != "/api/upload":
-        await self._send_response(writer, 404, "text/plain", b"Not Found\n")
-        return
-
+    """Xử lý `POST /api/upload` (luồng tải lên trực tiếp 1 yêu cầu)."""
     raw_filename = query.get("name", [""])[0] or headers.get("x-filename", "")
     if not raw_filename:
         raw_filename = f"guest_upload_{int(time.time())}.bin"
@@ -355,60 +471,10 @@ async def _handle_post(
         return
 
     if not self.auto_accept:
-        peer_obj = self._hub.get_peer(cookie_pid)
-        peer_name = peer_obj.name if peer_obj is not None else client_ip
-        if self.on_upload_request is None:
-            await self._send_response(
-                writer,
-                403,
-                "application/json; charset=utf-8",
-                json.dumps(
-                    {"ok": False, "error": "Người nhận đã tắt tự động nhận file"},
-                    ensure_ascii=False,
-                ).encode("utf-8"),
-                extra_headers={"Connection": "close"},
-            )
-            await self._close_writer(writer, reader=reader)
-            return
-
-        upload_id = secrets.token_hex(8)
-        fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
-        self._pending_uploads[upload_id] = fut
-        try:
-            self.on_upload_request(upload_id, cookie_pid, peer_name, display_name, content_length)
-        except Exception as e:
-            log.error("Lỗi callback yêu cầu nhận tệp: %s", e)
-
-        try:
-            accepted = await asyncio.wait_for(fut, timeout=UPLOAD_APPROVAL_TIMEOUT)
-        except TimeoutError:
-            await self._send_response(
-                writer,
-                408,
-                "application/json; charset=utf-8",
-                json.dumps(
-                    {"ok": False, "error": "Quá thời gian chờ xác nhận"},
-                    ensure_ascii=False,
-                ).encode("utf-8"),
-                extra_headers={"Connection": "close"},
-            )
-            await self._close_writer(writer, reader=reader)
-            return
-        finally:
-            self._pending_uploads.pop(upload_id, None)
-
-        if not accepted:
-            await self._send_response(
-                writer,
-                403,
-                "application/json; charset=utf-8",
-                json.dumps(
-                    {"ok": False, "error": "Người nhận đã từ chối file"},
-                    ensure_ascii=False,
-                ).encode("utf-8"),
-                extra_headers={"Connection": "close"},
-            )
-            await self._close_writer(writer, reader=reader)
+        approved = await _await_upload_approval(
+            self, client_ip, cookie_pid, display_name, content_length, reader, writer
+        )
+        if not approved:
             return
 
     if self.on_upload_start:
@@ -417,98 +483,20 @@ async def _handle_post(
         except Exception as e:
             log.error("Lỗi callback bắt đầu tải lên: %s", e)
 
-    # Ghi trực tiếp ra tệp tạm trong cùng thư mục đích (thêm hậu tố ngẫu nhiên tránh đụng khi gửi song song)
     part_suffix = f"{int(time.time() * 1000)}_{secrets.token_hex(4)}"
     temp_path = final_path.parent / f".part_{final_path.name}_{part_suffix}"
     hasher = hashlib.sha256()
-    received = 0
 
     self._active_transfers += 1
     try:
-        fh_up = await asyncio.to_thread(_open_write_binary, temp_path)
-        write_task: asyncio.Task[None] | None = None
-        last_prog_t = time.monotonic()
-        last_prog_bytes = 0
-        try:
-            remaining = content_length if content_length > 0 else float("inf")
-            if content_length <= 0:
-                self._keep_alive_writers.discard(writer)
-            pending_chunks: list[bytes] = []
-            pending_len = 0
-            last_disk_check = 0
-            while remaining > 0:
-                want = CHUNK_SIZE - pending_len
-                read_size = min(want, int(remaining)) if remaining != float("inf") else want
-                try:
-                    chunk = await asyncio.wait_for(
-                        reader.read(read_size),
-                        timeout=_HTTP_BODY_READ_TIMEOUT,
-                    )
-                except TimeoutError as exc:
-                    raise OSError("Hết thời gian chờ dữ liệu tải lên") from exc
-                if not chunk:
-                    break
-                pending_chunks.append(chunk)
-                pending_len += len(chunk)
-                received += len(chunk)
-                if remaining == float("inf") and received - last_disk_check >= 4 * 1024 * 1024:
-                    last_disk_check = received
-                    try:
-                        if shutil.disk_usage(target_dir).free < 16 * 1024 * 1024:
-                            raise OSError("Không đủ chỗ trống trên ổ đĩa")
-                    except OSError as exc:
-                        if "Không đủ chỗ trống" in str(exc):
-                            raise
-                now_t = time.monotonic()
-                self._last_activity = now_t
-                if remaining != float("inf"):
-                    remaining -= len(chunk)
-
-                if pending_len >= CHUNK_SIZE or remaining == 0:
-                    batch = pending_chunks[0] if len(pending_chunks) == 1 else b"".join(pending_chunks)
-                    pending_chunks.clear()
-                    pending_len = 0
-                    if write_task is not None:
-                        await write_task
-                        write_task = None
-                    write_task = asyncio.create_task(asyncio.to_thread(_write_and_hash, fh_up, batch, hasher))
-
-                if (
-                    self.on_upload_progress
-                    and content_length > 0
-                    and (
-                        received >= content_length
-                        or (now_t - last_prog_t) >= UPLOAD_PROGRESS_MIN_INTERVAL
-                        or (received - last_prog_bytes) >= UPLOAD_PROGRESS_MIN_BYTES
-                    )
-                ):
-                    last_prog_t = now_t
-                    last_prog_bytes = received
-                    with contextlib.suppress(Exception):
-                        self.on_upload_progress(display_name, received, content_length)
-            if pending_chunks:
-                batch = pending_chunks[0] if len(pending_chunks) == 1 else b"".join(pending_chunks)
-                pending_chunks.clear()
-                if write_task is not None:
-                    await write_task
-                    write_task = None
-                write_task = asyncio.create_task(asyncio.to_thread(_write_and_hash, fh_up, batch, hasher))
-            if write_task is not None:
-                await write_task
-                write_task = None
-        finally:
-            if write_task is not None:
-                with contextlib.suppress(Exception):
-                    await write_task
-            with contextlib.suppress(Exception):
-                await asyncio.to_thread(fh_up.close)
-
+        received = await _stream_upload_to_file(
+            self, temp_path, target_dir, display_name, content_length, reader, writer, hasher
+        )
         if content_length > 0 and received < content_length:
             if temp_path.exists():
                 with contextlib.suppress(Exception):
                     temp_path.unlink()
             if self.on_peer_upload_aborted:
-                cookie_pid = self._cookie_peer_id(headers) or peer_id
                 with contextlib.suppress(Exception):
                     self.on_peer_upload_aborted(cookie_pid, display_name, "disconnected")
             await self._send_response(
@@ -538,7 +526,6 @@ async def _handle_post(
             except Exception as e:
                 log.error("Lỗi callback hoàn tất tải lên: %s", e)
         if self.on_peer_upload_complete:
-            cookie_pid = self._cookie_peer_id(headers) or peer_id
             peer_obj = self._hub.get_peer(cookie_pid)
             peer_name = peer_obj.name if peer_obj is not None else client_ip
             try:
@@ -547,7 +534,6 @@ async def _handle_post(
                 log.error("Lỗi callback hoàn tất tải lên theo thiết bị: %s", e)
 
         raw_batch_id = (query.get("batch_id", [""])[0] or headers.get("x-batch-id", "")).strip()[:64] or None
-        cookie_pid = self._cookie_peer_id(headers) or peer_id
         upload_rec = self._record_upload(
             peer_id=cookie_pid,
             name=final_path.name,
@@ -556,7 +542,6 @@ async def _handle_post(
             batch_id=raw_batch_id,
         )
 
-        # Phản hồi JSON 200
         res = {
             "ok": True,
             "upload_id": upload_rec["id"],
@@ -576,7 +561,6 @@ async def _handle_post(
             with contextlib.suppress(Exception):
                 temp_path.unlink()
         if self.on_peer_upload_aborted:
-            cookie_pid = self._cookie_peer_id(headers) or peer_id
             with contextlib.suppress(Exception):
                 self.on_peer_upload_aborted(cookie_pid, display_name, type(e).__name__)
         log.error("Lỗi nhận tệp %s: %s", display_name, e)
@@ -588,6 +572,69 @@ async def _handle_post(
         )
     finally:
         self._active_transfers = max(0, self._active_transfers - 1)
+
+
+async def _handle_post(
+    self: WebGuestHttpServer,
+    client_ip: str,
+    peer_id: str,
+    path: str,
+    query: dict[str, list[str]],
+    headers: dict[str, str],
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    if path in _SEND_ONLY_BLOCKED_POST_PATHS and self.scope is GuestScope.SEND_ONLY:
+        await self._send_response(writer, 403, "text/plain; charset=utf-8", b"Forbidden\n")
+        return
+    if path == "/api/session/extend":
+        await _handle_session_extend(self, client_ip, writer)
+        return
+    if path == "/api/upload/init":
+        await self._handle_resumable_init(client_ip, peer_id, headers, reader, writer)
+        return
+    if path == "/api/upload/chunk":
+        await self._handle_resumable_chunk(client_ip, peer_id, query, headers, reader, writer)
+        return
+    if path == "/api/upload/finish":
+        await self._handle_resumable_finish(client_ip, peer_id, query, headers, reader, writer)
+        return
+    if path == "/api/upload/cancel":
+        await self._handle_resumable_cancel(peer_id, query, headers, reader, writer)
+        return
+    if path == "/api/text":
+        await self._handle_post_text(client_ip, peer_id, headers, reader, writer)
+        return
+    if path.startswith("/api/peers/"):
+        await self._handle_hub_post(client_ip, peer_id, path, headers, reader, writer)
+        return
+    if path.startswith("/api/relay/"):
+        if self.scope is GuestScope.DROP_ONLY:
+            await self._send_json(
+                writer,
+                403,
+                {"ok": False, "error": "Chế độ phòng thu tệp không hỗ trợ chuyển tiếp giữa các khách"},
+            )
+            return
+        if path == "/api/relay/offer":
+            await self._handle_relay_offer(client_ip, peer_id, headers, reader, writer)
+        elif path == "/api/relay/offer-group":
+            await self._handle_relay_offer_group(client_ip, peer_id, headers, reader, writer)
+        elif path == "/api/relay/reoffer":
+            await self._handle_relay_reoffer(peer_id, headers, reader, writer)
+        elif path.startswith("/api/relay/upload/"):
+            relay_id = path.split("/api/relay/upload/", 1)[1].strip("/")
+            await self._handle_relay_upload(relay_id, peer_id, headers, reader, writer)
+        elif path.startswith("/api/relay/cancel/"):
+            relay_id = path.split("/api/relay/cancel/", 1)[1].strip("/")
+            await self._handle_relay_cancel(relay_id, peer_id, writer)
+        else:
+            await self._send_response(writer, 404, "text/plain", b"Not Found\n")
+        return
+    if path == "/api/upload":
+        await _handle_direct_upload(self, client_ip, peer_id, query, headers, reader, writer)
+        return
+    await self._send_response(writer, 404, "text/plain", b"Not Found\n")
 
 
 async def _handle_delete(
