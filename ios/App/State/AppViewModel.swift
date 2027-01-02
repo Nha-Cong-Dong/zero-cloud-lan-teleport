@@ -8,8 +8,51 @@ import TeleportTrust
 import UIKit
 import UserNotifications
 
+/// Delegate thông báo cục bộ cho phép hiển thị banner khi ứng dụng ở tiền cảnh
+/// và xử lý trực tiếp hai nút thao tác Nhận / Từ chối trên thông báo.
+private final class TeleportNotificationDelegate: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    private weak var viewModel: AppViewModel?
+
+    init(viewModel: AppViewModel) {
+        self.viewModel = viewModel
+        super.init()
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound, .list])
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let transferId = response.notification.request.content.userInfo["transfer_id"] as? String
+        let actionId = response.actionIdentifier
+        if let transferId {
+            Task { @MainActor [weak self] in
+                guard let vm = self?.viewModel else { return }
+                if actionId == "ACCEPT_OFFER" {
+                    vm.respondOffer(transferId: transferId, accept: true)
+                } else if actionId == "DECLINE_OFFER" {
+                    vm.respondOffer(transferId: transferId, accept: false)
+                }
+            }
+        }
+        completionHandler()
+    }
+}
+
 @MainActor
 public final class AppViewModel: ObservableObject {
+    private static let appGroupId = "group.io.github.tungkernel.teleport.ios"
+    private static let savedPhotosDefaultsKey = "io.github.tungkernel.teleport.savedToPhotosPaths"
+    private static let maxTrackedSavedPhotos = 2000
+
     @Published public var settings: AppSettings = AppSettings()
     @Published public var trustedDevices: [TrustedDevice] = []
     @Published public var connectedDeviceIds: Set<String> = []
@@ -33,8 +76,11 @@ public final class AppViewModel: ObservableObject {
     private var eventTask: Task<Void, Never>?
     private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
     private var pendingShareManifestURL: URL?
+    private var notificationDelegate: TeleportNotificationDelegate?
+    private var savedToPhotosPaths: Set<String> = []
 
     public init() {
+        loadSavedPhotosTracker()
         setupNode()
     }
 
@@ -66,6 +112,7 @@ public final class AppViewModel: ObservableObject {
             self.settings = created.settingsStore.load()
             self.localAddresses = LANInterfaces.localIPv4Addresses()
             registerNotificationCategories()
+            pruneStalePendingShareFiles()
             startNode()
         } catch {
             startupError = copy.identityError(error.localizedDescription)
@@ -137,7 +184,7 @@ public final class AppViewModel: ObservableObject {
                 statusBanner = copy.pairedFailure(err.localizedDescription)
             }
         case let .incomingOffer(offer):
-            // Tự động nhận nếu người dùng bật toàn cục hoặc riêng cho máy gửi
+            // Tự động nhận nếu người dùng bật toàn cục hoặc riêng cho máy gửi.
             let peerAuto = trustedDevices.first(where: { $0.deviceId == offer.deviceId })?.autoAccept ?? false
             if settings.autoAcceptAll || peerAuto {
                 respondOffer(transferId: offer.transferId, accept: true)
@@ -145,16 +192,23 @@ public final class AppViewModel: ObservableObject {
                 activeIncomingOffer = offer
                 scheduleOfferNotificationIfNeeded(offer)
             }
+        case let .incomingOfferExpired(transferId):
+            if activeIncomingOffer?.transferId == transferId {
+                activeIncomingOffer = nil
+            }
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["offer-\(transferId)"])
         case let .chatUpdated(deviceId):
             if let node {
                 let items = await node.chatHistory.items(for: deviceId)
                 chatItemsByDevice[deviceId] = items
-                if settings.autoSaveMediaToPhotos,
-                   let latest = items.last,
-                   !latest.isOutgoing,
-                   latest.status == .completed,
-                   !latest.savedFilePaths.isEmpty {
-                    saveMediaFilesToPhotosIfApplicable(latest.savedFilePaths)
+                if settings.autoSaveMediaToPhotos {
+                    let unsavedPaths = items
+                        .filter { !$0.isOutgoing && $0.status == .completed && !$0.savedFilePaths.isEmpty }
+                        .flatMap(\.savedFilePaths)
+                        .filter { !savedToPhotosPaths.contains($0) }
+                    if !unsavedPaths.isEmpty {
+                        saveMediaFilesToPhotosIfApplicable(unsavedPaths, deduplicate: true)
+                    }
                 }
             }
         case let .transferStateChanged(isActive):
@@ -177,7 +231,7 @@ public final class AppViewModel: ObservableObject {
         connectedDeviceIds = connected
     }
 
-    /// Sắp xếp thiết bị tin cậy khớp Android: ghim → đang truyền/chờ → trực tuyến → hoạt động gần nhất.
+    /// Sắp xếp thiết bị tin cậy khớp Android: ghim -> đang truyền/chờ -> trực tuyến -> hoạt động gần nhất.
     public func sortedTrustedDevices(filter: String = "") -> [TrustedDevice] {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let filtered = query.isEmpty ? trustedDevices : trustedDevices.filter {
@@ -283,9 +337,15 @@ public final class AppViewModel: ObservableObject {
     public func sendPendingShare(to deviceIds: [String]) {
         guard !deviceIds.isEmpty, !pendingShareURLs.isEmpty else { return }
         let urls = pendingShareURLs
-        clearPendingShare(deleteFiles: false)
+        let manifestToRemove = pendingShareManifestURL
+        pendingShareURLs = []
+        pendingShareManifestURL = nil
+        if let manifestToRemove {
+            try? FileManager.default.removeItem(at: manifestToRemove)
+        }
         Task {
-            await node?.sendFilesToMultiple(deviceIds: deviceIds, urls: urls)
+            // Giao `cleanupSourcesWhenDone: true` để TeleportNode tự dọn bản sao tạm trong PendingShare sau khi gửi xong.
+            await node?.sendFilesToMultiple(deviceIds: deviceIds, urls: urls, cleanupSourcesWhenDone: true)
             statusBanner = copy.shareModeSendCount(deviceIds.count)
         }
     }
@@ -310,6 +370,7 @@ public final class AppViewModel: ObservableObject {
         if activeIncomingOffer?.transferId == transferId {
             activeIncomingOffer = nil
         }
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["offer-\(transferId)"])
         Task { await node?.respondToOffer(transferId: transferId, accept: accept) }
     }
 
@@ -355,7 +416,9 @@ public final class AppViewModel: ObservableObject {
             let tmp = FileManager.default.temporaryDirectory
                 .appendingPathComponent("clipboard_\(Int(Date().timeIntervalSince1970)).png")
             if (try? data.write(to: tmp, options: .atomic)) != nil {
-                sendFiles([tmp], to: deviceId)
+                Task {
+                    try? await node?.sendFiles(to: deviceId, urls: [tmp], cleanupSourcesWhenDone: true)
+                }
                 statusBanner = copy.clipboardSentNotice
                 return
             }
@@ -378,65 +441,157 @@ public final class AppViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Share Extension URL Import
+    // MARK: - Share Extension URL Import (chặt trong App Group PendingShare, chống đọc file ngoài vùng)
 
     public func handleIncomingURL(_ url: URL) {
-        guard url.scheme == "zclteleport" else { return }
+        guard url.scheme?.lowercased() == "zclteleport" else { return }
         let host = url.host?.lowercased() ?? ""
         guard host == "share-import" || host == "share" else { return }
-        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
 
-        if let manifestPath = components?.queryItems?.first(where: { $0.name == "manifest" })?.value {
-            let manifestURL = URL(fileURLWithPath: manifestPath)
-            if let data = try? Data(contentsOf: manifestURL),
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let paths = obj["files"] as? [String] {
-                let urls = paths.map { URL(fileURLWithPath: $0) }.filter {
-                    FileManager.default.fileExists(atPath: $0.path)
-                }
-                if !urls.isEmpty {
-                    pendingShareManifestURL = manifestURL
-                    pendingShareURLs = urls
-                    return
-                }
-            }
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: Self.appGroupId
+        ) else {
+            statusBanner = copy.shareImportGroupUnavailable
+            return
         }
 
-        // Fallback cho sideload không có App Group: đọc từ App Group mặc định nếu tồn tại
-        if let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.io.github.tungkernel.teleport.ios"
-        ) {
-            let manifestURL = container
-                .appendingPathComponent("PendingShare", isDirectory: true)
-                .appendingPathComponent("pending_share.json")
-            if let data = try? Data(contentsOf: manifestURL),
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let paths = obj["files"] as? [String] {
-                let urls = paths.map { URL(fileURLWithPath: $0) }.filter {
-                    FileManager.default.fileExists(atPath: $0.path)
-                }
-                if !urls.isEmpty {
-                    pendingShareManifestURL = manifestURL
-                    pendingShareURLs = urls
-                    return
-                }
+        let pendingDir = container
+            .appendingPathComponent("PendingShare", isDirectory: true)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let manifestName: String
+        if let rawManifest = components?.queryItems?.first(where: { $0.name == "manifest" })?.value {
+            guard Self.isSafeManifestFilename(rawManifest) else {
+                statusBanner = copy.shareImportInvalidManifest
+                return
+            }
+            manifestName = rawManifest
+        } else {
+            manifestName = "pending_share.json"
+        }
+
+        let manifestCandidate = pendingDir.appendingPathComponent(manifestName)
+        guard !Self.isSymbolicLink(manifestCandidate) else {
+            statusBanner = copy.shareImportInvalidManifest
+            return
+        }
+        let manifestURL = manifestCandidate.resolvingSymlinksInPath().standardizedFileURL
+        guard Self.isStrictlyInside(url: manifestURL, directory: pendingDir) else {
+            statusBanner = copy.shareImportInvalidManifest
+            return
+        }
+
+        guard let data = try? Data(contentsOf: manifestURL),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = obj["files"] as? [String] else {
+            statusBanner = copy.shareImportInvalidManifest
+            return
+        }
+
+        var safeURLs: [URL] = []
+        for entry in entries {
+            guard !entry.isEmpty, !entry.contains("..") else { continue }
+            let candidate: URL
+            if entry.contains("/") || entry.contains("\\") {
+                candidate = URL(fileURLWithPath: entry)
+            } else {
+                candidate = pendingDir.appendingPathComponent(entry)
+            }
+            guard !Self.isSymbolicLink(candidate) else { continue }
+            let resolved = candidate.resolvingSymlinksInPath().standardizedFileURL
+            guard Self.isStrictlyInside(url: resolved, directory: pendingDir),
+                  FileManager.default.fileExists(atPath: resolved.path) else {
+                continue
+            }
+            safeURLs.append(resolved)
+        }
+
+        guard !safeURLs.isEmpty else {
+            statusBanner = copy.shareImportInvalidManifest
+            return
+        }
+        pendingShareManifestURL = manifestURL
+        pendingShareURLs = safeURLs
+    }
+
+    private static func isSafeManifestFilename(_ name: String) -> Bool {
+        guard !name.isEmpty,
+              name.count <= 128,
+              name.hasSuffix(".json"),
+              !name.hasPrefix("."),
+              !name.contains("/"),
+              !name.contains("\\"),
+              !name.contains(".."),
+              URL(fileURLWithPath: name).lastPathComponent == name else {
+            return false
+        }
+        return name.utf8.allSatisfy { b in
+            (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95 || b == 46
+        }
+    }
+
+    private static func isStrictlyInside(url: URL, directory: URL) -> Bool {
+        let dirPath = directory.standardizedFileURL.path
+        let prefix = dirPath.hasSuffix("/") ? dirPath : dirPath + "/"
+        let targetPath = url.standardizedFileURL.path
+        return targetPath.hasPrefix(prefix) && targetPath != dirPath
+    }
+
+    private static func isSymbolicLink(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+    }
+
+    private func pruneStalePendingShareFiles() {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: Self.appGroupId
+        ) else { return }
+        let pendingDir = container.appendingPathComponent("PendingShare", isDirectory: true)
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: pendingDir,
+            includingPropertiesForKeys: [.contentModificationDateKey]
+        ) else { return }
+        let cutoff = Date().addingTimeInterval(-86_400)
+        for item in entries {
+            let values = try? item.resourceValues(forKeys: [.contentModificationDateKey])
+            if let modified = values?.contentModificationDate, modified < cutoff {
+                try? FileManager.default.removeItem(at: item)
             }
         }
     }
 
-    // MARK: - Ảnh & Thông báo cục bộ
+    // MARK: - Ảnh & Thông báo cục bộ (tránh lưu trùng vào thư viện Ảnh)
 
-    public func saveMediaFilesToPhotosIfApplicable(_ paths: [String]) {
+    public func saveMediaFilesToPhotosIfApplicable(_ paths: [String], deduplicate: Bool = false) {
         let imageExts: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp"]
         let videoExts: Set<String> = ["mp4", "mov", "m4v"]
-        let mediaURLs = paths.map { URL(fileURLWithPath: $0) }.filter { url in
-            let ext = url.pathExtension.lowercased()
-            return imageExts.contains(ext) || videoExts.contains(ext)
+        let filteredPaths = paths.filter { path in
+            let ext = (path as NSString).pathExtension.lowercased()
+            guard imageExts.contains(ext) || videoExts.contains(ext) else { return false }
+            if deduplicate && savedToPhotosPaths.contains(path) { return false }
+            return FileManager.default.fileExists(atPath: path)
         }
-        guard !mediaURLs.isEmpty else { return }
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-            guard status == .authorized || status == .limited else { return }
-            PHPhotoLibrary.shared().performChanges {
+        guard !filteredPaths.isEmpty else { return }
+
+        if deduplicate {
+            for p in filteredPaths {
+                savedToPhotosPaths.insert(p)
+            }
+            persistSavedPhotosTracker()
+        }
+
+        let mediaURLs = filteredPaths.map { URL(fileURLWithPath: $0) }
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+            guard status == .authorized || status == .limited else {
+                if deduplicate {
+                    Task { @MainActor in
+                        self?.revertSavedPhotoPaths(filteredPaths)
+                    }
+                }
+                return
+            }
+            PHPhotoLibrary.shared().performChanges({
                 for url in mediaURLs {
                     if videoExts.contains(url.pathExtension.lowercased()) {
                         PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
@@ -444,11 +599,43 @@ public final class AppViewModel: ObservableObject {
                         PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: url)
                     }
                 }
-            }
+            }, completionHandler: { [weak self] success, _ in
+                if !success && deduplicate {
+                    Task { @MainActor in
+                        self?.revertSavedPhotoPaths(filteredPaths)
+                    }
+                }
+            })
         }
     }
 
+    private func revertSavedPhotoPaths(_ paths: [String]) {
+        for p in paths {
+            savedToPhotosPaths.remove(p)
+        }
+        persistSavedPhotosTracker()
+    }
+
+    private func loadSavedPhotosTracker() {
+        if let list = UserDefaults.standard.stringArray(forKey: Self.savedPhotosDefaultsKey) {
+            savedToPhotosPaths = Set(list)
+        }
+    }
+
+    private func persistSavedPhotosTracker() {
+        var arr = Array(savedToPhotosPaths)
+        if arr.count > Self.maxTrackedSavedPhotos {
+            arr = Array(arr.suffix(Self.maxTrackedSavedPhotos))
+            savedToPhotosPaths = Set(arr)
+        }
+        UserDefaults.standard.set(arr, forKey: Self.savedPhotosDefaultsKey)
+    }
+
     private func registerNotificationCategories() {
+        let delegate = TeleportNotificationDelegate(viewModel: self)
+        self.notificationDelegate = delegate
+        UNUserNotificationCenter.current().delegate = delegate
+
         let acceptAction = UNNotificationAction(
             identifier: "ACCEPT_OFFER",
             title: copy.accept,
@@ -469,7 +656,10 @@ public final class AppViewModel: ObservableObject {
     }
 
     private func scheduleOfferNotificationIfNeeded(_ offer: IncomingOfferPrompt) {
-        guard UIApplication.shared.applicationState != .active else { return }
+        // Chỉ bỏ qua thông báo khi người dùng đang mở đúng cuộc trò chuyện với máy gửi ở tiền cảnh.
+        if UIApplication.shared.applicationState == .active && activeChatDeviceId == offer.deviceId {
+            return
+        }
         let content = UNMutableNotificationContent()
         content.title = copy.incomingOfferTitle
         content.body = copy.incomingOfferMessage(

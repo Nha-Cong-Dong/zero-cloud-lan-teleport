@@ -40,6 +40,7 @@ MAX_RESUMABLE_UPLOADS = 32  # tối đa 32 phiên upload dở đồng thời tr�
 MAX_FAILED_AUTH_ATTEMPTS = 5
 AUTH_LOCKOUT_SECONDS = 300.0
 _MAX_TRACKED_AUTH_IPS = 1024
+_ZIP_MAX_UINT16 = 0xFFFF
 _ZIP_MAX_UINT32 = 0xFFFFFFFF
 
 MAX_TEXT_BYTES = 64 * 1024  # 64 KiB mỗi tin nhắn văn bản
@@ -91,6 +92,7 @@ class ResumableUploadSession:
     last_prog_t: float = 0.0
     last_prog_bytes: int = 0
     batch_id: str | None = None
+    cancelled: bool = False
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
@@ -138,6 +140,23 @@ def _dos_timestamp(mtime: float) -> tuple[int, int]:
     return dos_time, dos_date
 
 
+def _is_reparse_or_symlink(path: Path) -> bool:
+    """True nếu đường dẫn là symlink, junction hoặc điểm nối (reparse point) trên Windows."""
+    try:
+        if path.is_symlink():
+            return True
+        is_junc = getattr(path, "is_junction", None)
+        if callable(is_junc) and is_junc():
+            return True
+        st = os.lstat(path)
+        attrs = getattr(st, "st_file_attributes", 0)
+        if attrs & 0x400:
+            return True
+    except OSError:
+        return True
+    return False
+
+
 def _safe_dir_size(path: Path) -> int:
     """Tính tổng dung lượng các tệp thường nằm trong `path`, bỏ qua symlink."""
     try:
@@ -145,11 +164,12 @@ def _safe_dir_size(path: Path) -> int:
     except OSError:
         return 0
     total = 0
-    for root, _dirs, files in os.walk(path, followlinks=False):
+    for root, dirs, files in os.walk(path, followlinks=False):
+        dirs[:] = [d for d in dirs if not _is_reparse_or_symlink(Path(root) / d)]
         for fname in files:
             fpath = Path(root) / fname
             try:
-                if fpath.is_symlink() or not fpath.is_file():
+                if _is_reparse_or_symlink(fpath) or not fpath.is_file():
                     continue
                 if not fpath.resolve().is_relative_to(root_resolved):
                     continue
@@ -197,12 +217,13 @@ def _collect_zip_files(items: list[tuple[str, Path, bool]]) -> list[tuple[str, P
         except OSError:
             continue
         for root, dirs, files in os.walk(path, followlinks=False):
+            dirs[:] = [d for d in dirs if not _is_reparse_or_symlink(Path(root) / d)]
             dirs.sort()
             files.sort()
             for fname in files:
                 fpath = Path(root) / fname
                 try:
-                    if fpath.is_symlink() or not fpath.is_file():
+                    if _is_reparse_or_symlink(fpath) or not fpath.is_file():
                         continue
                     if not fpath.resolve().is_relative_to(root_resolved):
                         continue

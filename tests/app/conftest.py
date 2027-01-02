@@ -905,10 +905,10 @@ RECORD_RECEIVER = "e" * 32
 RECORD_SENDER = "a" * 32
 RECORD_MTIME = 1_700_000_000_000
 RECORD_DONE_AT = datetime.datetime(2026, 10, 27, 10, 0, 0, tzinfo=datetime.UTC)
-# Bố cục thư mục tạm một lượt, chép nguyên văn từ spec-p3 mục 2.2 (luôn dùng `fullmatch`).
+# Bố cục thư mục tạm một lượt, chép nguyên văn từ architecture.md (luôn dùng `fullmatch`).
 LAYOUT_PATTERN = (
-    r"^(transfer\.json|verified\.log|(0|[1-9][0-9]{0,2})\.(part|state)"
-    r"|(transfer\.json|(0|[1-9][0-9]{0,2})\.state)\.[0-9a-f]{16}\.tmp)$"
+    r"^(transfer\.json|verified\.log|(0|[1-9][0-9]{0,5})\.(part|state)"
+    r"|(transfer\.json|(0|[1-9][0-9]{0,5})\.state)\.[0-9a-f]{16}\.tmp)$"
 )
 _STATE_HEADER_LEN = 41  # architecture mục 4: header `.state` 41 byte
 

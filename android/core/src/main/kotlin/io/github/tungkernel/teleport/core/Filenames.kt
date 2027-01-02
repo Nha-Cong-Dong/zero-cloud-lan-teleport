@@ -129,12 +129,11 @@ object Filenames {
         path: String,
         maxDepth: Int = MAX_PATH_DEPTH,
     ): String {
+        require(maxDepth >= 1) { "maxDepth phải >= 1" }
         val segments = path.split(SEPARATORS_REGEX)
         val clean = ArrayList<String>()
-        var i = 0
-        while (i < segments.size && clean.size < maxDepth) {
-            val trimmed = segments[i].trim()
-            i += 1
+        for (segment in segments) {
+            val trimmed = segment.trim()
             if (trimmed.isNotEmpty() && trimmed != "." && trimmed != "..") {
                 val cleanedSegment = sanitizeFilename(trimmed)
                 if (cleanedSegment.isNotEmpty()) {
@@ -142,7 +141,20 @@ object Filenames {
                 }
             }
         }
-        return if (clean.isEmpty()) FALLBACK_NAME else clean.joinToString("/")
+        if (clean.isEmpty()) {
+            return FALLBACK_NAME
+        }
+        val kept =
+            if (clean.size > maxDepth) {
+                if (maxDepth > 1) {
+                    clean.subList(0, maxDepth - 1) + clean.last()
+                } else {
+                    listOf(clean.last())
+                }
+            } else {
+                clean
+            }
+        return kept.joinToString("/")
     }
 
     fun dedupeOfferPaths(paths: List<String>): List<String> {
@@ -195,12 +207,11 @@ object Filenames {
         if (relPath.isEmpty()) {
             return ""
         }
+        require(maxDepth >= 1) { "maxDepth phải >= 1" }
         val segments = relPath.split(SEPARATORS_REGEX)
         val cleanSegments = ArrayList<String>()
-        var i = 0
-        while (i < segments.size && cleanSegments.size < maxDepth) {
-            val trimmed = segments[i].trim()
-            i += 1
+        for (segment in segments) {
+            val trimmed = segment.trim()
             if (trimmed == "..") {
                 throw OutgoingNameError("rel_path không được chứa đoạn '..'")
             }
@@ -208,7 +219,20 @@ object Filenames {
                 cleanSegments.add(prepareOutgoingName(trimmed))
             }
         }
-        return cleanSegments.joinToString("/")
+        if (cleanSegments.isEmpty()) {
+            return ""
+        }
+        val kept =
+            if (cleanSegments.size > maxDepth) {
+                if (maxDepth > 1) {
+                    cleanSegments.subList(0, maxDepth - 1) + cleanSegments.last()
+                } else {
+                    listOf(cleanSegments.last())
+                }
+            } else {
+                cleanSegments
+            }
+        return kept.joinToString("/")
     }
 
     private fun pickUniqueNumberedName(

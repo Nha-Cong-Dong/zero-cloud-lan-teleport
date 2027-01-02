@@ -477,9 +477,13 @@ class _PreviewLoadBridge(QObject):
 
     loaded = Signal(int, QImage)
 
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self.closing: bool = False
+
 
 class _PreviewLoadTask(QRunnable):
-    """Tác vụ nền giải mã ảnh lớn hoặc khung hình video cho `QuickPreviewDialog`."""
+    """Tác vụ nền giải mã ảnh hoặc khung hình video cho `QuickPreviewDialog`."""
 
     def __init__(self, bridge: _PreviewLoadBridge, gen: int, path: Path) -> None:
         super().__init__()
@@ -489,11 +493,15 @@ class _PreviewLoadTask(QRunnable):
         self._path = path
 
     def run(self) -> None:
+        bridge = self._bridge_ref()
+        if bridge is None or bridge.closing or not isValid(bridge):
+            return
         img = QuickPreviewDialog._decode_source_image(self._path)
         bridge = self._bridge_ref()
-        if bridge is not None:
-            with contextlib.suppress(RuntimeError):
-                bridge.loaded.emit(self._gen, img)
+        if bridge is None or bridge.closing or not isValid(bridge):
+            return
+        with contextlib.suppress(RuntimeError):
+            bridge.loaded.emit(self._gen, img)
 
 
 class QuickPreviewDialog(QDialog):
@@ -514,6 +522,8 @@ class QuickPreviewDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self._ready = False
+        self._closed = False
+        self._loading = False
         self.setObjectName("quickPreviewDialog")
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -532,7 +542,8 @@ class QuickPreviewDialog(QDialog):
         self._thumbs = thumbs if thumbs is not None else ThumbnailLoader(self)
         self._grid_tiles: list[_AlbumGridTile] = []
         self._load_gen: int = 0
-        self._preview_pool = QThreadPool.globalInstance()
+        self._preview_pool = QThreadPool(self)
+        self._preview_pool.setMaxThreadCount(2)
         self._preview_bridge = _PreviewLoadBridge(self)
         self._preview_bridge.loaded.connect(self._on_async_source_loaded)
         self._source = QPixmap()
@@ -829,29 +840,43 @@ class QuickPreviewDialog(QDialog):
     def _request_source(self, path: Path) -> None:
         self._load_gen += 1
         gen = self._load_gen
-        if not is_visual_media(path):
+        if self._closed or not is_visual_media(path):
+            self._loading = False
             self._source = QPixmap()
             return
-        # Video (COM Win32) và ảnh lớn (> 2 MiB) luôn giải mã ngoài luồng Qt chính.
-        use_async = is_video_thumbnailable(path)
-        if not use_async:
-            try:
-                use_async = path.stat().st_size > 2 * 1024 * 1024
-            except OSError:
-                self._source = QPixmap()
-                return
-        if not use_async:
-            self._source = self._load_source(path)
+        try:
+            st = path.stat()
+        except OSError:
+            self._loading = False
+            self._source = QPixmap()
             return
+        if st.st_size <= 0 or (not is_video_thumbnailable(path) and st.st_size > THUMB_MAX_FILE_BYTES):
+            self._loading = False
+            self._source = QPixmap()
+            return
+        # Mọi giải mã ảnh/video (kể cả ảnh <= 2 MiB) luôn đẩy sang worker nền, không chặn UI thread.
         cached = self._thumbs.cached(path)
+        if cached is None or cached.isNull():
+            cached = self._thumbs.cached_any(path)
         self._source = cached if cached is not None and not cached.isNull() else QPixmap()
+        self._loading = True
         task = _PreviewLoadTask(self._preview_bridge, gen, path)
         self._preview_pool.start(task)
 
     def _on_async_source_loaded(self, gen: int, img: QImage) -> None:
-        if gen != self._load_gen:
+        if self._closed or not isValid(self) or gen != self._load_gen:
             return
-        self._source = QPixmap.fromImage(img) if not img.isNull() else QPixmap()
+        self._loading = False
+        if not img.isNull():
+            pix = QPixmap.fromImage(img)
+            if self._rotation:
+                pix = pix.transformed(
+                    QTransform().rotate(self._rotation),
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            self._source = pix
+        else:
+            self._source = QPixmap()
         if self._ready and self.view_stack.currentIndex() == 0:
             self._sync_current_image()
 
@@ -933,6 +958,10 @@ class QuickPreviewDialog(QDialog):
         if has_image:
             self.image_label.setText("")
             self.image_label.setProperty(theme.TONE_PROPERTY, None)
+        elif self._loading:
+            self.image_label.setPixmap(QPixmap())
+            self.image_label.setText("")
+            self.image_label.setProperty(theme.TONE_PROPERTY, "muted")
         else:
             self.image_label.setPixmap(QPixmap())
             self.image_label.setText(
@@ -1019,7 +1048,7 @@ class QuickPreviewDialog(QDialog):
                 if is_vis and cached is None:
 
                     def _on_tile_ready(pix: QPixmap | None, target: _AlbumGridTile = tile) -> None:
-                        if isValid(target):
+                        if not self._closed and isValid(self) and isValid(target):
                             target.set_pixmap(pix)
 
                     self._thumbs.request(req, _on_tile_ready, size=220, dpr=dpr)
@@ -1486,6 +1515,15 @@ class QuickPreviewDialog(QDialog):
             QTimer.singleShot(0, self._position_nav_buttons)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        self._closed = True
+        self._loading = False
+        self._load_gen += 1
+        self._preview_bridge.closing = True
+        self._preview_pool.clear()
+        self._preview_pool.waitForDone(500)
+        if self._own_thumbs:
+            self._thumbs.shutdown()
+        self._copy_reset_timer.stop()
         self._dwm_restore_timer.stop()
         if self._dwm_transitions_suppressed:
             self._restore_dwm_transitions()

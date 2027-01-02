@@ -1,5 +1,7 @@
 package io.github.tungkernel.teleport.core
 
+import java.io.ByteArrayOutputStream
+
 /**
  * Mô hình và máy trạng thái kết nối trực tiếp không cần router (sans-IO, thuần Kotlin JVM).
  *
@@ -90,6 +92,7 @@ sealed interface DirectLinkAction {
 
 object DirectLinkUri {
     private val prefixString = "${DirectLinkConstants.URI_SCHEME}://${DirectLinkConstants.URI_VERSION}?"
+    private val prefixWithSlash = "${DirectLinkConstants.URI_SCHEME}://${DirectLinkConstants.URI_VERSION}/?"
 
     fun encode(endpoint: DirectEndpoint): String {
         val params =
@@ -110,10 +113,12 @@ object DirectLinkUri {
     fun decode(uri: String): DirectEndpoint {
         val trimmed = uri.trim()
         if (trimmed.isEmpty()) throw DirectLinkException("URI kết nối trực tiếp rỗng")
-        if (!trimmed.startsWith(prefixString, ignoreCase = true)) {
-            throw DirectLinkException("URI không đúng tiền tố teleport-direct://v1?")
-        }
-        val rawQuery = trimmed.substring(prefixString.length)
+        val rawQuery =
+            when {
+                trimmed.startsWith(prefixString, ignoreCase = true) -> trimmed.substring(prefixString.length)
+                trimmed.startsWith(prefixWithSlash, ignoreCase = true) -> trimmed.substring(prefixWithSlash.length)
+                else -> throw DirectLinkException("URI không đúng tiền tố teleport-direct://v1?")
+            }
         if (rawQuery.contains('#')) {
             throw DirectLinkException("URI không được chứa fragment")
         }
@@ -387,8 +392,7 @@ private fun percentEncode(input: String): String {
 }
 
 private fun percentDecode(input: String): String {
-    val out = ByteArray(input.length)
-    var outLen = 0
+    val out = ByteArrayOutputStream(input.length)
     var i = 0
     while (i < input.length) {
         val ch = input[i]
@@ -396,21 +400,18 @@ private fun percentDecode(input: String): String {
             if (i + 2 >= input.length) throw DirectLinkException("Mã hóa phần trăm bị cắt cụt")
             val hex = input.substring(i + 1, i + PERCENT_SEQ_LENGTH)
             val parsed = hex.toIntOrNull(HEX_BASE) ?: throw DirectLinkException("Mã hóa phần trăm không hợp lệ")
-            out[outLen++] = parsed.toByte()
+            out.write(parsed)
             i += PERCENT_SEQ_LENGTH
         } else if (ch == '+') {
-            out[outLen++] = ' '.code.toByte()
+            out.write(ASCII_SPACE)
             i += 1
         } else {
-            val utf8 = ch.toString().toByteArray(Charsets.UTF_8)
-            if (outLen + utf8.size > out.size) {
-                throw DirectLinkException("Chuỗi URI không hợp lệ")
-            }
-            for (b in utf8) {
-                out[outLen++] = b
-            }
-            i += 1
+            val cp = input.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            val utf8 = input.substring(i, i + charCount).toByteArray(Charsets.UTF_8)
+            out.write(utf8)
+            i += charCount
         }
     }
-    return out.copyOf(outLen).toString(Charsets.UTF_8)
+    return out.toByteArray().toString(Charsets.UTF_8)
 }

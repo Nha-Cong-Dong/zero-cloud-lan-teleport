@@ -14,21 +14,28 @@ from __future__ import annotations
 import hashlib
 import os
 import struct
+import time
 from collections import deque
 from dataclasses import dataclass
 
+from cryptography import x509
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 RELAY_PROTOCOL_VERSION = 2
 DEFAULT_MAX_HOPS = 3
 MAX_RELAY_PAYLOAD_BYTES = 256 * 1024
 MAX_PENDING_BYTES_TOTAL = 4 * 1024 * 1024
 MAX_PENDING_PER_ROUTE = 1024 * 1024
+DEFAULT_PENDING_TTL = 30.0
 RELAY_NONCE_BYTES = 12
 RELAY_TAG_BYTES = 16
 
 _KEY_DOMAIN = b"zcl-teleport-v2-relay-e2e-key\x00"
+_ECDH_KEY_DOMAIN = b"zcl-teleport-v2-relay-e2e-ecdh\x00"
 _AAD_DOMAIN = b"zcl-teleport-v2-relay-aad\x00"
 
 
@@ -85,6 +92,41 @@ def derive_e2e_relay_key(
         _KEY_DOMAIN + low.encode("utf-8") + b":" + high.encode("utf-8") + b":" + route_id.encode("utf-8")
     )
     return hashlib.sha256(material).digest()
+
+
+def derive_e2e_relay_key_ecdh(
+    own_private_key_pem: bytes,
+    peer_cert_pem: str,
+    own_fingerprint_hex: str,
+    peer_fingerprint_hex: str,
+    route_id: str,
+) -> bytes:
+    """Dẫn xuất khóa AES-256 đầu-cuối bằng ECDH P-256 + HKDF-SHA256.
+
+    Nút trung gian chỉ biết chứng chỉ công khai và `route_id`, không có khóa riêng của
+    hai đầu cuối nên không thể dẫn xuất khóa phiên E2E.
+    """
+    if not route_id or len(route_id) > 64:
+        raise RelayError("route_id không hợp lệ")
+    try:
+        priv = serialization.load_pem_private_key(own_private_key_pem, password=None)
+        cert = x509.load_pem_x509_certificate(peer_cert_pem.encode("ascii"))
+        pub = cert.public_key()
+        if not isinstance(priv, ec.EllipticCurvePrivateKey) or not isinstance(pub, ec.EllipticCurvePublicKey):
+            raise RelayCryptoError("Khóa định danh phải là ECDSA/ECDH P-256")
+        shared = priv.exchange(ec.ECDH(), pub)
+    except RelayError:
+        raise
+    except Exception as exc:
+        raise RelayCryptoError("Không thể thực hiện trao đổi khóa ECDH P-256") from exc
+    low, high = (
+        (own_fingerprint_hex, peer_fingerprint_hex)
+        if own_fingerprint_hex <= peer_fingerprint_hex
+        else (peer_fingerprint_hex, own_fingerprint_hex)
+    )
+    salt = (low + ":" + high).encode("utf-8")
+    info = _ECDH_KEY_DOMAIN + route_id.encode("utf-8")
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=info).derive(shared)
 
 
 def _build_aad(route_id: str, src_device_id: str, dst_device_id: str, seq: int) -> bytes:
@@ -168,25 +210,82 @@ class RelayForwarder:
         self_device_id: str,
         max_total_bytes: int = MAX_PENDING_BYTES_TOTAL,
         max_route_bytes: int = MAX_PENDING_PER_ROUTE,
+        pending_ttl: float = DEFAULT_PENDING_TTL,
     ) -> None:
         self._self_device_id = self_device_id
         self._max_total_bytes = max_total_bytes
         self._max_route_bytes = max_route_bytes
+        self._pending_ttl = max(0.0, float(pending_ttl))
         self._total_bytes = 0
         self._route_bytes: dict[str, int] = {}
-        self._queues: dict[str, deque[RelayEnvelope]] = {}
+        self._queues: dict[str, deque[tuple[float, RelayEnvelope]]] = {}
 
     @property
     def buffered_bytes(self) -> int:
         return self._total_bytes
+
+    def prune_expired(self, now: float | None = None) -> int:
+        """Xóa mọi khung quá hạn TTL trong bộ đệm RAM và hoàn trả hạn mức; trả số khung đã bỏ."""
+        if self._pending_ttl <= 0.0:
+            return 0
+        ts = time.monotonic() if now is None else now
+        dropped = 0
+        for dst in list(self._queues):
+            queue = self._queues[dst]
+            while queue and ts - queue[0][0] >= self._pending_ttl:
+                _, env = queue.popleft()
+                self._release_accounting(env)
+                dropped += 1
+            if not queue:
+                self._queues.pop(dst, None)
+        return dropped
+
+    def drop_for(self, device_id: str) -> int:
+        """Xóa sạch mọi khung đang giữ cho `device_id` (hoặc đến từ `device_id`, ví dụ khi `unpair`)."""
+        dropped = 0
+        direct = self._queues.pop(device_id, None)
+        if direct:
+            for _, env in direct:
+                self._release_accounting(env)
+                dropped += 1
+        for dst in list(self._queues):
+            queue = self._queues[dst]
+            kept: deque[tuple[float, RelayEnvelope]] = deque()
+            for item in queue:
+                if item[1].src_device_id == device_id:
+                    self._release_accounting(item[1])
+                    dropped += 1
+                else:
+                    kept.append(item)
+            if kept:
+                self._queues[dst] = kept
+            else:
+                self._queues.pop(dst, None)
+        return dropped
+
+    def _release_accounting(self, env: RelayEnvelope) -> None:
+        size = env.wire_size
+        self._total_bytes = max(0, self._total_bytes - size)
+        rem = self._route_bytes.get(env.route_id, 0) - size
+        if rem <= 0:
+            self._route_bytes.pop(env.route_id, None)
+        else:
+            self._route_bytes[env.route_id] = rem
 
     def accept_for_forward(
         self,
         envelope: RelayEnvelope,
         *,
         trusted_device_ids: set[str],
+        now: float | None = None,
     ) -> RelayEnvelope:
         """Kiểm tra quyền, giảm `hop_limit` và xếp khung vào hàng đợi tới `dst_device_id`."""
+        ts = time.monotonic() if now is None else now
+        self.prune_expired(ts)
+        if envelope.src_device_id == self._self_device_id:
+            raise RelayError("Không chuyển tiếp khung mang nguồn là chính nút này")
+        if envelope.src_device_id == envelope.dst_device_id:
+            raise RelayError("Thiết bị nguồn và đích trùng nhau")
         if envelope.src_device_id not in trusted_device_ids:
             raise RelayError("Thiết bị nguồn không nằm trong danh sách tin cậy")
         if envelope.dst_device_id not in trusted_device_ids:
@@ -215,7 +314,7 @@ class RelayForwarder:
             ciphertext=envelope.ciphertext,
         )
         queue = self._queues.setdefault(forwarded.dst_device_id, deque())
-        queue.append(forwarded)
+        queue.append((ts, forwarded))
         self._total_bytes += size
         self._route_bytes[forwarded.route_id] = current_route_bytes + size
         return forwarded
@@ -225,16 +324,10 @@ class RelayForwarder:
         queue = self._queues.get(dst_device_id)
         if not queue:
             return None
-        env = queue.popleft()
+        _, env = queue.popleft()
         if not queue:
             self._queues.pop(dst_device_id, None)
-        size = env.wire_size
-        self._total_bytes = max(0, self._total_bytes - size)
-        rem = self._route_bytes.get(env.route_id, 0) - size
-        if rem <= 0:
-            self._route_bytes.pop(env.route_id, None)
-        else:
-            self._route_bytes[env.route_id] = rem
+        self._release_accounting(env)
         return env
 
 

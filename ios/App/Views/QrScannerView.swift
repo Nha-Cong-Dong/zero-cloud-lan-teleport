@@ -57,10 +57,13 @@ struct QrScannerView: View {
             ZStack {
                 QrCameraPreview { code in
                     if let endpoint = TeleportQrParser.parseEndpoint(raw: code) {
+                        errorMessage = nil
                         onScanned(endpoint.host, endpoint.port)
                         dismiss()
+                        return true
                     } else {
                         errorMessage = copy.qrInvalidMessage
+                        return false
                     }
                 } onCameraError: {
                     errorMessage = copy.cameraUnavailable
@@ -98,7 +101,7 @@ struct QrScannerView: View {
 }
 
 private struct QrCameraPreview: UIViewControllerRepresentable {
-    let onCode: (String) -> Void
+    let onCode: (String) -> Bool
     let onCameraError: () -> Void
 
     func makeUIViewController(context: Context) -> QrScannerViewController {
@@ -108,16 +111,20 @@ private struct QrCameraPreview: UIViewControllerRepresentable {
         return vc
     }
 
-    func updateUIViewController(_ uiViewController: QrScannerViewController, context: Context) {}
+    func updateUIViewController(_ uiViewController: QrScannerViewController, context: Context) {
+        uiViewController.onCode = onCode
+        uiViewController.onCameraError = onCameraError
+    }
 }
 
 private final class QrScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
-    var onCode: ((String) -> Void)?
+    var onCode: ((String) -> Bool)?
     var onCameraError: (() -> Void)?
 
     private let session = AVCaptureSession()
     private var previewLayer: AVCaptureVideoPreviewLayer?
-    private var hasDeliveredCode = false
+    private var hasAcceptedValidCode = false
+    private var nextScanAllowedAt: Date = .distantPast
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -173,12 +180,22 @@ private final class QrScannerViewController: UIViewController, AVCaptureMetadata
         didOutput metadataObjects: [AVMetadataObject],
         from connection: AVCaptureConnection
     ) {
-        guard !hasDeliveredCode,
+        guard !hasAcceptedValidCode,
+              Date() >= nextScanAllowedAt,
               let first = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
               let value = first.stringValue else {
             return
         }
-        hasDeliveredCode = true
-        onCode?(value)
+        if onCode?(value) == true {
+            hasAcceptedValidCode = true
+            if session.isRunning {
+                DispatchQueue.global(qos: .userInitiated).async { [session] in
+                    session.stopRunning()
+                }
+            }
+        } else {
+            // Mã QR không hợp lệ -> tạm nghỉ 1,2 giây rồi cho phép quét tiếp mà không đóng băng camera.
+            nextScanAllowedAt = Date().addingTimeInterval(1.2)
+        }
     }
 }

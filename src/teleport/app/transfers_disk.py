@@ -332,12 +332,16 @@ async def _lane_op(
     try:
         if isinstance(action, CreateTemp):
             # `transfer.json` bền trước khi `create_temp` trả về: `temp_created` nghĩa là đã bền.
+            tkey = TransferKey(device_id, Direction.RECEIVE, transfer_id)
+            selected = self._engine.selected_indices_of(tkey)
             record = TransferRecord(
                 receiver=self._identity.device_id,
                 sender=device_id,
                 offer=action.offer,
                 verified=0,
                 done_at=None,
+                subfolder=lane.subfolder or None,
+                selected_indices=selected,
             )
             lane.create_job = submit(rd.create_temp, transfer_id, record)
             lane.temp = await self._lane_job(lane, lane.create_job, _transfers.DISK_OP_TIMEOUT)
@@ -345,14 +349,15 @@ async def _lane_op(
             # Quá hạn thì `DiskTimeout` đã bay ra ở trên: xong muộn cũng không báo.
             if not lane.closing:
                 self._call(self._engine.temp_created, device_id, transfer_id)
-                if lane.swarm_join_pending is not None and 0 not in lane.delta_pending_files:
+                first_idx = self._engine.first_selected_index_of(tkey)
+                if lane.swarm_join_pending is not None and first_idx not in lane.delta_pending_files:
                     origin_id, group_id, init_bits = lane.swarm_join_pending
                     lane.swarm_join_pending = None
                     self._swarm_call(
                         self._swarm.join_receiver,
                         origin_id,
                         group_id,
-                        file_index=0,
+                        file_index=first_idx,
                         have_bits=init_bits,
                     )
         elif isinstance(action, OpenPart):
@@ -462,22 +467,23 @@ async def _lane_op(
             finally:
                 lane.finalize_job = None
             if not lane.closing:
-                rule = match_routing_rule(
-                    self._routing_rules,
-                    device_id=device_id,
-                    filename=action.name,
-                    rel_path=action.rel_path,
+                is_quick = self.is_quick_peer(device_id)
+                rule = (
+                    None
+                    if is_quick
+                    else match_routing_rule(
+                        self._routing_rules,
+                        device_id=device_id,
+                        filename=action.name,
+                        rel_path=action.rel_path,
+                    )
                 )
                 dest_path: Path | None = None
                 if rule is not None:
                     dest_path = Path(rule.destination)
-                elif device_id in self._device_receive_dirs:
+                elif not is_quick and device_id in self._device_receive_dirs:
                     dest_path = Path(self._device_receive_dirs[device_id])
                 if dest_path is not None:
-                    same_root = False
-                    with contextlib.suppress(OSError):
-                        same_root = dest_path.resolve() == rd.root.resolve()
-                if dest_path is not None and not same_root:
                     sub_dir = (rd.root / lane.subfolder) if lane.subfolder else None
                     deliver = functools.partial(
                         _deliver_routed_and_prune,
@@ -488,6 +494,7 @@ async def _lane_op(
                         mtime_ms=action.mtime,
                         is_dir=action.is_dir,
                         subfolder_dir=sub_dir,
+                        root_dir=rd.root,
                     )
                     try:
                         path = await self._lane_job(lane, submit(deliver), _transfers.DISK_SYNC_TIMEOUT)
@@ -523,10 +530,12 @@ async def _lane_op(
                 self._final_paths[(device_id, transfer_id, action.file_index)] = path
                 self._call(self._engine.finalized, device_id, transfer_id, action.file_index, path.name)
                 if lane.swarm_origin is not None and lane.swarm_group is not None:
-                    next_index = action.file_index + 1
-                    offer = self._engine.offer_of(TransferKey(device_id, Direction.RECEIVE, transfer_id))
+                    tkey = TransferKey(device_id, Direction.RECEIVE, transfer_id)
+                    next_index = self._engine.next_selected_index_of(tkey, action.file_index)
+                    offer = self._engine.offer_of(tkey)
                     if (
                         offer is not None
+                        and next_index is not None
                         and next_index < len(offer.files)
                         and next_index not in lane.delta_pending_files
                         and self._swarm.is_receiver(lane.swarm_origin, lane.swarm_group)
@@ -573,17 +582,17 @@ def _take_small_finalize_batch(lane: _DiskLane, first: Finalize) -> list[Finaliz
     ):
         return [first]
     batch: list[Finalize] = [first]
-    expected_idx = first.file_index + 1
+    min_next_idx = first.file_index + 1
     while lane.ops and len(batch) < SMALL_FINALIZE_BATCH:
         nxt_act, _nxt_payload = lane.ops[0]
-        if not isinstance(nxt_act, Finalize) or nxt_act.is_dir or nxt_act.file_index != expected_idx:
+        if not isinstance(nxt_act, Finalize) or nxt_act.is_dir or nxt_act.file_index < min_next_idx:
             break
         nxt_part = lane.parts.get(nxt_act.file_index)
         if nxt_part is None or not nxt_part._fast_small or nxt_part.mode is not ResumeMode.NORMAL:
             break
         lane.ops.popleft()
         batch.append(nxt_act)
-        expected_idx += 1
+        min_next_idx = nxt_act.file_index + 1
     return batch
 
 
@@ -614,7 +623,7 @@ async def _lane_finalize_batch(self: TransferManager, lane: _DiskLane, actions: 
                 rel_path = f"{prefix}{rel_path}" if rel_path else f"{prefix}{act.name}"
             items.append((part, act.name, act.mtime, rel_path))
             parts.append(part)
-        batch_job = submit(rd.finalize_small_batch, items)
+        batch_job = submit(functools.partial(rd.finalize_small_batch, allow_skip=True), items)
         lane.finalize_job = batch_job
         try:
             paths = await self._lane_job(lane, batch_job, _transfers.DISK_SYNC_TIMEOUT)
@@ -626,25 +635,26 @@ async def _lane_finalize_batch(self: TransferManager, lane: _DiskLane, actions: 
         finalized_entries: list[tuple[Finalize, Path]] = []
         delta_dirty = False
         has_last = False
+        is_quick = self.is_quick_peer(device_id)
         for act, part, path in zip(actions, parts, paths, strict=True):
             if lane.closing:
                 return
-            rule = match_routing_rule(
-                self._routing_rules,
-                device_id=device_id,
-                filename=act.name,
-                rel_path=act.rel_path,
+            rule = (
+                None
+                if is_quick
+                else match_routing_rule(
+                    self._routing_rules,
+                    device_id=device_id,
+                    filename=act.name,
+                    rel_path=act.rel_path,
+                )
             )
             dest_path: Path | None = None
             if rule is not None:
                 dest_path = Path(rule.destination)
-            elif device_id in self._device_receive_dirs:
+            elif not is_quick and device_id in self._device_receive_dirs:
                 dest_path = Path(self._device_receive_dirs[device_id])
             if dest_path is not None:
-                same_root = False
-                with contextlib.suppress(OSError):
-                    same_root = dest_path.resolve() == rd.root.resolve()
-            if dest_path is not None and not same_root:
                 sub_dir = (rd.root / lane.subfolder) if lane.subfolder else None
                 deliver = functools.partial(
                     _deliver_routed_and_prune,
@@ -655,6 +665,7 @@ async def _lane_finalize_batch(self: TransferManager, lane: _DiskLane, actions: 
                     mtime_ms=act.mtime,
                     is_dir=act.is_dir,
                     subfolder_dir=sub_dir,
+                    root_dir=rd.root,
                 )
                 try:
                     path = await self._lane_job(lane, submit(deliver), _transfers.DISK_SYNC_TIMEOUT)
@@ -875,10 +886,12 @@ async def _cleanup_lane(self: TransferManager, lane: _DiskLane) -> None:
     try:
         job = self._executor.submit(remove)
     except RuntimeError:
-        return  # executor đã shutdown (node đóng quá hạn): để lại thư mục tạm
+        await self._close_temp(rd, temp)
+        return  # executor đã shutdown: đóng handle nhưng giữ thư mục tạm
     await job.settled()
     if not job.started:
-        return  # bị shutdown bỏ trước khi chạy (node đóng quá hạn): để lại thư mục tạm
+        await self._close_temp(rd, temp)
+        return  # bị shutdown bỏ trước khi chạy: đóng handle nhưng giữ thư mục tạm
     try:
         await job.result(None)
     except Exception as e:

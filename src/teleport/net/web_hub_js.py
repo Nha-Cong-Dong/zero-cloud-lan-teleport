@@ -2744,7 +2744,7 @@ WEB_HUB_JS = r"""(function(){
       return row;
     }
 
-    const isVisualHostFile = (f) => !!(f && !f.is_dir && (f.is_image || f.is_video || isVideoName(f.name)));
+    const isVisualHostFile = (f) => !!(f && !f.is_dir && !hs.oneShot && (f.is_image || f.is_video || isVideoName(f.name)));
     const sharedImgGallery = files
       .filter(isVisualHostFile)
       .map((f) => ({
@@ -3750,7 +3750,7 @@ WEB_HUB_JS = r"""(function(){
       (hs.files || []).forEach((f) => {
         const dlUrl = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok());
         const inlineUrl = dlUrl + '&inline=1';
-        if (!f.is_dir && (f.is_image || f.is_video || isVideoName(f.name))) {
+        if (!f.is_dir && !hs.oneShot && (f.is_image || f.is_video || isVideoName(f.name))) {
           mediaItems.push({ name: f.name, url: inlineUrl, dlUrl, isVideo: !!(f.is_video || isVideoName(f.name)) });
         } else {
           fileItems.push({
@@ -3758,7 +3758,7 @@ WEB_HUB_JS = r"""(function(){
             size: f.size || 0,
             isDir: !!f.is_dir,
             dlUrl,
-            canPreview: !!(f.can_preview || f.is_pdf),
+            canPreview: !!(f.is_doc_preview || f.is_pdf),
             isPdf: !!f.is_pdf,
             id: f.id,
           });
@@ -4501,14 +4501,29 @@ WEB_HUB_JS = r"""(function(){
       if (r.status === 'canceled') { clearRelayMem(); return; }
       const xhr = new XMLHttpRequest();
       r.xhr = xhr;
-      xhr.timeout = 60000;
+      xhr.timeout = 0;
+      let idleTimer = null;
+      let idleTimedOut = false;
+      const clearIdleTimer = () => {
+        if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null; }
+      };
+      const resetIdleTimer = () => {
+        clearIdleTimer();
+        idleTimer = setTimeout(() => {
+          idleTimedOut = true;
+          try { xhr.abort(); } catch (_) {}
+        }, 60000);
+      };
       xhr.upload.onprogress = (ev) => {
+        resetIdleTimer();
         if (ev.lengthComputable && r.status === 'uploading') {
           r.pct = ev.total > 0 ? Math.round((ev.loaded / ev.total) * 100) : 100;
           updateRelayInDom(relayId);
         }
       };
+      xhr.onprogress = () => { resetIdleTimer(); };
       xhr.onload = () => {
+        clearIdleTimer();
         clearRelayMem();
         if (xhr.status >= 200 && xhr.status < 300) {
           r.pct = 100;
@@ -4523,6 +4538,7 @@ WEB_HUB_JS = r"""(function(){
         if (window.ZclGuest && window.ZclGuest.syncKeepAwake) window.ZclGuest.syncKeepAwake();
       };
       const onFail = () => {
+        clearIdleTimer();
         r.xhr = null;
         if (r.status !== 'canceled' && !retried && r.mode !== 'stream') {
           retried = true;
@@ -4538,12 +4554,19 @@ WEB_HUB_JS = r"""(function(){
       xhr.onerror = onFail;
       xhr.ontimeout = onFail;
       xhr.onabort = () => {
+        clearIdleTimer();
+        if (idleTimedOut) {
+          idleTimedOut = false;
+          onFail();
+          return;
+        }
         clearRelayMem();
         updateRelayInDom(relayId);
         if (window.ZclGuest && window.ZclGuest.syncKeepAwake) window.ZclGuest.syncKeepAwake();
       };
       xhr.open('POST', '/api/relay/upload/' + encodeURIComponent(relayId) + '?token=' + encodeURIComponent(tok()), true);
       xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      resetIdleTimer();
       xhr.send(payload);
     };
     sendAttempt();
@@ -4936,7 +4959,14 @@ WEB_HUB_JS = r"""(function(){
     }
     function stopBgAudio() {
       bgAudioActive = false;
-      if (audioEl) { try { audioEl.pause(); } catch (_) {} }
+      if (audioEl) {
+        try { audioEl.pause(); audioEl.removeAttribute('src'); audioEl.load(); } catch (_) {}
+        audioEl = null;
+      }
+      if (audioUrl) {
+        try { URL.revokeObjectURL(audioUrl); } catch (_) {}
+        audioUrl = '';
+      }
       if ('mediaSession' in navigator) { try { navigator.mediaSession.playbackState = 'none'; } catch (_) {} }
     }
     function ensureWorker() {
@@ -5054,29 +5084,50 @@ WEB_HUB_JS = r"""(function(){
       if (entry.status === 'canceled' || entry.status === 'paused') { resolve({ aborted: true }); return; }
       const xhr = new XMLHttpRequest();
       entry.xhr = xhr;
-      xhr.timeout = 60000;
+      xhr.timeout = 0;
+      let idleTimer = null;
+      let idleTimedOut = false;
+      const clearIdleTimer = () => {
+        if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null; }
+      };
+      const resetIdleTimer = () => {
+        clearIdleTimer();
+        idleTimer = setTimeout(() => {
+          idleTimedOut = true;
+          try { xhr.abort(); } catch (_) {}
+        }, 60000);
+      };
       xhr.upload.onprogress = (e) => {
+        resetIdleTimer();
         if (e.lengthComputable && entry.status === 'uploading') {
           g.updateEntrySpeed(entry, baseOffset + e.loaded);
           g.updateEntryState(entry, true);
         }
       };
+      xhr.onprogress = () => { resetIdleTimer(); };
       xhr.onload = () => {
+        clearIdleTimer();
         entry.xhr = null;
         let data = null;
         try { data = JSON.parse(xhr.responseText || ''); } catch (_) {}
         resolve({ status: xhr.status, data, xhr });
       };
-      xhr.onerror = () => { entry.xhr = null; resolve({ networkError: true }); };
-      xhr.ontimeout = () => { entry.xhr = null; resolve({ networkError: true }); };
-      xhr.onabort = () => { entry.xhr = null; resolve({ aborted: true }); };
+      xhr.onerror = () => { clearIdleTimer(); entry.xhr = null; resolve({ networkError: true }); };
+      xhr.ontimeout = () => { clearIdleTimer(); entry.xhr = null; resolve({ networkError: true }); };
+      xhr.onabort = () => {
+        clearIdleTimer();
+        entry.xhr = null;
+        if (idleTimedOut) { idleTimedOut = false; resolve({ networkError: true }); return; }
+        resolve({ aborted: true });
+      };
       xhr.open('POST', url, true);
       xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      resetIdleTimer();
       xhr.send(blob);
     });
   }
 
-  async function uploadFileResumable(entry) {
+  async function uploadFileResumable(entry, _reinitCount = 0) {
     const g = window.ZclGuest;
     const gt = g.i18n();
     const hs = g.getHostState();
@@ -5084,130 +5135,161 @@ WEB_HUB_JS = r"""(function(){
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const ac = new AbortController();
     entry._abortCtrl = ac;
-    if (!entry.uploadId) {
-      entry.status = hs.autoAccept ? 'uploading' : 'waiting_approval';
-      g.updateEntryState(entry, false);
-      try {
-        const resp = await fetch('/api/upload/init?token=' + encodeURIComponent(tok()), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: ac.signal,
-          body: JSON.stringify({
-            name: file.name,
-            rel_path: (entry.relPath && entry.relPath.includes('/')) ? entry.relPath : '',
-            size: entry.total,
-            batch_id: entry.batchId || '',
-          }),
-        });
-        if (entry.status === 'canceled' || entry.status === 'paused') return;
-        const data = await resp.json().catch(() => null);
-        if (!resp.ok || !data || !data.ok) {
-          if (resp.status === 410) g.markExpired('one_shot');
-          entry.status = 'error';
-          entry.lastErr = (data && data.error) || gt.netErr;
-          sfx('err');
+    try {
+      if (!entry.uploadId) {
+        entry.status = hs.autoAccept ? 'uploading' : 'waiting_approval';
+        g.updateEntryState(entry, false);
+        try {
+          const resp = await fetch('/api/upload/init?token=' + encodeURIComponent(tok()), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: ac.signal,
+            body: JSON.stringify({
+              name: file.name,
+              rel_path: (entry.relPath && entry.relPath.includes('/')) ? entry.relPath : '',
+              size: entry.total,
+              batch_id: entry.batchId || '',
+            }),
+          });
+          if (entry.status === 'canceled' || entry.status === 'paused') return;
+          const data = await resp.json().catch(() => null);
+          if (!resp.ok || !data || !data.ok) {
+            if (resp.status === 410) g.markExpired('one_shot');
+            entry.status = 'error';
+            entry.lastErr = (data && data.error) || gt.netErr;
+            sfx('err');
+            g.updateEntryState(entry, false);
+            return;
+          }
+          entry.uploadId = data.upload_id;
+          entry.offset = Number(data.offset || 0);
+          entry.chunkSize = Number(data.chunk_size || hs.resumableChunkSize || (4 * 1024 * 1024));
+          entry.loaded = entry.offset;
+          entry.status = 'uploading';
+          g.updateEntryState(entry, false);
+        } catch (_) {
+          if (entry.status === 'canceled' || entry.status === 'paused') return;
+          entry.status = 'error'; entry.lastErr = gt.netErr; sfx('err');
           g.updateEntryState(entry, false);
           return;
         }
-        entry.uploadId = data.upload_id;
-        entry.offset = Number(data.offset || 0);
-        entry.chunkSize = Number(data.chunk_size || hs.resumableChunkSize || (4 * 1024 * 1024));
-        entry.loaded = entry.offset;
+      } else {
         entry.status = 'uploading';
         g.updateEntryState(entry, false);
+        try {
+          const sr = await fetch('/api/upload/status?id=' + encodeURIComponent(entry.uploadId) + '&token=' + encodeURIComponent(tok()), { signal: ac.signal });
+          if (sr.ok) {
+            const sd = await sr.json();
+            if (sd && sd.ok) { entry.offset = Number(sd.offset || 0); entry.loaded = entry.offset; }
+          } else if (sr.status === 404) {
+            const sd = await sr.json().catch(() => null);
+            if ((sd && sd.cancelled) || _reinitCount >= 1) {
+              entry.uploadId = ''; entry.status = 'error';
+              entry.lastErr = (sd && sd.error) || gt.netErr;
+              sfx('err'); g.updateEntryState(entry, false);
+              return;
+            }
+            entry.uploadId = ''; entry.offset = 0; entry.loaded = 0;
+            return await uploadFileResumable(entry, _reinitCount + 1);
+          }
+        } catch (_) {}
+      }
+
+      let netRetries = 0;
+      let conflictRetries = 0;
+      while (entry.offset < entry.total) {
+        if (entry.status === 'canceled' || entry.status === 'paused') return;
+        const end = Math.min(entry.total, entry.offset + entry.chunkSize);
+        const url = '/api/upload/chunk?id=' + encodeURIComponent(entry.uploadId) + '&offset=' + entry.offset + '&token=' + encodeURIComponent(tok());
+        const res = await sendXhrChunk(entry, url, file.slice(entry.offset, end), entry.offset);
+        if (entry.status === 'canceled' || entry.status === 'paused' || res.aborted) return;
+
+        if (res.networkError || (res.status && res.status >= 500)) {
+          netRetries++;
+          if (netRetries <= 5) {
+            await sleep(Math.min(4000, 450 * Math.pow(2, netRetries - 1)));
+            if (entry.status === 'canceled' || entry.status === 'paused') return;
+            try {
+              const sr = await fetch('/api/upload/status?id=' + encodeURIComponent(entry.uploadId) + '&token=' + encodeURIComponent(tok()), { signal: ac.signal });
+              if (sr.ok) {
+                const sd = await sr.json();
+                if (sd && sd.ok) { entry.offset = Number(sd.offset || 0); entry.loaded = entry.offset; }
+              } else if (sr.status === 404) {
+                const sd = await sr.json().catch(() => null);
+                if ((sd && sd.cancelled) || _reinitCount >= 1) {
+                  entry.uploadId = ''; entry.status = 'error';
+                  entry.lastErr = (sd && sd.error) || gt.netErr;
+                  sfx('err'); g.updateEntryState(entry, false);
+                  return;
+                }
+                entry.uploadId = ''; entry.offset = 0; entry.loaded = 0;
+                return await uploadFileResumable(entry, _reinitCount + 1);
+              }
+            } catch (_) {}
+            continue;
+          }
+          entry.status = 'error'; entry.lastErr = gt.netErr; sfx('err');
+          g.updateEntryState(entry, false);
+          return;
+        }
+        if (res.status === 404) {
+          if ((res.data && res.data.cancelled) || _reinitCount >= 1) {
+            entry.uploadId = ''; entry.status = 'error';
+            entry.lastErr = (res.data && res.data.error) || gt.netErr;
+            sfx('err'); g.updateEntryState(entry, false);
+            return;
+          }
+          entry.uploadId = ''; entry.offset = 0; entry.loaded = 0;
+          return await uploadFileResumable(entry, _reinitCount + 1);
+        }
+        if (res.status === 409 && res.data && typeof res.data.offset === 'number') {
+          conflictRetries++;
+          if (conflictRetries > 5) {
+            entry.status = 'error';
+            entry.lastErr = (res.data && res.data.error) || gt.netErr;
+            sfx('err');
+            g.updateEntryState(entry, false);
+            return;
+          }
+          entry.offset = res.data.offset; entry.loaded = entry.offset;
+          continue;
+        }
+        if (res.status >= 200 && res.status < 300 && res.data && res.data.ok) {
+          netRetries = 0;
+          conflictRetries = 0;
+          entry.offset = Number(res.data.offset);
+          g.updateEntrySpeed(entry, entry.offset);
+          g.updateEntryState(entry, true);
+          continue;
+        }
+        if (res.status === 410) g.markExpired('one_shot');
+        entry.status = 'error';
+        entry.lastErr = (res.data && res.data.error) || g.parseServerError(res.xhr || { status: res.status || 0, responseText: '' });
+        sfx('err');
+        g.updateEntryState(entry, false);
+        return;
+      }
+
+      try {
+        const fin = await fetch('/api/upload/finish?id=' + encodeURIComponent(entry.uploadId) + '&token=' + encodeURIComponent(tok()), { method: 'POST', signal: ac.signal });
+        if (entry.status === 'canceled' || entry.status === 'paused') return;
+        const fd = await fin.json().catch(() => null);
+        if (fin.ok && fd && fd.ok) {
+          if (fd.upload_id) entry.serverId = fd.upload_id;
+          entry.loaded = entry.total; entry.status = 'done'; entry.uploadId = ''; entry.eta = '';
+          if (!g.hasActiveTransfers()) { sfx('done'); g.notifyTransferDone(); }
+        } else {
+          if (fin.status === 410) g.markExpired('one_shot');
+          entry.status = 'error'; entry.lastErr = (fd && fd.error) || gt.netErr; sfx('err');
+        }
       } catch (_) {
         if (entry.status === 'canceled' || entry.status === 'paused') return;
         entry.status = 'error'; entry.lastErr = gt.netErr; sfx('err');
-        g.updateEntryState(entry, false);
-        return;
       }
-    } else {
-      entry.status = 'uploading';
       g.updateEntryState(entry, false);
-      try {
-        const sr = await fetch('/api/upload/status?id=' + encodeURIComponent(entry.uploadId) + '&token=' + encodeURIComponent(tok()), { signal: ac.signal });
-        if (sr.ok) {
-          const sd = await sr.json();
-          if (sd && sd.ok) { entry.offset = Number(sd.offset || 0); entry.loaded = entry.offset; }
-        } else if (sr.status === 404) {
-          entry.uploadId = ''; entry.offset = 0; entry.loaded = 0;
-          return uploadFileResumable(entry);
-        }
-      } catch (_) {}
+    } finally {
+      if (entry._abortCtrl === ac) entry._abortCtrl = null;
     }
-
-    let netRetries = 0;
-    let conflictRetries = 0;
-    while (entry.offset < entry.total) {
-      if (entry.status === 'canceled' || entry.status === 'paused') return;
-      const end = Math.min(entry.total, entry.offset + entry.chunkSize);
-      const url = '/api/upload/chunk?id=' + encodeURIComponent(entry.uploadId) + '&offset=' + entry.offset + '&token=' + encodeURIComponent(tok());
-      const res = await sendXhrChunk(entry, url, file.slice(entry.offset, end), entry.offset);
-      if (entry.status === 'canceled' || entry.status === 'paused' || res.aborted) return;
-
-      if (res.networkError || (res.status && res.status >= 500)) {
-        netRetries++;
-        if (netRetries <= 5) {
-          await sleep(Math.min(4000, 450 * Math.pow(2, netRetries - 1)));
-          if (entry.status === 'canceled' || entry.status === 'paused') return;
-          try {
-            const sr = await fetch('/api/upload/status?id=' + encodeURIComponent(entry.uploadId) + '&token=' + encodeURIComponent(tok()), { signal: ac.signal });
-            if (sr.ok) {
-              const sd = await sr.json();
-              if (sd && sd.ok) { entry.offset = Number(sd.offset || 0); entry.loaded = entry.offset; }
-            }
-          } catch (_) {}
-          continue;
-        }
-        entry.status = 'error'; entry.lastErr = gt.netErr; sfx('err');
-        g.updateEntryState(entry, false);
-        return;
-      }
-      if (res.status === 409 && res.data && typeof res.data.offset === 'number') {
-        conflictRetries++;
-        if (conflictRetries > 5) {
-          entry.status = 'error';
-          entry.lastErr = (res.data && res.data.error) || gt.netErr;
-          sfx('err');
-          g.updateEntryState(entry, false);
-          return;
-        }
-        entry.offset = res.data.offset; entry.loaded = entry.offset;
-        continue;
-      }
-      if (res.status >= 200 && res.status < 300 && res.data && res.data.ok) {
-        netRetries = 0;
-        conflictRetries = 0;
-        entry.offset = Number(res.data.offset);
-        g.updateEntrySpeed(entry, entry.offset);
-        g.updateEntryState(entry, true);
-        continue;
-      }
-      if (res.status === 410) g.markExpired('one_shot');
-      entry.status = 'error';
-      entry.lastErr = (res.data && res.data.error) || g.parseServerError(res.xhr || { status: res.status || 0, responseText: '' });
-      sfx('err');
-      g.updateEntryState(entry, false);
-      return;
-    }
-
-    try {
-      const fin = await fetch('/api/upload/finish?id=' + encodeURIComponent(entry.uploadId) + '&token=' + encodeURIComponent(tok()), { method: 'POST', signal: ac.signal });
-      if (entry.status === 'canceled' || entry.status === 'paused') return;
-      const fd = await fin.json().catch(() => null);
-      if (fin.ok && fd && fd.ok) {
-        entry.loaded = entry.total; entry.status = 'done'; entry.uploadId = ''; entry.eta = '';
-        if (!g.hasActiveTransfers()) { sfx('done'); g.notifyTransferDone(); }
-      } else {
-        if (fin.status === 410) g.markExpired('one_shot');
-        entry.status = 'error'; entry.lastErr = (fd && fd.error) || gt.netErr; sfx('err');
-      }
-    } catch (_) {
-      if (entry.status === 'canceled' || entry.status === 'paused') return;
-      entry.status = 'error'; entry.lastErr = gt.netErr; sfx('err');
-    }
-    entry._abortCtrl = null;
-    g.updateEntryState(entry, false);
   }
 
   window.ZclHub = {

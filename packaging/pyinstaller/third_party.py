@@ -1702,6 +1702,263 @@ def write_outputs(result: AuditResult, *, dist_dir: Path, repo_dir: Path) -> Non
     (dist_dir / "SOURCE.txt").write_text(result.source, encoding="utf-8")
 
 
+_UNIX_RUNTIME_PACKAGES: tuple[str, ...] = (
+    "cryptography",
+    "cffi",
+    "pycparser",
+    "zeroconf",
+    "ifaddr",
+    "PySide6-Essentials",
+    "shiboken6",
+)
+_UNIX_BUILD_PACKAGES: tuple[str, ...] = (
+    "pyinstaller",
+    "pyinstaller-hooks-contrib",
+)
+
+
+def _git_optional(repo_dir: Path, *args: str) -> str | None:
+    """Chạy git nếu thư mục nguồn có `.git`, trả None khi đóng gói ngoại tuyến (ví dụ Flatpak)."""
+    try:
+        return _git(repo_dir, *args)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def _read_repo_url(repo_dir: Path) -> str:
+    pyproject = tomllib.loads((repo_dir / "pyproject.toml").read_text(encoding="utf-8"))
+    return str(pyproject["project"]["urls"]["Repository"]).rstrip("/")
+
+
+def _read_app_version_from_repo(repo_dir: Path) -> str:
+    init_path = repo_dir / "src" / "teleport" / "__init__.py"
+    match = re.search(r'^__version__\s*=\s*"([^"]+)"', init_path.read_text(encoding="utf-8"), re.M)
+    if match is None:
+        raise LicenseAuditError(f"không đọc được __version__ từ {init_path}")
+    return match.group(1)
+
+
+def write_unix_outputs(
+    *,
+    dist_dir: Path,
+    repo_dir: Path,
+    app_version: str,
+    platform_label: str,
+    include_pyinstaller: bool = True,
+) -> None:
+    """Ghi đủ `LICENSE`, `THIRD-PARTY-NOTICES.txt`, `SOURCE.txt` và `licenses/` cho Linux/macOS/Flatpak.
+
+    Dùng chung bảng giấy phép đã duyệt (`APPROVED`, `PACKAGE_LICENSE_TEXTS`, `SBOM_NOTICE_TEXTS`,
+    `QT_EMBEDDED`, `SOURCE_ASSETS`, `LGPL_SDISTS`) để đảm bảo bản AppImage, DMG và Flatpak tuân thủ
+    GPLv3/LGPL đầy đủ như bản Windows.
+    """
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    licenses_out = dist_dir / "licenses"
+    licenses_out.mkdir(parents=True, exist_ok=True)
+
+    root_license = repo_dir / "LICENSE"
+    (dist_dir / "LICENSE").write_bytes(root_license.read_bytes())
+    (licenses_out / "LICENSE").write_bytes(root_license.read_bytes())
+
+    pkg_names = list(_UNIX_RUNTIME_PACKAGES)
+    if include_pyinstaller:
+        pkg_names.extend(_UNIX_BUILD_PACKAGES)
+
+    dists: dict[str, md.Distribution] = {}
+    for pkg in pkg_names:
+        with contextlib.suppress(md.PackageNotFoundError):
+            dist = md.distribution(pkg)
+            dists[_normalize(dist.name)] = dist
+
+    lines = [
+        f"Teleport {app_version} ({platform_label}) - thông báo giấy phép của thành phần bên thứ ba",
+        "",
+        "Teleport phát hành theo GPL-3.0-or-later (file LICENSE cùng thư mục). Bản đóng gói này đi kèm",
+        "các thành phần dưới đây; mỗi thành phần giữ giấy phép riêng, văn bản đầy đủ ở phần sau và trong",
+        "thư mục licenses/. Mã nguồn đúng bản build: xem SOURCE.txt.",
+        "",
+        "Danh sách thành phần (tên, phiên bản, giấy phép theo metadata):",
+    ]
+    for key in sorted(dists):
+        dist = dists[key]
+        lines.append(f"  - {dist.name} {dist.version}: {declared_license(dist)}")
+    for asset in SOURCE_ASSETS:
+        lines.append(f"  - {asset.name} {asset.version}: {asset.license}")
+
+    for key in sorted(dists):
+        dist = dists[key]
+        lic = declared_license(dist)
+        urls = _project_urls(dist)
+        if key in PACKAGE_SOURCE_URLS:
+            urls = [PACKAGE_SOURCE_URLS[key], *urls[1:]]
+        lines += ["", _SEPARATOR, f"{dist.name} {dist.version}", f"Giấy phép: {lic}"]
+        lines.append("Mã nguồn: " + " ; ".join(urls))
+
+        override = PACKAGE_LICENSE_TEXTS.get(key)
+        if override is not None:
+            note, texts = override
+            lines.append(note)
+            for rel_name, title, source in texts:
+                src_file = LICENSES_DIR / rel_name
+                text = src_file.read_text(encoding="utf-8")
+                (licenses_out / Path(rel_name).name).write_text(text, encoding="utf-8")
+                lines += [_SEPARATOR, f"[{dist.name}] {title}", f"Nguồn: {source}", "", text.rstrip()]
+            continue
+
+        lic_files = _license_files(dist)
+        for path in lic_files:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            (licenses_out / f"{key}-{path.name}").write_text(text, encoding="utf-8")
+            lines += [_SEPARATOR, f"[{dist.name}] {path.name}", "", text.rstrip()]
+
+        sbom_entries = _sbom_components(dist)
+        if sbom_entries:
+            own, uses_owner_text = sbom_notice_texts(key, sbom_entries)
+            if uses_owner_text:
+                lines.append(
+                    f"Ghi chú SBOM: thành phần thỏa Apache-2.0 dùng theo văn bản Apache-2.0 của {dist.name}."
+                )
+            for name, ver, expr, notice_texts in own:
+                for rel_name, source in notice_texts:
+                    src_file = LICENSES_DIR / rel_name
+                    text = src_file.read_text(encoding="utf-8")
+                    dest_file = licenses_out / rel_name
+                    dest_file.parent.mkdir(parents=True, exist_ok=True)
+                    dest_file.write_text(text, encoding="utf-8")
+                    lines += [
+                        _SEPARATOR,
+                        f"[{dist.name}] {name} {ver}: {expr}, thành phần trong SBOM của gói",
+                        f"Nguồn: {source}",
+                        "",
+                        text.rstrip(),
+                    ]
+
+    if QT_OWNER in dists:
+        qt_lic_out = licenses_out / QT_LICENSES_DIR
+        qt_lic_out.mkdir(parents=True, exist_ok=True)
+        lines += [
+            "",
+            _SEPARATOR,
+            f"Thành phần bên thứ ba lồng trong Qt {QT_LICENSE_VERSION} và PySide6/shiboken6",
+            "Theo qt_attribution.json của qtbase và pyside-setup, REUSE.toml của qtsvg.",
+            f"Ghi công: {_FREETYPE_CREDIT}",
+        ]
+        printed: set[str] = set()
+        for _pattern, name, lic, texts_qt, _credit in QT_EMBEDDED:
+            lines += ["", f"{name}: {lic}"]
+            for file_name, source in texts_qt:
+                src_file = LICENSES_DIR / QT_LICENSES_DIR / file_name
+                if src_file.is_file():
+                    (qt_lic_out / file_name).write_bytes(src_file.read_bytes())
+                if file_name in printed:
+                    lines.append(f"  Văn bản: {file_name} (đã in ở trên)")
+                    continue
+                printed.add(file_name)
+                if src_file.is_file():
+                    text = src_file.read_text(encoding="utf-8")
+                    lines += [_SEPARATOR, f"[Qt {QT_LICENSE_VERSION}] {file_name}", f"Nguồn: {source}", ""]
+                    lines.append(text.rstrip())
+
+    for asset in SOURCE_ASSETS:
+        lic_path = repo_dir / "src" / asset.license_file
+        if not lic_path.is_file():
+            raise LicenseAuditError(f"{asset.name}: thiếu file giấy phép đi kèm {asset.license_file}")
+        text = lic_path.read_text(encoding="utf-8")
+        (licenses_out / f"{asset.key}-{lic_path.name}").write_text(text, encoding="utf-8")
+        lines += [
+            "",
+            _SEPARATOR,
+            f"{asset.name} {asset.version}",
+            f"Giấy phép: {asset.license}",
+            f"Mã nguồn: {asset.source_url}",
+            _SEPARATOR,
+            f"[{asset.name}] {lic_path.name}",
+            "",
+            text.rstrip(),
+        ]
+
+    (dist_dir / "THIRD-PARTY-NOTICES.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    repo_url = _read_repo_url(repo_dir)
+    sha = os.environ.get("GITHUB_SHA") or _git_optional(repo_dir, "rev-parse", "HEAD")
+    tag = release_tag()
+    src_lines = [
+        f"Teleport {app_version} ({platform_label}) - mã nguồn",
+        "",
+        "Teleport là phần mềm tự do theo GPL-3.0-or-later (file LICENSE).",
+        f"Kho mã nguồn: {repo_url}",
+    ]
+    if sha:
+        src_lines.append(f"Commit dùng để build: {sha}")
+        src_lines.append(f"Mã nguồn đúng bản build: {repo_url}/tree/{sha}")
+    if tag is not None:
+        src_lines.append(f"Bản phát hành: {tag} ({repo_url}/releases/tag/{tag})")
+    zeroconf = dists.get("zeroconf")
+    if zeroconf is not None:
+        src_lines += [
+            "",
+            f"Thư viện LGPL: zeroconf {zeroconf.version} ({declared_license(zeroconf)}) được đóng gói ở dạng",
+            "tệp riêng (không gộp vào PYZ), giúp người dùng có thể thay bằng bản zeroconf đã sửa đổi.",
+        ]
+        if tag is not None and "zeroconf" in LGPL_SDISTS:
+            pinned_ver, pinned_sha = LGPL_SDISTS["zeroconf"]
+            if pinned_ver == zeroconf.version:
+                sdist = sdist_filename("zeroconf", zeroconf.version)
+                src_lines += [
+                    f"Mã nguồn zeroconf {zeroconf.version} (sdist từ PyPI, SHA-256 {pinned_sha}):",
+                    f"{repo_url}/releases/download/{tag}/{sdist}",
+                ]
+        src_lines.append("Mã nguồn zeroconf: " + " ; ".join(_project_urls(zeroconf)))
+    qt = dists.get(QT_OWNER)
+    if qt is not None:
+        shiboken = dists.get("shiboken6")
+        shiboken_text = f", shiboken6 {shiboken.version}" if shiboken is not None else ""
+        src_lines += [
+            "",
+            f"Thư viện LGPL: Qt {QT_LICENSE_VERSION} và PySide6 {qt.version}{shiboken_text} (LGPL-3.0-only)",
+            "được đóng gói tách rời dưới dạng thư viện động / tệp .py riêng để người dùng có thể thay thế.",
+            f"Mã nguồn Qt {QT_LICENSE_VERSION}: {QT_SOURCE_URL}",
+            f"Mã nguồn Qt SVG {QT_LICENSE_VERSION}: {QTSVG_SOURCE_URL}",
+            f"Mã nguồn Qt Image Formats {QT_LICENSE_VERSION}: {QTIMAGEFORMATS_SOURCE_URL}",
+            f"Mã nguồn PySide6/shiboken6 {QT_LICENSE_VERSION}: {PYSIDE_SOURCE_URL}",
+        ]
+    src_lines += ["", "Tài sản không phải mã, đóng nguyên dạng:"]
+    src_lines += [f"  {a.name} ({a.version}, {a.license}): {a.source_url}" for a in SOURCE_ASSETS]
+    src_lines += ["", f"Python build: {sys.version.split()[0]}."]
+    (dist_dir / "SOURCE.txt").write_text("\n".join(src_lines) + "\n", encoding="utf-8")
+
+
+def _cli_main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Công cụ xuất giấy phép bên thứ ba cho ZCL Teleport.")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p_unix = sub.add_parser(
+        "write-unix-licenses",
+        help="Xuất LICENSE, THIRD-PARTY-NOTICES.txt, SOURCE.txt, licenses/",
+    )
+    p_unix.add_argument("out_dir", type=Path)
+    p_unix.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
+    p_unix.add_argument("--platform", default="Linux")
+    p_unix.add_argument("--no-pyinstaller", action="store_true")
+    args = parser.parse_args(argv)
+    if args.cmd == "write-unix-licenses":
+        repo_dir = args.repo.resolve()
+        app_version = _read_app_version_from_repo(repo_dir)
+        write_unix_outputs(
+            dist_dir=args.out_dir,
+            repo_dir=repo_dir,
+            app_version=app_version,
+            platform_label=args.platform,
+            include_pyinstaller=not args.no_pyinstaller,
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_cli_main())
+
+
 # Tên thư mục onedir trong distpath (COLLECT name trong teleport-cli.spec và teleport-gui.spec). Hai tên
 # phải khác nhau kể cả khi không phân biệt hoa thường (Windows), nên bản GUI không lấy tên "Teleport".
 DIST_NAME = "teleport"

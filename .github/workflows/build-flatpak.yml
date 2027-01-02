@@ -30,7 +30,7 @@ jobs:
     outputs:
       artifact: teleport-flatpak-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha7 }}-linux
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
@@ -52,7 +52,7 @@ jobs:
           appstreamcli validate --no-net packaging/linux/io.github.nhacongdong.teleport.metainfo.xml
 
       - name: Dựng bundle Flatpak
-        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6
         with:
           bundle: Teleport-${{ steps.meta.outputs.version }}-x86_64.flatpak
           manifest-path: packaging/flatpak/io.github.nhacongdong.teleport.yml
@@ -65,7 +65,7 @@ jobs:
           mv "Teleport-${{ steps.meta.outputs.version }}-x86_64.flatpak" dist/
           ls -lh dist/
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: teleport-flatpak-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha7 }}-linux
           path: dist/Teleport-*-x86_64.flatpak

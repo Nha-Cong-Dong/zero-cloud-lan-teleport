@@ -85,7 +85,7 @@ class TransferEngine(
         )
 
     private val resumeSequencer = ResumeSequencer()
-    private val offerAssemblers = mutableMapOf<String, OfferAssembler>()
+    private val offerAssemblers = ConcurrentHashMap<String, OfferAssembler>()
 
     private val receiver =
         TransferReceiver(
@@ -346,7 +346,10 @@ class TransferEngine(
     }
 
     /** Hủy toàn bộ lượt truyền chưa kết thúc của [peerDeviceId] (dùng khi hủy ghép đôi). */
-    suspend fun cancelTransfersForPeer(peerDeviceId: String) = cancelTransfersForPeerImpl(peerDeviceId, helperDeps)
+    suspend fun cancelTransfersForPeer(peerDeviceId: String) {
+        offerAssemblers.remove(peerDeviceId)
+        cancelTransfersForPeerImpl(peerDeviceId, helperDeps)
+    }
 
     /** Hủy lượt truyền đang diễn ra từ phía người dùng cục bộ. */
     suspend fun cancelTransfer(
@@ -397,11 +400,13 @@ class TransferEngine(
 
     /** Thông báo đứt kết nối điều khiển để tạm chuyển sang trạng thái chờ nối lại. */
     fun onPeerDisconnected(peerDeviceId: String) {
+        offerAssemblers.remove(peerDeviceId)
         scope.launch { onPeerDisconnectedImpl(peerDeviceId, helperDeps) }
     }
 
     /** Đồng bộ lại lượt truyền và xả hàng chờ gửi sau khi kết nối điều khiển được nối lại (§6.3). */
     suspend fun onPeerReconnected(peerDeviceId: String) {
+        offerAssemblers.remove(peerDeviceId)
         for (transfer in activeTransfers.values) {
             if (transfer.state.peerDeviceId != peerDeviceId) {
                 continue
@@ -457,7 +462,10 @@ class TransferEngine(
                 }
             is Complete -> applyIncomingComplete(ev.peerDeviceId, msg, receiver, helperDeps)
             is Verified -> handleIncomingVerified(ev.peerDeviceId, msg)
-            is Cancel -> applyIncomingCancel(msg, helperDeps)
+            is Cancel -> {
+                offerAssemblers[ev.peerDeviceId]?.discard(msg.transferId)
+                applyIncomingCancel(msg, helperDeps)
+            }
             is DeltaProbe -> applyIncomingDeltaProbe(ev.peerDeviceId, msg, activeTransfers, config)
             is DeltaMatch ->
                 applyIncomingDeltaMatchImpl(ev.peerDeviceId, msg, activeTransfers, controlLink, receiver)
@@ -534,8 +542,9 @@ class TransferEngine(
             handleIncomingOffer(peerDeviceId, peerName, msg)
             return
         }
-        val assembler = offerAssemblers.getOrPut(peerDeviceId) { OfferAssembler() }
-        val assembled = runCatching { assembler.feed(msg) }.getOrNull() ?: return
+        val assembler = offerAssemblers.computeIfAbsent(peerDeviceId) { OfferAssembler() }
+        val nowSec = System.nanoTime() / NANOS_PER_SECOND
+        val assembled = runCatching { assembler.feed(msg, nowSeconds = nowSec) }.getOrNull() ?: return
         handleIncomingOffer(peerDeviceId, peerName, assembled)
     }
 
@@ -676,6 +685,7 @@ class TransferEngine(
         const val REASON_SOURCE_CHANGED: String = "source_changed"
         const val REASON_UNKNOWN_TRANSFER: String = "unknown_transfer"
         private const val MS_PER_SEC: Long = 1000L
+        private const val NANOS_PER_SECOND: Double = 1_000_000_000.0
         private const val DAY_MS: Long = 24L * 60L * 60L * 1000L
     }
 }

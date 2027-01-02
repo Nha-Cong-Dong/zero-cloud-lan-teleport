@@ -177,6 +177,7 @@ class WebHubState:
             max_concurrent_streams if max_concurrent_streams is not None else MAX_CONCURRENT_STREAMS
         )
         self._stream_semaphore = asyncio.Semaphore(max(1, self._stream_limit))
+        self._upload_stream_semaphore = asyncio.Semaphore(max(1, self._stream_limit))
 
         self._peers: dict[str, WebPeer] = {}
         self._pair_requests: dict[str, PairRequest] = {}
@@ -261,7 +262,7 @@ class WebHubState:
         return peer
 
     def detach_sse(self, peer_id: str, writer: asyncio.StreamWriter) -> None:
-        """Gỡ luồng SSE đã đóng; phát cập nhật nếu máy khách vừa ngoại tuyến."""
+        """Gỡ luồng SSE đã đóng; phát cập nhật và dọn relay/offer khi máy khách ngoại tuyến."""
         peer = self._peers.get(peer_id)
         if peer is None:
             return
@@ -276,6 +277,28 @@ class WebHubState:
             ]
             for rid in stale_reqs:
                 del self._pair_requests[rid]
+            # Dọn các offer/luồng relay gắn với máy vừa rời đi để không rò trạng thái
+            for rid, entry in list(self._relays.items()):
+                if entry.cancelled:
+                    continue
+                if entry.to_peer == peer_id or (
+                    entry.from_peer == peer_id and (entry.mode == "stream" or entry.data is None)
+                ):
+                    with contextlib.suppress(Exception):
+                        self.cancel_relay(rid, actor_peer=peer_id, reason="Thiết bị đã ngắt kết nối")
+            for gid, grp in list(self._groups.items()):
+                if grp.cancelled:
+                    continue
+                if grp.from_peer == peer_id and (grp.mode == "stream" or grp.data is None):
+                    with contextlib.suppress(Exception):
+                        self._cancel_group_relay(
+                            gid, actor_peer=peer_id, reason="Thiết bị gửi đã ngắt kết nối"
+                        )
+                elif peer_id in grp.pending_peers:
+                    with contextlib.suppress(Exception):
+                        self._cancel_group_relay(
+                            gid, actor_peer=peer_id, reason="Thiết bị nhận đã ngắt kết nối"
+                        )
             self.broadcast_peers()
 
     def is_paired(self, peer_a: str, peer_b: str) -> bool:
@@ -540,21 +563,31 @@ class WebHubState:
     # Chuyển tiếp tệp qua RAM (Đệm tệp nhỏ / Luồng trực tiếp 0 byte ra đĩa)
     # ------------------------------------------------------------------
 
+    def _notify_group_space(self) -> None:
+        """Đánh thức các luồng nhóm đang chờ ngân sách RAM tổng sau khi giải phóng bộ đệm."""
+        for grp in self._groups.values():
+            if not grp.cancelled and grp.mode == "stream":
+                grp.space_event.set()
+
     def _prune_expired_buffers(self) -> None:
         now = time.monotonic()
         ttl = self._effective_ram_ttl()
         for relay_id, entry in list(self._relays.items()):
-            if entry.mode == "buffer" and (now - entry.created_at) >= ttl:
+            if (now - entry.created_at) >= ttl and (
+                entry.mode == "buffer" or (entry.mode == "stream" and not entry.download_started.is_set())
+            ):
                 self._discard_relay(relay_id)
         for gid, grp in list(self._groups.items()):
-            if grp.mode == "buffer" and grp.pending_peers and (now - grp.created_at) >= ttl:
+            if (now - grp.created_at) >= ttl and (
+                (grp.mode == "buffer" and grp.pending_peers) or (grp.mode == "stream" and not grp.ready_sent)
+            ):
                 self._discard_group(gid)
 
     def reserve_buffer_bytes(self, n: int) -> bool:
         """Đặt chỗ `n` byte bộ đệm đang tải lên để tránh nhiều upload đồng thời vượt trần RAM."""
         if n <= 0:
             return True
-        if self.current_buffered_bytes() + self._inflight_buffer_bytes + n > self._effective_ram_cap():
+        if self.current_buffered_bytes() + n > self._effective_ram_cap():
             return False
         self._inflight_buffer_bytes += n
         return True
@@ -563,20 +596,37 @@ class WebHubState:
         """Trả lại số byte bộ đệm đã đặt chỗ khi upload kết thúc hoặc bị hủy."""
         if n > 0:
             self._inflight_buffer_bytes = max(0, self._inflight_buffer_bytes - n)
+            self._notify_group_space()
 
     def current_buffered_bytes(self) -> int:
-        """Tổng dung lượng RAM đang giữ hoặc đặt chỗ cho bộ đệm tệp nhỏ và vòng đệm nhóm."""
-        total = 0
+        """Tổng dung lượng RAM thực đang giữ (buffer đã lưu + đang tải lên + vòng đệm nhóm)."""
+        total = self._inflight_buffer_bytes
         for entry in self._relays.values():
-            if entry.mode == "buffer" and not entry.cancelled and not entry.downloaded:
-                total += len(entry.data) if entry.data is not None else entry.size
+            if (
+                entry.mode == "buffer"
+                and not entry.cancelled
+                and not entry.downloaded
+                and entry.data is not None
+            ):
+                total += len(entry.data)
         for grp in self._groups.values():
             if grp.cancelled:
                 continue
-            if grp.mode == "buffer" and grp.pending_peers:
-                total += len(grp.data) if grp.data is not None else grp.size
+            if grp.mode == "buffer" and grp.pending_peers and grp.data is not None:
+                total += len(grp.data)
             elif grp.mode == "stream":
                 total += grp.ring_bytes
+        return total
+
+    def _planned_buffered_bytes(self) -> int:
+        """Tổng RAM thực đang dùng cộng dung lượng dự kiến của các offer buffer chưa tải xong."""
+        total = self.current_buffered_bytes()
+        for entry in self._relays.values():
+            if entry.mode == "buffer" and not entry.cancelled and not entry.downloaded and entry.data is None:
+                total += entry.size
+        for grp in self._groups.values():
+            if not grp.cancelled and grp.mode == "buffer" and grp.pending_peers and grp.data is None:
+                total += grp.size
         return total
 
     def create_offer(
@@ -600,7 +650,7 @@ class WebHubState:
         threshold = self._effective_threshold()
         ram_cap = self._effective_ram_cap()
 
-        use_buffer = size <= threshold and (self.current_buffered_bytes() + size) <= ram_cap
+        use_buffer = size <= threshold and (self._planned_buffered_bytes() + size) <= ram_cap
         mode: Literal["buffer", "stream"] = "buffer" if use_buffer else "stream"
 
         entry = RelayEntry(
@@ -641,6 +691,7 @@ class WebHubState:
         if entry.ttl_task is not None and not entry.ttl_task.done():
             entry.ttl_task.cancel()
         self._drain_queue_with_sentinel(entry)
+        self._notify_group_space()
 
     @staticmethod
     def _drain_queue_with_sentinel(entry: RelayEntry) -> None:
@@ -699,7 +750,7 @@ class WebHubState:
         clean_name = sanitize_filename(filename or "file.bin")
         threshold = self._effective_threshold()
         ram_cap = self._effective_ram_cap()
-        use_buffer = size <= threshold and (self.current_buffered_bytes() + size) <= ram_cap
+        use_buffer = size <= threshold and (self._planned_buffered_bytes() + size) <= ram_cap
         mode: Literal["buffer", "stream"] = "buffer" if use_buffer else "stream"
 
         gid = secrets.token_hex(12)
@@ -763,6 +814,7 @@ class WebHubState:
             group.ttl_task.cancel()
         group.data_event.set()
         group.space_event.set()
+        self._notify_group_space()
 
     def _cancel_group_relay(
         self,
@@ -795,6 +847,7 @@ class WebHubState:
         )
         group.data_event.set()
         group.space_event.set()
+        self._notify_group_space()
         if not group.pending_peers:
             from_p = group.from_peer
             self._discard_group(group_id)
@@ -815,9 +868,8 @@ class WebHubState:
             raise PermissionError("Không đúng thiết bị gửi")
         if group.mode != "buffer":
             raise ValueError("Phiên nhóm này dùng chế độ luồng vòng đệm")
-        if (
-            self.current_buffered_bytes() - (group.size if group.pending_peers else 0) + len(data)
-        ) > self._effective_ram_cap():
+        existing = len(group.data) if (group.data is not None and group.pending_peers) else 0
+        if (self.current_buffered_bytes() - existing + len(data)) > self._effective_ram_cap():
             self._discard_group(group_id)
             raise MemoryError("Máy chủ đang bận, hãy thử gửi lại sau vài giây")
 
@@ -952,7 +1004,8 @@ class WebHubState:
         if group.upload_started:
             raise ValueError("Luồng tải lên đã bắt đầu")
         group.upload_started = True
-        ring_cap = min(STREAM_RING_MAX_BYTES, max(STREAM_CHUNK_SIZE * 2, self._effective_ram_cap()))
+        ram_cap = self._effective_ram_cap()
+        ring_cap = min(STREAM_RING_MAX_BYTES, max(STREAM_CHUNK_SIZE * 2, ram_cap))
         sent_total = 0
 
         await self._stream_semaphore.acquire()
@@ -963,9 +1016,15 @@ class WebHubState:
                 chunk = bytes(raw)
                 if group.cancelled or self._closed or not group.pending_peers:
                     raise ConnectionAbortedError("Các bên nhận đã hủy hoặc ngắt kết nối")
-                while (group.ring_bytes + len(chunk)) > ring_cap:
+                while (group.ring_bytes + len(chunk)) > ring_cap or (
+                    self.current_buffered_bytes() + len(chunk)
+                ) > self._effective_ram_cap():
+                    self._prune_expired_buffers()
                     self._evict_consumed_group_chunks(group)
-                    if (group.ring_bytes + len(chunk)) <= ring_cap:
+                    cur_cap = self._effective_ram_cap()
+                    if (group.ring_bytes + len(chunk)) <= ring_cap and (
+                        self.current_buffered_bytes() + len(chunk)
+                    ) <= cur_cap:
                         break
                     group.space_event.clear()
                     try:
@@ -975,9 +1034,17 @@ class WebHubState:
                         )
                     except TimeoutError:
                         self._drop_lagging_downloaders(group)
+                        self._prune_expired_buffers()
+                        if (
+                            group.ring_bytes == 0
+                            and (self.current_buffered_bytes() + len(chunk)) > self._effective_ram_cap()
+                        ):
+                            raise MemoryError("Bộ đệm RAM máy chủ đã đầy") from None
                     if group.cancelled or self._closed or not group.pending_peers:
                         raise ConnectionAbortedError("Không còn máy nhận nào trong phiên")
-                    if (group.ring_bytes + len(chunk)) <= ring_cap:
+                    if (group.ring_bytes + len(chunk)) <= ring_cap and (
+                        self.current_buffered_bytes() + len(chunk)
+                    ) <= self._effective_ram_cap():
                         break
                 group.chunks.append((group.next_index, chunk))
                 group.next_index += 1
@@ -1080,7 +1147,12 @@ class WebHubState:
                 group.data_event.clear()
                 if dl.cursor < group.next_index or group.upload_eof or group.cancelled or dl.dropped:
                     continue
-                await asyncio.wait_for(group.data_event.wait(), timeout=STREAM_WAIT_TIMEOUT)
+                try:
+                    await asyncio.wait_for(group.data_event.wait(), timeout=STREAM_WAIT_TIMEOUT)
+                except TimeoutError as exc:
+                    if headers_sent:
+                        raise ConnectionAbortedError("Mất kết nối luồng từ bên gửi") from exc
+                    raise
 
             dl.done = True
             group.pending_peers.discard(to_peer)
@@ -1146,7 +1218,7 @@ class WebHubState:
         if entry.mode != "buffer":
             raise ValueError("Phiên này dùng chế độ truyền luồng trực tiếp")
 
-        existing = len(entry.data) if entry.data is not None else entry.size
+        existing = len(entry.data) if entry.data is not None else 0
         if (self.current_buffered_bytes() - existing + len(data)) > self._effective_ram_cap():
             self._discard_relay(relay_id)
             raise MemoryError("Máy chủ đang bận, hãy thử gửi lại sau vài giây")
@@ -1209,23 +1281,35 @@ class WebHubState:
         self.send_to_peer(to_p, "relay_done", done_payload)
         return filename, data
 
-    async def _put_queue_or_cancel(self, entry: RelayEntry, item: bytes | None) -> bool:
-        """Đưa mảnh dữ liệu vào hàng đợi có áp lực ngược, trả False nếu luồng bị hủy."""
-        while not entry.cancelled and not self._closed:
-            put_task = asyncio.create_task(entry.queue.put(item))
-            cancel_task = asyncio.create_task(entry.cancel_event.wait())
-            done, pending = await asyncio.wait(
-                {put_task, cancel_task},
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            for p in pending:
-                p.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await p
-            if put_task in done:
-                return not entry.cancelled
-            return False
-        return False
+    async def _put_queue_or_cancel(
+        self,
+        entry: RelayEntry,
+        item: bytes | None,
+        *,
+        timeout: float = STREAM_WAIT_TIMEOUT,
+    ) -> tuple[bool, bool]:
+        """Đưa mảnh dữ liệu vào hàng đợi có áp lực ngược và giới hạn thời gian chờ.
+
+        Trả về `(ok, timed_out)`.
+        """
+        if entry.cancelled or self._closed:
+            return False, False
+        put_task = asyncio.create_task(entry.queue.put(item))
+        cancel_task = asyncio.create_task(entry.cancel_event.wait())
+        done, pending = await asyncio.wait(
+            {put_task, cancel_task},
+            timeout=timeout,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for p in pending:
+            p.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await p
+        if not done:
+            return False, True
+        if put_task in done:
+            return not entry.cancelled, False
+        return False, False
 
     async def _get_queue_or_cancel(
         self,
@@ -1272,20 +1356,36 @@ class WebHubState:
             raise ValueError("Luồng tải lên đã bắt đầu")
         entry.upload_started = True
 
+        acquired = False
         sent_total = 0
         try:
+            try:
+                await asyncio.wait_for(
+                    self._upload_stream_semaphore.acquire(),
+                    timeout=STREAM_WAIT_TIMEOUT,
+                )
+                acquired = True
+            except TimeoutError as exc:
+                raise TimeoutError("Máy chủ đang bận nhiều luồng truyền, vui lòng thử lại") from exc
+
             async for chunk in chunk_iter:
                 if not chunk:
                     continue
                 if entry.cancelled or self._closed:
                     raise ConnectionAbortedError("Bên nhận đã hủy hoặc ngắt kết nối")
-                ok = await self._put_queue_or_cancel(entry, chunk)
+                ok, timed_out = await self._put_queue_or_cancel(entry, chunk, timeout=STREAM_WAIT_TIMEOUT)
                 if not ok:
+                    if timed_out:
+                        raise TimeoutError("Hết thời gian chờ bên nhận tải dữ liệu")
                     raise ConnectionAbortedError("Bên nhận đã hủy hoặc ngắt kết nối")
                 sent_total += len(chunk)
 
             if not entry.cancelled and not self._closed:
-                await self._put_queue_or_cancel(entry, None)
+                ok_eof, timed_out_eof = await self._put_queue_or_cancel(
+                    entry, None, timeout=STREAM_WAIT_TIMEOUT
+                )
+                if not ok_eof and timed_out_eof:
+                    raise TimeoutError("Hết thời gian chờ bên nhận tải dữ liệu")
                 entry.upload_completed = True
             return sent_total
         except Exception as exc:
@@ -1296,6 +1396,9 @@ class WebHubState:
                     reason=f"Ngắt kết nối từ bên gửi: {exc}",
                 )
             raise
+        finally:
+            if acquired:
+                self._upload_stream_semaphore.release()
 
     async def serve_stream_download(
         self,

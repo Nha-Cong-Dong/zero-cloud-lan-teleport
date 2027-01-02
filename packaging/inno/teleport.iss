@@ -124,6 +124,7 @@ Type: files; Name: "{autodesktop}\Teleport.lnk"; Check: IsOwnInstallDir
 ; Cả thư mục --onedir trừ DOC-TRUOC.txt (hướng dẫn cho bản zip: giải nén, tự cho qua tường lửa).
 Source: "{#SourceDir}\*"; Excludes: "\DOC-TRUOC.txt"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "licenses\InnoSetup-6.7.3-license.txt"; DestDir: "{app}\licenses"; DestName: "InnoSetup-license.txt"; Flags: ignoreversion
+Source: "..\windows\sparse_msix\register_sparse.ps1"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{autoprograms}\ZCL Teleport"; Filename: "{app}\Teleport.exe"
@@ -382,10 +383,38 @@ begin
   end;
 end;
 
+// Đăng ký hoặc gỡ Sparse MSIX trên Windows 11 khi gói đã ký ZCLTeleport.Sparse.msix có mặt trong {app}.
+// Bản cài chưa ký không có tệp .msix này nên bỏ qua ngay và giữ lối tắt SendTo dự phòng.
+procedure RunSparseRegistration(const Unregister: Boolean);
+var
+  ScriptPath, MsixPath, Params: String;
+  Code: Integer;
+begin
+  ScriptPath := ExpandConstant('{app}\register_sparse.ps1');
+  MsixPath := ExpandConstant('{app}\ZCLTeleport.Sparse.msix');
+  if not FileExists(ScriptPath) then
+    Exit;
+  if (not Unregister) and (not FileExists(MsixPath)) then
+    Exit;
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ScriptPath +
+    '" -InstallDir "' + ExpandConstant('{app}') + '"';
+  if Unregister then
+    Params := Params + ' -Unregister';
+  if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '', SW_HIDE,
+    ewWaitUntilTerminated, Code) then
+    Log('register_sparse.ps1 -> ' + IntToStr(Code))
+  else
+    Log('Không chạy được register_sparse.ps1: ' + SysErrorMessage(Code));
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if (CurStep = ssPostInstall) and IsAdminInstallMode then
-    AddFirewallRules;
+  if CurStep = ssPostInstall then
+  begin
+    if IsAdminInstallMode then
+      AddFirewallRules;
+    RunSparseRegistration(False);
+  end;
 end;
 
 // /CURRENTUSER không tạo rule: nhắc người dùng chọn Cho phép trên mạng Riêng tư khi Windows hỏi.
@@ -412,6 +441,7 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
+    RunSparseRegistration(True);
     if IsAdminInstallMode then
       RemoveFirewallRules;
     RemoveAutostart;

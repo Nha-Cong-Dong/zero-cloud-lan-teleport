@@ -54,6 +54,8 @@ async def _default_run_command(args: Sequence[str], timeout: float) -> tuple[int
     except TimeoutError as exc:
         with contextlib.suppress(Exception):
             proc.kill()
+        with contextlib.suppress(Exception):
+            await proc.wait()
         raise AdbTunnelError(f"Hết thời gian chờ lệnh ADB ({timeout}s)") from exc
     return (
         proc.returncode if proc.returncode is not None else -1,
@@ -103,6 +105,7 @@ class AdbTunnelManager:
         self._adb_path = adb_path if adb_path is not None else find_adb_binary()
         self._runner = runner if runner is not None else _default_run_command
         self._tunnels: dict[str, AdbTunnel] = {}
+        self._lock = asyncio.Lock()
 
     @property
     def available(self) -> bool:
@@ -136,41 +139,51 @@ class AdbTunnelManager:
         clean_serial = validate_adb_serial(serial)
         if not (1 <= remote_port <= 65535):
             raise AdbTunnelError(f"Cổng đích không hợp lệ: {remote_port}")
-        existing = self._tunnels.get(clean_serial)
-        if existing is not None and existing.remote_port == remote_port:
-            return existing
-        rc, out, err = await self._runner(
-            [adb, "-s", clean_serial, "forward", "tcp:0", f"tcp:{remote_port}"],
-            _ADB_TIMEOUT,
-        )
-        if rc != 0:
-            raise AdbTunnelError(f"Không mở được adb forward cho {clean_serial}: {err.strip()}")
-        port_text = out.strip().splitlines()[-1].strip() if out.strip() else ""
-        if not port_text.isdigit():
-            raise AdbTunnelError(f"ADB trả về số cổng không hợp lệ: {out!r}")
-        local_port = int(port_text)
-        if not (1 <= local_port <= 65535):
-            raise AdbTunnelError(f"Số cổng cục bộ ngoài phạm vi: {local_port}")
-        tunnel = AdbTunnel(
-            serial=clean_serial,
-            local_host="127.0.0.1",
-            local_port=local_port,
-            remote_port=remote_port,
-        )
-        self._tunnels[clean_serial] = tunnel
-        return tunnel
+        async with self._lock:
+            existing = self._tunnels.get(clean_serial)
+            if existing is not None:
+                if existing.remote_port == remote_port:
+                    return existing
+                # Đổi cổng đích -> gỡ đường hầm cũ trước để tránh rò cổng trên ADB server.
+                self._tunnels.pop(clean_serial, None)
+                with contextlib.suppress(Exception):
+                    await self._runner(
+                        [adb, "-s", clean_serial, "forward", "--remove", f"tcp:{existing.local_port}"],
+                        _ADB_TIMEOUT,
+                    )
+            rc, out, err = await self._runner(
+                [adb, "-s", clean_serial, "forward", "tcp:0", f"tcp:{remote_port}"],
+                _ADB_TIMEOUT,
+            )
+            if rc != 0:
+                raise AdbTunnelError(f"Không mở được adb forward cho {clean_serial}: {err.strip()}")
+            port_text = out.strip().splitlines()[-1].strip() if out.strip() else ""
+            if not port_text.isdigit():
+                raise AdbTunnelError(f"ADB trả về số cổng không hợp lệ: {out!r}")
+            local_port = int(port_text)
+            if not (1 <= local_port <= 65535):
+                raise AdbTunnelError(f"Số cổng cục bộ ngoài phạm vi: {local_port}")
+            tunnel = AdbTunnel(
+                serial=clean_serial,
+                local_host="127.0.0.1",
+                local_port=local_port,
+                remote_port=remote_port,
+            )
+            self._tunnels[clean_serial] = tunnel
+            return tunnel
 
     async def remove_forward(self, serial: str) -> None:
         """Gỡ bỏ đường hầm `adb forward` của một thiết bị."""
         clean_serial = validate_adb_serial(serial)
-        tunnel = self._tunnels.pop(clean_serial, None)
-        if tunnel is None or not self._adb_path:
-            return
-        with contextlib.suppress(Exception):
-            await self._runner(
-                [self._adb_path, "-s", clean_serial, "forward", "--remove", f"tcp:{tunnel.local_port}"],
-                _ADB_TIMEOUT,
-            )
+        async with self._lock:
+            tunnel = self._tunnels.pop(clean_serial, None)
+            if tunnel is None or not self._adb_path:
+                return
+            with contextlib.suppress(Exception):
+                await self._runner(
+                    [self._adb_path, "-s", clean_serial, "forward", "--remove", f"tcp:{tunnel.local_port}"],
+                    _ADB_TIMEOUT,
+                )
 
     async def close_all(self) -> None:
         """Dọn toàn bộ đường hầm ADB đang mở khi dừng ứng dụng."""

@@ -10,13 +10,16 @@ import io.github.tungkernel.teleport.core.DirectLinkSession
 import io.github.tungkernel.teleport.core.DirectLinkUri
 import io.github.tungkernel.teleport.net.LocalHotspotManager
 import io.github.tungkernel.teleport.net.WifiDirectConnector
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 interface DirectWifiDriver {
     suspend fun startHost(
@@ -90,16 +93,14 @@ class DirectModeController(
         var startedEndpoint: DirectEndpoint? = null
         for (action in actions) {
             if (action is DirectLinkAction.StartHost) {
-                startedEndpoint =
-                    try {
-                        driver.startHost(port, deviceIdPrefix, certFingerprintPrefix)
-                    } catch (exc: Exception) {
-                        session.hostFailed()
-                        cancelTimer()
-                        publishState(lastError = exc.message ?: "Không thể bật điểm phát cục bộ")
-                        throw exc
-                    }
+                startedEndpoint = invokeDriverStartHost(port, deviceIdPrefix, certFingerprintPrefix)
             }
+        }
+        if (session.phase != DirectLinkPhase.STARTING_HOST) {
+            withContext(NonCancellable) {
+                runCatching { driver.stopHost() }
+            }
+            throw CancellationException("Phiên phát trực tiếp đã bị dừng trong lúc khởi tạo")
         }
         val endpoint = requireNotNull(startedEndpoint) { "Không khởi tạo được điểm phát cục bộ" }
         session.hostStarted(endpoint, clockSeconds())
@@ -107,6 +108,32 @@ class DirectModeController(
         scheduleTimer()
         return endpoint
     }
+
+    private suspend fun invokeDriverStartHost(
+        port: Int,
+        deviceIdPrefix: String,
+        certFingerprintPrefix: String,
+    ): DirectEndpoint =
+        try {
+            driver.startHost(port, deviceIdPrefix, certFingerprintPrefix)
+        } catch (exc: CancellationException) {
+            withContext(NonCancellable) {
+                runCatching { driver.stopHost() }
+                if (session.phase == DirectLinkPhase.STARTING_HOST) {
+                    session.hostFailed()
+                }
+                cancelTimer()
+                publishState(lastError = null)
+            }
+            throw exc
+        } catch (exc: Exception) {
+            if (session.phase == DirectLinkPhase.STARTING_HOST) {
+                session.hostFailed()
+            }
+            cancelTimer()
+            publishState(lastError = exc.message ?: "Không thể bật điểm phát cục bộ")
+            throw exc
+        }
 
     suspend fun connectViaUri(
         uri: String,
@@ -130,11 +157,29 @@ class DirectModeController(
                 connected =
                     try {
                         driver.connectClient(action.endpoint)
+                    } catch (exc: CancellationException) {
+                        withContext(NonCancellable) {
+                            val stopActions = session.stop("connect_cancelled")
+                            if (stopActions.isNotEmpty()) {
+                                teardown(stopActions, error = null)
+                            } else {
+                                runCatching { driver.disconnectClient() }
+                                cancelTimer()
+                                publishState(lastError = null)
+                            }
+                        }
+                        throw exc
                     } catch (exc: Exception) {
                         teardown(session.stop("connect_error"), error = exc.message)
                         throw exc
                     }
             }
+        }
+        if (session.phase != DirectLinkPhase.CONNECTING_CLIENT) {
+            withContext(NonCancellable) {
+                runCatching { driver.disconnectClient() }
+            }
+            throw CancellationException("Kết nối Wi-Fi trực tiếp đã bị hủy")
         }
         if (!connected) {
             teardown(session.stop("connect_failed"), error = "Không thể nối vào Wi-Fi tạm của máy kia")

@@ -1757,6 +1757,10 @@ dialog.lightbox[open] {
   background: color-mix(in srgb, var(--lilac) 20%, transparent);
   color: var(--lilac);
 }
+.tag.pink {
+  background: color-mix(in srgb, var(--pink) 20%, transparent);
+  color: var(--pink);
+}
 .os-badge {
   display: none;
   font-size: 12px; font-weight: 650;

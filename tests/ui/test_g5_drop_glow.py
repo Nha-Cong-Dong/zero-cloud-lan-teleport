@@ -24,7 +24,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QMimeData, QPoint, QRect, Qt, QUrl
+from PySide6.QtCore import QMimeData, QPoint, QPointF, QRect, Qt, QUrl
 from PySide6.QtGui import QColor, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
@@ -69,14 +69,14 @@ _NOMOD = Qt.KeyboardModifier.NoModifier
 
 
 def drag_enter(target, pos: QPoint, data) -> bool:
-    ev = QDragEnterEvent(pos, _COPY, data, _LEFT, _NOMOD)
+    ev = QDragEnterEvent(QPointF(pos), _COPY, data, _LEFT, _NOMOD)
     ev.setAccepted(False)
     QApplication.sendEvent(target, ev)
     return ev.isAccepted()
 
 
 def drag_move(target, pos: QPoint, data) -> bool:
-    ev = QDragMoveEvent(pos, _COPY, data, _LEFT, _NOMOD)
+    ev = QDragMoveEvent(QPointF(pos), _COPY, data, _LEFT, _NOMOD)
     ev.setAccepted(False)
     QApplication.sendEvent(target, ev)
     return ev.isAccepted()

@@ -236,7 +236,7 @@ class IpcServer:
                 return
 
             writer.write(json.dumps({"status": "ok", "msg": "authenticated"}).encode("utf-8") + b"\n")
-            await writer.drain()
+            await asyncio.wait_for(writer.drain(), timeout=10.0)
 
             # 2. Vòng lặp nhận và xử lý lệnh
             while not self._closing:
@@ -248,17 +248,19 @@ class IpcServer:
                     break
                 if len(line) > IPC_MAX_LINE_BYTES:
                     writer.write(json.dumps({"error": "message_too_large"}).encode("utf-8") + b"\n")
-                    await writer.drain()
+                    await asyncio.wait_for(writer.drain(), timeout=10.0)
                     break
 
                 try:
                     cmd_obj = json.loads(line.decode("utf-8").strip())
                 except Exception as e:
-                    writer.write(
-                        json.dumps({"error": "invalid_json", "detail": str(e)}).encode("utf-8") + b"\n"
-                    )
-                    await writer.drain()
+                    await self._write_json(writer, {"error": "invalid_json", "detail": str(e)})
                     break
+                if not isinstance(cmd_obj, dict):
+                    await self._write_json(
+                        writer, {"error": "invalid_request", "detail": "request must be a JSON object"}
+                    )
+                    continue
 
                 await self._dispatch_command(cmd_obj, writer)
 
@@ -282,7 +284,7 @@ class IpcServer:
                 "pid": os.getpid(),
             }
             writer.write(json.dumps(resp).encode("utf-8") + b"\n")
-            await writer.drain()
+            await asyncio.wait_for(writer.drain(), timeout=10.0)
 
         elif cmd == "list":
             self_port = self._node.port if isinstance(self._node.port, int) else 0
@@ -308,7 +310,7 @@ class IpcServer:
                 json.dumps({"status": "ok", "self": self_data, "devices": devices_data}).encode("utf-8")
                 + b"\n"
             )
-            await writer.drain()
+            await asyncio.wait_for(writer.drain(), timeout=10.0)
 
         elif cmd == "unpair":
             from teleport.app.devices import AmbiguousDevice, DeviceNotFound, resolve_device
@@ -316,7 +318,7 @@ class IpcServer:
             target = cmd_obj.get("target")
             if not isinstance(target, str) or not target.strip():
                 writer.write(json.dumps({"error": "missing_target"}).encode("utf-8") + b"\n")
-                await writer.drain()
+                await asyncio.wait_for(writer.drain(), timeout=10.0)
                 return
 
             paired_views = [d for d in self._node.devices() if getattr(d, "paired", False)]
@@ -337,7 +339,7 @@ class IpcServer:
                         ).encode("utf-8")
                         + b"\n"
                     )
-                    await writer.drain()
+                    await asyncio.wait_for(writer.drain(), timeout=10.0)
                     return
                 except AmbiguousDevice as e:
                     writer.write(
@@ -353,7 +355,7 @@ class IpcServer:
                         ).encode("utf-8")
                         + b"\n"
                     )
-                    await writer.drain()
+                    await asyncio.wait_for(writer.drain(), timeout=10.0)
                     return
 
             try:
@@ -375,7 +377,7 @@ class IpcServer:
             except Exception as e:
                 err_payload = {"error": "unpair_failed", "detail": str(e)}
                 writer.write(json.dumps(err_payload, ensure_ascii=False).encode("utf-8") + b"\n")
-            await writer.drain()
+            await asyncio.wait_for(writer.drain(), timeout=10.0)
 
         elif cmd == "send":
             paths = [Path(p) for p in cmd_obj.get("paths", [])]
@@ -396,7 +398,7 @@ class IpcServer:
 
             if not paths or not target_ids:
                 writer.write(json.dumps({"error": "invalid_send_args"}).encode("utf-8") + b"\n")
-                await writer.drain()
+                await asyncio.wait_for(writer.drain(), timeout=10.0)
                 return
 
             # Thực hiện gửi file qua Node và stream sự kiện về client
@@ -444,7 +446,7 @@ class IpcServer:
                 "transfers": items,
             }
             writer.write(json.dumps(resp, ensure_ascii=False).encode("utf-8") + b"\n")
-            await writer.drain()
+            await asyncio.wait_for(writer.drain(), timeout=10.0)
 
         elif cmd == "cancel_transfer":
             raw_cancel_all = cmd_obj.get("cancel_all", False)
@@ -456,7 +458,7 @@ class IpcServer:
                     ).encode("utf-8")
                     + b"\n"
                 )
-                await writer.drain()
+                await asyncio.wait_for(writer.drain(), timeout=10.0)
                 return
             cancel_all = raw_cancel_all
             target = cmd_obj.get("target")
@@ -471,7 +473,7 @@ class IpcServer:
                     ).encode("utf-8")
                     + b"\n"
                 )
-                await writer.drain()
+                await asyncio.wait_for(writer.drain(), timeout=10.0)
                 return
             all_transfers = list(self._node.transfers.transfers())
             if cancel_all:
@@ -479,19 +481,19 @@ class IpcServer:
             else:
                 if not isinstance(target, str):
                     writer.write(json.dumps({"error": "invalid_target"}).encode("utf-8") + b"\n")
-                    await writer.drain()
+                    await asyncio.wait_for(writer.drain(), timeout=10.0)
                     return
                 query = target.strip().lower()
                 if not _TRANSFER_QUERY_RE.fullmatch(query):
                     writer.write(json.dumps({"error": "invalid_target"}).encode("utf-8") + b"\n")
-                    await writer.drain()
+                    await asyncio.wait_for(writer.drain(), timeout=10.0)
                     return
                 matches = [t for t in all_transfers if t.key.transfer_id.lower().startswith(query)]
                 if not matches:
                     writer.write(
                         json.dumps({"error": "transfer_not_found", "target": target}).encode("utf-8") + b"\n"
                     )
-                    await writer.drain()
+                    await asyncio.wait_for(writer.drain(), timeout=10.0)
                     return
                 if len(matches) > 1:
                     writer.write(
@@ -504,7 +506,7 @@ class IpcServer:
                         ).encode("utf-8")
                         + b"\n"
                     )
-                    await writer.drain()
+                    await asyncio.wait_for(writer.drain(), timeout=10.0)
                     return
                 targets = matches
 
@@ -526,7 +528,7 @@ class IpcServer:
                 json.dumps({"status": "ok", "cancelled": cancelled}, ensure_ascii=False).encode("utf-8")
                 + b"\n"
             )
-            await writer.drain()
+            await asyncio.wait_for(writer.drain(), timeout=10.0)
 
         elif cmd in ("pause_transfer", "resume_transfer"):
             target = cmd_obj.get("target")
@@ -701,6 +703,9 @@ class IpcServer:
             from teleport.core.routing import routing_rule_to_dict
 
             r_query = str(cmd_obj.get("rule_id", "")).strip()
+            if not r_query:
+                await self._write_json(writer, {"error": "invalid_rule_id"})
+                return
             r_cur = self._node.settings.routing_rules
             r_matches = [r for r in r_cur if r.id == r_query] or [
                 r for r in r_cur if r.id.startswith(r_query)
@@ -746,6 +751,9 @@ class IpcServer:
             from teleport.core.watch import watch_portal_to_dict
 
             w_query = str(cmd_obj.get("portal_id", "")).strip()
+            if not w_query:
+                await self._write_json(writer, {"error": "invalid_portal_id"})
+                return
             w_cur = self._node.settings.watch_portals
             w_matches = [w for w in w_cur if w.id == w_query] or [
                 w for w in w_cur if w.id.startswith(w_query)
@@ -882,6 +890,9 @@ class IpcServer:
 
         elif cmd == "sync_remove":
             s_query = str(cmd_obj.get("rule_id", "")).strip()
+            if not s_query:
+                await self._write_json(writer, {"error": "invalid_rule_id"})
+                return
             s_cur = self._node.settings.sync_pairs
             s_matches = [s for s in s_cur if s.id == s_query] or [
                 s for s in s_cur if s.id.startswith(s_query)
@@ -940,7 +951,7 @@ class IpcServer:
     @staticmethod
     async def _write_json(writer: asyncio.StreamWriter, payload: dict[str, Any]) -> None:
         writer.write(json.dumps(payload, ensure_ascii=False).encode("utf-8") + b"\n")
-        await writer.drain()
+        await asyncio.wait_for(writer.drain(), timeout=10.0)
 
     async def _handle_send_request(
         self,
@@ -1037,8 +1048,21 @@ class IpcServer:
                 data["reason"] = update.reason
                 data["by_peer"] = update.by_peer
 
-            with contextlib.suppress(asyncio.QueueFull):
-                queue.put_nowait(data)
+            if ev_name == "finished":
+                # Không bao giờ nuốt sự kiện kết thúc `finished` khi hàng đầy: xả bớt `progress` cũ.
+                while queue.full():
+                    try:
+                        dropped = queue.get_nowait()
+                        if dropped.get("event") == "finished":
+                            queue.put_nowait(dropped)
+                            break
+                    except asyncio.QueueEmpty:
+                        break
+                with contextlib.suppress(asyncio.QueueFull):
+                    queue.put_nowait(data)
+            else:
+                with contextlib.suppress(asyncio.QueueFull):
+                    queue.put_nowait(data)
 
         # Đăng ký listener độc lập trên TransferManager thật (không ghi đè giữa nhiều phiên IPC)
         from teleport.app.transfers import TransferManager
@@ -1094,7 +1118,7 @@ class IpcServer:
                         writer.write(
                             json.dumps({"event": "started", "device_id": tid}).encode("utf-8") + b"\n"
                         )
-                    await writer.drain()
+                    await asyncio.wait_for(writer.drain(), timeout=10.0)
                 except Exception as e:
                     for tid in target_ids:
                         writer.write(
@@ -1104,7 +1128,7 @@ class IpcServer:
                             + b"\n"
                         )
                         done_targets.add(tid)
-                    await writer.drain()
+                    await asyncio.wait_for(writer.drain(), timeout=10.0)
             else:
                 for tid in target_ids:
                     try:
@@ -1118,7 +1142,7 @@ class IpcServer:
                         writer.write(
                             json.dumps({"event": "started", "device_id": tid}).encode("utf-8") + b"\n"
                         )
-                        await writer.drain()
+                        await asyncio.wait_for(writer.drain(), timeout=10.0)
                     except Exception as e:
                         writer.write(
                             json.dumps(
@@ -1126,7 +1150,7 @@ class IpcServer:
                             ).encode("utf-8")
                             + b"\n"
                         )
-                        await writer.drain()
+                        await asyncio.wait_for(writer.drain(), timeout=10.0)
                         done_targets.add(tid)
 
             # Stream các sự kiện cho tới khi tất cả các target hoàn thành
@@ -1137,17 +1161,17 @@ class IpcServer:
                     if pair not in tracked_keys:
                         continue
                 writer.write(json.dumps(item).encode("utf-8") + b"\n")
-                await writer.drain()
+                await asyncio.wait_for(writer.drain(), timeout=10.0)
 
                 if item.get("event") in ("finished", "settled", "rejected", "cancelled"):
                     done_targets.add(item["device_id"])
 
             writer.write(json.dumps({"event": "all_done", "status": "ok"}).encode("utf-8") + b"\n")
-            await writer.drain()
+            await asyncio.wait_for(writer.drain(), timeout=10.0)
 
         except Exception as e:
             writer.write(json.dumps({"event": "error", "message": str(e)}).encode("utf-8") + b"\n")
-            await writer.drain()
+            await asyncio.wait_for(writer.drain(), timeout=10.0)
         finally:
             if has_listener_api:
                 transfers_mgr.remove_event_listener(on_transfer_event)
@@ -1181,7 +1205,7 @@ class IpcClient:
         # Gửi handshake
         auth_msg = json.dumps({"auth": self._info.token}).encode("utf-8") + b"\n"
         writer.write(auth_msg)
-        await writer.drain()
+        await asyncio.wait_for(writer.drain(), timeout=10.0)
 
         # Đọc xác nhận
         resp_line = await asyncio.wait_for(reader.readline(), timeout=IPC_HANDSHAKE_TIMEOUT)
@@ -1288,8 +1312,8 @@ class IpcClient:
     async def sync_remove(self, rule_id: str) -> dict[str, Any]:
         return await self._call({"command": "sync_remove", "rule_id": rule_id})
 
-    async def sync_trigger(self, rule_id: str = "") -> dict[str, Any]:
-        return await self._call({"command": "sync_trigger", "rule_id": rule_id})
+    async def sync_trigger(self, rule_id: str = "", *, timeout: float = 60.0) -> dict[str, Any]:
+        return await self._call({"command": "sync_trigger", "rule_id": rule_id}, timeout=timeout)
 
     async def send(
         self,
@@ -1318,9 +1342,10 @@ class IpcClient:
         if address is not None:
             cmd["address"] = [address[0], address[1]]
         self._writer.write(json.dumps(cmd).encode("utf-8") + b"\n")
-        await self._writer.drain()
+        await asyncio.wait_for(self._writer.drain(), timeout=10.0)
 
         success = True
+        saw_all_done = False
         while True:
             line = await self._reader.readline()
             if not line:
@@ -1330,18 +1355,19 @@ class IpcClient:
                 on_event(ev)
 
             if ev.get("event") == "all_done":
+                saw_all_done = True
                 break
             if ev.get("event") in ("failed_to_start", "error"):
                 success = False
 
-        return success
+        return success and saw_all_done
 
     async def _call(self, msg: dict[str, Any], *, timeout: float = IPC_COMMAND_TIMEOUT) -> dict[str, Any]:
         """Gửi một lệnh request-response đơn giản."""
         if self._reader is None or self._writer is None:
             raise IpcClientError("Client chua duoc ket noi")
         self._writer.write(json.dumps(msg).encode("utf-8") + b"\n")
-        await self._writer.drain()
+        await asyncio.wait_for(self._writer.drain(), timeout=10.0)
 
         line = await asyncio.wait_for(self._reader.readline(), timeout=timeout)
         if not line:

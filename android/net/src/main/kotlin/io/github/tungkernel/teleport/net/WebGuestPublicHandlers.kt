@@ -26,8 +26,9 @@ internal class WebGuestPublicHandlers(
         input: InputStream,
         output: OutputStream,
         keepAlive: Boolean,
-    ): Boolean {
-        if (tryHandleCorsOrStatic(req, output, keepAlive)) return true
+    ): Boolean? {
+        val corsOrStatic = tryHandleCorsOrStatic(req, output, keepAlive)
+        if (corsOrStatic != null) return corsOrStatic
         if (server.isSessionExpiredOrConsumed()) {
             WebGuestHttpHelpers.writeJson(
                 output,
@@ -36,8 +37,9 @@ internal class WebGuestPublicHandlers(
                     put("ok", false)
                     put("error", "Phiên chia sẻ đã kết thúc.")
                 },
+                keepAlive = false,
             )
-            return true
+            return false
         }
         return tryHandleAuthOrEntry(clientIp, req, input, output, keepAlive)
     }
@@ -46,7 +48,7 @@ internal class WebGuestPublicHandlers(
         req: ParsedHttpRequest,
         output: OutputStream,
         keepAlive: Boolean,
-    ): Boolean {
+    ): Boolean? {
         if (req.method == "OPTIONS") {
             WebGuestHttpHelpers.writeResponse(
                 output,
@@ -56,19 +58,17 @@ internal class WebGuestPublicHandlers(
                 keepAlive = keepAlive,
                 extraHeaders = mapOf("Allow" to "GET, POST, DELETE, OPTIONS"),
             )
-            return true
+            return keepAlive
         }
-        if (req.method != "GET") return false
+        if (req.method != "GET") return null
         val staticRes = WebGuestAssets.STATIC_ROUTES[req.path]
         if (staticRes != null && staticRes.isPublic) {
-            serveStaticAsset(staticRes, req.headers, output, keepAlive)
-            return true
+            return serveStaticAsset(staticRes, req.headers, output, keepAlive)
         }
         if (req.path == "/bricolage.ttf") {
-            serveFont(req.headers, output, keepAlive)
-            return true
+            return serveFont(req.headers, output, keepAlive)
         }
-        return false
+        return null
     }
 
     private fun tryHandleAuthOrEntry(
@@ -77,21 +77,20 @@ internal class WebGuestPublicHandlers(
         input: InputStream,
         output: OutputStream,
         keepAlive: Boolean,
-    ): Boolean =
+    ): Boolean? =
         when {
             req.method == "POST" && req.path == "/api/auth" -> {
                 handlePostAuth(clientIp, req, input, output)
-                true
+                false
             }
             req.method == "GET" && req.path.startsWith("/g/") -> {
                 handleLegacyTokenPath(clientIp, req, output)
-                true
+                false
             }
             req.method == "GET" && (req.path == "/" || req.path == "/index.html") -> {
                 handleRootPage(clientIp, req, output, keepAlive)
-                true
             }
-            else -> false
+            else -> null
         }
 
     fun serveStaticAsset(
@@ -99,11 +98,11 @@ internal class WebGuestPublicHandlers(
         headers: Map<String, String>,
         output: OutputStream,
         keepAlive: Boolean,
-    ) {
+    ): Boolean {
         val raw = assets.loadBytes(res.resourceName)
         if (raw == null) {
-            writeNotFound(output, keepAlive)
-            return
+            writeNotFound(output)
+            return false
         }
         val cacheCtrl = if (res.isPublic) "public, max-age=3600" else "private, max-age=300"
         val etag = assets.etagFor(res.resourceName, raw)
@@ -116,7 +115,7 @@ internal class WebGuestPublicHandlers(
                 keepAlive = keepAlive,
                 extraHeaders = mapOf("Cache-Control" to cacheCtrl, "ETag" to etag, "Vary" to "Accept-Encoding"),
             )
-            return
+            return keepAlive
         }
         val wantsGzip = res.compressible && headers["accept-encoding"].orEmpty().lowercase(Locale.US).contains("gzip")
         val body = if (wantsGzip) assets.gzipFor(res.resourceName, raw) else raw
@@ -126,17 +125,18 @@ internal class WebGuestPublicHandlers(
         extra["Vary"] = "Accept-Encoding"
         if (wantsGzip) extra["Content-Encoding"] = "gzip"
         WebGuestHttpHelpers.writeResponse(output, HttpStatus.OK, res.contentType, body, keepAlive, extra)
+        return keepAlive
     }
 
     private fun serveFont(
         headers: Map<String, String>,
         output: OutputStream,
         keepAlive: Boolean,
-    ) {
+    ): Boolean {
         val bytes = server.config.fontBytesProvider()
         if (bytes == null || bytes.isEmpty()) {
-            writeNotFound(output, keepAlive)
-            return
+            writeNotFound(output)
+            return false
         }
         val etag = assets.etagFor("bricolage.ttf", bytes)
         if (headers["if-none-match"]?.trim() == etag) {
@@ -148,7 +148,7 @@ internal class WebGuestPublicHandlers(
                 keepAlive = keepAlive,
                 extraHeaders = mapOf("Cache-Control" to "public, max-age=86400", "ETag" to etag),
             )
-            return
+            return keepAlive
         }
         WebGuestHttpHelpers.writeResponse(
             output,
@@ -158,6 +158,7 @@ internal class WebGuestPublicHandlers(
             keepAlive = keepAlive,
             extraHeaders = mapOf("Cache-Control" to "public, max-age=86400", "ETag" to etag),
         )
+        return keepAlive
     }
 
     private fun handleLegacyTokenPath(
@@ -211,7 +212,7 @@ internal class WebGuestPublicHandlers(
         req: ParsedHttpRequest,
         output: OutputStream,
         keepAlive: Boolean,
-    ) {
+    ): Boolean {
         val authResult = authGuard.verifyRequest(clientIp, req.headers, req.query)
         if (!authResult.ok && authResult.statusCode == HttpStatus.TOO_MANY_REQUESTS) {
             WebGuestHttpHelpers.writeResponse(
@@ -219,9 +220,10 @@ internal class WebGuestPublicHandlers(
                 HttpStatus.TOO_MANY_REQUESTS,
                 "text/plain; charset=utf-8",
                 "Too Many Requests\n".toByteArray(StandardCharsets.UTF_8),
+                keepAlive = false,
                 extraHeaders = mapOf("Retry-After" to authResult.retryAfterSec.coerceAtLeast(1L).toString()),
             )
-            return
+            return false
         }
         val authorized = authResult.ok
         val resourceName = if (authorized) "guest.html" else "pin.html"
@@ -232,8 +234,9 @@ internal class WebGuestPublicHandlers(
                 HttpStatus.INTERNAL_ERROR,
                 "text/plain; charset=utf-8",
                 "Missing web asset $resourceName\n".toByteArray(StandardCharsets.UTF_8),
+                keepAlive = false,
             )
-            return
+            return false
         }
         val rawBody = assets.injectAppearance(htmlText, server.currentThemeValue(), server.currentAccentValue())
         val wantsGzip = req.headers["accept-encoding"].orEmpty().lowercase(Locale.US).contains("gzip")
@@ -259,6 +262,7 @@ internal class WebGuestPublicHandlers(
             extraHeaders = extra,
             setCookies = cookies,
         )
+        return keepAlive
     }
 
     private fun handlePostAuth(
@@ -490,13 +494,12 @@ internal class WebGuestPublicHandlers(
     ): Boolean {
         val staticRes = WebGuestAssets.STATIC_ROUTES[req.path]
         if (staticRes != null) {
-            serveStaticAsset(staticRes, req.headers, output, keepAlive)
-            return false
+            return serveStaticAsset(staticRes, req.headers, output, keepAlive)
         }
         return when {
             req.path == "/api/info" -> {
                 WebGuestHttpHelpers.writeJson(output, HttpStatus.OK, buildInfoJson(peerId), keepAlive = keepAlive)
-                false
+                keepAlive
             }
             req.path == "/api/texts" -> {
                 val payload =
@@ -504,15 +507,14 @@ internal class WebGuestPublicHandlers(
                         put("texts", WebGuestHttpHelpers.textsJsonArray(server.visibleTextsFor(peerId)))
                     }
                 WebGuestHttpHelpers.writeJson(output, HttpStatus.OK, payload, keepAlive = keepAlive)
-                false
+                keepAlive
             }
             req.path == "/api/events" -> {
                 server.handleSseStream(socket, clientIp, peerId, output)
-                true
+                false
             }
             req.path == "/api/upload/status" -> {
                 uploadHandlers.handleResumableStatus(peerId, req, output, keepAlive)
-                false
             }
             req.path == "/api/download-zip" -> {
                 fileHandlers.handleDownloadZip(peerId, req, output)
@@ -520,14 +522,15 @@ internal class WebGuestPublicHandlers(
             }
             req.path.startsWith("/api/shared/") && req.path.endsWith("/tree") -> {
                 fileHandlers.handleSharedTree(peerId, req, output, keepAlive)
-                false
+            }
+            req.path.startsWith("/api/preview/") -> {
+                fileHandlers.handlePreview(peerId, req, output, keepAlive)
             }
             req.path.startsWith("/api/download/") || req.path.startsWith("/api/files/") -> {
                 fileHandlers.handleDownload(peerId, req, output, keepAlive)
-                false
             }
             else -> {
-                writeNotFound(output, keepAlive)
+                writeNotFound(output)
                 false
             }
         }
@@ -558,7 +561,7 @@ internal class WebGuestPublicHandlers(
             "/api/upload/init" -> uploadHandlers.handleResumableInit(peerId, req, input, output, keepAlive)
             "/api/upload/chunk" -> uploadHandlers.handleResumableChunk(peerId, req, input, output, keepAlive)
             "/api/upload/finish" -> uploadHandlers.handleResumableFinish(peerId, req, input, output, keepAlive)
-            "/api/upload/cancel" -> uploadHandlers.handleResumableCancel(peerId, req, input, output, keepAlive)
+            "/api/upload/cancel" -> uploadHandlers.handleResumableCancel(peerId, req, input, output)
             else ->
                 WebGuestHttpHelpers.writeJson(
                     output,
@@ -598,16 +601,13 @@ internal class WebGuestPublicHandlers(
         }
     }
 
-    private fun writeNotFound(
-        output: OutputStream,
-        keepAlive: Boolean,
-    ) {
+    private fun writeNotFound(output: OutputStream) {
         WebGuestHttpHelpers.writeResponse(
             output,
             HttpStatus.NOT_FOUND,
             "text/plain",
             "Not Found\n".toByteArray(StandardCharsets.UTF_8),
-            keepAlive = keepAlive,
+            keepAlive = false,
         )
     }
 

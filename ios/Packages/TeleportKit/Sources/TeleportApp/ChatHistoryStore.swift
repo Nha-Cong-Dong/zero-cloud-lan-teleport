@@ -29,6 +29,12 @@ public struct ChatItem: Codable, Equatable, Identifiable, Sendable {
     public var speedBytesPerSec: Double
     public var status: TransferStatus?
     public var savedFilePaths: [String]
+    /// Merkle root đã xác minh cho từng tệp (khóa là đường dẫn hiển thị hoặc chỉ số) để kiểm chứng biên lai thật.
+    public var fileMerkleRoots: [String: String]
+    /// Hàm băm biên nhận kỳ vọng ghi nhận tại thời điểm hoàn tất lượt truyền.
+    public var expectedDigestHex: String?
+    /// Chữ ký ECDSA P-256 (128 hex) của khóa danh tính cục bộ trên payload biên lai.
+    public var receiptSignatureHex: String?
 
     public init(
         id: String = UUID().uuidString,
@@ -42,7 +48,10 @@ public struct ChatItem: Codable, Equatable, Identifiable, Sendable {
         transferredBytes: Int64 = 0,
         speedBytesPerSec: Double = 0,
         status: TransferStatus? = nil,
-        savedFilePaths: [String] = []
+        savedFilePaths: [String] = [],
+        fileMerkleRoots: [String: String] = [:],
+        expectedDigestHex: String? = nil,
+        receiptSignatureHex: String? = nil
     ) {
         self.id = id
         self.deviceId = deviceId
@@ -56,12 +65,35 @@ public struct ChatItem: Codable, Equatable, Identifiable, Sendable {
         self.speedBytesPerSec = speedBytesPerSec
         self.status = status
         self.savedFilePaths = savedFilePaths
+        self.fileMerkleRoots = fileMerkleRoots
+        self.expectedDigestHex = expectedDigestHex
+        self.receiptSignatureHex = receiptSignatureHex
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        deviceId = try c.decode(String.self, forKey: .deviceId)
+        timestamp = try c.decode(TimeInterval.self, forKey: .timestamp)
+        isOutgoing = try c.decode(Bool.self, forKey: .isOutgoing)
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+        transferId = try c.decodeIfPresent(String.self, forKey: .transferId)
+        fileNames = try c.decodeIfPresent([String].self, forKey: .fileNames) ?? []
+        totalBytes = try c.decodeIfPresent(Int64.self, forKey: .totalBytes) ?? 0
+        transferredBytes = try c.decodeIfPresent(Int64.self, forKey: .transferredBytes) ?? 0
+        speedBytesPerSec = try c.decodeIfPresent(Double.self, forKey: .speedBytesPerSec) ?? 0
+        status = try c.decodeIfPresent(TransferStatus.self, forKey: .status)
+        savedFilePaths = try c.decodeIfPresent([String].self, forKey: .savedFilePaths) ?? []
+        fileMerkleRoots = try c.decodeIfPresent([String: String].self, forKey: .fileMerkleRoots) ?? [:]
+        expectedDigestHex = try c.decodeIfPresent(String.self, forKey: .expectedDigestHex)
+        receiptSignatureHex = try c.decodeIfPresent(String.self, forKey: .receiptSignatureHex)
     }
 }
 
 public actor ChatHistoryStore {
     private let fileURL: URL
     private var itemsByDevice: [String: [ChatItem]] = [:]
+    private var dirty: Bool = false
 
     public init(fileURL: URL) {
         self.fileURL = fileURL
@@ -85,9 +117,11 @@ public actor ChatHistoryStore {
         persist()
     }
 
+    /// Cập nhật mục truyền tệp; đặt `persist = false` cho các nhịp cập nhật tiến độ liên tục để tiết lưu ghi đĩa.
     public func updateTransfer(
         deviceId: String,
         transferId: String,
+        persist shouldPersist: Bool = true,
         mutate: (inout ChatItem) -> Void
     ) {
         guard var list = itemsByDevice[deviceId],
@@ -96,6 +130,15 @@ public actor ChatHistoryStore {
         }
         mutate(&list[idx])
         itemsByDevice[deviceId] = list
+        if shouldPersist {
+            persist()
+        } else {
+            dirty = true
+        }
+    }
+
+    public func flush() {
+        guard dirty else { return }
         persist()
     }
 
@@ -117,6 +160,7 @@ public actor ChatHistoryStore {
     }
 
     private func persist() {
+        dirty = false
         try? FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true

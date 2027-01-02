@@ -222,8 +222,12 @@ _cached_buckets: list[int] = []  # thứ tự LRU theo bucket âm lượng
 _cache_lock = threading.Lock()
 _linux_player: str | bool | None = False  # False = chưa dò
 _temp_dir: Path | None = None
+_atexit_registered: bool = False
+_temp_writers: int = 0
 _active_procs: list[subprocess.Popen[bytes]] = []
 _proc_lock = threading.Lock()
+_proc_cond = threading.Condition(_proc_lock)
+_dll_lock = threading.Lock()
 _win_sem = threading.Semaphore(_MAX_CONCURRENT_WIN)
 _win_quns_fn: Any = False  # False = chưa nạp
 
@@ -400,18 +404,21 @@ def _query_windows_dnd_state() -> int:
     if sys.platform != "win32":
         return 0
     if _win_quns_fn is False:
-        try:
-            shell32 = ctypes.WinDLL("shell32")
-            fn = shell32.SHQueryUserNotificationState
-            fn.argtypes = [ctypes.POINTER(ctypes.c_int)]
-            fn.restype = ctypes.c_long
-            _win_quns_fn = fn
-        except Exception:
-            _win_quns_fn = None
-    if _win_quns_fn is None:
+        with _dll_lock:
+            if _win_quns_fn is False:
+                try:
+                    shell32 = ctypes.WinDLL("shell32")
+                    fn = shell32.SHQueryUserNotificationState
+                    fn.argtypes = [ctypes.POINTER(ctypes.c_int)]
+                    fn.restype = ctypes.c_long
+                    _win_quns_fn = fn
+                except Exception:
+                    _win_quns_fn = None
+    quns_fn = _win_quns_fn
+    if quns_fn is None:
         return 0
     state = ctypes.c_int(0)
-    hr = int(_win_quns_fn(ctypes.byref(state)))
+    hr = int(quns_fn(ctypes.byref(state)))
     return state.value if hr >= 0 else 0
 
 
@@ -484,56 +491,61 @@ if sys.platform == "win32":
 
     def _get_win_audio_dlls() -> tuple[Any, Any]:
         global _winmm_dll, _kernel32_dll
-        if _winmm_dll is None:
-            winmm = ctypes.WinDLL("winmm")
-            winmm.waveOutOpen.argtypes = [
-                ctypes.POINTER(ctypes.c_void_p),
-                ctypes.c_uint32,
-                ctypes.POINTER(_WAVEFORMATEX),
-                ctypes.c_size_t,
-                ctypes.c_size_t,
-                ctypes.c_uint32,
-            ]
-            winmm.waveOutOpen.restype = ctypes.c_uint32
-            winmm.waveOutPrepareHeader.argtypes = [
-                ctypes.c_void_p,
-                ctypes.POINTER(_WAVEHDR),
-                ctypes.c_uint32,
-            ]
-            winmm.waveOutPrepareHeader.restype = ctypes.c_uint32
-            winmm.waveOutWrite.argtypes = [
-                ctypes.c_void_p,
-                ctypes.POINTER(_WAVEHDR),
-                ctypes.c_uint32,
-            ]
-            winmm.waveOutWrite.restype = ctypes.c_uint32
-            winmm.waveOutUnprepareHeader.argtypes = [
-                ctypes.c_void_p,
-                ctypes.POINTER(_WAVEHDR),
-                ctypes.c_uint32,
-            ]
-            winmm.waveOutUnprepareHeader.restype = ctypes.c_uint32
-            winmm.waveOutReset.argtypes = [ctypes.c_void_p]
-            winmm.waveOutReset.restype = ctypes.c_uint32
-            winmm.waveOutClose.argtypes = [ctypes.c_void_p]
-            winmm.waveOutClose.restype = ctypes.c_uint32
+        winmm = _winmm_dll
+        kernel32 = _kernel32_dll
+        if winmm is not None and kernel32 is not None:
+            return winmm, kernel32
+        with _dll_lock:
+            if _winmm_dll is None or _kernel32_dll is None:
+                loaded_winmm = ctypes.WinDLL("winmm")
+                loaded_winmm.waveOutOpen.argtypes = [
+                    ctypes.POINTER(ctypes.c_void_p),
+                    ctypes.c_uint32,
+                    ctypes.POINTER(_WAVEFORMATEX),
+                    ctypes.c_size_t,
+                    ctypes.c_size_t,
+                    ctypes.c_uint32,
+                ]
+                loaded_winmm.waveOutOpen.restype = ctypes.c_uint32
+                loaded_winmm.waveOutPrepareHeader.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.POINTER(_WAVEHDR),
+                    ctypes.c_uint32,
+                ]
+                loaded_winmm.waveOutPrepareHeader.restype = ctypes.c_uint32
+                loaded_winmm.waveOutWrite.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.POINTER(_WAVEHDR),
+                    ctypes.c_uint32,
+                ]
+                loaded_winmm.waveOutWrite.restype = ctypes.c_uint32
+                loaded_winmm.waveOutUnprepareHeader.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.POINTER(_WAVEHDR),
+                    ctypes.c_uint32,
+                ]
+                loaded_winmm.waveOutUnprepareHeader.restype = ctypes.c_uint32
+                loaded_winmm.waveOutReset.argtypes = [ctypes.c_void_p]
+                loaded_winmm.waveOutReset.restype = ctypes.c_uint32
+                loaded_winmm.waveOutClose.argtypes = [ctypes.c_void_p]
+                loaded_winmm.waveOutClose.restype = ctypes.c_uint32
 
-            kernel32 = ctypes.WinDLL("kernel32")
-            kernel32.CreateEventW.argtypes = [
-                ctypes.c_void_p,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_wchar_p,
-            ]
-            kernel32.CreateEventW.restype = ctypes.c_void_p
-            kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-            kernel32.WaitForSingleObject.restype = ctypes.c_uint32
-            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-            kernel32.CloseHandle.restype = ctypes.c_int
+                loaded_kernel32 = ctypes.WinDLL("kernel32")
+                loaded_kernel32.CreateEventW.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_wchar_p,
+                ]
+                loaded_kernel32.CreateEventW.restype = ctypes.c_void_p
+                loaded_kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+                loaded_kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+                loaded_kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+                loaded_kernel32.CloseHandle.restype = ctypes.c_int
 
-            _winmm_dll = winmm
-            _kernel32_dll = kernel32
-        return _winmm_dll, _kernel32_dll
+                _kernel32_dll = loaded_kernel32
+                _winmm_dll = loaded_winmm
+            return _winmm_dll, _kernel32_dll
 
     def _play_windows_worker(wav_bytes: bytes) -> None:
         """Chạy trong daemon thread: phát PCM bằng `waveOut` (đa kênh) hoặc dự phòng `winsound`."""
@@ -629,15 +641,39 @@ if sys.platform == "win32":
 
 def _cleanup_temp_dir() -> None:
     global _temp_dir, _shutting_down
-    _shutting_down = True
-    with _proc_lock:
+    with _proc_cond:
+        _shutting_down = True
+        deadline_w = time.monotonic() + 0.5
+        while _temp_writers > 0:
+            rem_w = deadline_w - time.monotonic()
+            if rem_w <= 0:
+                break
+            _proc_cond.wait(timeout=rem_w)
         procs = list(_active_procs)
         _active_procs.clear()
     for proc in procs:
         with contextlib.suppress(Exception):
             if proc.poll() is None:
                 proc.terminate()
-    d, _temp_dir = _temp_dir, None
+    deadline = time.monotonic() + 0.5
+    still_running = False
+    for proc in procs:
+        with contextlib.suppress(Exception):
+            if proc.poll() is None:
+                rem = max(0.01, deadline - time.monotonic())
+                try:
+                    proc.wait(timeout=rem)
+                except subprocess.TimeoutExpired:
+                    with contextlib.suppress(Exception):
+                        proc.kill()
+                    with contextlib.suppress(Exception):
+                        proc.wait(timeout=0.1)
+                if proc.poll() is None:
+                    still_running = True
+    with _proc_lock:
+        if still_running or _temp_writers > 0 or _active_procs:
+            return
+        d, _temp_dir = _temp_dir, None
     if d is not None:
         with contextlib.suppress(OSError):
             shutil.rmtree(d, ignore_errors=True)
@@ -649,24 +685,30 @@ def shutdown() -> None:
 
 
 def _session_temp_dir() -> Path:
-    global _temp_dir
-    if _temp_dir is None:
-        _temp_dir = Path(tempfile.mkdtemp(prefix="teleport-sfx-"))
-        atexit.register(_cleanup_temp_dir)
-    return _temp_dir
+    global _temp_dir, _atexit_registered
+    with _proc_lock:
+        if _temp_dir is None:
+            _temp_dir = Path(tempfile.mkdtemp(prefix="teleport-sfx-"))
+            if not _atexit_registered:
+                atexit.register(_cleanup_temp_dir)
+                _atexit_registered = True
+        return _temp_dir
 
 
 def _find_linux_player() -> str | None:
     global _linux_player
     if _linux_player is False:
-        found: str | None = None
-        for cmd in ("pw-play", "paplay", "aplay"):
-            path = shutil.which(cmd)
-            if path is not None:
-                found = path
-                break
-        _linux_player = found
-    return _linux_player if isinstance(_linux_player, str) else None
+        with _dll_lock:
+            if _linux_player is False:
+                found: str | None = None
+                for cmd in ("pw-play", "paplay", "aplay"):
+                    path = shutil.which(cmd)
+                    if path is not None:
+                        found = path
+                        break
+                _linux_player = found
+    player = _linux_player
+    return player if isinstance(player, str) else None
 
 
 def _write_temp_wav(cue: SoundCue, bucket: int, wav_bytes: bytes) -> Path:
@@ -675,10 +717,15 @@ def _write_temp_wav(cue: SoundCue, bucket: int, wav_bytes: bytes) -> Path:
     wav_path = temp_dir / f"{cue.value}_v{bucket}.wav"
     if not wav_path.exists():
         tmp = temp_dir / f".{cue.value}_v{bucket}.{threading.get_ident()}.tmp"
-        tmp.write_bytes(wav_bytes)
-        with contextlib.suppress(OSError):
-            tmp.chmod(0o600)
-        os.replace(tmp, wav_path)
+        try:
+            tmp.write_bytes(wav_bytes)
+            with contextlib.suppress(OSError):
+                tmp.chmod(0o600)
+            os.replace(tmp, wav_path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
+            raise
     return wav_path
 
 
@@ -690,6 +737,7 @@ def _reap_proc(proc: subprocess.Popen[bytes]) -> None:
 
 
 def _default_play_backend(cue: SoundCue, wav_bytes: bytes, bucket: int = DEFAULT_VOLUME) -> None:
+    global _temp_writers
     if _shutting_down:
         return
     if sys.platform == "win32":
@@ -712,22 +760,36 @@ def _default_play_backend(cue: SoundCue, wav_bytes: bytes, bucket: int = DEFAULT
         cmd = _find_linux_player() or ""
     if not cmd:
         return
-    wav_path = _write_temp_wav(cue, bucket, wav_bytes)
     with _proc_lock:
-        alive = [p for p in _active_procs if p.poll() is None]
-        while len(alive) >= _MAX_CONCURRENT_POSIX:
-            oldest = alive.pop(0)
-            with contextlib.suppress(Exception):
-                oldest.terminate()
-        proc = subprocess.Popen(
-            [cmd, str(wav_path)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-        alive.append(proc)
-        _active_procs[:] = alive
-    threading.Thread(target=_reap_proc, args=(proc,), name="teleport-sound-reap", daemon=True).start()
+        if _shutting_down:
+            return
+        _temp_writers += 1
+    proc: subprocess.Popen[bytes] | None = None
+    try:
+        wav_path = _write_temp_wav(cue, bucket, wav_bytes)
+        with _proc_lock:
+            if _shutting_down:
+                return
+            alive = [p for p in _active_procs if p.poll() is None]
+            while len(alive) >= _MAX_CONCURRENT_POSIX:
+                oldest = alive.pop(0)
+                with contextlib.suppress(Exception):
+                    oldest.terminate()
+            proc = subprocess.Popen(
+                [cmd, str(wav_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            alive.append(proc)
+            _active_procs[:] = alive
+    finally:
+        with _proc_cond:
+            _temp_writers -= 1
+            if _temp_writers == 0:
+                _proc_cond.notify_all()
+    if proc is not None:
+        threading.Thread(target=_reap_proc, args=(proc,), name="teleport-sound-reap", daemon=True).start()
 
 
 _play_backend: Callable[..., Any] = _default_play_backend

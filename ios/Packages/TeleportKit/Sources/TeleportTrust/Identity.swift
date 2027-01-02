@@ -42,6 +42,11 @@ public struct DeviceIdentity: Sendable {
     public let certificatePEM: String
     public let fingerprint: String
 
+    /// Khóa công khai ECDSA P-256 dạng không nén (`04 || x || y`, 65 byte) để xác thực chữ ký biên lai.
+    public var publicKeyUncompressed: Data {
+        privateKey.publicKey.x963Representation
+    }
+
     public var shortPin: String {
         let prefix = fingerprint.prefix(16).uppercased()
         var groups: [String] = []

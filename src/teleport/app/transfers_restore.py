@@ -418,6 +418,7 @@ def _restore_apply(
                 leaves=handle.leaves,  # trao quyền sở hữu cho engine
                 part_blocks=handle.part_blocks,
                 age=max(0.0, wall - handle.last_activity),
+                selected_indices=record.selected_indices,
             )
         )
         # Hàng đĩa có trước khi thực thi hành động: `RemoveTemp` / `SuspendTemp` của lượt áp
@@ -427,7 +428,9 @@ def _restore_apply(
             self._recv_groups[pair] = (sender, record.offer.swarm.group_id)
             lane.swarm_origin = sender
             lane.swarm_group = record.offer.swarm.group_id
-        if self._create_subfolder and os.environ.get("TELEPORT_DISABLE_SUBFOLDER") != "1":
+        if record.subfolder:
+            lane.subfolder = record.subfolder
+        elif self._create_subfolder and os.environ.get("TELEPORT_DISABLE_SUBFOLDER") != "1":
             dev = self._store.get(sender)
             dname = dev.name if dev and dev.name else None
             ts = datetime.datetime.fromtimestamp(handle.last_activity)

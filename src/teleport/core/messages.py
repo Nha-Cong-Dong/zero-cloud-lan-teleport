@@ -25,6 +25,7 @@ hay thông điệp lỗi (mvp N9).
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import unicodedata
@@ -799,26 +800,50 @@ def _validate_index_list(value: object, field_name: str) -> tuple[int, ...]:
     return tuple(cleaned)
 
 
+_MAX_ACCEPT_BITFIELD_BYTES = -(-MAX_OFFER_FILES // 8)
+_MAX_ACCEPT_BITFIELD_B64 = ((_MAX_ACCEPT_BITFIELD_BYTES + 2) // 3) * 4
+
+
+def _validate_accept_bitfield(value: object) -> str:
+    if not isinstance(value, str) or not value or len(value) > _MAX_ACCEPT_BITFIELD_B64:
+        raise MessageError("file_bitfield không hợp lệ hoặc vượt quá giới hạn")
+    if not value.isascii():
+        raise MessageError("file_bitfield phải là chuỗi base64 ASCII")
+    try:
+        raw = base64.b64decode(value.encode("ascii"), validate=True)
+    except Exception:
+        raise MessageError("file_bitfield không phải base64 hợp lệ") from None
+    if not raw or len(raw) > _MAX_ACCEPT_BITFIELD_BYTES:
+        raise MessageError("file_bitfield có kích thước không hợp lệ")
+    if base64.b64encode(raw).decode("ascii") != value:
+        raise MessageError("file_bitfield phải là base64 chuẩn không khoảng trắng")
+    return str.__str__(value)
+
+
 @dataclass(frozen=True, slots=True)
 class Accept:
-    """Bên nhận nhận toàn bộ file trong `offer` (hoặc tập con qua `file_indices` / `excluded_indices`)."""
+    """Bên nhận nhận toàn bộ file (hoặc tập con qua `file_indices`/`excluded_indices`/`file_bitfield`)."""
 
     TYPE: ClassVar[str] = "accept"
 
     transfer_id: str
     file_indices: tuple[int, ...] | None = None
     excluded_indices: tuple[int, ...] | None = None
+    file_bitfield: str | None = None
 
     def __post_init__(self) -> None:
         _validate_transfer_id(self.transfer_id)
-        if self.file_indices is not None and self.excluded_indices is not None:
-            raise MessageError("không được gửi đồng thời file_indices và excluded_indices")
+        present = sum(x is not None for x in (self.file_indices, self.excluded_indices, self.file_bitfield))
+        if present > 1:
+            raise MessageError("chỉ được gửi tối đa một trong file_indices, excluded_indices, file_bitfield")
         if self.file_indices is not None:
             object.__setattr__(self, "file_indices", _validate_index_list(self.file_indices, "file_indices"))
         if self.excluded_indices is not None:
             object.__setattr__(
                 self, "excluded_indices", _validate_index_list(self.excluded_indices, "excluded_indices")
             )
+        if self.file_bitfield is not None:
+            object.__setattr__(self, "file_bitfield", _validate_accept_bitfield(self.file_bitfield))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1851,11 +1876,16 @@ def split_offer_for_wire(
     return (header, *chunks)
 
 
+OFFER_ASSEMBLER_TTL = 60.0  # giây tối đa cho một offer chia mảnh chưa đủ mảnh
+
+
 @dataclass(slots=True)
 class _PendingChunkedOffer:
     header: Offer
     expected_files: int
     expected_chunks: int
+    started_at: float = 0.0
+    last_chunk_at: float = 0.0
     next_chunk: int = 0
     files: list[FileEntry] = field(default_factory=list)
 
@@ -1863,29 +1893,61 @@ class _PendingChunkedOffer:
 class OfferAssembler:
     """Lắp ráp `Offer` chia mảnh trên một kết nối điều khiển (sans-IO)."""
 
-    def __init__(self, *, max_pending: int = MAX_PENDING_CHUNKED_OFFERS) -> None:
+    def __init__(
+        self,
+        *,
+        max_pending: int = MAX_PENDING_CHUNKED_OFFERS,
+        max_total_files: int = MAX_OFFER_FILES,
+        ttl: float = OFFER_ASSEMBLER_TTL,
+    ) -> None:
         self._max_pending = max(1, int(max_pending))
+        self._max_total_files = max(1, int(max_total_files))
+        self._ttl = max(1.0, float(ttl))
         self._pending: dict[str, _PendingChunkedOffer] = {}
+        self._buffered_files: int = 0
 
     def clear(self) -> None:
         self._pending.clear()
+        self._buffered_files = 0
 
-    def feed(self, msg: Offer | OfferChunk) -> Offer | None:
+    def discard(self, transfer_id: str) -> None:
+        """Gỡ bỏ phiên lắp ráp dở cho `transfer_id` (ví dụ khi nhận `Cancel`)."""
+        removed = self._pending.pop(transfer_id, None)
+        if removed is not None:
+            self._buffered_files = max(0, self._buffered_files - len(removed.files))
+
+    def prune(self, now: float) -> int:
+        """Xóa mọi offer chia mảnh treo quá `ttl` giây; trả số phiên đã dọn."""
+        expired = [tid for tid, st in self._pending.items() if now - st.last_chunk_at >= self._ttl]
+        for tid in expired:
+            self.discard(tid)
+        return len(expired)
+
+    def feed(self, msg: Offer | OfferChunk, *, now: float | None = None) -> Offer | None:
         """Nhận `Offer` hoặc `OfferChunk`; trả `Offer` hoàn chỉnh khi đủ mảnh, ngược lại `None`."""
+        if now is not None:
+            self.prune(now)
+        ts = 0.0 if now is None else float(now)
         if isinstance(msg, Offer):
             if msg.manifest_chunks is None:
                 return msg
             assert msg.total_files is not None
             tid = msg.transfer_id
             if tid in self._pending:
-                self._pending.pop(tid, None)
+                self.discard(tid)
                 raise MessageError(f"trùng offer chia mảnh cho {tid}")
             if len(self._pending) >= self._max_pending:
                 raise MessageError("quá nhiều offer chia mảnh đang chờ lắp ráp")
+            # Kiểm tra ngân sách số file chờ tối đa toàn kết nối (chặn OOM từ nhiều phiên dở).
+            reserved = sum(st.expected_files for st in self._pending.values())
+            if reserved + msg.total_files > self._max_total_files:
+                raise MessageError("tổng số file chờ lắp ráp offer vượt quá giới hạn bộ nhớ")
             self._pending[tid] = _PendingChunkedOffer(
                 header=msg,
                 expected_files=msg.total_files,
                 expected_chunks=msg.manifest_chunks,
+                started_at=ts,
+                last_chunk_at=ts,
             )
             return None
 
@@ -1894,16 +1956,21 @@ class OfferAssembler:
         if state is None:
             raise MessageError(f"nhận offer_chunk cho lượt không tồn tại: {tid}")
         if msg.chunk_index != state.next_chunk:
-            self._pending.pop(tid, None)
+            self.discard(tid)
             raise MessageError(f"thứ tự offer_chunk sai: mong đợi {state.next_chunk}, nhận {msg.chunk_index}")
         if len(state.files) + len(msg.files) > state.expected_files:
-            self._pending.pop(tid, None)
+            self.discard(tid)
             raise MessageError("tổng số file trong offer_chunk vượt quá total_files")
+        if self._buffered_files + len(msg.files) > self._max_total_files:
+            self.discard(tid)
+            raise MessageError("bộ đệm lắp ráp offer vượt quá giới hạn")
         state.files.extend(msg.files)
+        self._buffered_files += len(msg.files)
+        state.last_chunk_at = ts
         state.next_chunk += 1
         if state.next_chunk < state.expected_chunks:
             return None
-        self._pending.pop(tid, None)
+        self.discard(tid)
         if len(state.files) != state.expected_files:
             raise MessageError(
                 f"số file lắp ráp ({len(state.files)}) không khớp total_files ({state.expected_files})"

@@ -101,6 +101,9 @@ def compress_block(
     return None
 
 
+_MAX_WINDOW_LOG = 20  # 1 MiB (= BLOCK_SIZE); chặn cửa sổ giải nén quá cỡ (libzstd windowLog)
+
+
 def decompress_block(data: bytes | bytearray | memoryview, expected_len: int) -> bytes:
     """Giải nén một khối zstd an toàn với trần `expected_len` (≤ `BLOCK_SIZE`).
 
@@ -111,8 +114,14 @@ def decompress_block(data: bytes | bytearray | memoryview, expected_len: int) ->
     if type(expected_len) is not int or not 1 <= expected_len <= BLOCK_SIZE:
         raise BlockError(f"kích thước giải nén kỳ vọng không hợp lệ: {expected_len}")
     try:
-        # Dùng ZstdDecompressor với max_length để chặn tuyệt đối decompression bomb.
-        decompressor = _ZSTD.ZstdDecompressor()
+        # Dùng ZstdDecompressor với max_length và window_log_max để chặn decompression bomb.
+        decompressor_param = getattr(_ZSTD, "DecompressionParameter", None)
+        if decompressor_param is not None and hasattr(decompressor_param, "window_log_max"):
+            decompressor = _ZSTD.ZstdDecompressor(
+                options={decompressor_param.window_log_max: _MAX_WINDOW_LOG}
+            )
+        else:
+            decompressor = _ZSTD.ZstdDecompressor()
         plain: bytes = decompressor.decompress(data, max_length=expected_len + 1)
     except Exception as e:
         raise BlockError("dữ liệu khối nén zstd hỏng") from e

@@ -23,6 +23,7 @@ import json
 import logging
 import mimetypes
 import secrets
+import shutil
 import time
 import urllib.parse
 from pathlib import Path
@@ -244,6 +245,9 @@ class WebGuestHttpServer:
         self._uploads: list[dict[str, Any]] = []
         self._upload_seq: int = 0
         self._consumed: bool = False
+        self._one_shot_in_progress: bool = False
+        self._one_shot_resumable_id: str | None = None
+        self._inflight_upload_bytes: int = 0
         self._server: asyncio.Server | None = None
         self._port: int = 0
         self._last_activity = time.monotonic()
@@ -254,6 +258,7 @@ class WebGuestHttpServer:
         self._active_transfers: int = 0
         self._watchdog_task: asyncio.Task[None] | None = None
         self._one_shot_task: asyncio.Task[None] | None = None
+        self._bg_tasks: set[asyncio.Task[None]] = set()
         self._active_connections: set[asyncio.StreamWriter] = set()
         self._sse_writers: set[asyncio.StreamWriter] = set()
         self._keep_alive_writers: set[asyncio.StreamWriter] = set()
@@ -340,6 +345,9 @@ class WebGuestHttpServer:
         uid = upload_id.strip()
         if not uid:
             return False
+        if len(self._active_upload_cancels) >= 1024:
+            self._active_upload_cancels.clear()
+        self._active_upload_cancels.add(uid)
         matched = False
         fut = self._pending_uploads.get(uid)
         if fut is not None and not fut.done():
@@ -348,14 +356,79 @@ class WebGuestHttpServer:
         sess = self._resumable_uploads.pop(uid, None)
         if sess is not None:
             matched = True
-            with contextlib.suppress(OSError):
-                if sess.temp_path.exists():
-                    sess.temp_path.unlink()
+            sess.cancelled = True
+            if self._one_shot_resumable_id == uid:
+                self._one_shot_resumable_id = None
+                self._release_one_shot_claim()
+            if not sess.lock.locked():
+                with contextlib.suppress(OSError):
+                    if sess.temp_path.exists():
+                        sess.temp_path.unlink()
+            else:
+                with contextlib.suppress(RuntimeError):
+                    t = asyncio.create_task(self._cleanup_cancelled_session(sess))
+                    self._bg_tasks.add(t)
+                    t.add_done_callback(self._bg_tasks.discard)
             if self.on_peer_upload_aborted:
                 with contextlib.suppress(Exception):
                     self.on_peer_upload_aborted(sess.peer_id, sess.display_name, "cancelled")
-        self._active_upload_cancels.add(uid)
         return matched
+
+    async def _cleanup_cancelled_session(self, sess: ResumableUploadSession) -> None:
+        """Chờ luồng ghi mảnh đóng tay cầm tệp rồi xóa tệp tạm `.part` an toàn trên Windows."""
+        async with sess.lock:
+            with contextlib.suppress(OSError):
+                if sess.temp_path.exists():
+                    sess.temp_path.unlink()
+
+    def _remaining_resumable_bytes(self) -> int:
+        return sum(
+            max(0, s.total_size - s.received_bytes)
+            for s in self._resumable_uploads.values()
+            if not s.cancelled
+        )
+
+    def _try_reserve_upload_space(self, target_dir: Path, needed_bytes: int) -> bool:
+        """Kiểm tra và giữ chỗ dung lượng đĩa nguyên tử (chống TOCTOU giữa nhiều upload song song)."""
+        if needed_bytes <= 0:
+            return True
+        try:
+            free_bytes = shutil.disk_usage(target_dir).free
+        except OSError:
+            return True
+        committed = self._inflight_upload_bytes + self._remaining_resumable_bytes()
+        if free_bytes - committed < needed_bytes:
+            return False
+        self._inflight_upload_bytes += needed_bytes
+        return True
+
+    def _release_upload_space(self, amount: int) -> None:
+        if amount > 0:
+            self._inflight_upload_bytes = max(0, self._inflight_upload_bytes - amount)
+
+    def _text_owner_peer_id(self, headers: dict[str, str], peer_id: str, client_ip: str) -> str:
+        """Chuẩn hóa định danh chủ sở hữu khác `None` cho tin nhắn văn bản của khách."""
+        cookie_pid = self._cookie_peer_id(headers)
+        if cookie_pid is not None:
+            return cookie_pid
+        if self.scope is GuestScope.DROP_ONLY:
+            return peer_id
+        digest = hashlib.sha256(f"{self.session_id}:{client_ip}".encode()).hexdigest()[:16]
+        return f"anon-{digest}"
+
+    def _try_claim_one_shot(self) -> bool:
+        """Giữ chỗ nguyên tử (đồng bộ, không `await`) trước khi bắt đầu tải/upload/preview 1 lượt."""
+        if not self.one_shot:
+            return True
+        if self._consumed or self._one_shot_in_progress:
+            return False
+        self._one_shot_in_progress = True
+        return True
+
+    def _release_one_shot_claim(self) -> None:
+        """Nhả giữ chỗ 1 lượt nếu yêu cầu thất bại sớm trước khi gửi/lưu dữ liệu gốc."""
+        if not self._consumed:
+            self._one_shot_in_progress = False
 
     def set_auto_accept(self, enabled: bool) -> None:
         """Bật hoặc tắt chế độ tự động nhận file từ trình duyệt."""
@@ -640,20 +713,17 @@ class WebGuestHttpServer:
         return item
 
     def _delete_text(self, text_id: str, *, peer_id: str | None) -> tuple[int, str | None]:
-        """Xóa một tin nhắn văn bản nếu thuộc luồng của `peer_id`. Trả về `(status_code, error)`."""
+        """Xóa tin nhắn văn bản nếu thuộc sở hữu của `peer_id`. Trả về `(status_code, error)`."""
         idx = next((i for i, m in enumerate(self._texts) if m.get("id") == text_id), -1)
         if idx < 0:
             return 404, "Không tìm thấy tin nhắn"
         item = self._texts[idx]
         owner = item.get("peer_id")
-        if owner is not None and owner != peer_id:
+        if item.get("sender") == "host" or owner is None or not peer_id or owner != peer_id:
             return 403, "Không có quyền xóa tin nhắn này"
         del self._texts[idx]
         self._last_activity = time.monotonic()
-        if owner is not None:
-            self._hub.send_to_peer(owner, "text_deleted", {"id": text_id})
-        else:
-            self._broadcast_event("text_deleted", {"id": text_id})
+        self._hub.send_to_peer(owner, "text_deleted", {"id": text_id})
         return 200, None
 
     def _append_text(self, sender: str, text: str, *, peer_id: str | None = None) -> dict[str, Any]:
@@ -679,6 +749,8 @@ class WebGuestHttpServer:
         if not self.one_shot or self._consumed:
             return
         self._consumed = True
+        self._one_shot_in_progress = False
+        self._one_shot_resumable_id = None
         self._broadcast_event("session_expired", {"reason": "one_shot"})
         if self.on_session_timeout:
             try:
@@ -737,6 +809,7 @@ class WebGuestHttpServer:
         self._active_connections.clear()
         self._sse_writers.clear()
         self._chunk_cache.clear()
+        self._active_upload_cancels.clear()
         self._cleanup_resumable_uploads(expired_only=False)
         self._hub.cleanup_all()
         self._notify_clients_changed()
@@ -760,6 +833,9 @@ class WebGuestHttpServer:
             if sess.lock.locked():
                 continue
             self._resumable_uploads.pop(uid, None)
+            if self._one_shot_resumable_id == uid:
+                self._one_shot_resumable_id = None
+                self._release_one_shot_claim()
             with contextlib.suppress(OSError):
                 if sess.temp_path.exists():
                     sess.temp_path.unlink()
@@ -772,6 +848,7 @@ class WebGuestHttpServer:
                 step = min(5.0, max(0.05, self.inactivity_timeout / 2.0))
             await asyncio.sleep(step)
             self._cleanup_resumable_uploads(expired_only=True)
+            self._hub._prune_expired_buffers()
             if self.inactivity_timeout <= 0:
                 continue
             if self._active_transfers > 0:
@@ -915,6 +992,7 @@ class WebGuestHttpServer:
                         headers: dict[str, str] = {}
                         header_count = 0
                         header_bytes = len(req_line_bytes)
+                        conflicting_cl = False
                         if header_bytes > _MAX_HTTP_HEADER_BYTES:
                             await self._send_response(
                                 writer, 431, "text/plain", b"Request Header Too Large\n"
@@ -932,7 +1010,20 @@ class WebGuestHttpServer:
                             line = line_bytes.decode("latin1", errors="replace").strip()
                             if ":" in line:
                                 k, v = line.split(":", 1)
-                                headers[k.strip().lower()] = v.strip()
+                                kl = k.strip().lower()
+                                vl = v.strip()
+                                if kl == "content-length" and kl in headers and headers[kl] != vl:
+                                    conflicting_cl = True
+                                headers[kl] = vl
+                        if conflicting_cl or ("transfer-encoding" in headers and "content-length" in headers):
+                            await self._send_response(
+                                writer,
+                                400,
+                                "text/plain",
+                                b"Bad Request\n",
+                                extra_headers={"Connection": "close"},
+                            )
+                            break
                 except TimeoutError:
                     break
 
@@ -942,13 +1033,18 @@ class WebGuestHttpServer:
                 wants_keep_alive = (http_ver == "HTTP/1.1" and "close" not in conn_hdr) or (
                     http_ver == "HTTP/1.0" and "keep-alive" in conn_hdr
                 )
+                has_te = "transfer-encoding" in headers
+                raw_cl_hdr = headers.get("content-length", "").strip()
+                has_nonzero_cl = bool(raw_cl_hdr) and raw_cl_hdr != "0"
                 allow_keep_alive = (
                     wants_keep_alive
+                    and not has_te
                     and req_idx + 1 < KEEP_ALIVE_MAX_REQUESTS
                     and not self.one_shot
                     and (
                         (
                             method == "GET"
+                            and not has_nonzero_cl
                             and (
                                 path in _PUBLIC_STATIC
                                 or path
@@ -1121,7 +1217,7 @@ class WebGuestHttpServer:
                 elif method == "POST":
                     await self._handle_post(client_ip, peer_id, path, query, headers, reader, writer)
                 elif method == "DELETE":
-                    await self._handle_delete(peer_id, path, headers, writer)
+                    await self._handle_delete(client_ip, peer_id, path, headers, writer)
                 elif method == "OPTIONS":
                     await self._send_response(
                         writer,

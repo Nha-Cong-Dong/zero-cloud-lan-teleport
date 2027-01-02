@@ -296,7 +296,7 @@ def _trigger_usb_hints(self: Node, new_usb_ips: tuple[str, ...]) -> None:
         conn_id = connected.get(device.device_id)
         if conn_id is not None:
             conn = self._conns.get(conn_id)
-            peer_ip = getattr(conn, "peer_address", None)
+            peer_ip = conn.peer.address if conn is not None else None
             if isinstance(peer_ip, str) and any(_same_ipv4_subnet24(peer_ip, u) for u in new_usb_ips):
                 continue  # Đã đi qua chính cáp USB này
         port = device.last_address[1] if device.last_address is not None else DEFAULT_PORT

@@ -52,17 +52,16 @@ modules:
         p = Path('/app/share/icons/hicolor/scalable/apps/io.github.nhacongdong.teleport.svg');
         p.parent.mkdir(parents=True, exist_ok=True);
         p.write_bytes(logo.SVG)"
-      - install -Dm644 LICENSE /app/share/licenses/io.github.nhacongdong.teleport/LICENSE
       - >-
-        /app/venv/bin/python -c
-        "import importlib.metadata as md, pathlib;
-        out = pathlib.Path('/app/share/licenses/io.github.nhacongdong.teleport');
-        pkgs = ['cryptography', 'zeroconf', 'ifaddr', 'PySide6-Essentials', 'shiboken6'];
-        lines = ['ZCL Teleport — Thông báo giấy phép bên thứ ba (Linux Flatpak)\n',
-                 'Phát hành theo GPL-3.0-or-later.\n'];
-        [lines.append(f'\n=== {d.metadata[\"Name\"]} {d.version} ({d.metadata.get(\"License-Expression\") or d.metadata.get(\"License\") or \"\"}) ===\n')
-         for n in pkgs for d in [md.distribution(n)]];
-        (out / 'THIRD-PARTY-NOTICES.txt').write_text(''.join(lines), encoding='utf-8')"
+        /app/venv/bin/python packaging/pyinstaller/third_party.py
+        write-unix-licenses /app/share/licenses/io.github.nhacongdong.teleport
+        --repo .
+        --platform "Linux Flatpak"
+        --no-pyinstaller
+      - test -f /app/share/licenses/io.github.nhacongdong.teleport/LICENSE
+      - test -f /app/share/licenses/io.github.nhacongdong.teleport/THIRD-PARTY-NOTICES.txt
+      - test -f /app/share/licenses/io.github.nhacongdong.teleport/SOURCE.txt
+      - test -f /app/share/licenses/io.github.nhacongdong.teleport/licenses/LGPL-3.0-only.txt
     sources:
       - type: dir
         path: ../..

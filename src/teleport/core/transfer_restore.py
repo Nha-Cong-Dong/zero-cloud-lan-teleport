@@ -153,17 +153,24 @@ def restore(
             self._emit(RemoveTemp(r.device_id, transfer_id))
             continue
         offer = r.offer
+        selected = r.selected_indices
+        if selected is not None:
+            total_size = sum(offer.files[i].size for i in selected)
+            verified_bytes = sum(offer.files[i].size for i in selected if i < r.file_index)
+        else:
+            total_size = sum(entry.size for entry in offer.files)
+            verified_bytes = sum(entry.size for entry in offer.files[: r.file_index])
         t = _Recv(
             key=TransferKey(r.device_id, Direction.RECEIVE, transfer_id),
             offer=offer,
             names=_clean_offer_names(offer.files),
-            total_size=sum(entry.size for entry in offer.files),
+            total_size=total_size,
             phase=_Phase.RUNNING,
             owns_temp=True,
             created=True,
             expire_restored=age >= _transfer.RECONNECT_GRACE,
             file_index=r.file_index,
-            verified_bytes=sum(entry.size for entry in offer.files[: r.file_index]),
+            verified_bytes=verified_bytes,
             n_f=n,
             size_f=offer.files[r.file_index].size,
             bits=_copy_bitfield(r.bits),
@@ -173,6 +180,7 @@ def restore(
             have_bytes=have_bytes,
             hw=r.part_blocks - 1,
             swarm_active=self._swarm_enabled and offer.swarm is not None,
+            selected_indices=selected,
         )
         self._add_transfer(peer, t)
         peer.running = t

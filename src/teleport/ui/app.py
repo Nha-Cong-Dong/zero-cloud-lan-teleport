@@ -928,6 +928,12 @@ class GuiApp(QObject):
         self.send_picker.close_all()
         self.web_guest_page.stop_session()
         self.web_guest_page.close_dialogs()
+        if self._direct_link_dialog is not None:
+            import shiboken6
+
+            if shiboken6.isValid(self._direct_link_dialog):
+                self._direct_link_dialog.close()
+            self._direct_link_dialog = None
         self._close_multi_send()
         if self._clipboard_history_dialog is not None:
             self._clipboard_history_dialog.close()
@@ -955,6 +961,17 @@ class GuiApp(QObject):
         self._quit_timer.stop()
         self._stop_addresses()
         self._close_quit_box()
+        # Dừng phiên Web Guest và hộp thoại kết nối trực tiếp TRƯỚC `host.stop()`
+        # để lệnh đóng socket/Wi-Fi tạm chạy FIFO trên vòng lặp node trước khi dừng.
+        self.web_guest_page.stop_session()
+        self.web_guest_page.close_dialogs()
+        self.web_guest_page.shutdown_thumbnails()
+        if self._direct_link_dialog is not None:
+            import shiboken6
+
+            if shiboken6.isValid(self._direct_link_dialog):
+                self._direct_link_dialog.close()
+            self._direct_link_dialog = None
         hosts = [h for h in (self.host, *self._old_hosts) if h is not None]
         for host in hosts:
             host.stop()
@@ -963,8 +980,6 @@ class GuiApp(QObject):
         self.pairing.close_all()
         self.settings.shutdown()
         self.send_picker.close_all()
-        self.web_guest_page.stop_session()
-        self.web_guest_page.close_dialogs()
         self._close_multi_send()
         if self._clipboard_history_dialog is not None:
             self._clipboard_history_dialog.close()

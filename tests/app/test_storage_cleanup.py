@@ -388,7 +388,7 @@ def test_cleanup_deletes_only_layout_files_and_keeps_foreign_ones(storage, root,
         "transfer.json.0123456789abcdef.tmp",
         "12.state.fedcba9876543210.tmp",
     ]
-    foreign = ["ghi-chu.txt", "1000.part", "01.state", "0.part.0123456789abcdef.tmp", "TRANSFER.JSON.bak"]
+    foreign = ["ghi-chu.txt", "1000000.part", "01.state", "0.part.0123456789abcdef.tmp", "TRANSFER.JSON.bak"]
     d = build(root, tid(1), now, age=RETENTION + 60, raw=b"hong", files=names[1:] + foreign)
     assert do_cleanup(storage, root, now, h) == 0  # còn file lạ: thư mục chưa xóa hết
     assert sorted(os.listdir(d)) == sorted(foreign)
@@ -508,7 +508,7 @@ def test_discard_temp_refuses_temp_open_in_same_receive_dir(storage, root, recor
 
 def test_discard_temp_deletes_only_layout_names_and_keeps_foreign(storage, root, record_for, h, now):
     names = ["0.part", "0.state", "transfer.json.0123456789abcdef.tmp"]
-    foreign = ["ghi-chu.txt", "1000.part"]
+    foreign = ["ghi-chu.txt", "1000000.part"]
     d = build(root, tid(1), now, age=0, record=running(record_for, h, tid(1)), files=names + foreign)
     do_discard(storage, root, tid(1), h)
     assert sorted(os.listdir(d)) == sorted(foreign)

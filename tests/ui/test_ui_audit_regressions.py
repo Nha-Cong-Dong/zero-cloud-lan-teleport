@@ -226,7 +226,7 @@ def test_web_guest_drop_overlay_geometry_and_resize_no_rebuild(qapp, qtbot, tmp_
     sample.write_text("abc", encoding="utf-8")
     mime.setUrls([QUrl.fromLocalFile(str(sample))])
     ev = QDragEnterEvent(
-        QPointF(100, 100).toPoint(),
+        QPointF(100, 100),
         Qt.DropAction.CopyAction,
         mime,
         Qt.MouseButton.LeftButton,

@@ -118,16 +118,33 @@ class OutboxRecord:
         object.__setattr__(self, "roots", _check_roots(self.roots, n_files))
 
     def with_root(self, file_index: int, merkle_root_hex: str) -> OutboxRecord:
-        """Trả bản sao mới có thêm/cập nhật `(file_index, merkle_root_hex)`."""
-        existing = {idx: root for idx, root in self.roots}
-        existing[file_index] = merkle_root_hex
-        return OutboxRecord(
-            device_id=self.device_id,
-            offer=self.offer,
-            paths=self.paths,
-            created_at=self.created_at,
-            roots=tuple(sorted(existing.items())),
-        )
+        """Trả bản sao mới có thêm/cập nhật `(file_index, merkle_root_hex)` mà không kiểm lại `paths`."""
+        return self.with_roots({file_index: merkle_root_hex})
+
+    def with_roots(self, updates: dict[int, str] | Sequence[tuple[int, str]]) -> OutboxRecord:
+        """Trả bản sao mới đã gộp nhiều cặp `(file_index, merkle_root_hex)` trong một lượt O(k log k)."""
+        pairs = updates.items() if isinstance(updates, dict) else updates
+        n_files = len(self.offer.files)
+        existing = dict(self.roots)
+        changed = False
+        for idx, digest in pairs:
+            if type(idx) is not int or not 0 <= idx < n_files:
+                raise OutboxError(f"chỉ số file trong roots không hợp lệ: {idx!r}")
+            if not isinstance(digest, str) or _HEX32_RE.fullmatch(digest) is None:
+                raise OutboxError("merkle_root trong roots phải là đúng 64 ký tự hex thường")
+            norm = str.__str__(digest)
+            if existing.get(idx) != norm:
+                existing[idx] = norm
+                changed = True
+        if not changed:
+            return self
+        clone = object.__new__(OutboxRecord)
+        object.__setattr__(clone, "device_id", self.device_id)
+        object.__setattr__(clone, "offer", self.offer)
+        object.__setattr__(clone, "paths", self.paths)
+        object.__setattr__(clone, "created_at", self.created_at)
+        object.__setattr__(clone, "roots", tuple(sorted(existing.items())))
+        return clone
 
     def to_dict(self) -> dict[str, object]:
         obj: dict[str, object] = {
@@ -154,14 +171,18 @@ def _serialize_entries(items: Sequence[OutboxRecord]) -> bytes:
         "version": RECORD_VERSION,
         "entries": [item.to_dict() for item in items],
     }
+    total_files = sum(len(item.offer.files) for item in items)
+    if total_files > 500:
+        return (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
     return (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
 def encode_outbox(records: Sequence[OutboxRecord]) -> bytes:
     """Mã hóa danh sách `OutboxRecord` thành JSON UTF-8 (`<= MAX_OUTBOX_FILE`, tối đa 64 mục).
 
-    Nếu vượt `MAX_OUTBOX_ENTRIES` hoặc `MAX_OUTBOX_FILE`, lần lượt bỏ các mục cũ nhất ở đầu
-    danh sách tới khi vừa trần. Phần tử không phải `OutboxRecord` → `OutboxError`.
+    Nếu vượt `MAX_OUTBOX_ENTRIES` hoặc `MAX_OUTBOX_FILE`, bỏ mục đơn lẻ vượt trần trước rồi lần
+    lượt bỏ các mục cũ nhất ở đầu danh sách tới khi vừa trần. Phần tử không phải `OutboxRecord`
+    → `OutboxError`.
     """
     if isinstance(records, str | bytes | bytearray) or not isinstance(records, Sequence):
         raise OutboxError("records phải là một dãy OutboxRecord")
@@ -171,6 +192,10 @@ def encode_outbox(records: Sequence[OutboxRecord]) -> bytes:
     if len(items) > MAX_OUTBOX_ENTRIES:
         items = items[-MAX_OUTBOX_ENTRIES:]
     data = _serialize_entries(items)
+    if len(data) > MAX_OUTBOX_FILE:
+        # Bỏ trước các mục đơn lẻ tự nó đã vượt trần để không làm mất các mục hợp lệ đứng sau.
+        items = [it for it in items if len(_serialize_entries([it])) <= MAX_OUTBOX_FILE]
+        data = _serialize_entries(items)
     while items and len(data) > MAX_OUTBOX_FILE:
         items.pop(0)
         data = _serialize_entries(items)

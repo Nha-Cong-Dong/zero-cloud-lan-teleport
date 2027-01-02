@@ -334,6 +334,8 @@ def sanitize_rel_path(path: str, *, max_depth: int = MAX_PATH_DEPTH) -> str:
     """
     if not isinstance(path, str):
         raise TypeError("path phải là chuỗi")
+    if max_depth < 1:
+        raise ValueError("max_depth phải >= 1")
     raw_segments = _SEPARATORS_RE.split(path)
     clean_segments: list[str] = []
     for s in raw_segments:
@@ -343,10 +345,13 @@ def sanitize_rel_path(path: str, *, max_depth: int = MAX_PATH_DEPTH) -> str:
         clean = sanitize_filename(s)
         if clean:
             clean_segments.append(clean)
-            if len(clean_segments) >= max_depth:
-                break
     if not clean_segments:
         return FALLBACK_NAME
+    if len(clean_segments) > max_depth:
+        # Giữ nguyên tên tệp gốc ở cuối và tối đa (max_depth - 1) thư mục cha đầu.
+        clean_segments = (
+            [*clean_segments[: max_depth - 1], clean_segments[-1]] if max_depth > 1 else [clean_segments[-1]]
+        )
     return "/".join(clean_segments)
 
 
@@ -413,6 +418,8 @@ def prepare_outgoing_rel_path(rel_path: str, *, max_depth: int = MAX_PATH_DEPTH)
         raise TypeError("rel_path phải là chuỗi")
     if not rel_path:
         return ""
+    if max_depth < 1:
+        raise ValueError("max_depth phải >= 1")
     segments = _SEPARATORS_RE.split(rel_path)
     clean_segs: list[str] = []
     for s in segments:
@@ -422,8 +429,9 @@ def prepare_outgoing_rel_path(rel_path: str, *, max_depth: int = MAX_PATH_DEPTH)
         if s == "..":
             raise OutgoingNameError("rel_path không được chứa đoạn '..'")
         clean_segs.append(prepare_outgoing_name(s))
-        if len(clean_segs) >= max_depth:
-            break
     if not clean_segs:
         return ""
+    if len(clean_segs) > max_depth:
+        # Bảo toàn tên tệp gốc ở cuối khi cây thư mục sâu quá max_depth.
+        clean_segs = [*clean_segs[: max_depth - 1], clean_segs[-1]] if max_depth > 1 else [clean_segs[-1]]
     return "/".join(clean_segs)

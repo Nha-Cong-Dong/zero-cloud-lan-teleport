@@ -101,6 +101,7 @@ def test_quick_preview_dialog_and_bubble_thumbnail_click(qapp, qtbot, tmp_path):
     assert dlg.windowModality() == Qt.WindowModality.NonModal
     dlg.show()
     dlg.resize(520, 380)
+    qtbot.waitUntil(lambda: not dlg._loading, timeout=3000)
     pix = dlg.image_label.pixmap()
     assert pix is not None and not pix.isNull()
     assert not dlg.name_label.isVisible()
@@ -152,6 +153,7 @@ def test_quick_preview_zoom_and_fullscreen(qapp, qtbot, tmp_path):
     qtbot.addWidget(dlg)
     dlg.show()
     dlg.resize(760, 540)
+    qtbot.waitUntil(lambda: not dlg._loading, timeout=3000)
     qtbot.wait(20)
 
     assert dlg.zoom_out_button.isVisible()
@@ -274,6 +276,7 @@ def test_quick_preview_gallery_navigation_and_reveal(qapp, qtbot, tmp_path):
     qtbot.addWidget(dlg)
     dlg.show()
     dlg.resize(760, 540)
+    qtbot.waitUntil(lambda: not dlg._loading, timeout=3000)
     qtbot.wait(20)
 
     assert dlg.reveal_button.isVisible()
@@ -284,6 +287,7 @@ def test_quick_preview_gallery_navigation_and_reveal(qapp, qtbot, tmp_path):
     assert "1 / 3" in dlg.meta_label.text()
 
     dlg.next_button.click()
+    qtbot.waitUntil(lambda: not dlg._loading, timeout=3000)
     assert dlg.current_path == p2
     assert dlg.prev_button.isEnabled()
     assert dlg.next_button.isEnabled()
@@ -322,6 +326,7 @@ def test_quick_preview_opens_with_theme_applied(qapp, qtbot, tmp_path):
     dlg = QuickPreviewDialog(img_path, paths=[img_path])
     qtbot.addWidget(dlg)
     dlg.show()
+    qtbot.waitUntil(lambda: not dlg._loading, timeout=3000)
     qtbot.wait(20)
 
     assert dlg.isVisible()
@@ -347,6 +352,7 @@ def test_quick_preview_nav_buttons_stay_pinned_to_viewport_edges(qapp, qtbot, tm
 
     # Chuyển từ tab "Tất cả ảnh" sang xem ảnh đơn -> nút < / > phải căn đúng 2 mép trái/phải
     dlg._open_from_grid(1)
+    qtbot.waitUntil(lambda: not dlg._loading, timeout=3000)
     qtbot.wait(30)
     vp = dlg.scroll_area.viewport().geometry()
     assert dlg.prev_button.isVisible()
@@ -369,3 +375,60 @@ def test_quick_preview_nav_buttons_stay_pinned_to_viewport_edges(qapp, qtbot, tm
     vp3 = dlg.scroll_area.viewport().geometry()
     assert vp3.width() > vp2.width()
     assert dlg.next_button.x() == vp3.left() + vp3.width() - dlg.next_button.width() - 14
+
+
+def test_quick_preview_async_small_image_no_error_flash_and_close_shuts_down(
+    qapp, qtbot, tmp_path, monkeypatch
+):
+    """Ảnh <= 2 MiB giải mã ngoài UI thread, không chớp lỗi giả khi tải và đóng dọn sạch pool/thumbs."""
+    import threading
+
+    from teleport.ui.thumbnails import QuickPreviewDialog
+
+    img_path = tmp_path / "small.png"
+    _make_png(img_path, 160, 120)
+    assert img_path.stat().st_size < 2 * 1024 * 1024
+
+    decode_threads: list[threading.Thread] = []
+    started = threading.Event()
+    release = threading.Event()
+    orig_decode = QuickPreviewDialog._decode_source_image
+
+    def _blocked_decode(path):
+        decode_threads.append(threading.current_thread())
+        started.set()
+        release.wait(timeout=3.0)
+        return orig_decode(path)
+
+    monkeypatch.setattr(QuickPreviewDialog, "_decode_source_image", staticmethod(_blocked_decode))
+
+    dlg = QuickPreviewDialog(img_path)
+    qtbot.addWidget(dlg)
+    dlg.show()
+    assert started.wait(timeout=3.0)
+    # Trong lúc đang giải mã nền: không được hiện thông báo lỗi giả.
+    assert dlg._loading is True
+    assert dlg.image_label.text() == ""
+    assert decode_threads and decode_threads[0] is not threading.main_thread()
+
+    release.set()
+    qtbot.waitUntil(lambda: not dlg._loading, timeout=3000)
+    assert not dlg.image_label.pixmap().isNull()
+
+    # Đóng cửa sổ phải đánh dấu _closed, bridge.closing và gọi _thumbs.shutdown() khi tự sở hữu thumbs.
+    shutdown_called = False
+    orig_shutdown = dlg._thumbs.shutdown
+
+    def _track_shutdown() -> None:
+        nonlocal shutdown_called
+        shutdown_called = True
+        orig_shutdown()
+
+    monkeypatch.setattr(dlg._thumbs, "shutdown", _track_shutdown)
+    dlg.close()
+    assert dlg._closed is True
+    assert dlg._preview_bridge.closing is True
+    assert shutdown_called is True
+
+    # Callback muộn sau khi đóng không được làm lỗi hay đụng vào widget đã hủy.
+    dlg._on_async_source_loaded(dlg._load_gen, QImage(10, 10, QImage.Format.Format_RGBA8888))

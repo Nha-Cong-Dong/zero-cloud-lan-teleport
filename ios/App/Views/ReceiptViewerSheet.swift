@@ -1,38 +1,117 @@
 import SwiftUI
 import TeleportApp
 import TeleportCore
+import TeleportTrust
 import UIKit
 
+private enum ReceiptVerificationState: Equatable {
+    case verified
+    case invalid
+    case missingDigest
+}
+
+private enum DiskCheckState: Equatable {
+    case notApplicable
+    case intact
+    case modified
+}
+
+private struct ReceiptDisplayEntry: Identifiable {
+    let id: String
+    let receipt: TransferReceipt?
+    let peerName: String
+    let fileNames: [String]
+    let totalBytes: Int64
+    let completedAt: TimeInterval
+    let expectedHashHex: String?
+    let verificationState: ReceiptVerificationState
+    let savedFilePaths: [String]
+    let fileMerkleRoots: [String: String]
+}
+
 /// Trình xem và kiểm chứng biên lai truyền tệp đồng bộ với `ReceiptViewerSheet.kt` (Android) & `receipt_dialog.py` (Desktop).
+/// Đối chiếu trực tiếp với `expectedDigestHex`, chữ ký ECDSA P-256 và Merkle root thực tế trên đĩa — không tự so với chính mình.
 public struct ReceiptViewerSheet: View {
     @EnvironmentObject private var viewModel: AppViewModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
 
+    @State private var diskCheckByTransferId: [String: DiskCheckState] = [:]
+
     public init() {}
 
-    private var receipts: [TransferReceipt] {
-        var list: [TransferReceipt] = []
+    private var entries: [ReceiptDisplayEntry] {
+        let localPubKey = viewModel.node?.identity.publicKeyUncompressed
+        var list: [ReceiptDisplayEntry] = []
+
         for dev in viewModel.trustedDevices {
             let items = viewModel.chatItemsByDevice[dev.deviceId] ?? []
             for item in items where item.status == .completed && !item.fileNames.isEmpty {
                 let tid = item.transferId ?? item.id
-                let digest = TransferReceipt.computeDigestHex(
+                guard let storedExpectedHash = item.expectedDigestHex, !storedExpectedHash.isEmpty else {
+                    list.append(
+                        ReceiptDisplayEntry(
+                            id: tid,
+                            receipt: nil,
+                            peerName: dev.displayName,
+                            fileNames: item.fileNames,
+                            totalBytes: item.totalBytes,
+                            completedAt: item.timestamp,
+                            expectedHashHex: nil,
+                            verificationState: .missingDigest,
+                            savedFilePaths: item.savedFilePaths,
+                            fileMerkleRoots: item.fileMerkleRoots
+                        )
+                    )
+                    continue
+                }
+
+                let receipt = TransferReceipt(
                     transferId: tid,
                     peerDeviceId: dev.deviceId,
+                    peerName: dev.displayName,
+                    isOutgoing: item.isOutgoing,
                     fileNames: item.fileNames,
-                    totalBytes: item.totalBytes
+                    totalBytes: item.totalBytes,
+                    completedAt: item.timestamp,
+                    contentDigestHex: storedExpectedHash,
+                    fileMerkleRoots: item.fileMerkleRoots,
+                    signatureHex: item.receiptSignatureHex
                 )
+
+                var isValid = receipt.isCanonicalDigestValid
+                if isValid, let sigHex = item.receiptSignatureHex {
+                    if let pubKey = localPubKey,
+                       let sigData = TeleportCrypto.hexDecode(sigHex) {
+                        let sigPayload = TransferReceipt.localSignaturePayload(
+                            transferId: tid,
+                            peerDeviceId: dev.deviceId,
+                            fileNames: item.fileNames,
+                            totalBytes: item.totalBytes,
+                            fileMerkleRoots: item.fileMerkleRoots
+                        )
+                        isValid = PeerCertificateVerifier.verifyP1363Signature(
+                            payload: sigPayload,
+                            signature: sigData,
+                            publicKeyUncompressed: pubKey
+                        )
+                    } else {
+                        isValid = false
+                    }
+                }
+
                 list.append(
-                    TransferReceipt(
-                        transferId: tid,
-                        peerDeviceId: dev.deviceId,
+                    ReceiptDisplayEntry(
+                        id: tid,
+                        receipt: receipt,
                         peerName: dev.displayName,
-                        isOutgoing: item.isOutgoing,
                         fileNames: item.fileNames,
                         totalBytes: item.totalBytes,
                         completedAt: item.timestamp,
-                        contentDigestHex: digest
+                        expectedHashHex: storedExpectedHash,
+                        verificationState: isValid ? .verified : .invalid,
+                        savedFilePaths: item.savedFilePaths,
+                        fileMerkleRoots: item.fileMerkleRoots
                     )
                 )
             }
@@ -43,11 +122,11 @@ public struct ReceiptViewerSheet: View {
     public var body: some View {
         let palette = TeleportPalette.forScheme(colorScheme, accent: viewModel.settings.accent)
         let copy = viewModel.copy
-        let allReceipts = receipts
+        let allEntries = entries
 
         NavigationStack {
             Group {
-                if allReceipts.isEmpty {
+                if allEntries.isEmpty {
                     VStack(spacing: TeleportDimens.spacing12) {
                         TeleportIconView(.shieldCheckmark, size: 32)
                             .foregroundColor(palette.textMuted)
@@ -58,40 +137,59 @@ public struct ReceiptViewerSheet: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(palette.surface.ignoresSafeArea())
                 } else {
-                    List(allReceipts) { receipt in
+                    List(allEntries) { entry in
+                        let diskState = diskCheckByTransferId[entry.id] ?? .notApplicable
+                        let isFullyValid = entry.verificationState == .verified && diskState != .modified
+
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text(receipt.peerName)
+                                Text(entry.peerName)
                                     .font(TeleportTypography.bodySemibold)
                                     .foregroundColor(palette.text)
                                 Spacer()
-                                HStack(spacing: 4) {
-                                    TeleportIconView(
-                                        receipt.isCanonicalDigestValid ? .checkmarkCircle : .errorCircle,
-                                        size: 14
-                                    )
-                                    Text(receipt.isCanonicalDigestValid ? copy.receiptVerified : copy.receiptInvalid)
-                                        .font(TeleportTypography.labelSmall)
-                                }
-                                .foregroundColor(receipt.isCanonicalDigestValid ? palette.success : palette.danger)
+                                statusPill(
+                                    state: entry.verificationState,
+                                    diskState: diskState,
+                                    isFullyValid: isFullyValid,
+                                    palette: palette,
+                                    copy: copy
+                                )
                             }
 
-                            Text(copy.fileCountLabel(receipt.fileNames.count, singleName: receipt.fileNames.first))
+                            Text(copy.fileCountLabel(entry.fileNames.count, singleName: entry.fileNames.first))
                                 .font(TeleportTypography.caption)
                                 .foregroundColor(palette.text)
                                 .lineLimit(1)
 
-                            Text("\(ByteFormatter.format(receipt.totalBytes)) · SHA-256: \(String(receipt.contentDigestHex.prefix(16)))…")
-                                .font(TeleportTypography.monoCaption)
-                                .foregroundColor(palette.textMuted)
+                            if let expectedHash = entry.expectedHashHex {
+                                Text("\(ByteFormatter.format(entry.totalBytes)) · SHA-256: \(String(expectedHash.prefix(16)))…")
+                                    .font(TeleportTypography.monoCaption)
+                                    .foregroundColor(palette.textMuted)
+                            } else {
+                                Text(ByteFormatter.format(entry.totalBytes))
+                                    .font(TeleportTypography.monoCaption)
+                                    .foregroundColor(palette.textMuted)
+                            }
+
+                            if diskState == .intact {
+                                Text(copy.receiptDiskMatched)
+                                    .font(TeleportTypography.labelSmall)
+                                    .foregroundColor(palette.success)
+                            } else if diskState == .modified {
+                                Text(copy.receiptDiskModified)
+                                    .font(TeleportTypography.labelSmall)
+                                    .foregroundColor(palette.danger)
+                            }
                         }
                         .padding(.vertical, 4)
                         .contextMenu {
-                            Button {
-                                UIPasteboard.general.string = receipt.contentDigestHex
-                                viewModel.statusBanner = copy.copied
-                            } label: {
-                                Text(copy.copyText)
+                            if let expectedHash = entry.expectedHashHex {
+                                Button {
+                                    UIPasteboard.general.string = expectedHash
+                                    viewModel.statusBanner = copy.copied
+                                } label: {
+                                    Text(copy.copyText)
+                                }
                             }
                         }
                     }
@@ -104,6 +202,91 @@ public struct ReceiptViewerSheet: View {
                     Button(copy.done) { dismiss() }
                 }
             }
+            .task {
+                await verifySavedFilesOnDisk(entries: allEntries)
+            }
         }
+    }
+
+    @ViewBuilder
+    private func statusPill(
+        state: ReceiptVerificationState,
+        diskState: DiskCheckState,
+        isFullyValid: Bool,
+        palette: TeleportPalette,
+        copy: AppCopy
+    ) -> some View {
+        switch state {
+        case .verified:
+            HStack(spacing: 4) {
+                TeleportIconView(isFullyValid ? .checkmarkCircle : .errorCircle, size: 14)
+                Text(isFullyValid ? copy.receiptVerified : copy.receiptInvalid)
+                    .font(TeleportTypography.labelSmall)
+            }
+            .foregroundColor(isFullyValid ? palette.success : palette.danger)
+
+        case .invalid:
+            HStack(spacing: 4) {
+                TeleportIconView(.errorCircle, size: 14)
+                Text(copy.receiptInvalid)
+                    .font(TeleportTypography.labelSmall)
+            }
+            .foregroundColor(palette.danger)
+
+        case .missingDigest:
+            HStack(spacing: 4) {
+                TeleportIconView(.warning, size: 14)
+                Text(copy.receiptMissingDigest)
+                    .font(TeleportTypography.labelSmall)
+            }
+            .foregroundColor(palette.warning)
+        }
+    }
+
+    private func verifySavedFilesOnDisk(entries: [ReceiptDisplayEntry]) async {
+        guard let disk = viewModel.node?.disk else { return }
+        var results: [String: DiskCheckState] = [:]
+
+        for entry in entries {
+            guard !entry.savedFilePaths.isEmpty, !entry.fileMerkleRoots.isEmpty else {
+                continue
+            }
+            var allMatched = true
+            var checkedAny = false
+
+            for (idx, savedPath) in entry.savedFilePaths.enumerated() {
+                let expectedRoot: String?
+                if idx < entry.fileNames.count, let direct = entry.fileMerkleRoots[entry.fileNames[idx]] {
+                    expectedRoot = direct
+                } else {
+                    let baseName = URL(fileURLWithPath: savedPath).lastPathComponent
+                    expectedRoot = entry.fileMerkleRoots.first(where: {
+                        URL(fileURLWithPath: $0.key).lastPathComponent == baseName
+                    })?.value
+                }
+                guard let expectedRoot else { continue }
+                checkedAny = true
+
+                guard FileManager.default.fileExists(atPath: savedPath),
+                      let attrs = try? FileManager.default.attributesOfItem(atPath: savedPath),
+                      let actualSize = (attrs[.size] as? NSNumber)?.int64Value else {
+                    allMatched = false
+                    break
+                }
+                let url = URL(fileURLWithPath: savedPath)
+                if let computed = try? await disk.computeMerkleRoot(for: url, fileSize: actualSize),
+                   TeleportCrypto.constantTimeEqual(computed, expectedRoot.lowercased()) {
+                    continue
+                } else {
+                    allMatched = false
+                    break
+                }
+            }
+
+            if checkedAny {
+                results[entry.id] = allMatched ? .intact : .modified
+            }
+        }
+        diskCheckByTransferId = results
     }
 }

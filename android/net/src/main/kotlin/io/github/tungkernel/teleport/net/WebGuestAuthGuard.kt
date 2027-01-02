@@ -122,15 +122,28 @@ internal class WebGuestAuthGuard(
     }
 
     fun recordFailure(clientIp: String): PinCheckResult {
-        if (failedAuth.size >= WebGuestDefaults.MAX_TRACKED_IPS) {
+        if (failedAuth.size >= WebGuestDefaults.MAX_TRACKED_IPS && !failedAuth.containsKey(clientIp)) {
             failedAuth.clear()
         }
         val now = clockMs()
-        val prev = failedAuth[clientIp]
-        val nextAttempts = (prev?.attempts ?: 0) + 1
-        return if (nextAttempts >= WebGuestDefaults.MAX_AUTH_ATTEMPTS) {
-            val unlockAt = now + WebGuestDefaults.AUTH_LOCKOUT_MS
-            failedAuth[clientIp] = AuthFailureRecord(nextAttempts, unlockAt)
+        val updated =
+            failedAuth.compute(clientIp) { _, prev ->
+                val baseAttempts =
+                    if (prev != null && prev.unlockAtMs > 0L && prev.unlockAtMs <= now) {
+                        0
+                    } else {
+                        prev?.attempts ?: 0
+                    }
+                val nextAttempts = baseAttempts + 1
+                val unlockAt =
+                    if (nextAttempts >= WebGuestDefaults.MAX_AUTH_ATTEMPTS) {
+                        now + WebGuestDefaults.AUTH_LOCKOUT_MS
+                    } else {
+                        0L
+                    }
+                AuthFailureRecord(nextAttempts, unlockAt)
+            } ?: AuthFailureRecord(1, 0L)
+        return if (updated.attempts >= WebGuestDefaults.MAX_AUTH_ATTEMPTS) {
             PinCheckResult(
                 ok = false,
                 statusCode = HttpStatus.TOO_MANY_REQUESTS,
@@ -138,11 +151,10 @@ internal class WebGuestAuthGuard(
                 retryAfterSec = (WebGuestDefaults.AUTH_LOCKOUT_MS / MS_PER_SEC).coerceAtLeast(1L),
             )
         } else {
-            failedAuth[clientIp] = AuthFailureRecord(nextAttempts, 0L)
             PinCheckResult(
                 ok = false,
                 statusCode = HttpStatus.FORBIDDEN,
-                remainingAttempts = WebGuestDefaults.MAX_AUTH_ATTEMPTS - nextAttempts,
+                remainingAttempts = WebGuestDefaults.MAX_AUTH_ATTEMPTS - updated.attempts,
             )
         }
     }

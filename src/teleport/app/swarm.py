@@ -143,6 +143,36 @@ class SwarmReadReq:
     fut: asyncio.Future[bytes | None]
 
 
+MAX_OPEN_ORIGIN_READERS = 16
+
+
+def _get_origin_reader(
+    readers: dict[int, SourceReader],
+    sf: SourceFile,
+    file_index: int,
+) -> SourceReader:
+    """Lấy hoặc mở `SourceReader` cho `file_index`, giữ LRU tối đa `MAX_OPEN_ORIGIN_READERS` fd."""
+    reader = readers.get(file_index)
+    if reader is not None and not reader.closed:
+        # Đưa lên cuối dict (mới dùng nhất) để giữ thứ tự LRU.
+        del readers[file_index]
+        readers[file_index] = reader
+        return reader
+    if reader is not None:
+        readers.pop(file_index, None)
+    while len(readers) >= MAX_OPEN_ORIGIN_READERS:
+        oldest_idx, oldest_reader = next(iter(readers.items()))
+        del readers[oldest_idx]
+        try:
+            if not oldest_reader.closed:
+                oldest_reader.close()
+        except Exception:
+            pass
+    reader = sources.SourceReader.open(sf.path, sf.entry)
+    readers[file_index] = reader
+    return reader
+
+
 def prefetch_origin_blocks(
     readers: dict[int, SourceReader],
     sf: SourceFile,
@@ -151,10 +181,7 @@ def prefetch_origin_blocks(
     count: int,
 ) -> list[tuple[int, bytes, bytes]]:
     """(thread) Đọc tuần tự + băm `count` khối từ `start_block` cho nguồn gốc A."""
-    reader = readers.get(file_index)
-    if reader is None or reader.closed:
-        reader = sources.SourceReader.open(sf.path, sf.entry)
-        readers[file_index] = reader
+    reader = _get_origin_reader(readers, sf, file_index)
     result: list[tuple[int, bytes, bytes]] = []
     for idx in range(start_block, start_block + count):
         payload, digest = reader.read_block(idx)
@@ -169,10 +196,7 @@ def read_origin_block(
     block_index: int,
 ) -> tuple[bytes, bytes]:
     """(thread) Đọc và băm một khối đơn từ file nguồn (khi khối đó đã bị đẩy khỏi RAM cache)."""
-    reader = readers.get(file_index)
-    if reader is None or reader.closed:
-        reader = sources.SourceReader.open(sf.path, sf.entry)
-        readers[file_index] = reader
+    reader = _get_origin_reader(readers, sf, file_index)
     payload, digest = reader.read_block(block_index)
     return bytes(payload), digest
 

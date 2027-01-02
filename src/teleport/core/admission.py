@@ -200,15 +200,25 @@ class _Live:
 
 
 def _normalize_ip(ip: object) -> str:
-    """IP dạng chuẩn để tra bảng; IPv4-mapped IPv6 → IPv4. Sai → ValueError."""
+    """IP dạng chuẩn để tra bảng; IPv4-mapped IPv6 → IPv4; IPv6 (trừ `::1`) gom về tiền tố `/64`.
+
+    Gom `/64` chặn 1 máy SLAAC trên LAN IPv6 xoay nhiều địa chỉ trong cùng subnet để vượt giới
+    hạn mỗi IP và làm cạn pool kết nối toàn cục. Sai → ValueError.
+    """
     if not isinstance(ip, str):
         raise ValueError("ip phải là chuỗi địa chỉ IP")
+    raw = ip.split("%", 1)[0] if "%" in ip else ip
     try:
-        addr = ipaddress.ip_address(ip)
+        addr = ipaddress.ip_address(raw)
     except ValueError as e:
         raise ValueError(f"ip không hợp lệ: {ip!r:.80}") from e
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
-        return str(addr.ipv4_mapped)
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        if addr.is_loopback:
+            return str(addr)
+        net64 = ipaddress.IPv6Network(f"{addr}/64", strict=False)
+        return f"{net64.network_address}/64"
     return str(addr)
 
 

@@ -563,6 +563,33 @@ class TransferEngine:
         t = self._transfers.get(key)
         return None if t is None else t.offer
 
+    def selected_indices_of(self, key: TransferKey) -> tuple[int, ...] | None:
+        """Danh sách chỉ số tệp được chọn (`selective-v1`) của lượt nhận `key`, hoặc None."""
+        if not isinstance(key, TransferKey):
+            return None
+        t = self._transfers.get(key)
+        if not isinstance(t, _Recv):
+            return None
+        return t.selected_indices
+
+    def first_selected_index_of(self, key: TransferKey) -> int:
+        """Chỉ số tệp đầu tiên cần nhận của lượt nhận `key`."""
+        if not isinstance(key, TransferKey):
+            return 0
+        t = self._transfers.get(key)
+        if not isinstance(t, _Recv):
+            return 0
+        return t.first_selected_index()
+
+    def next_selected_index_of(self, key: TransferKey, after: int) -> int | None:
+        """Chỉ số tệp tiếp theo cần nhận sau `after` của lượt nhận `key`, hoặc None nếu hết."""
+        if not isinstance(key, TransferKey):
+            return None
+        t = self._transfers.get(key)
+        if not isinstance(t, _Recv):
+            return None
+        return t.next_selected_index(after)
+
     def transfers(self) -> tuple[TransferInfo, ...]:
         """Mọi lượt chưa kết thúc, theo thứ tự tạo."""
         result: list[TransferInfo] = []

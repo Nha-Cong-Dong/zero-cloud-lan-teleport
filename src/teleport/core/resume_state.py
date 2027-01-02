@@ -44,13 +44,13 @@ import re
 import struct
 import zlib
 from array import array
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
 from teleport.core.bitfield import Bitfield
 from teleport.core.blocks import BLOCK_SIZE, DIGEST_SIZE, MAX_BLOCKS, MAX_FILE_SIZE
-from teleport.core.filenames import MAX_NAME_BYTES, sanitize_filename
+from teleport.core.filenames import MAX_NAME_BYTES, sanitize_filename, sanitize_rel_path
 from teleport.core.messages import (
     MAX_OFFER_FILES,
     Cancel,
@@ -1162,6 +1162,29 @@ def _check_device_id(value: object, field: str) -> str:
 # ---- transfer.json -------------------------------------------------------------------------
 
 
+def _check_subfolder(value: object) -> str:
+    if not isinstance(value, str) or not value:
+        raise StateError("subfolder phải là chuỗi không rỗng")
+    if "\x00" in value or "\\" in value or value.startswith("/") or value.endswith("/"):
+        raise StateError("subfolder không hợp lệ")
+    if sanitize_rel_path(value) != value:
+        raise StateError("subfolder đổi đi khi qua bộ làm sạch")
+    return str.__str__(value)
+
+
+def _check_selected_indices(value: object, n: int) -> tuple[int, ...]:
+    if isinstance(value, str | bytes) or not isinstance(value, Sequence) or not value:
+        raise StateError("selected_indices phải là dãy chỉ số không rỗng")
+    cleaned: list[int] = []
+    prev = -1
+    for item in value:
+        if type(item) is not int or not 0 <= item < n or item <= prev:
+            raise StateError("selected_indices phải tăng nghiêm ngặt trong 0…n-1")
+        cleaned.append(item)
+        prev = item
+    return tuple(cleaned)
+
+
 @dataclass(frozen=True, slots=True)
 class TransferRecord:
     """Nội dung `transfer.json` của một lượt nhận (architecture mục 4). Kiểm trong `__post_init__`.
@@ -1171,6 +1194,8 @@ class TransferRecord:
     - `verified`: số file đầu đã đổi sang tên thật, 0…số file.
     - `done_at`: lúc file cuối xong (UTC, làm tròn xuống giây); có khi và chỉ khi `verified`
       bằng số file.
+    - `subfolder`: thư mục con theo thiết bị/ngày của lượt (tùy chọn).
+    - `selected_indices`: tập chỉ số file được chọn ở chế độ `selective-v1` (tùy chọn).
 
     Sai → StateError. Không kiểm `receiver` là máy này hay `sender` còn tin cậy: việc của `app`.
     """
@@ -1180,6 +1205,8 @@ class TransferRecord:
     offer: Offer
     verified: int
     done_at: datetime.datetime | None
+    subfolder: str | None = None
+    selected_indices: tuple[int, ...] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "receiver", _check_device_id(self.receiver, "receiver"))
@@ -1190,6 +1217,10 @@ class TransferRecord:
         _check_int(self.verified, "verified", 0, n)
         if self.done_at is not None:
             object.__setattr__(self, "done_at", check_time(self.done_at, "done_at"))
+        if self.subfolder is not None:
+            object.__setattr__(self, "subfolder", _check_subfolder(self.subfolder))
+        if self.selected_indices is not None:
+            object.__setattr__(self, "selected_indices", _check_selected_indices(self.selected_indices, n))
         if (self.done_at is not None) != (self.verified == n):
             raise StateError("done_at có khi và chỉ khi mọi file đã verified")
 
@@ -1222,6 +1253,10 @@ def encode_transfer_record(record: TransferRecord) -> bytes:
     }
     if record.offer.swarm is not None:
         obj["swarm"] = record.offer.swarm.to_dict()
+    if record.subfolder is not None:
+        obj["subfolder"] = record.subfolder
+    if record.selected_indices is not None:
+        obj["selected_indices"] = list(record.selected_indices)
     if len(record.offer.files) > 500:
         data = (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
     else:
@@ -1258,12 +1293,20 @@ def decode_transfer_record(data: bytes | bytearray | memoryview, *, dir_name: st
     except MessageError as e:
         raise StateError(f"transfer.json: {e}") from None
     done_at = obj["done_at"]
+    subfolder_raw = obj.get("subfolder")
+    if "subfolder" in obj and subfolder_raw is None:
+        raise StateError("transfer.json: trường subfolder không được là null")
+    selected_raw = obj.get("selected_indices")
+    if "selected_indices" in obj and selected_raw is None:
+        raise StateError("transfer.json: trường selected_indices không được là null")
     return TransferRecord(
         receiver=obj["receiver"],
         sender=obj["sender"],
         offer=offer,
         verified=obj["verified"],
         done_at=None if done_at is None else parse_time(done_at, "done_at"),
+        subfolder=subfolder_raw,
+        selected_indices=selected_raw,
     )
 
 

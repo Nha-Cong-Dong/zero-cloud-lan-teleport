@@ -29,6 +29,7 @@ object MessageRules {
     const val OFFER_CHUNK_TARGET_BYTES: Int = 512 * 1024
     const val MAX_OFFER_CHUNKS: Int = 200_000
     const val MAX_PENDING_CHUNKED_OFFERS: Int = 8
+    const val OFFER_ASSEMBLER_TTL_SECONDS: Double = 60.0
     const val MAX_FILE_NAME_BYTES: Int = 255
     const val MAX_REL_PATH_BYTES: Int = 4096
     const val MAX_DELTA_PROBE: Int = 256

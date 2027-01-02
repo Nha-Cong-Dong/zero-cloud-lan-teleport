@@ -11,8 +11,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 BEACON_PROTOCOL_VERSION = 2
 EPOCH_SECONDS = 300
@@ -20,6 +26,7 @@ BEACON_TOKEN_BYTES = 16
 DEFAULT_CLOCK_SKEW_EPOCHS = 1
 
 _PAIR_KEY_DOMAIN = b"zcl-teleport-v2-beacon-key\x00"
+_PAIR_ECDH_DOMAIN = b"zcl-teleport-v2-beacon-ecdh\x00"
 _BEACON_DOMAIN = b"zcl-teleport-v2-beacon\x00"
 
 
@@ -51,8 +58,10 @@ def normalize_fingerprint_hex(fingerprint_hex: str) -> str:
 
 def epoch_for_timestamp(unix_timestamp_seconds: float, *, epoch_seconds: int = EPOCH_SECONDS) -> int:
     """Tính chỉ số chu kỳ nguyên dương từ dấu thời gian Unix (giây)."""
-    if epoch_seconds <= 0:
-        raise ValueError("epoch_seconds phải dương")
+    if type(epoch_seconds) is not int or epoch_seconds <= 0:
+        raise ValueError("epoch_seconds phải là số nguyên dương")
+    if isinstance(unix_timestamp_seconds, bool) or not math.isfinite(unix_timestamp_seconds):
+        raise ValueError("unix_timestamp_seconds phải là số hữu hạn")
     if unix_timestamp_seconds < 0:
         raise ValueError("unix_timestamp_seconds không được âm")
     return int(unix_timestamp_seconds) // epoch_seconds
@@ -67,20 +76,40 @@ def derive_pair_beacon_key(fp_a_hex: str, fp_b_hex: str) -> bytes:
     return hashlib.sha256(payload).digest()
 
 
+def derive_pair_beacon_key_ecdh(
+    own_private_key_pem: bytes,
+    peer_cert_pem: str,
+    own_fp_hex: str,
+    peer_fp_hex: str,
+) -> bytes:
+    """Dẫn xuất khóa beacon cặp 32 byte bằng ECDH P-256 + HKDF-SHA256 (bên thứ 3 không tính được)."""
+    norm_own = normalize_fingerprint_hex(own_fp_hex)
+    norm_peer = normalize_fingerprint_hex(peer_fp_hex)
+    priv = serialization.load_pem_private_key(own_private_key_pem, password=None)
+    pub = x509.load_pem_x509_certificate(peer_cert_pem.encode("ascii")).public_key()
+    if not isinstance(priv, ec.EllipticCurvePrivateKey) or not isinstance(pub, ec.EllipticCurvePublicKey):
+        raise ValueError("Khóa định danh phải là ECDSA/ECDH P-256")
+    shared = priv.exchange(ec.ECDH(), pub)
+    low, high = (norm_own, norm_peer) if norm_own <= norm_peer else (norm_peer, norm_own)
+    salt = (low + ":" + high).encode("ascii")
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=_PAIR_ECDH_DOMAIN).derive(shared)
+
+
 def compute_beacon_token(
     *,
     sender_fp_hex: str,
     receiver_fp_hex: str,
     epoch: int,
+    pair_key: bytes | None = None,
 ) -> str:
     """Tính mã beacon 128-bit (32 ký tự hex) mà `sender` phát để `receiver` nhận diện ở `epoch`."""
     if epoch < 0:
         raise ValueError("epoch không được âm")
     sender_norm = normalize_fingerprint_hex(sender_fp_hex)
     receiver_norm = normalize_fingerprint_hex(receiver_fp_hex)
-    pair_key = derive_pair_beacon_key(sender_norm, receiver_norm)
+    key = derive_pair_beacon_key(sender_norm, receiver_norm) if pair_key is None else pair_key
     msg = _BEACON_DOMAIN + bytes.fromhex(sender_norm) + epoch.to_bytes(8, "big")
-    digest = hmac.new(pair_key, msg, hashlib.sha256).digest()
+    digest = hmac.new(key, msg, hashlib.sha256).digest()
     return digest[:BEACON_TOKEN_BYTES].hex()
 
 

@@ -331,6 +331,10 @@ async def _swarm_read_loop(
             if expected is None:
                 active = self._swarm.receiver_active_file(origin_id, group_id)
                 if active == header.file_index:
+                    # Khối đến trễ sau khi đã flush vẫn giữ đúng hash header -> bỏ qua thay vì
+                    # báo `block_bad` phá hỏng phiên Swarm.
+                    if self._swarm.receiver_has_block(origin_id, group_id, header.file_index, header.index):
+                        return True
                     bad_block = (header.file_index, header.index)
                     return False
                 return True
@@ -574,10 +578,17 @@ async def _run_origin_prefetch(self: TransferManager, a: PrefetchOrigin) -> None
                 )
             except RuntimeError:
                 return
-            blocks = await _job_result(job, _transfers.DISK_OP_TIMEOUT)
+            try:
+                blocks = await _job_result(job, _transfers.DISK_OP_TIMEOUT)
+            except asyncio.CancelledError:
+                job.cancel()
+                await asyncio.shield(job.settled())
+                raise
+            except BaseException:
+                job.cancel()
+                await asyncio.shield(job.settled())
+                raise
     except asyncio.CancelledError:
-        if job is not None:
-            job.cancel()
         raise
     except SourceChanged:
         peer_items = list(og.peer_transfers.items())
@@ -652,10 +663,17 @@ async def _fetch_swarm_block_from_disk(
                     file_index,
                     block_index,
                 )
-                data, digest = await _job_result(job, _transfers.DISK_OP_TIMEOUT)
+                try:
+                    data, digest = await _job_result(job, _transfers.DISK_OP_TIMEOUT)
+                except asyncio.CancelledError:
+                    job.cancel()
+                    await asyncio.shield(job.settled())
+                    raise
+                except BaseException:
+                    job.cancel()
+                    await asyncio.shield(job.settled())
+                    raise
         except asyncio.CancelledError:
-            if job is not None:
-                job.cancel()
             raise
         except SourceChanged:
             peer_items = list(og.peer_transfers.items())

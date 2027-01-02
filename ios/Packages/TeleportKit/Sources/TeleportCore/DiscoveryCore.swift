@@ -70,7 +70,13 @@ public enum DiscoveryCore {
         guard TeleportCrypto.isLowercaseHex(idVal, exactLength: 32) else { return nil }
         guard !nameVal.isEmpty, nameVal.utf8.count <= txtNameMaxBytes else { return nil }
         guard !osVal.isEmpty, osVal.utf8.count <= 32 else { return nil }
-        guard let protoInt = Int(protoVal), protoInt >= 1 else { return nil }
+        guard !protoVal.isEmpty,
+              protoVal.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }),
+              !(protoVal.count > 1 && protoVal.hasPrefix("0")),
+              let protoInt = Int(protoVal),
+              protoInt >= 1 else {
+            return nil
+        }
 
         // Instance name của mDNS phải khớp chính xác `device_id`.
         let instancePrefix = serviceName.split(separator: ".", maxSplits: 1).first.map(String.init) ?? ""

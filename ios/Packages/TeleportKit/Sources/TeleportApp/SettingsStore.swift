@@ -137,6 +137,15 @@ public struct AppSettings: Codable, Equatable, Sendable {
 }
 
 public final class SettingsStore: @unchecked Sendable {
+    /// Phiên bản ứng dụng đồng bộ trực tiếp từ `Bundle.main` (fallback `"1.2.0"`).
+    public static var appVersion: String {
+        if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+           !version.isEmpty {
+            return version
+        }
+        return "1.2.0"
+    }
+
     private let fileURL: URL
     private let lock = NSLock()
     private var cached: AppSettings

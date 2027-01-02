@@ -502,6 +502,10 @@ async def unpair(self: Node, device_id: str, *, clear_history: bool = False) -> 
     closes = self._trust_changed()
     if self._watch_portals is not None and self._settings is not None:
         self._watch_portals.set_rules(self._settings.watch_portals)
+    if self._folder_sync is not None and self._settings is not None:
+        self._folder_sync.set_rules(self._settings.sync_pairs)
+    if self._relay is not None:
+        self._relay.sync_trusted()
     if self._transfers is not None:
         self._transfers.forget_device(device.device_id)
         if clear_history:  # sau `forget_device`: các mục `UNPAIRED` của nó cũng bị xóa
@@ -900,6 +904,8 @@ def _notify(self: Node, event: LinkEvent) -> None:
                 log.exception("lỗi khi báo mất kết nối cho đồng bộ clipboard")
         if self._relay is not None:
             self._relay.on_peer_disconnected(event.device_id)
+        if self._folder_sync is not None:
+            self._folder_sync.on_peer_disconnected(event.device_id)
         registry.set_connected(event.device_id, False)
         log.info("mất kết nối với %s", event.device_id[:8])
         view = registry.get(event.device_id)
@@ -1069,10 +1075,8 @@ def _remember_saved_addresses(self: Node) -> None:
             continue
         pinned = [ep for ep in device.pinned_addresses if is_saveable(ep[0])]
         if pinned:
-            first_port = pinned[0][1]
-            same_port_ips = [ip for ip, port in pinned if port == first_port]
             try:
-                self._apply(self._links.hint(device.device_id, same_port_ips, first_port, self._now()))
+                self._apply(self._links.set_pinned(device.device_id, pinned, self._now()))
             except Exception:
                 log.exception("không nạp được địa chỉ ghim của %s", device.device_id[:8])
         address = device.last_address
@@ -1095,8 +1099,9 @@ def pin_address(self: Node, device_id: str, ip: str, port: int) -> TrustedDevice
     updated = self._store.add_pinned_address(device_id, ip, port)
     if self._registry is not None:
         self._registry.set_trusted(self._store.devices())
-    if is_saveable(ip):
-        self._apply(self._links.hint(device_id, [ip], port, self._now()))
+    pinned = [ep for ep in updated.pinned_addresses if is_saveable(ep[0])]
+    if pinned:
+        self._apply(self._links.set_pinned(device_id, pinned, self._now()))
     return updated
 
 
@@ -1108,6 +1113,9 @@ def unpin_address(self: Node, device_id: str, ip: str, port: int) -> TrustedDevi
     updated = self._store.remove_pinned_address(device_id, ip, port)
     if self._registry is not None:
         self._registry.set_trusted(self._store.devices())
+    if self._links is not None:
+        pinned = [ep for ep in updated.pinned_addresses if is_saveable(ep[0])]
+        self._apply(self._links.set_pinned(device_id, pinned, self._now()))
     return updated
 
 

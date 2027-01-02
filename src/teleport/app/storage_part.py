@@ -169,6 +169,7 @@ class TransferTemp:
         self._parts: dict[int, PartFile] = {}  # mọi .part đã tạo, kể cả đã finalize
         self._taken_cache: dict[str, set[str]] = {}  # cache dedupe_key từng thư mục đích trong lượt
         self._verified_fd: int | None = None  # fd append-only cho verified.log (lô > 16 file)
+        self._verified_log_bytes: int = 0
         self._fs_type_probed = False
         self._fs_type: str | None = None
         self._closed = False

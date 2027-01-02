@@ -56,6 +56,17 @@ def _add_node_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--mdns-interface", action="append", type=_ipv4_type, help=argparse.SUPPRESS)
 
 
+def _ip_type(text: str) -> str:
+    raw = text.split("%", 1)[0] if "%" in text else text
+    try:
+        addr = ipaddress.ip_address(raw)
+        if str(addr) == raw:
+            return text
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(f"phải là địa chỉ IPv4 hoặc IPv6 hợp lệ: {text!r}")
+
+
 def _ipv4_type(text: str) -> str:
     try:
         if str(ipaddress.IPv4Address(text)) == text:

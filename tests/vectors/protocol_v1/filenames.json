@@ -168,7 +168,7 @@
       "max_depth": 32
     },
     {
-      "expected": "a/b/c/d",
+      "expected": "a/b/c/e",
       "input": "a/b/c/d/e",
       "max_depth": 4
     }

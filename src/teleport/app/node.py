@@ -740,8 +740,14 @@ class Node:
             self._relay = RelayService(
                 self_device_id=identity.device_id,
                 self_fingerprint_hex=identity.fingerprint,
+                self_private_key_pem=identity.key_path.read_bytes(),
                 get_peer_fingerprint=lambda d: (
                     dev.fingerprint
+                    if self._store is not None and (dev := self._store.get(d)) is not None
+                    else None
+                ),
+                get_peer_cert_pem=lambda d: (
+                    dev.cert_pem
                     if self._store is not None and (dev := self._store.get(d)) is not None
                     else None
                 ),
@@ -804,7 +810,7 @@ class Node:
             self._watch_portals = watch
             folder_sync = FolderSyncService(
                 executor=disk,
-                state_dir=self._config_dir / "sync_state",
+                state_dir=self._config_dir,
                 is_connected=lambda d: self._links is not None and d in self._links.connected(),
                 send_control=self._send_control_msg,
                 get_peer_name=lambda d: (
@@ -1333,7 +1339,7 @@ class Node:
         return await ctrl.start_host(
             port=listener.port,
             device_id_prefix=identity.device_id[:8],
-            cert_fingerprint_prefix=identity.fingerprint[:8],
+            cert_fingerprint_prefix=identity.fingerprint[:16],
         )
 
     async def connect_direct_uri(self, uri: str) -> Any:

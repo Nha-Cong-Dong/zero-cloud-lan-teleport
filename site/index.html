@@ -135,13 +135,13 @@
     </div>
     <div class="wrap">
       <div>
-        <span class="eyebrow" data-enter="1"><span class="dot"></span><span data-i18n="eyebrow">Open source · Desktop v1.18.1 · Android v2.6.1</span></span>
+        <span class="eyebrow" data-enter="1"><span class="dot"></span><span data-i18n="eyebrow">Open source · Desktop v1.18.1 · Android v2.6.1 · iOS v1.2.0</span></span>
         <h1 data-enter="2" data-i18n-html="h1">Send tens of gigabytes across your LAN. <em>No cloud.</em></h1>
         <p class="lede" data-enter="3" data-i18n="lede">ZCL Teleport moves huge files, direct chat, and clipboard content straight between computers and phones on the same Wi-Fi or LAN — or shares via QR code to any browser. No accounts, no servers, and automatic two-way resume if power or Wi-Fi drops.</p>
         <div class="cta" data-enter="4">
           <a class="btn btn-primary" href="#tai-ve"><svg aria-hidden="true"><use href="#i-download"/></svg><span data-i18n="ctaDownload">Download ZCL Teleport</span></a>
           <a class="btn btn-ghost" href="https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport"><svg aria-hidden="true"><use href="#i-github"/></svg><span data-i18n="ctaSource">View source</span></a>
-          <p class="cta-note" data-i18n="ctaNote">Free software under GPL-3.0-or-later. Windows, macOS, Linux, Android &amp; Browser Guest Mode.</p>
+          <p class="cta-note" data-i18n="ctaNote">Free software under GPL-3.0-or-later. Windows, macOS, Linux, Android, iOS &amp; Browser Guest Mode.</p>
         </div>
         <ul class="zero" data-enter="5">
           <li data-i18n="z1">No account</li>
@@ -287,7 +287,7 @@
       <div class="app-frame" data-reveal="scale" data-reveal-delay="180" id="screenPanel" role="tabpanel" aria-labelledby="tab-0">
         <div class="app-frame-bar">
           <span class="app-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span id="screenBarLabel">ZCL Teleport · Desktop v1.14.2</span>
+          <span id="screenBarLabel">ZCL Teleport · Desktop v1.18.1</span>
           <button class="zoom-btn" type="button" id="zoomBtn">
             <svg aria-hidden="true"><use href="#i-expand"/></svg>
             <span data-i18n="zoomBtn">Inspect</span>
@@ -368,7 +368,7 @@
     </div>
     <div class="wrap">
       <h2 id="dl" data-reveal="up" data-i18n="dlTitle">Download</h2>
-      <p class="sub" data-reveal="up" data-reveal-delay="80" data-i18n="dlSub">Desktop v1.18.1 and Android v2.6.1 are ready with verified checksums on GitHub Releases and Microsoft Store.</p>
+      <p class="sub" data-reveal="up" data-reveal-delay="80" data-i18n="dlSub">Desktop v1.18.1, Android v2.6.1, and iOS v1.2.0 are ready with verified checksums on GitHub Releases, Microsoft Store, and AltStore.</p>
       <div class="download">
         <div class="card spot-card" id="cardDesktop" data-reveal="left">
           <div class="tag-row">
@@ -405,11 +405,28 @@
             </div>
           </div>
 
+          <div class="card spot-card" id="cardIos">
+            <div class="tag-row">
+              <span class="tag pink" data-i18n="dlTagIos">iOS · v1.2.0</span>
+              <span class="os-badge" id="badgeIos" data-i18n="osRec">Recommended for your device</span>
+            </div>
+            <h3 data-i18n="dlIosHead">iOS 16+ (AltStore / SideStore)</h3>
+            <p class="card-sub" data-i18n="dlIosSub">Unsigned IPA with Share Extension, QR pairing, two-way clipboard, and full Desktop/Android LAN interop.</p>
+            <ul class="pkg-list">
+              <li data-os="ios" data-i18n-html="dlIpa"><b>AltStore / SideStore source &amp; unsigned IPA</b>Add source <code>https://nha-cong-dong.github.io/zero-cloud-lan-teleport/altstore-source.json</code> or download <code>zcl-teleport-ios-1.2.0-unsigned.ipa</code> and verify with <code>SHA256SUMS.txt</code>.</li>
+            </ul>
+            <div class="card-actions">
+              <a class="btn btn-primary" href="altstore-source.json"><svg aria-hidden="true"><use href="#i-download"/></svg><span data-i18n="dlBtnAltstore">AltStore Source</span></a>
+              <a class="btn btn-ghost" href="https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases/tag/ios-v1.2.0"><span data-i18n="dlBtnIos">iOS Release (.ipa)</span></a>
+            </div>
+          </div>
+
           <div class="os">
             <div data-os="windows"><b>Windows 10/11</b><span class="on" data-i18n="osWin">Store · .exe · .zip · CLI</span></div>
             <div data-os="macos"><b>macOS 12+</b><span class="on" data-i18n="osMac">.dmg ready (v1.18.1)</span></div>
             <div data-os="linux"><b>Linux x86_64</b><span class="on" data-i18n="osLinux">AppImage ready (v1.18.1)</span></div>
             <div data-os="android"><b>Android 10+</b><span class="on" data-i18n="osAndroid">Signed APK (v2.6.1)</span></div>
+            <div data-os="ios"><b>iOS 16+</b><span class="on" data-i18n="osIos">AltStore · .ipa (v1.2.0)</span></div>
           </div>
 
           <p class="note" data-i18n-html="dlNote">If you download the standalone Windows <code>.exe</code> installer from GitHub, Windows may show SmartScreen because it is not code-signed: click <b>More info</b> → <b>Run anyway</b>, or install from <b>Microsoft Store</b>. Allow Teleport on <b>Private</b> networks when the firewall asks, and check <code>SHA256SUMS.txt</code> to verify downloads.</p>

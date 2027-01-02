@@ -35,10 +35,13 @@
         }
       ],
       "appPermissions": {
-        "entitlements": [],
+        "entitlements": [
+          "com.apple.security.application-groups"
+        ],
         "privacy": {
-          "NSLocalNetworkUsageDescription": "Tìm và truyền tệp trực tiếp với các thiết bị trong cùng mạng LAN.",
-          "NSCameraUsageDescription": "Quét mã QR ghép đôi nhanh giữa các thiết bị trong mạng nội bộ."
+          "NSLocalNetworkUsageDescription": "ZCL Teleport cần quyền mạng cục bộ để tìm và truyền tệp trực tiếp với các thiết bị trong cùng mạng LAN.",
+          "NSCameraUsageDescription": "ZCL Teleport cần quyền máy ảnh để quét mã QR ghép đôi nhanh và chụp ảnh gửi trực tiếp trong mạng nội bộ.",
+          "NSPhotoLibraryAddUsageDescription": "ZCL Teleport cần quyền lưu ảnh và video đã nhận vào thư viện Ảnh khi bạn bật tùy chọn lưu tự động hoặc chọn lưu thủ công."
         }
       }
     }

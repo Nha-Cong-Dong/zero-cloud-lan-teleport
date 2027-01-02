@@ -9,6 +9,7 @@ import android.net.wifi.WifiNetworkSpecifier
 import io.github.tungkernel.teleport.core.DirectEndpoint
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * Tự động nối máy khách Android (API 29+) vào Wi-Fi tạm của máy Host bằng `WifiNetworkSpecifier`.
@@ -30,7 +31,6 @@ class WifiDirectConnector(context: Context) {
         endpoint: DirectEndpoint,
         timeoutMs: Int = DEFAULT_TIMEOUT_MS,
     ): Boolean {
-        disconnect()
         val specifier =
             WifiNetworkSpecifier.Builder()
                 .setSsid(endpoint.ssid)
@@ -47,31 +47,57 @@ class WifiDirectConnector(context: Context) {
             val callback =
                 object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
-                        boundNetwork = network
-                        if (cont.isActive) cont.resume(true)
+                        val accepted =
+                            synchronized(lock) {
+                                if (activeCallback === this && cont.isActive) {
+                                    boundNetwork = network
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                        if (!accepted) {
+                            unregisterCallback(this)
+                            return
+                        }
+                        if (cont.isActive) {
+                            cont.resume(true)
+                        } else {
+                            unregisterCallback(this)
+                        }
                     }
 
                     override fun onUnavailable() {
-                        boundNetwork = null
+                        unregisterCallback(this)
                         if (cont.isActive) cont.resume(false)
                     }
 
                     override fun onLost(network: Network) {
-                        if (boundNetwork == network) {
-                            boundNetwork = null
-                        }
+                        unregisterCallback(this)
                     }
                 }
 
-            synchronized(lock) {
-                activeCallback = callback
+            val previous =
+                synchronized(lock) {
+                    val prev = activeCallback
+                    activeCallback = callback
+                    boundNetwork = null
+                    prev
+                }
+            if (previous != null) {
+                runCatching { connectivityManager.unregisterNetworkCallback(previous) }
             }
 
             cont.invokeOnCancellation {
-                disconnect()
+                unregisterCallback(callback)
             }
 
-            connectivityManager.requestNetwork(request, callback, timeoutMs)
+            try {
+                connectivityManager.requestNetwork(request, callback, timeoutMs)
+            } catch (exc: Throwable) {
+                unregisterCallback(callback)
+                if (cont.isActive) cont.resumeWithException(exc)
+            }
         }
     }
 
@@ -80,10 +106,26 @@ class WifiDirectConnector(context: Context) {
             synchronized(lock) {
                 val current = activeCallback
                 activeCallback = null
+                boundNetwork = null
                 current
             }
-        boundNetwork = null
         if (callback != null) {
+            runCatching { connectivityManager.unregisterNetworkCallback(callback) }
+        }
+    }
+
+    private fun unregisterCallback(callback: ConnectivityManager.NetworkCallback) {
+        val shouldUnregister =
+            synchronized(lock) {
+                if (activeCallback === callback) {
+                    activeCallback = null
+                    boundNetwork = null
+                    true
+                } else {
+                    false
+                }
+            }
+        if (shouldUnregister) {
             runCatching { connectivityManager.unregisterNetworkCallback(callback) }
         }
     }

@@ -28,8 +28,9 @@ data class BleSeenPeer(
 /**
  * Quản lý quét (Central) và quảng bá beacon 14 byte (Peripheral) qua BLE trên Android.
  *
- * Luôn kiểm tra quyền opt-in (`BLUETOOTH_SCAN` / `BLUETOOTH_ADVERTISE` trên Android 12+)
- * trước khi chạm vào API hệ thống để đảm bảo không crash khi người dùng chưa cấp quyền.
+ * Luôn kiểm tra quyền opt-in (`BLUETOOTH_SCAN` / `BLUETOOTH_ADVERTISE` trên Android 12+,
+ * `ACCESS_FINE_LOCATION` cho quét BLE trên Android < 12) trước khi chạm vào API hệ thống
+ * để đảm bảo không crash khi người dùng chưa cấp quyền.
  */
 class BleDiscoveryManager(context: Context) {
     private val appContext = context.applicationContext
@@ -51,7 +52,8 @@ class BleDiscoveryManager(context: Context) {
             appContext.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) ==
                 PackageManager.PERMISSION_GRANTED
         } else {
-            true
+            appContext.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
         }
 
     fun hasAdvertisePermission(): Boolean =

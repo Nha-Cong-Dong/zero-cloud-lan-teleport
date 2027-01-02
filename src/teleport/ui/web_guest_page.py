@@ -1504,7 +1504,8 @@ class WebGuestPage(_WebGuestTimelineMixin, QWidget):
             if not isValid(self) or seq != self._session_seq or host is not self._host:
                 return
             if isinstance(result, GuestSessionInfo):
-                self.session_info_updated.emit(result)
+                with contextlib.suppress(RuntimeError):
+                    self.session_info_updated.emit(result)
 
         host.call(_update, _done)
 
@@ -1603,53 +1604,51 @@ class WebGuestPage(_WebGuestTimelineMixin, QWidget):
         shared_snapshot = [(p, target) for p, target in self._shared_entries.values()]
         peer_dirs_snapshot = dict(self._peer_receive_dirs)
 
+        page_ref = weakref.ref(self)
+
+        def _emit_if_alive(signal_name: str, *args: Any) -> None:
+            page = page_ref()
+            if page is None:
+                return
+            with contextlib.suppress(RuntimeError):
+                if isValid(page):
+                    getattr(page, signal_name).emit(*args)
+
         def on_prog(name: str, cur: int, tot: int) -> None:
-            if isValid(self):
-                self.upload_progress.emit(name, cur, tot)
+            _emit_if_alive("upload_progress", name, cur, tot)
 
         def on_upload_req(uid: str, pid: str, pname: str, name: str, size: int) -> None:
-            if isValid(self):
-                self.upload_requested.emit(uid, pid, pname, name, size)
+            _emit_if_alive("upload_requested", uid, pid, pname, name, size)
 
         def on_peer_comp(pid: str, pname: str, name: str, size: int, path: Path) -> None:
-            if isValid(self):
-                self.peer_upload_completed.emit(pid, pname, name, size, str(path))
+            _emit_if_alive("peer_upload_completed", pid, pname, name, size, str(path))
 
         def on_peer_aborted(pid: str, name: str, reason: str) -> None:
-            if isValid(self):
-                self.peer_upload_aborted.emit(pid, name, reason)
+            _emit_if_alive("peer_upload_aborted", pid, name, reason)
 
         def on_peer_text(pid: str, pname: str, text: str) -> None:
-            if isValid(self):
-                self.peer_text_received.emit(pid, pname, text)
+            _emit_if_alive("peer_text_received", pid, pname, text)
 
         def on_peers(peers_list: list[dict[str, Any]]) -> None:
-            if isValid(self):
-                self.peers_changed.emit(peers_list)
+            _emit_if_alive("peers_changed", peers_list)
 
         def on_timeout() -> None:
-            if isValid(self):
-                self.session_ended.emit()
+            _emit_if_alive("session_ended")
 
         def on_clients(count: int) -> None:
-            if isValid(self):
-                self.clients_changed.emit(count)
+            _emit_if_alive("clients_changed", count)
 
         def on_dl_start(fid: str, name: str, pid: str, tot: int) -> None:
-            if isValid(self):
-                self.download_started.emit(fid, name, pid, tot)
+            _emit_if_alive("download_started", fid, name, pid, tot)
 
         def on_dl_prog(fid: str, pid: str, sent: int, tot: int) -> None:
-            if isValid(self):
-                self.download_progressed.emit(fid, pid, sent, tot)
+            _emit_if_alive("download_progressed", fid, pid, sent, tot)
 
         def on_dl_done(fid: str, name: str, pid: str, sent: int) -> None:
-            if isValid(self):
-                self.download_completed.emit(fid, name, pid, sent)
+            _emit_if_alive("download_completed", fid, name, pid, sent)
 
         def on_sess_ext(rem: float | None) -> None:
-            if isValid(self):
-                self.session_extended_remotely.emit(rem)
+            _emit_if_alive("session_extended_remotely", rem)
 
         async def _async_start(node: Node) -> tuple[GuestSessionInfo, list[tuple[str, Path, bool]]]:
             await node.stop_guest_session()
@@ -1693,8 +1692,7 @@ class WebGuestPage(_WebGuestTimelineMixin, QWidget):
                 scope=scope,
                 one_shot=one_shot,
             )
-            if isValid(self):
-                self.interfaces_loaded.emit(ifaces)
+            _emit_if_alive("interfaces_loaded", ifaces)
             for pid, pdir in peer_dirs_snapshot.items():
                 node._guest_manager.set_peer_upload_dir(pid, pdir)
             mapped = [
@@ -1707,10 +1705,10 @@ class WebGuestPage(_WebGuestTimelineMixin, QWidget):
             if not isValid(self) or seq != self._session_seq or host is not self._host:
                 return
             if isinstance(result, BaseException):
-                self.session_failed.emit(str(result))
+                _emit_if_alive("session_failed", str(result))
                 return
             info, mapped = result
-            self.session_started.emit(info, mapped)
+            _emit_if_alive("session_started", info, mapped)
 
         self._connected_clients = 0
         self._session_active = True
