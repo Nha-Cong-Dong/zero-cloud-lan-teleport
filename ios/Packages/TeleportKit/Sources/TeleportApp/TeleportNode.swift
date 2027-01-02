@@ -762,7 +762,7 @@ public actor TeleportNode {
 
     private func handleIncomingConnection(_ conn: TeleportConnection) async {
         let settings = settingsStore.load()
-        let peerCert = conn.peerCertificate
+        let peerCert = await conn.peerCertificate
 
         // Máy đang ẩn và không ở chế độ chờ ghép đôi -> đóng ngay kết nối ẩn danh.
         if peerCert == nil && (!settings.visible || settings.stealth) && !waitingForPairMode {
@@ -1067,7 +1067,7 @@ public actor TeleportNode {
                 launchOutgoingTransferTask(transferId: transferId, deviceId: deviceId, controlConn: connection)
             }
 
-        case let .reject(transferId, _):
+        case let .reject(transferId, _, _, _, _, _):
             guard activeOutgoingTransfers[transferId]?.deviceId == deviceId else { return }
             cleanupOutgoingTransfer(transferId: transferId)
             await chatHistory.updateTransfer(deviceId: deviceId, transferId: transferId) {

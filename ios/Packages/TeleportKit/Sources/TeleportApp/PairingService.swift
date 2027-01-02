@@ -93,7 +93,7 @@ public actor PairingService {
         let conn = try await TeleportConnection.openPairing(host: host, port: port)
         defer { Task { await conn.close() } }
 
-        guard let serverCert = conn.peerCertificate else {
+        guard let serverCert = await conn.peerCertificate else {
             throw PairingError.invalidPeerCertificate
         }
         // Không tự ghép với chính mình hoặc ghi đè danh tính đã tin cậy mang fingerprint khác.

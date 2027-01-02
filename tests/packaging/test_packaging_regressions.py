@@ -131,7 +131,9 @@ def test_flatpak_manifest_installs_full_third_party_licenses_and_source() -> Non
     assert "/app/share/licenses/io.github.nhacongdong.teleport/licenses/LGPL-3.0-only.txt" in manifest
 
 
-def test_third_party_write_unix_outputs_generates_complete_notices_and_licenses(tmp_path: Path) -> None:
+def test_third_party_write_unix_outputs_generates_complete_notices_and_licenses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     pytest.importorskip("PySide6")
     tp_path = REPO / "packaging" / "pyinstaller" / "third_party.py"
     mod_name = "_test_third_party_unix"
@@ -143,6 +145,18 @@ def test_third_party_write_unix_outputs_generates_complete_notices_and_licenses(
         spec.loader.exec_module(tp)
     finally:
         sys.modules.pop(mod_name, None)
+
+    # CI `gui` không ghim `-c packaging/pyinstaller/constraints.txt`, nên `cryptography` cài từ PyPI
+    # có thể mang phiên bản crate SBOM mới hơn bảng `SBOM_NOTICE_TEXTS`. Dùng đúng tập SBOM đã ghim
+    # để vẫn kiểm toàn bộ luồng xuất `THIRD-PARTY-NOTICES.txt`, `SOURCE.txt` và `licenses/`.
+    pinned_sbom_by_pkg: dict[str, list[tuple[str, str, str, tuple[str, ...]]]] = {}
+    for pkg_key, comp_name, comp_ver in sorted(tp.SBOM_NOTICE_TEXTS):
+        pinned_sbom_by_pkg.setdefault(pkg_key, []).append((comp_name, comp_ver, "MIT", ()))
+    monkeypatch.setattr(
+        tp,
+        "_sbom_components",
+        lambda dist: pinned_sbom_by_pkg.get(tp._normalize(dist.name), []),
+    )
 
     out_dir = tmp_path / "unix-out"
     tp.write_unix_outputs(
