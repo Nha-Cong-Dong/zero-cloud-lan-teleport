@@ -123,13 +123,42 @@ class SourceFile:
     entry: FileEntry  # name = prepare_outgoing_name(path.name), size, mtime = mtime_ms(st_mtime_ns)
 
 
+def _is_entry_junction(entry: os.DirEntry[str]) -> bool:
+    checker = getattr(entry, "is_junction", None)
+    if checker is None:
+        return False
+    try:
+        return bool(checker())
+    except OSError:
+        return False
+
+
+def _dir_identity_of(path: str) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    if st.st_ino == 0:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
 def _walk_dir_scandir(
     root: str,
     *,
     exclude_project_junk: bool = False,
 ) -> list[tuple[str, bool, os.stat_result]]:
-    """Duyệt đệ quy thư mục bằng `os.scandir` (tận dụng cache metadata của OS), giữ thứ tự tên."""
+    """Duyệt đệ quy thư mục bằng `os.scandir` (tận dụng cache metadata của OS), giữ thứ tự tên.
+
+    Chặn Windows NTFS Directory Junction (vì `is_dir(follow_symlinks=False)` trả `True` trên
+    Windows 3.12+), theo dõi `(st_dev, st_ino)` chống vòng lặp, và cắt sớm ngay khi vượt
+    `MAX_OFFER_FILES` để không quét vô tận.
+    """
     collected: list[tuple[str, bool, os.stat_result]] = []
+    visited_dirs: set[tuple[int, int]] = set()
+    root_id = _dir_identity_of(root)
+    if root_id is not None:
+        visited_dirs.add(root_id)
     stack: list[str] = [root]
     while stack:
         current = stack.pop()
@@ -146,6 +175,8 @@ def _walk_dir_scandir(
         subdirs: list[str] = []
         files: list[tuple[str, os.stat_result]] = []
         for entry in entries:
+            if _is_entry_junction(entry):
+                raise SourceError(Path(entry.path), SourceErrorKind.NOT_A_FILE)
             try:
                 is_dir = entry.is_dir(follow_symlinks=False)
             except OSError as e:
@@ -153,6 +184,11 @@ def _walk_dir_scandir(
             if is_dir:
                 if exclude_project_junk and entry.name.lower() in PROJECT_JUNK_DIRS:
                     continue
+                sub_id = _dir_identity_of(entry.path)
+                if sub_id is not None:
+                    if sub_id in visited_dirs:
+                        raise SourceError(Path(entry.path), SourceErrorKind.NOT_A_FILE)
+                    visited_dirs.add(sub_id)
                 subdirs.append(entry.path)
             else:
                 try:
@@ -168,6 +204,8 @@ def _walk_dir_scandir(
                 if st.st_size > MAX_FILE_SIZE:
                     raise SourceError(Path(entry.path), SourceErrorKind.TOO_LARGE, size=st.st_size)
                 files.append((entry.path, st))
+                if len(collected) + len(files) > MAX_OFFER_FILES:
+                    raise ValueError(f"số lượng file vượt quá giới hạn {MAX_OFFER_FILES}")
 
         if not subdirs and not files:
             try:
@@ -175,10 +213,14 @@ def _walk_dir_scandir(
             except OSError as e:
                 raise SourceError(Path(current), SourceErrorKind.OS_ERROR, errno=e.errno) from e
             collected.append((current, True, dir_st))
+            if len(collected) > MAX_OFFER_FILES:
+                raise ValueError(f"số lượng file vượt quá giới hạn {MAX_OFFER_FILES}")
             continue
 
         for file_path, file_st in files:
             collected.append((file_path, False, file_st))
+        if len(collected) > MAX_OFFER_FILES:
+            raise ValueError(f"số lượng file vượt quá giới hạn {MAX_OFFER_FILES}")
         for sub in reversed(subdirs):
             stack.append(sub)
     return collected

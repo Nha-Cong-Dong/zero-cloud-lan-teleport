@@ -30,13 +30,13 @@ jobs:
       publish: ${{ steps.meta.outputs.publish }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           fetch-depth: 0
 
       - name: Set up Python for interop tests
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
 
@@ -121,17 +121,32 @@ jobs:
             shasum -a 256 *.ipa > SHA256SUMS.txt
           )
           python3 - "$VERSION" <<'PYEOF'
-          import datetime, json, pathlib, sys
+          import datetime, hashlib, json, pathlib, sys
           version = sys.argv[1]
           ipa = pathlib.Path(f"dist-ios/zcl-teleport-ios-{version}-unsigned.ipa")
+          size_bytes = ipa.stat().st_size
+          if size_bytes <= 0:
+              raise SystemExit(f"Kích thước IPA không hợp lệ: {size_bytes}")
+          sha256 = hashlib.sha256(ipa.read_bytes()).hexdigest()
           src = pathlib.Path("site/altstore-source.json")
           data = json.loads(src.read_text(encoding="utf-8"))
+          existing = next(
+              (v for v in data["apps"][0]["versions"] if v.get("version") == version),
+              None,
+          )
+          desc = (
+              existing.get("localizedDescription")
+              if existing and existing.get("localizedDescription")
+              else f"ZCL Teleport iOS v{version} (unsigned IPA). Kiểm tra toàn vẹn bằng SHA256SUMS.txt trên GitHub Release."
+          )
+          if sha256[:12] not in desc:
+              desc = f"{desc} (SHA-256: {sha256[:12]}…)"
           entry = {
               "version": version,
               "date": datetime.date.today().isoformat(),
-              "localizedDescription": f"ZCL Teleport iOS v{version} (unsigned IPA). Kiểm tra toàn vẹn bằng SHA256SUMS.txt trên GitHub Release.",
+              "localizedDescription": desc,
               "downloadURL": f"https://github.com/Nha-Cong-Dong/zero-cloud-lan-teleport/releases/download/ios-v{version}/{ipa.name}",
-              "size": ipa.stat().st_size,
+              "size": size_bytes,
               "minOSVersion": "16.0",
           }
           versions = [v for v in data["apps"][0]["versions"] if v.get("version") != version]
@@ -143,7 +158,7 @@ jobs:
           PYEOF
 
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: zcl-teleport-ios-release
           path: dist-ios/*
@@ -160,7 +175,7 @@ jobs:
       contents: write
     steps:
       - name: Download release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: zcl-teleport-ios-release
           path: dist-ios
@@ -180,3 +195,30 @@ jobs:
             --title "ZCL Teleport iOS v$VERSION (Unsigned IPA)" \
             --notes "Bản phát hành ZCL Teleport cho iOS (unsigned .ipa) cài qua AltStore, SideStore, Sideloadly hoặc TrollStore. Kiểm tra toàn vẹn tệp bằng SHA256SUMS.txt." \
             $EXTRA_ARGS
+
+      - name: Checkout nhánh main để cập nhật site/altstore-source.json
+        if: needs.verify-and-build.outputs.prerelease == 'false'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          path: repo-main
+          token: ${{ github.token }}
+
+      - name: Đồng bộ site/altstore-source.json (kích thước byte thật của IPA)
+        if: needs.verify-and-build.outputs.prerelease == 'false'
+        env:
+          VERSION: ${{ needs.verify-and-build.outputs.version }}
+        run: |
+          set -euo pipefail
+          cp dist-ios/altstore-source.json repo-main/site/altstore-source.json
+          cd repo-main
+          if git diff --quiet site/altstore-source.json; then
+            echo "site/altstore-source.json đã khớp bản iOS v${VERSION}."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/altstore-source.json
+          git commit -m "chore(ios): cập nhật site/altstore-source.json cho ios-v${VERSION}"
+          git pull --rebase origin main
+          git push origin main

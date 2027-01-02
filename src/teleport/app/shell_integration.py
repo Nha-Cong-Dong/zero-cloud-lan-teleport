@@ -12,6 +12,7 @@ import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from xml.sax.saxutils import escape as xml_escape
 
 from teleport.atomic import write_atomic
 
@@ -19,6 +20,7 @@ _DOLPHIN_FILENAME = "zcl-teleport-send.desktop"
 _NAUTILUS_EXT_FILENAME = "zcl_teleport_nautilus.py"
 _NAUTILUS_SCRIPT_FILENAME = "Gửi bằng ZCL Teleport"
 _MACOS_WORKFLOW_NAME = "Send with ZCL Teleport.workflow"
+_DESKTOP_EXEC_RESERVED = frozenset(" \t\n\r\"'\\><~|&;$*?#()`")
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,8 +51,27 @@ def _xdg_data_home(data_home: Path | None = None) -> Path:
     return Path.home() / ".local" / "share"
 
 
+def _quote_desktop_exec_arg(arg: str) -> str:
+    """Thoát đối số cho khóa `Exec=` theo đặc tả Freedesktop Desktop Entry (ngoặc kép `"..."`)."""
+    escaped = arg.replace("%", "%%")
+    if not escaped or any(ch in _DESKTOP_EXEC_RESERVED for ch in escaped):
+        # Lớp 1 (giá trị chuỗi .desktop) giải mã `\\`, `\n`, `\r`, `\t`; lớp 2 (ngoặc kép Exec)
+        # giải mã `\"`, `` \` ``, `\$`, `\\`. Vì vậy ký tự đặc biệt bên trong `"..."` cần 2 lớp thoát.
+        escaped = (
+            escaped.replace("\\", "\\\\\\\\")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
+            .replace('"', '\\\\"')
+            .replace("`", "\\\\`")
+            .replace("$", "\\\\$")
+        )
+        return f'"{escaped}"'
+    return escaped
+
+
 def _dolphin_service_content(executable: str) -> str:
-    quoted = shlex.quote(executable)
+    quoted = _quote_desktop_exec_arg(executable)
     return (
         "[Desktop Entry]\n"
         "Type=Service\n"
@@ -186,7 +207,7 @@ def _macos_workflow_info_plist() -> str:
 
 def _macos_workflow_document_wflow(executable: str) -> str:
     quoted = shlex.quote(executable)
-    cmd = f'nohup {quoted} --send "$@" >/dev/null 2>&1 &'
+    cmd = xml_escape(f'nohup {quoted} --send "$@" >/dev/null 2>&1 &')
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '

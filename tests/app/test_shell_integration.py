@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import importlib.util
+import plistlib
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from teleport.app.shell_integration import (
+    _quote_desktop_exec_arg,
     install_linux_context_menus,
     install_macos_quick_action,
     linux_context_menus_installed,
@@ -38,17 +41,53 @@ def test_linux_context_menus_install_and_uninstall(tmp_path: Path):
     assert linux_context_menus_installed(data_home) is False
 
 
+def test_linux_dolphin_exec_uses_freedesktop_double_quote_escaping(tmp_path: Path):
+    """Đường dẫn chứa ký tự đặc biệt dùng ngoặc kép chuẩn Freedesktop, không dùng nháy đơn."""
+    data_home = tmp_path / "share"
+    tricky_exe = '/opt/My Apps/Teleport $1 "test" `v` \\path\\100%.AppImage'
+    install_linux_context_menus(executable=tricky_exe, data_home=data_home)
+
+    dolphin = data_home / "kio" / "servicemenus" / "zcl-teleport-send.desktop"
+    exec_line = next(
+        line for line in dolphin.read_text(encoding="utf-8").splitlines() if line.startswith("Exec=")
+    )
+    assert exec_line.startswith('Exec="')
+    assert exec_line.endswith('" --send %F')
+    assert not exec_line.startswith("Exec='")
+    # Kiểm các ký tự đặc biệt được thoát 2 lớp chuẩn Freedesktop (.desktop string + Exec quotes)
+    assert r"\\$" in exec_line
+    assert r'\\"' in exec_line
+    assert r"\\`" in exec_line
+    assert r"\\\\" in exec_line
+    assert "100%%" in exec_line
+
+    assert _quote_desktop_exec_arg("/opt/My Apps/Teleport.AppImage") == '"/opt/My Apps/Teleport.AppImage"'
+    assert _quote_desktop_exec_arg("/opt/Teleport.AppImage") == "/opt/Teleport.AppImage"
+
+
 def test_macos_quick_action_install_and_uninstall(tmp_path: Path):
     services_dir = tmp_path / "Services"
-    res = install_macos_quick_action(
-        executable="/Applications/Teleport.app/Contents/MacOS/Teleport", services_dir=services_dir
-    )
+    exe = "/Applications/ZCL & Teleport <1>/Contents/MacOS/Teleport"
+    res = install_macos_quick_action(executable=exe, services_dir=services_dir)
     assert res.installed is True
     wf_dir = services_dir / "Send with ZCL Teleport.workflow"
-    assert (wf_dir / "Contents" / "Info.plist").is_file()
-    wflow = (wf_dir / "Contents" / "document.wflow").read_text(encoding="utf-8")
-    assert "/Applications/Teleport.app/Contents/MacOS/Teleport" in wflow
-    assert "--send" in wflow
+    info_plist_bytes = (wf_dir / "Contents" / "Info.plist").read_bytes()
+    wflow_bytes = (wf_dir / "Contents" / "document.wflow").read_bytes()
+
+    # Cả hai tệp plist phải là XML hợp lệ, nạp được bằng cả ElementTree lẫn plistlib.
+    ET.fromstring(info_plist_bytes)
+    ET.fromstring(wflow_bytes)
+    info_data = plistlib.loads(info_plist_bytes)
+    wflow_data = plistlib.loads(wflow_bytes)
+    assert info_data["NSServices"][0]["NSMessage"] == "runWorkflowAsService"
+
+    cmd_string = wflow_data["actions"][0]["action"]["ActionParameters"]["COMMAND_STRING"]
+    assert exe in cmd_string
+    assert "--send" in cmd_string
+    assert ">/dev/null 2>&1 &" in cmd_string
+
+    wflow_text = wflow_bytes.decode("utf-8")
+    assert "&gt;/dev/null 2&gt;&amp;1 &amp;" in wflow_text
 
     removed = uninstall_macos_quick_action(services_dir=services_dir)
     assert removed.installed is False

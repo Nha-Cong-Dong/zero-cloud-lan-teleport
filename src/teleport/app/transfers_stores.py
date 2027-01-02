@@ -151,16 +151,29 @@ async def _flush_tombstones(self: TransferManager) -> None:
         )
 
 
-def _schedule_outbox_save(self: TransferManager) -> None:
-    if (
-        not self._suspend_sends
-        or self._outbox_scheduled
-        or self._outbox_task is not None
-        or self._outbox_stopped
-    ):
+OUTBOX_SAVE_INTERVAL = 3.0  # giây tiết lưu tối thiểu khi cập nhật roots liên tục trên lượt lớn
+
+
+def _schedule_outbox_save(self: TransferManager, *, immediate: bool = False) -> None:
+    if not self._suspend_sends or self._outbox_task is not None or self._outbox_stopped:
+        return
+    if immediate:
+        handle, self._outbox_handle = self._outbox_handle, None
+        if handle is not None:
+            handle.cancel()
+        self._outbox_scheduled = True
+        self._outbox_handle = self._loop.call_soon(self._snapshot_outbox)
+        return
+    if self._outbox_scheduled:
         return
     self._outbox_scheduled = True
-    self._outbox_handle = self._loop.call_soon(self._snapshot_outbox)
+    delay = 0.0
+    if self._outbox_last_write is not None:
+        delay = max(0.0, self._outbox_last_write + OUTBOX_SAVE_INTERVAL - self._loop.time())
+    if delay > 0.0:
+        self._outbox_handle = self._loop.call_later(delay, self._snapshot_outbox)
+    else:
+        self._outbox_handle = self._loop.call_soon(self._snapshot_outbox)
 
 
 def _snapshot_outbox(self: TransferManager, *, flush: bool = False) -> None:
@@ -169,6 +182,12 @@ def _snapshot_outbox(self: TransferManager, *, flush: bool = False) -> None:
     if self._outbox_task is not None or self._closed or (self._outbox_stopped and not flush):
         return
     self._outbox_dirty = False
+    # Hợp nhất các root mới tích lũy O(1) vào OutboxRecord một lần duy nhất trước khi lưu đĩa.
+    for pair, pending in list(self._outbox_pending_roots.items()):
+        rec = self._outbox_records.get(pair)
+        if rec is not None and pending:
+            self._outbox_records[pair] = rec.with_roots(pending)
+        self._outbox_pending_roots.pop(pair, None)
     items = tuple(self._outbox_records.values())
     self._outbox_task = asyncio.create_task(
         self._write_outbox(items), name=f"{_TASK_NAME}.transfer-outbox-save"
@@ -197,6 +216,7 @@ async def _write_outbox(self: TransferManager, items: tuple[OutboxRecord, ...]) 
             failed = True
         await job.settled()
     finally:
+        self._outbox_last_write = self._loop.time()
         if self._outbox_task is asyncio.current_task():
             self._outbox_task = None
     if failed and not self._outbox_dirty:

@@ -4,7 +4,18 @@ import Security
 import TeleportCore
 import TeleportTrust
 
-/// Hộp đồng bộ luồng để lưu chứng chỉ peer trích được từ `sec_protocol_options_set_verify_block`.
+/// Kết quả trích chứng chỉ lá trực tiếp từ metadata TLS của từng `NWConnection`.
+public enum ExtractedPeerCertificate: Equatable, Sendable {
+    /// Kết nối ẩn danh (peer không gửi chứng chỉ).
+    case none
+    /// Peer gửi chứng chỉ X.509 v3 hợp lệ của ZCL Teleport.
+    case valid(VerifiedPeerCertificate)
+    /// Peer gửi chứng chỉ nhưng hỏng hoặc không đạt chuẩn X.509 của ZCL Teleport.
+    case invalid
+}
+
+/// Hộp đồng bộ luồng chỉ dùng riêng cho MỘT kết nối đi ra (client) để theo dõi lỗi lệch danh tính.
+/// Tuyệt đối không dùng chung giữa nhiều kết nối trên `NWListener`.
 public final class PeerCertificateCapture: @unchecked Sendable {
     private let lock = NSLock()
     private var _certificate: VerifiedPeerCertificate?
@@ -44,11 +55,36 @@ public enum TLSConfiguration {
         qos: .userInitiated
     )
 
+    /// Trích chứng chỉ lá DER trực tiếp từ `NWProtocolTLS.Metadata` của chính từng `NWConnection`
+    /// sau khi bắt tay TLS hoàn tất (an toàn tuyệt đối khi nhiều kết nối đến đồng thời).
+    public static func extractPeerCertificate(from connection: NWConnection) -> ExtractedPeerCertificate {
+        guard let metadata = connection.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata else {
+            return .none
+        }
+        let secMeta = metadata.securityProtocolMetadata
+        let leafDERBox = LockedBox<Data?>(nil)
+        _ = sec_protocol_metadata_access_peer_certificate_chain(secMeta) { secCert in
+            leafDERBox.withLock { current in
+                guard current == nil else { return }
+                let certRef = sec_certificate_copy_ref(secCert).takeRetainedValue()
+                current = SecCertificateCopyData(certRef) as Data
+            }
+        }
+        guard let leafDER = leafDERBox.get() else {
+            return .none
+        }
+        guard let verified = try? PeerCertificateVerifier.verify(der: leafDER) else {
+            return .invalid
+        }
+        return .valid(verified)
+    }
+
     /// Tham số TLS 1.3 cho Server (`CERT_OPTIONAL`, không session tickets, bỏ kiểm ngày hiệu lực).
+    /// Không dùng chung trạng thái bắt chứng chỉ nào giữa các kết nối; chứng chỉ từng peer được đọc
+    /// trực tiếp từ `NWProtocolTLS.Metadata` của chính `NWConnection` đó sau bắt tay.
     public static func serverParameters(
         secIdentity: SecIdentity,
-        trustStore: TrustStore,
-        capture: PeerCertificateCapture
+        trustStore: TrustStore
     ) -> NWParameters {
         let tlsOptions = NWProtocolTLS.Options()
         let secOpts = tlsOptions.securityProtocolOptions
@@ -74,7 +110,6 @@ public enum TLSConfiguration {
                 complete(false)
                 return
             }
-            capture.set(verified)
             complete(true)
         }, verifyQueue)
 

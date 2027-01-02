@@ -26,6 +26,8 @@ MAX_PREVIEW_FILE_BYTES = 15 * 1024 * 1024  # 15 MiB cho file OOXML nén
 MAX_TEXT_PREVIEW_BYTES = 512 * 1024  # 512 KiB cho văn bản thuần / CSV
 MAX_XML_UNCOMPRESSED_BYTES = 8 * 1024 * 1024  # 8 MiB chống zip-bomb
 MAX_TEXT_CHARS = 120_000
+MAX_PREVIEW_TOTAL_CHARS = 256_000
+MAX_CELL_CHARS = 4_096
 MAX_TABLE_ROWS = 400
 MAX_TABLE_COLS = 40
 MAX_SHEETS = 12
@@ -269,6 +271,33 @@ def _local_tag(tag: str) -> str:
     return tag
 
 
+def _extract_t_text(elem: ET.Element, max_chars: int) -> tuple[str, bool]:
+    """Trích chuỗi từ các thẻ `<t>` con với trần ký tự cứng, dừng sớm tránh phình RAM."""
+    if max_chars <= 0:
+        for sub in elem.iter():
+            if _local_tag(sub.tag) == "t" and sub.text:
+                return "", True
+        return "", False
+    parts: list[str] = []
+    acc = 0
+    clipped = False
+    for sub in elem.iter():
+        if _local_tag(sub.tag) == "t" and sub.text:
+            rem = max_chars - acc
+            if rem <= 0:
+                clipped = True
+                break
+            chunk = sub.text
+            if len(chunk) > rem:
+                parts.append(chunk[:rem])
+                acc = max_chars
+                clipped = True
+                break
+            parts.append(chunk)
+            acc += len(chunk)
+    return "".join(parts), clipped
+
+
 def _parse_docx_bytes(name: str, data: bytes) -> DocumentPreview:
     budget = [MAX_XML_UNCOMPRESSED_BYTES]
     try:
@@ -296,17 +325,33 @@ def _parse_docx_bytes(name: str, data: bytes) -> DocumentPreview:
     char_count = 0
     truncated = False
 
-    def _extract_paragraph_text(p_el: ET.Element) -> str:
+    def _extract_paragraph_text(p_el: ET.Element, max_chars: int) -> tuple[str, bool]:
         parts: list[str] = []
+        acc = 0
+        clipped = False
         for elem in p_el.iter():
             tag = _local_tag(elem.tag)
+            piece = ""
             if tag == "t" and elem.text:
-                parts.append(elem.text)
+                piece = elem.text
             elif tag == "tab":
-                parts.append("\t")
+                piece = "\t"
             elif tag in ("br", "cr"):
-                parts.append("\n")
-        return "".join(parts)
+                piece = "\n"
+            if not piece:
+                continue
+            rem = max_chars - acc
+            if rem <= 0:
+                clipped = True
+                break
+            if len(piece) > rem:
+                parts.append(piece[:rem])
+                acc = max_chars
+                clipped = True
+                break
+            parts.append(piece)
+            acc += len(piece)
+        return "".join(parts), clipped
 
     def _is_heading(p_el: ET.Element) -> bool:
         for child in p_el:
@@ -321,23 +366,31 @@ def _parse_docx_bytes(name: str, data: bytes) -> DocumentPreview:
         return False
 
     for child in body:
-        if char_count >= MAX_TEXT_CHARS or len(blocks) >= 2000:
+        if char_count >= MAX_PREVIEW_TOTAL_CHARS or len(blocks) >= 2000:
             truncated = True
             break
         tag = _local_tag(child.tag)
         if tag == "p":
-            txt = _extract_paragraph_text(child).strip()
-            if not txt:
-                continue
-            char_count += len(txt)
-            blocks.append(DocBlock("heading" if _is_heading(child) else "paragraph", text=txt))
+            avail = MAX_PREVIEW_TOTAL_CHARS - char_count
+            raw_txt, clipped = _extract_paragraph_text(child, avail)
+            txt = raw_txt.strip()
+            if clipped:
+                truncated = True
+            if txt:
+                char_count += len(txt)
+                blocks.append(DocBlock("heading" if _is_heading(child) else "paragraph", text=txt))
+            if clipped or char_count >= MAX_PREVIEW_TOTAL_CHARS:
+                truncated = True
+                break
         elif tag == "tbl":
             rows: list[tuple[str, ...]] = []
+            hit_total_limit = False
             for tr in child:
                 if _local_tag(tr.tag) != "tr":
                     continue
-                if len(rows) >= MAX_TABLE_ROWS:
+                if len(rows) >= MAX_TABLE_ROWS or char_count >= MAX_PREVIEW_TOTAL_CHARS:
                     truncated = True
+                    hit_total_limit = char_count >= MAX_PREVIEW_TOTAL_CHARS
                     break
                 cells: list[str] = []
                 for tc in tr:
@@ -346,14 +399,58 @@ def _parse_docx_bytes(name: str, data: bytes) -> DocumentPreview:
                     if len(cells) >= MAX_TABLE_COLS:
                         truncated = True
                         break
-                    c_lines = [_extract_paragraph_text(p).strip() for p in tc if _local_tag(p.tag) == "p"]
-                    cell_text = "\n".join(line for line in c_lines if line)
+                    if char_count >= MAX_PREVIEW_TOTAL_CHARS:
+                        truncated = True
+                        hit_total_limit = True
+                        break
+                    cell_budget = min(MAX_CELL_CHARS, MAX_PREVIEW_TOTAL_CHARS - char_count)
+                    c_lines: list[str] = []
+                    c_used = 0
+                    for p in tc:
+                        if _local_tag(p.tag) != "p":
+                            continue
+                        sep_cost = 1 if c_lines else 0
+                        rem_cell = cell_budget - c_used - sep_cost
+                        if rem_cell <= 0:
+                            # Kiểm tra xem đoạn còn lại có văn bản thực hay không trước khi đánh dấu cắt
+                            probe, probe_clip = _extract_paragraph_text(p, 1)
+                            if probe.strip() or probe_clip:
+                                truncated = True
+                                break
+                            continue
+                        line_raw, line_clip = _extract_paragraph_text(p, rem_cell)
+                        line = line_raw.strip()
+                        if line_clip:
+                            truncated = True
+                        if line:
+                            c_lines.append(line)
+                            c_used += sep_cost + len(line)
+                        if line_clip or c_used >= cell_budget:
+                            if c_used >= cell_budget:
+                                truncated = True
+                            break
+                    cell_text = "\n".join(c_lines)
+                    if len(cell_text) > MAX_CELL_CHARS:
+                        cell_text = cell_text[:MAX_CELL_CHARS]
+                        truncated = True
+                    avail = MAX_PREVIEW_TOTAL_CHARS - char_count
+                    if len(cell_text) > avail:
+                        cell_text = cell_text[:avail]
+                        truncated = True
                     char_count += len(cell_text)
                     cells.append(cell_text)
+                    if char_count >= MAX_PREVIEW_TOTAL_CHARS:
+                        truncated = True
+                        hit_total_limit = True
+                        break
                 if cells:
                     rows.append(tuple(cells))
+                if hit_total_limit:
+                    break
             if rows:
                 blocks.append(DocBlock("table", rows=tuple(rows)))
+            if hit_total_limit:
+                break
 
     return DocumentPreview("document", name, "word", blocks=tuple(blocks), truncated=truncated)
 
@@ -376,15 +473,14 @@ def _parse_xlsx_bytes(name: str, data: bytes) -> DocumentPreview:
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             names_set = set(zf.namelist())
-            shared_strings: list[str] = []
+            shared_strings: list[tuple[str, bool]] = []
             if "xl/sharedStrings.xml" in names_set:
                 ss_bytes = _safe_read_zip_member(zf, "xl/sharedStrings.xml", budget)
                 ss_root = ET.fromstring(ss_bytes)
                 for si in ss_root:
                     if _local_tag(si.tag) != "si":
                         continue
-                    txt_parts = [el.text for el in si.iter() if _local_tag(el.tag) == "t" and el.text]
-                    shared_strings.append("".join(txt_parts))
+                    shared_strings.append(_extract_t_text(si, MAX_CELL_CHARS))
 
             sheet_entries: list[tuple[str, str]] = []
             if "xl/workbook.xml" in names_set:
@@ -416,22 +512,32 @@ def _parse_xlsx_bytes(name: str, data: bytes) -> DocumentPreview:
 
             truncated = len(sheet_entries) > MAX_SHEETS
             sheets: list[TableSheet] = []
+            total_chars = 0
             for s_name, target in sheet_entries[:MAX_SHEETS]:
+                if total_chars >= MAX_PREVIEW_TOTAL_CHARS:
+                    truncated = True
+                    break
                 ws_root = ET.fromstring(_safe_read_zip_member(zf, target, budget))
                 sheet_rows: list[list[str]] = []
                 sheet_trunc = False
                 max_cols = 0
+                hit_total_limit = False
                 for row_el in ws_root.iter():
                     if _local_tag(row_el.tag) != "row":
                         continue
-                    if len(sheet_rows) >= MAX_TABLE_ROWS:
+                    if len(sheet_rows) >= MAX_TABLE_ROWS or total_chars >= MAX_PREVIEW_TOTAL_CHARS:
                         sheet_trunc = True
+                        hit_total_limit = total_chars >= MAX_PREVIEW_TOTAL_CHARS
                         break
                     row_vals: dict[int, str] = {}
                     fallback_col = 0
                     for c_el in row_el:
                         if _local_tag(c_el.tag) != "c":
                             continue
+                        if total_chars >= MAX_PREVIEW_TOTAL_CHARS:
+                            sheet_trunc = True
+                            hit_total_limit = True
+                            break
                         ref = c_el.attrib.get("r", "")
                         col = _col_index(ref)
                         if col < 0:
@@ -442,32 +548,50 @@ def _parse_xlsx_bytes(name: str, data: bytes) -> DocumentPreview:
                             continue
                         ctype = c_el.attrib.get("t", "")
                         val = ""
+                        cell_clipped = False
                         if ctype == "inlineStr":
-                            val = "".join(
-                                el.text for el in c_el.iter() if _local_tag(el.tag) == "t" and el.text
-                            )
+                            val, cell_clipped = _extract_t_text(c_el, MAX_CELL_CHARS)
                         else:
                             v_el = next((el for el in c_el if _local_tag(el.tag) == "v"), None)
                             if v_el is not None and v_el.text is not None:
                                 raw_v = v_el.text
                                 if ctype == "s":
                                     try:
-                                        val = shared_strings[int(raw_v)]
+                                        val, cell_clipped = shared_strings[int(raw_v)]
                                     except (ValueError, IndexError):
                                         val = raw_v
                                 elif ctype == "b":
                                     val = "TRUE" if raw_v == "1" else "FALSE"
                                 else:
                                     val = raw_v
+                        if len(val) > MAX_CELL_CHARS:
+                            val = val[:MAX_CELL_CHARS]
+                            cell_clipped = True
+                        avail = MAX_PREVIEW_TOTAL_CHARS - total_chars
+                        if len(val) > avail:
+                            val = val[:avail]
+                            cell_clipped = True
+                            hit_total_limit = True
+                        if cell_clipped:
+                            sheet_trunc = True
                         if val:
+                            total_chars += len(val)
                             row_vals[col] = val
                             max_cols = max(max_cols, col + 1)
+                        if total_chars >= MAX_PREVIEW_TOTAL_CHARS:
+                            sheet_trunc = True
+                            hit_total_limit = True
+                            break
                     if row_vals:
                         width = max(row_vals.keys()) + 1
                         sheet_rows.append([row_vals.get(i, "") for i in range(width)])
+                    if hit_total_limit:
+                        break
                 norm_rows = tuple(tuple(r + [""] * max(0, max_cols - len(r))) for r in sheet_rows)
                 sheets.append(TableSheet(name=s_name, rows=norm_rows, truncated=sheet_trunc))
                 truncated = truncated or sheet_trunc
+                if hit_total_limit:
+                    break
     except (zipfile.BadZipFile, ET.ParseError, KeyError, ValueError, OSError):
         return DocumentPreview("unsupported", name, "excel", error="invalid_xlsx")
 
@@ -489,18 +613,36 @@ def _parse_pptx_bytes(name: str, data: bytes) -> DocumentPreview:
             slide_files.sort(key=lambda x: x[0])
             truncated = len(slide_files) > MAX_SLIDES
             slides: list[SlideContent] = []
+            total_chars = 0
             for slide_num, member in slide_files[:MAX_SLIDES]:
+                if total_chars >= MAX_PREVIEW_TOTAL_CHARS:
+                    truncated = True
+                    break
                 root = ET.fromstring(_safe_read_zip_member(zf, member, budget))
                 lines: list[str] = []
+                hit_total_limit = False
                 for p_el in root.iter():
                     if _local_tag(p_el.tag) != "p":
                         continue
-                    txt = "".join(
-                        el.text for el in p_el.iter() if _local_tag(el.tag) == "t" and el.text
-                    ).strip()
+                    if total_chars >= MAX_PREVIEW_TOTAL_CHARS:
+                        truncated = True
+                        hit_total_limit = True
+                        break
+                    avail = min(MAX_CELL_CHARS, MAX_PREVIEW_TOTAL_CHARS - total_chars)
+                    raw_txt, clipped = _extract_t_text(p_el, avail)
+                    txt = raw_txt.strip()
+                    if clipped:
+                        truncated = True
                     if txt:
                         lines.append(txt)
+                        total_chars += len(txt)
+                    if total_chars >= MAX_PREVIEW_TOTAL_CHARS:
+                        truncated = True
+                        hit_total_limit = True
+                        break
                 slides.append(SlideContent(index=slide_num, lines=tuple(lines)))
+                if hit_total_limit:
+                    break
     except (zipfile.BadZipFile, ET.ParseError, KeyError, ValueError, OSError):
         return DocumentPreview("unsupported", name, "ppt", error="invalid_pptx")
 
@@ -513,15 +655,39 @@ def _parse_csv_bytes(name: str, data: bytes, *, delimiter: str) -> DocumentPrevi
     reader = csv.reader(io.StringIO(text), delimiter=delimiter)
     rows: list[list[str]] = []
     max_cols = 0
+    total_chars = 0
     for r in reader:
-        if len(rows) >= MAX_TABLE_ROWS:
+        if len(rows) >= MAX_TABLE_ROWS or total_chars >= MAX_PREVIEW_TOTAL_CHARS:
             truncated = True
             break
         if len(r) > MAX_TABLE_COLS:
             r = r[:MAX_TABLE_COLS]
             truncated = True
-        max_cols = max(max_cols, len(r))
-        rows.append(r)
+        clean_row: list[str] = []
+        hit_total_limit = False
+        for cell in r:
+            if total_chars >= MAX_PREVIEW_TOTAL_CHARS:
+                truncated = True
+                hit_total_limit = True
+                break
+            if len(cell) > MAX_CELL_CHARS:
+                cell = cell[:MAX_CELL_CHARS]
+                truncated = True
+            avail = MAX_PREVIEW_TOTAL_CHARS - total_chars
+            if len(cell) > avail:
+                cell = cell[:avail]
+                truncated = True
+                hit_total_limit = True
+            total_chars += len(cell)
+            clean_row.append(cell)
+            if total_chars >= MAX_PREVIEW_TOTAL_CHARS:
+                truncated = True
+                hit_total_limit = True
+                break
+        max_cols = max(max_cols, len(clean_row))
+        rows.append(clean_row)
+        if hit_total_limit:
+            break
     norm_rows = tuple(tuple(r + [""] * max(0, max_cols - len(r))) for r in rows)
     sheet = TableSheet(name=name, rows=norm_rows, truncated=truncated)
     return DocumentPreview("table", name, "excel", sheets=(sheet,), truncated=truncated)

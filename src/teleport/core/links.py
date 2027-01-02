@@ -235,6 +235,8 @@ class _Device:
     seen: _Target | None = None  # (địa chỉ, cổng) mDNS gần nhất
     stale: bool = False  # mDNS đã báo biến mất trong lúc `held`: `seen` là địa chỉ cũ
     hint: _Target | None = None  # (địa chỉ, cổng) người dùng đưa qua `hint`
+    pinned: tuple[_Target, ...] = ()  # danh sách địa chỉ ghim cố định (gộp theo cổng, bền qua UNREACHABLE)
+    pinned_index: int = 0  # chỉ số cổng ghim kế tiếp khi luân phiên thử nhiều cổng
     held: bool = False  # còn lượt truyền dở (`hold`): không quên `seen` khi mDNS báo biến mất
     hint_next: bool = False  # `hint()` vừa gọi: lần `_start` kế tiếp dùng `hint_target()`
     hint_attempt: int | None = None  # attempt_id của lần thử do `hint()` gây ra (đang chạy)
@@ -265,13 +267,15 @@ class _Device:
             return fresh
         if self.hint is not None:
             return self.hint
+        if self.pinned:
+            return self.pinned[self.pinned_index % len(self.pinned)]
         if self.seen is not None:
             return self.seen  # địa chỉ cũ, chỉ còn khi đang `held`
         return self.saved
 
     def from_saved(self) -> bool:
-        """`target()` lấy từ nhánh `saved` (không có địa chỉ mDNS, kể cả cũ, và không có `hint`)."""
-        return self.seen is None and self.hint is None and self.saved is not None
+        """`target()` lấy từ nhánh `saved` (không có địa chỉ mDNS, kể cả cũ, không `hint`, không `pinned`)."""
+        return self.seen is None and self.hint is None and not self.pinned and self.saved is not None
 
     def hint_target(self) -> _Target | None:
         """Địa chỉ của lần thử do `hint()` gây ra: `hint`, gộp với mDNS tươi nếu cùng cổng."""
@@ -283,8 +287,8 @@ class _Device:
         return self.hint
 
     def scheduled(self) -> bool:
-        """Lịch §6.2 có chạy không: có địa chỉ mDNS tươi, hoặc đang `held` và có địa chỉ đích."""
-        return self.fresh() is not None or (self.held and self.target() is not None)
+        """Lịch §6.2 chạy khi có địa chỉ mDNS tươi, địa chỉ ghim, hoặc `held` có đích."""
+        return self.fresh() is not None or bool(self.pinned) or (self.held and self.target() is not None)
 
     def eligible(self) -> bool:
         """Đủ điều kiện thử: tin cậy, có địa chỉ đích, chưa kết nối, không đang thử."""
@@ -538,6 +542,55 @@ class LinkTracker:
             # Lần thử đang chạy có thể nhắm địa chỉ cũ: thất bại thì thử lại sớm, tới địa chỉ `hint`.
             dev.dirty = True
             dev.hint_next = True
+        return []
+
+    def set_pinned(
+        self,
+        device_id: str,
+        endpoints: Sequence[tuple[str, int]],
+        now: float,
+    ) -> list[LinkAction]:
+        """Cập nhật danh sách địa chỉ ghim cố định `(ip, port)` cho thiết bị tin cậy.
+
+        Nhóm theo cổng theo thứ tự xuất hiện để giữ đủ mọi cổng khác nhau, tự thử lại định
+        kỳ theo lịch backoff và không bị xóa sau lần `UNREACHABLE` đầu tiên.
+        """
+        validate_device_id(device_id)
+        now = self._check_now(now)
+        self._last_now = now
+        if device_id == self._own_id:
+            return []
+        by_port: dict[int, list[str]] = {}
+        for ip, port in endpoints:
+            norm_ip, norm_port = check_endpoint(ip, port)
+            bucket = by_port.setdefault(norm_port, [])
+            if norm_ip not in bucket:
+                bucket.append(norm_ip)
+        targets = tuple((tuple(ips[:_MAX_ADDRESSES]), port) for port, ips in by_port.items())
+        dev = self._devices.get(device_id)
+        if not targets:
+            if dev is None:
+                return []
+            dev.pinned = ()
+            dev.pinned_index = 0
+            dev.hint = None
+            dev.hint_next = False
+            if not dev.scheduled():
+                dev.next_at = None
+            return []
+        if dev is None:
+            dev = self._devices[device_id] = _Device()
+        dev.pinned = targets
+        dev.pinned_index = 0
+        if not dev.trusted:
+            return []
+        dev.failures = 0
+        dev.blocked = False
+        dev.reported.clear()
+        if dev.eligible():
+            return [self._start(device_id, dev, now)]
+        if dev.attempt is not None:
+            dev.dirty = True
         return []
 
     def remember(self, device_id: str, ip: str, port: int, now: float) -> list[LinkAction]:
@@ -851,6 +904,8 @@ class LinkTracker:
             return actions
         if result is ConnectResult.UNREACHABLE:
             dev.blocked = False
+            if dev.pinned and len(dev.pinned) > 1 and not from_hint:
+                dev.pinned_index = (dev.pinned_index + 1) % len(dev.pinned)
             scheduled = dev.scheduled()
             if scheduled:
                 dev.next_at = now + _delay(dev.failures)

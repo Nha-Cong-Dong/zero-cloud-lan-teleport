@@ -9,7 +9,7 @@ add_executable(TeleportShareHost WIN32
 )
 
 if(MSVC)
-    target_compile_options(TeleportShareHost PRIVATE /W4 /O2 /MT /await)
+    target_compile_options(TeleportShareHost PRIVATE /W4 /O2 /MT)
     target_link_options(TeleportShareHost PRIVATE /OPT:REF /OPT:ICF)
 endif()
 

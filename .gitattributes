@@ -8,3 +8,4 @@ android/net/src/main/resources/web_guest/*.js text eol=lf
 android/net/src/main/resources/web_guest/*.svg text eol=lf
 android/net/src/main/resources/web_guest/*.webmanifest text eol=lf
 android/net/src/main/resources/web_guest/*.png binary
+*.sh text eol=lf

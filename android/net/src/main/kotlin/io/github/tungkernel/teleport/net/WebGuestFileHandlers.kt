@@ -3,6 +3,8 @@ package io.github.tungkernel.teleport.net
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
@@ -28,17 +30,17 @@ internal class WebGuestFileHandlers(
         req: ParsedHttpRequest,
         output: OutputStream,
         keepAlive: Boolean,
-    ) {
+    ): Boolean {
         if (!server.currentScope.allowsDownload) {
             writeForbidden(output)
-            return
+            return false
         }
         val rawId = req.path.removePrefix("/api/shared/").removeSuffix("/tree").trim('/')
         val fileId = WebGuestHttpHelpers.decodeUrl(rawId)
         val item = server.visibleFilesFor(peerId).firstOrNull { it.id == fileId && it.isDir }
         if (item == null) {
-            writeNotFound(output, keepAlive)
-            return
+            writeNotFound(output)
+            return false
         }
         val allEntries = item.treeEntriesProvider?.invoke().orEmpty()
         val truncated = allEntries.size > WebGuestDefaults.MAX_TREE_ITEMS
@@ -51,6 +53,97 @@ internal class WebGuestFileHandlers(
                 put("files", treeEntriesJson(shown))
             }
         WebGuestHttpHelpers.writeJson(output, HttpStatus.OK, payload, keepAlive = keepAlive)
+        return keepAlive
+    }
+
+    fun handlePreview(
+        peerId: String,
+        req: ParsedHttpRequest,
+        output: OutputStream,
+        keepAlive: Boolean,
+    ): Boolean {
+        if (!server.currentScope.allowsDownload) {
+            writeForbidden(output)
+            return false
+        }
+        val rawId = req.path.removePrefix("/api/preview/").trim('/')
+        val fileId = WebGuestHttpHelpers.decodeUrl(rawId)
+        val item = server.visibleFilesFor(peerId).firstOrNull { it.id == fileId && !it.isDir }
+        if (item == null) {
+            writeNotFound(output)
+            return false
+        }
+        if (!WebGuestHttpHelpers.isDocPreview(item.name, isDir = false)) {
+            writeUnsupportedPreview(output, item.name, keepAlive)
+            return keepAlive
+        }
+        if (!server.tryClaimOneShot()) {
+            writeOneShotGone(output)
+            return false
+        }
+        return renderTextPreview(item, output, keepAlive)
+    }
+
+    private fun renderTextPreview(
+        item: WebGuestSharedFile,
+        output: OutputStream,
+        keepAlive: Boolean,
+    ): Boolean {
+        var delivered = false
+        try {
+            val raw = readBoundedPreviewBytes(item.openStream)
+            if (raw.any { it == 0.toByte() }) {
+                writeUnsupportedPreview(output, item.name, keepAlive)
+                return keepAlive
+            }
+            val truncated = raw.size > MAX_PREVIEW_BYTES
+            val slice = if (truncated) raw.copyOf(MAX_PREVIEW_BYTES) else raw
+            val responseKeepAlive = keepAlive && !server.config.oneShot
+            WebGuestHttpHelpers.writeJson(
+                output,
+                HttpStatus.OK,
+                buildJsonObject {
+                    put("kind", "text")
+                    put("name", item.name)
+                    put("text", slice.toString(StandardCharsets.UTF_8))
+                    put("truncated", truncated)
+                },
+                keepAlive = responseKeepAlive,
+            )
+            delivered = true
+            return responseKeepAlive
+        } catch (_: IOException) {
+            WebGuestHttpHelpers.writeResponse(
+                output,
+                HttpStatus.INTERNAL_ERROR,
+                "text/plain",
+                "Preview Error\n".toByteArray(StandardCharsets.UTF_8),
+                keepAlive = false,
+            )
+            return false
+        } finally {
+            if (delivered) {
+                server.consumeOneShotIfNeeded()
+            } else {
+                server.releaseOneShotClaim()
+            }
+        }
+    }
+
+    private fun writeUnsupportedPreview(
+        output: OutputStream,
+        name: String,
+        keepAlive: Boolean,
+    ) {
+        WebGuestHttpHelpers.writeJson(
+            output,
+            HttpStatus.OK,
+            buildJsonObject {
+                put("kind", "unsupported")
+                put("name", name)
+            },
+            keepAlive = keepAlive,
+        )
     }
 
     fun handleDownloadZip(
@@ -68,11 +161,24 @@ internal class WebGuestFileHandlers(
         val items = server.visibleFilesFor(peerId).filter { wanted == null || it.id in wanted }
         val sources = collectZipSources(items)
         if (sources.isEmpty()) {
-            writeNotFound(output, keepAlive = false)
+            writeNotFound(output)
             return
         }
-        streamZipResponse("teleport-files.zip", sources, output)
-        server.consumeOneShotIfNeeded()
+        if (!server.tryClaimOneShot()) {
+            writeOneShotGone(output)
+            return
+        }
+        var delivered = false
+        try {
+            streamZipResponse("teleport-files.zip", sources, output)
+            delivered = true
+        } finally {
+            if (delivered) {
+                server.consumeOneShotIfNeeded()
+            } else {
+                server.releaseOneShotClaim()
+            }
+        }
     }
 
     fun handleDownload(
@@ -80,10 +186,10 @@ internal class WebGuestFileHandlers(
         req: ParsedHttpRequest,
         output: OutputStream,
         keepAlive: Boolean,
-    ) {
+    ): Boolean {
         if (!server.currentScope.allowsDownload) {
             writeForbidden(output)
-            return
+            return false
         }
         val rawId =
             if (req.path.startsWith("/api/download/")) {
@@ -93,16 +199,16 @@ internal class WebGuestFileHandlers(
             }.trim('/')
         val item = server.visibleFilesFor(peerId).firstOrNull { it.id == WebGuestHttpHelpers.decodeUrl(rawId) }
         if (item == null) {
-            writeNotFound(output, keepAlive)
-            return
+            writeNotFound(output)
+            return false
         }
         val inlineReq = req.query["inline"] == "1"
         if (item.isDir) {
-            handleDirectoryDownload(peerId, item, req, inlineReq, output, keepAlive)
-            return
+            return handleDirectoryDownload(peerId, item, req, inlineReq, output, keepAlive)
         }
         val mime = WebGuestHttpHelpers.guessMimeType(item.name, item.mimeType)
         val isInline = inlineReq && WebGuestHttpHelpers.isSafeInlineMime(mime)
+        val responseKeepAlive = keepAlive && !server.config.oneShot
         val spec =
             SingleFileStreamSpec(
                 fileId = item.id,
@@ -112,10 +218,9 @@ internal class WebGuestFileHandlers(
                 mimeType = mime,
                 openStream = item.openStream,
                 inline = isInline,
-                keepAlive = keepAlive,
+                keepAlive = responseKeepAlive,
             )
-        streamSingleFile(spec, req.headers, output)
-        if (!isInline) server.consumeOneShotIfNeeded()
+        return streamWithOneShotGuard(spec, req.headers, output)
     }
 
     private fun handleDirectoryDownload(
@@ -125,16 +230,17 @@ internal class WebGuestFileHandlers(
         inlineReq: Boolean,
         output: OutputStream,
         keepAlive: Boolean,
-    ) {
+    ): Boolean {
         val subpath = req.query["subpath"].orEmpty().trim()
         if (subpath.isNotEmpty()) {
             val cleanSub = subpath.replace('\\', '/').trimStart('/')
             val entry = item.treeEntriesProvider?.invoke()?.firstOrNull { it.relPath == cleanSub }
             if (entry == null) {
-                writeNotFound(output, keepAlive)
-                return
+                writeNotFound(output)
+                return false
             }
             val isInline = inlineReq && WebGuestHttpHelpers.isSafeInlineMime(entry.mimeType)
+            val responseKeepAlive = keepAlive && !server.config.oneShot
             val spec =
                 SingleFileStreamSpec(
                     fileId = item.id,
@@ -144,26 +250,60 @@ internal class WebGuestFileHandlers(
                     mimeType = entry.mimeType,
                     openStream = entry.openStream,
                     inline = isInline,
-                    keepAlive = keepAlive,
+                    keepAlive = responseKeepAlive,
                 )
-            streamSingleFile(spec, req.headers, output)
-            if (!isInline) server.consumeOneShotIfNeeded()
-            return
+            return streamWithOneShotGuard(spec, req.headers, output)
         }
         val sources = collectZipSources(listOf(item))
         if (sources.isEmpty()) {
-            writeNotFound(output, keepAlive = false)
-            return
+            writeNotFound(output)
+            return false
         }
-        streamZipResponse("${WebGuestHttpHelpers.sanitizeFileName(item.name)}.zip", sources, output)
-        server.consumeOneShotIfNeeded()
+        if (!server.tryClaimOneShot()) {
+            writeOneShotGone(output)
+            return false
+        }
+        var delivered = false
+        try {
+            streamZipResponse("${WebGuestHttpHelpers.sanitizeFileName(item.name)}.zip", sources, output)
+            delivered = true
+        } finally {
+            if (delivered) {
+                server.consumeOneShotIfNeeded()
+            } else {
+                server.releaseOneShotClaim()
+            }
+        }
+        return false
+    }
+
+    private fun streamWithOneShotGuard(
+        spec: SingleFileStreamSpec,
+        reqHeaders: Map<String, String>,
+        output: OutputStream,
+    ): Boolean {
+        if (!server.tryClaimOneShot()) {
+            writeOneShotGone(output)
+            return false
+        }
+        var delivered = false
+        try {
+            delivered = streamSingleFile(spec, reqHeaders, output)
+            return spec.keepAlive && delivered
+        } finally {
+            if (delivered) {
+                server.consumeOneShotIfNeeded()
+            } else {
+                server.releaseOneShotClaim()
+            }
+        }
     }
 
     private fun streamSingleFile(
         spec: SingleFileStreamSpec,
         reqHeaders: Map<String, String>,
         output: OutputStream,
-    ) {
+    ): Boolean {
         val etag = "\"${spec.fileId}-${spec.sizeBytes.toString(HEX_RADIX)}\""
         val range = WebGuestHttpHelpers.parseRange(reqHeaders["range"], reqHeaders["if-range"], etag, spec.sizeBytes)
         val start = range?.first ?: 0L
@@ -178,6 +318,7 @@ internal class WebGuestFileHandlers(
             if (!spec.inline && sent == contentLength) {
                 server.config.onDownloadComplete?.invoke(spec.fileId, spec.peerId, safeName, sent)
             }
+            return contentLength == 0L || sent > 0L
         } finally {
             server.activeTransfers.decrementAndGet()
         }
@@ -357,30 +498,56 @@ internal class WebGuestFileHandlers(
         }
     }
 
+    private fun readBoundedPreviewBytes(openStream: () -> InputStream): ByteArray {
+        val limit = MAX_PREVIEW_BYTES + 1
+        val out = ByteArrayOutputStream()
+        openStream().use { input ->
+            val buf = ByteArray(SKIP_BUFFER_BYTES)
+            while (out.size() < limit) {
+                val want = minOf(buf.size, limit - out.size())
+                val n = input.read(buf, 0, want)
+                if (n <= 0) break
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun writeOneShotGone(output: OutputStream) {
+        WebGuestHttpHelpers.writeJson(
+            output,
+            HttpStatus.GONE,
+            buildJsonObject {
+                put("ok", false)
+                put("error", "Phiên chỉ dùng 1 lượt đã kết thúc hoặc đang thực hiện.")
+            },
+            keepAlive = false,
+        )
+    }
+
     private fun writeForbidden(output: OutputStream) {
         WebGuestHttpHelpers.writeResponse(
             output,
             HttpStatus.FORBIDDEN,
             "text/plain",
             "Forbidden\n".toByteArray(StandardCharsets.UTF_8),
+            keepAlive = false,
         )
     }
 
-    private fun writeNotFound(
-        output: OutputStream,
-        keepAlive: Boolean,
-    ) {
+    private fun writeNotFound(output: OutputStream) {
         WebGuestHttpHelpers.writeResponse(
             output,
             HttpStatus.NOT_FOUND,
             "text/plain",
             "Not Found\n".toByteArray(StandardCharsets.UTF_8),
-            keepAlive = keepAlive,
+            keepAlive = false,
         )
     }
 
     companion object {
         private const val HEX_RADIX = 16
         private const val SKIP_BUFFER_BYTES = 8192
+        private const val MAX_PREVIEW_BYTES = 256 * 1024
     }
 }

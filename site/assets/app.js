@@ -95,12 +95,12 @@
     navHow: "Cách dùng",
     navDownload: "Tải về",
     navFaq: "Hỏi đáp",
-    eyebrow: "Mã nguồn mở · Máy tính v1.18.1 · Android v2.6.1",
+    eyebrow: "Mã nguồn mở · Máy tính v1.18.1 · Android v2.6.1 · iOS v1.2.0",
     h1: "Gửi file hàng chục GB trong mạng LAN. <em>Không qua cloud.</em>",
     lede: "ZCL Teleport chuyển file dung lượng lớn, nhắn tin trực tiếp và đồng bộ clipboard giữa máy tính và điện thoại trong cùng mạng Wi-Fi/LAN — hoặc chia sẻ qua mã QR tới mọi trình duyệt. Không tài khoản, không máy chủ, rớt mạng hay mất điện vẫn tự nối tiếp hai chiều.",
     ctaDownload: "Tải ZCL Teleport",
     ctaSource: "Xem mã nguồn",
-    ctaNote: "Phần mềm tự do theo giấy phép GPL-3.0-or-later. Có sẵn cho Windows, macOS, Linux, Android và chế độ Web khách.",
+    ctaNote: "Phần mềm tự do theo giấy phép GPL-3.0-or-later. Có sẵn cho Windows, macOS, Linux, Android, iOS và chế độ Web khách.",
     z1: "Không tài khoản",
     z2: "Không cần Internet",
     z3: "Không theo dõi",
@@ -181,7 +181,7 @@
     s3t: "Thả file, nhắn tin hoặc quét QR",
     s3p: "Kéo thả tệp/thư mục lên thiết bị đích, dán ảnh chụp màn hình hoặc mở Chia sẻ qua trình duyệt cho máy khách.",
     dlTitle: "Tải về",
-    dlSub: "Bản máy tính v1.18.1 và Android v2.6.1 đã sẵn sàng kèm tệp kiểm tra toàn vẹn trên GitHub Releases và Microsoft Store.",
+    dlSub: "Bản máy tính v1.18.1, Android v2.6.1 và iOS v1.2.0 đã sẵn sàng kèm tệp kiểm tra toàn vẹn trên GitHub Releases, Microsoft Store và AltStore.",
     dlTagDesktop: "Máy tính · v1.18.1",
     osRec: "Phù hợp với máy của bạn",
     dlDesktopHead: "Windows, macOS & Linux",
@@ -197,10 +197,17 @@
     dlApk: "<b>Tệp APK phát hành đã ký</b>Tải <code>zcl-teleport-android-2.6.1.apk</code> và đối chiếu mã băm bằng <code>SHA256SUMS.txt</code>.",
     dlBtnAndroid: "Tải APK Android",
     dlBtnAll: "Tất cả bản phát hành",
+    dlTagIos: "iOS · v1.2.0",
+    dlIosHead: "iOS 16+ (AltStore / SideStore)",
+    dlIosSub: "Tệp IPA chưa ký cài qua AltStore / SideStore, hỗ trợ Share Extension, quét QR, clipboard hai chiều và liên thông trọn vẹn với máy tính/Android.",
+    dlIpa: "<b>Nguồn AltStore / SideStore &amp; tệp IPA</b>Thêm nguồn <code>https://nha-cong-dong.github.io/zero-cloud-lan-teleport/altstore-source.json</code> hoặc tải <code>zcl-teleport-ios-1.2.0-unsigned.ipa</code> và đối chiếu <code>SHA256SUMS.txt</code>.",
+    dlBtnAltstore: "Nguồn AltStore",
+    dlBtnIos: "Bản phát hành iOS (.ipa)",
     osWin: "Store · .exe · .zip · CLI",
     osMac: "Có sẵn .dmg (v1.18.1)",
     osLinux: "Có sẵn AppImage (v1.18.1)",
     osAndroid: "APK đã ký (v2.6.1)",
+    osIos: "AltStore · .ipa (v1.2.0)",
     dlNote: "Nếu tải bộ cài <code>.exe</code> rời từ GitHub, Windows có thể hiện cảnh báo SmartScreen do bộ cài chưa ký mã: bấm <b>More info</b> → <b>Run anyway</b>, hoặc cài trực tiếp qua <b>Microsoft Store</b>. Lần đầu chạy, hãy cho phép Teleport trên mạng <b>Private</b> khi tường lửa hỏi và đối chiếu <code>SHA256SUMS.txt</code>.",
     faqTitle: "Hỏi đáp",
     q1: "Có cần Internet không?",
@@ -825,6 +832,7 @@
     var ua = (navigator.userAgent || "").toLowerCase();
     var plat = (navigator.userAgentData && navigator.userAgentData.platform || navigator.platform || "").toLowerCase();
     if (/android/.test(ua)) return "android";
+    if (/iphone|ipad|ipod/.test(ua) || (/mac/.test(plat) && navigator.maxTouchPoints > 1)) return "ios";
     if (/win/.test(plat) || /windows/.test(ua)) return "windows";
     if (/mac/.test(plat) || /macintosh/.test(ua)) return "macos";
     if (/linux/.test(plat) || /linux/.test(ua)) return "linux";
@@ -833,8 +841,8 @@
 
   var detectedOS = detectOS();
   if (detectedOS) {
-    var cardId = detectedOS === "android" ? "cardAndroid" : "cardDesktop";
-    var badgeId = detectedOS === "android" ? "badgeAndroid" : "badgeDesktop";
+    var cardId = detectedOS === "android" ? "cardAndroid" : (detectedOS === "ios" ? "cardIos" : "cardDesktop");
+    var badgeId = detectedOS === "android" ? "badgeAndroid" : (detectedOS === "ios" ? "badgeIos" : "badgeDesktop");
     var targetCard = document.getElementById(cardId);
     var targetBadge = document.getElementById(badgeId);
     if (targetCard) targetCard.classList.add("os-recommended");

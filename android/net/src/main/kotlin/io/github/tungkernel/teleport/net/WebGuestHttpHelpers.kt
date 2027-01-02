@@ -40,6 +40,54 @@ internal object WebGuestHttpHelpers {
     private const val SEC_DIVISOR = 1000.0
     private const val RANGE_PREFIX = "bytes="
 
+    private val DOC_PREVIEW_EXTS: Set<String> =
+        setOf(
+            "txt",
+            "md",
+            "markdown",
+            "log",
+            "json",
+            "csv",
+            "tsv",
+            "xml",
+            "yml",
+            "yaml",
+            "ini",
+            "cfg",
+            "conf",
+            "toml",
+            "env",
+            "py",
+            "kt",
+            "kts",
+            "java",
+            "js",
+            "mjs",
+            "cjs",
+            "ts",
+            "tsx",
+            "jsx",
+            "html",
+            "htm",
+            "css",
+            "scss",
+            "sql",
+            "sh",
+            "bash",
+            "ps1",
+            "bat",
+            "c",
+            "h",
+            "cpp",
+            "hpp",
+            "cc",
+            "rs",
+            "go",
+            "swift",
+            "rb",
+            "php",
+        )
+
     private val MIME_BY_EXT: Map<String, String> =
         mapOf(
             "jpg" to "image/jpeg",
@@ -253,6 +301,20 @@ internal object WebGuestHttpHelpers {
         return low in WebGuestDefaults.INLINE_MEDIA_MIMES
     }
 
+    fun isPdfFile(
+        fileName: String,
+        isDir: Boolean,
+    ): Boolean = !isDir && fileName.substringAfterLast('.', "").equals("pdf", ignoreCase = true)
+
+    fun isDocPreview(
+        fileName: String,
+        isDir: Boolean,
+    ): Boolean {
+        if (isDir) return false
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+        return ext in DOC_PREVIEW_EXTS
+    }
+
     fun parseRange(
         rangeHeader: String?,
         ifRange: String?,
@@ -329,6 +391,8 @@ internal object WebGuestHttpHelpers {
                         put("is_dir", f.isDir)
                         put("is_image", isPreviewImage(f.name, f.isDir, f.mimeType))
                         put("is_media", isPreviewMedia(f.name, f.isDir, f.mimeType))
+                        put("is_pdf", isPdfFile(f.name, f.isDir))
+                        put("is_doc_preview", isDocPreview(f.name, f.isDir))
                     },
                 )
             }
@@ -341,13 +405,16 @@ internal object WebGuestHttpHelpers {
             }
         }
 
-    fun textItemJson(item: WebGuestTextItem): JsonObject =
-        buildJsonObject {
+    fun textItemJson(item: WebGuestTextItem): JsonObject {
+        val tsSec = item.timestampMs / SEC_DIVISOR
+        return buildJsonObject {
             put("id", item.id)
             put("sender", item.sender)
             put("text", item.text)
-            put("ts", item.timestampMs / SEC_DIVISOR)
+            put("ts", tsSec)
+            put("created_at", tsSec)
         }
+    }
 
     fun guessDeviceNameFromUserAgent(ua: String?): String {
         val s = ua.orEmpty()

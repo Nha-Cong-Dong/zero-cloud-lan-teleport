@@ -2369,7 +2369,7 @@ L4_PORTS = [47474, 50000]
 # `back`: một `now` chắc chắn không hợp lệ (nhỏ hơn `now` của lời gọi hợp lệ trước, hoặc vô hạn).
 L4_BAD: list[Callable[[LinkTracker, str, float, float], object]] = [
     lambda t, d, now, back: t.hint(d, [], 47474, now),
-    lambda t, d, now, back: t.hint(d, ["::1"], 47474, now),
+    lambda t, d, now, back: t.hint(d, ["::"], 47474, now),
     lambda t, d, now, back: t.hint(d, "192.0.2.1", 47474, now),
     lambda t, d, now, back: t.hint(d, ["192.0.2.1"], 0, now),
     lambda t, d, now, back: t.hint(d, ["192.0.2.1"], True, now),

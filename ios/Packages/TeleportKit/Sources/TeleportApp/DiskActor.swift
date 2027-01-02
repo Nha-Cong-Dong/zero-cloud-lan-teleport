@@ -9,9 +9,12 @@ public enum DiskError: Error, Sendable {
 }
 
 /// Bộ thực thi I/O đĩa tuần tự cho lượt truyền (vai trò tương đương `DiskExecutor` ở bản Desktop).
-/// Ghi tệp tạm `.part` + `.part.state` ở `Caches/.teleport/`, xác minh Merkle root rồi `moveItem`
-/// nguyên tử sang `Documents/ZCL Teleport/` để hiện trực tiếp trong ứng dụng Tệp (Files) của iOS.
+/// Ghi tệp tạm `.part` + `.part.state` ở `Caches/.teleport/` (tiết lưu `.part.state` mỗi 24 khối và khi hoàn tất),
+/// xác minh Merkle root khớp bên gửi rồi `moveItem` nguyên tử sang `Documents/ZCL Teleport/`.
 public actor DiskActor {
+    /// Số khối tối đa giữa hai lần xả `.part.state` xuống đĩa (khớp `protocol.md` mục 4.3).
+    public static let stateSyncIntervalBlocks = 24
+
     public let stagingRootURL: URL
     public let receiveRootURL: URL
 
@@ -55,7 +58,7 @@ public actor DiskActor {
             relPath: relPath,
             fileSize: fileSize,
             bitfield: fresh,
-            blockHashes: Array(repeating: "", count: blockCount)
+            blockHashes: []
         )
         return (partURL, stateURL, fresh)
     }
@@ -75,7 +78,8 @@ public actor DiskActor {
         return (chunk, hash)
     }
 
-    /// Kiểm tra SHA-256 khối dữ liệu, ghi tại offset chính xác vào `.part` và cập nhật `.part.state`.
+    /// Kiểm tra SHA-256 khối dữ liệu, ghi tại offset chính xác vào `.part`;
+    /// chỉ ghi `.part.state` khi `flushState == true` hoặc khi tệp đã đủ mọi khối (tiết lưu I/O đĩa).
     public func writeBlock(
         partURL: URL,
         stateURL: URL,
@@ -85,7 +89,8 @@ public actor DiskActor {
         fileSize: Int64,
         header: BlockHeader,
         payload: Data,
-        bitfield: inout Bitfield
+        bitfield: inout Bitfield,
+        flushState: Bool = true
     ) throws {
         let actualHash = TeleportCrypto.sha256(payload)
         guard actualHash == header.sha256 else {
@@ -98,6 +103,29 @@ public actor DiskActor {
         try handle.write(contentsOf: payload)
         try bitfield.set(Int(header.index))
 
+        if flushState || bitfield.isComplete {
+            try handle.synchronize()
+            try saveResumeState(
+                stateURL: stateURL,
+                transferId: transferId,
+                fileIndex: fileIndex,
+                relPath: relPath,
+                fileSize: fileSize,
+                bitfield: bitfield,
+                blockHashes: []
+            )
+        }
+    }
+
+    /// Xả tường minh `.part.state` xuống đĩa (dùng khi tạm dừng, ngắt kết nối hoặc trước khi gửi `resume`).
+    public func flushResumeState(
+        stateURL: URL,
+        transferId: String,
+        fileIndex: Int,
+        relPath: String,
+        fileSize: Int64,
+        bitfield: Bitfield
+    ) throws {
         try saveResumeState(
             stateURL: stateURL,
             transferId: transferId,
@@ -109,7 +137,8 @@ public actor DiskActor {
         )
     }
 
-    /// Tính lại Merkle root trực tiếp từ `.part` trên đĩa và di chuyển nguyên tử sang `Documents/ZCL Teleport/`.
+    /// Tính lại Merkle root trực tiếp từ `.part` trên đĩa, đối chiếu hằng thời gian với `expectedMerkleRootHex`
+    /// do bên gửi cung cấp qua `complete`, rồi di chuyển nguyên tử sang `Documents/ZCL Teleport/`.
     public func verifyAndFinalize(
         partURL: URL,
         stateURL: URL,
@@ -118,9 +147,19 @@ public actor DiskActor {
         expectedMerkleRootHex: String,
         subfolderName: String? = nil
     ) throws -> URL {
-        let cleanRel = try Filenames.sanitizeRelativePath(relPath)
+        let cleanRel = Filenames.sanitizeRelPath(relPath)
         let blockCount = try Blocks.blockCount(fileSize: fileSize)
         var merkle = MerkleStream()
+
+        // Đảm bảo kích thước thực tế trên đĩa đúng bằng `fileSize` (cắt phần dư nếu bị nối thêm).
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: partURL.path),
+           let actualSize = (attrs[.size] as? NSNumber)?.int64Value,
+           actualSize > fileSize {
+            let truncHandle = try FileHandle(forWritingTo: partURL)
+            defer { try? truncHandle.close() }
+            try truncHandle.truncate(atOffset: UInt64(max(0, fileSize)))
+            try truncHandle.synchronize()
+        }
 
         if blockCount > 0 {
             let handle = try FileHandle(forReadingFrom: partURL)
@@ -133,17 +172,11 @@ public actor DiskActor {
             }
         }
 
-        guard TeleportCrypto.constantTimeEqual(merkle.rootHex(), expectedMerkleRootHex) else {
+        guard TeleportCrypto.constantTimeEqual(merkle.rootHex(), expectedMerkleRootHex.lowercased()) else {
             throw DiskError.merkleRootMismatch
         }
 
-        let baseRoot: URL
-        if let rawSub = subfolderName?.trimmingCharacters(in: .whitespacesAndNewlines), !rawSub.isEmpty {
-            let cleanSub = Filenames.sanitizeComponent(rawSub)
-            baseRoot = receiveRootURL.appendingPathComponent(cleanSub, isDirectory: true)
-        } else {
-            baseRoot = receiveRootURL
-        }
+        let baseRoot = resolveReceiveBaseRoot(subfolderName: subfolderName)
         try FileManager.default.createDirectory(at: baseRoot, withIntermediateDirectories: true)
         let targetRawURL = baseRoot.appendingPathComponent(cleanRel)
         let parentDir = targetRawURL.deletingLastPathComponent()
@@ -155,7 +188,22 @@ public actor DiskActor {
 
         try FileManager.default.moveItem(at: partURL, to: finalURL)
         try? FileManager.default.removeItem(at: stateURL)
+
+        let stagingDir = partURL.deletingLastPathComponent()
+        if let remaining = try? FileManager.default.contentsOfDirectory(atPath: stagingDir.path),
+           remaining.isEmpty {
+            try? FileManager.default.removeItem(at: stagingDir)
+        }
         return finalURL
+    }
+
+    /// Tạo thư mục rỗng khi nhận mục `is_dir = true` trong `offer`.
+    public func createEmptyDirectory(relPath: String, subfolderName: String? = nil) throws -> URL {
+        let cleanRel = Filenames.sanitizeRelPath(relPath)
+        let baseRoot = resolveReceiveBaseRoot(subfolderName: subfolderName)
+        let dirURL = baseRoot.appendingPathComponent(cleanRel, isDirectory: true)
+        try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        return dirURL
     }
 
     public static func makeTransferSubfolderName(deviceName: String, at date: Date = Date()) -> String {
@@ -167,7 +215,7 @@ public actor DiskActor {
         return Filenames.sanitizeComponent("\(label) (\(fmt.string(from: date)))")
     }
 
-    /// Tính Merkle root cho tệp nguồn trước khi gửi `complete`.
+    /// Tính Merkle root cho tệp trên đĩa (dùng cho bên gửi trước khi phát `complete` hoặc kiểm chứng biên lai).
     public func computeMerkleRoot(for sourceURL: URL, fileSize: Int64) throws -> String {
         let blockCount = try Blocks.blockCount(fileSize: fileSize)
         var merkle = MerkleStream()
@@ -182,6 +230,36 @@ public actor DiskActor {
             }
         }
         return merkle.rootHex()
+    }
+
+    /// Xóa thư mục tạm của một lượt truyền cụ thể (khi hủy hoặc thất bại do sai Merkle).
+    public func cleanTransferStaging(transferId: String) {
+        let dir = stagingRootURL.appendingPathComponent(transferId, isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    /// Dọn các thư mục nhận dở đã quá hạn `retentionDays` ngày (áp dụng cài đặt `tempRetentionDays`).
+    @discardableResult
+    public func cleanExpiredPartials(retentionDays: Int, excluding activeTransferIds: Set<String> = []) -> Int {
+        let clampedDays = max(1, retentionDays)
+        let cutoff = Date().addingTimeInterval(-TimeInterval(clampedDays) * 86_400)
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: stagingRootURL,
+            includingPropertiesForKeys: [.contentModificationDateKey]
+        ) else {
+            return 0
+        }
+        var removed = 0
+        for item in entries {
+            if activeTransferIds.contains(item.lastPathComponent) { continue }
+            let values = try? item.resourceValues(forKeys: [.contentModificationDateKey])
+            if let modified = values?.contentModificationDate, modified < cutoff {
+                if (try? FileManager.default.removeItem(at: item)) != nil {
+                    removed += 1
+                }
+            }
+        }
+        return removed
     }
 
     /// Dọn toàn bộ các thư mục nhận dở (`.part`/`.part.state`) trong bộ nhớ đệm.
@@ -200,6 +278,14 @@ public actor DiskActor {
             }
         }
         return removed
+    }
+
+    private func resolveReceiveBaseRoot(subfolderName: String?) -> URL {
+        if let rawSub = subfolderName?.trimmingCharacters(in: .whitespacesAndNewlines), !rawSub.isEmpty {
+            let cleanSub = Filenames.sanitizeComponent(rawSub)
+            return receiveRootURL.appendingPathComponent(cleanSub, isDirectory: true)
+        }
+        return receiveRootURL
     }
 
     private func saveResumeState(

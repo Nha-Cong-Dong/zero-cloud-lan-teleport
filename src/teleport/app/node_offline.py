@@ -62,7 +62,9 @@ def _mentions_device(settings: Settings, device_id: str) -> bool:
     return (
         device_id in settings.devices
         or settings.last_conversation == device_id
+        or settings.floating_bubble_device == device_id
         or any(w.device_id == device_id for w in settings.watch_portals)
+        or any(s.peer_device_id == device_id for s in settings.sync_pairs)
     )
 
 

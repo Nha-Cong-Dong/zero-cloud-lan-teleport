@@ -180,6 +180,9 @@ def cmd_sync_now(args: argparse.Namespace) -> int:
             return 1
         try:
             res = await client.sync_trigger(getattr(args, "rule_id", "") or "")
+        except TimeoutError:
+            print("Quá thời gian chờ dịch vụ nền hoàn tất đồng bộ.", file=sys.stderr, flush=True)
+            return 1
         except (IpcClientError, IpcProtocolError) as e:
             print(f"Lỗi IPC: {e}", file=sys.stderr, flush=True)
             return 1

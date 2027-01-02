@@ -535,7 +535,7 @@ async def test_web_guest_two_way_text_sse_limits_and_rate(temp_dirs: tuple[Path,
 
 @pytest.mark.asyncio
 async def test_web_guest_inline_image_preview_and_one_shot(temp_dirs: tuple[Path, Path]) -> None:
-    """`/api/info` báo `is_image`, `?inline=1` trả `inline` và không làm hết hạn phiên 1 lượt."""
+    """`/api/info` báo `is_image`; `?inline=1` lặp được khi thường nhưng tiêu thụ ngay ở `one_shot=True`."""
     upload_dir, shared_dir = temp_dirs
     img = shared_dir / "photo.png"
     img.write_bytes(b"\x89PNG\r\n\x1a\nPNG_DATA")
@@ -545,31 +545,53 @@ async def test_web_guest_inline_image_preview_and_one_shot(temp_dirs: tuple[Path
     sub.mkdir()
     (sub / "a.png").write_bytes(b"A")
 
-    server = WebGuestHttpServer(token="img_tok", upload_dir=upload_dir, one_shot=True)
-    img_id = server.add_shared_file(img)
-    txt_id = server.add_shared_file(txt)
-    dir_id = server.add_shared_file(sub)
-    port = await server.start(host="127.0.0.1", port=0)
-
+    # 1. Phiên thường (one_shot=False): ?inline=1 trả inline + Cache-Control và cho tải tiếp
+    srv_normal = WebGuestHttpServer(token="img_norm", upload_dir=upload_dir, one_shot=False)
+    img_id_n = srv_normal.add_shared_file(img)
+    txt_id_n = srv_normal.add_shared_file(txt)
+    dir_id_n = srv_normal.add_shared_file(sub)
+    port_n = await srv_normal.start(host="127.0.0.1", port=0)
     try:
-        async with SimpleHttpClient(base_url=f"http://127.0.0.1:{port}") as client:
-            info = (await client.get("/api/info", params={"token": "img_tok"})).json()
+        async with SimpleHttpClient(base_url=f"http://127.0.0.1:{port_n}") as client:
+            info = (await client.get("/api/info", params={"token": "img_norm"})).json()
             by_id = {f["id"]: f for f in info["files"]}
-            assert by_id[img_id]["is_image"] is True
-            assert by_id[txt_id]["is_image"] is False
-            assert by_id[dir_id]["is_image"] is False
+            assert by_id[img_id_n]["is_image"] is True
+            assert by_id[txt_id_n]["is_image"] is False
+            assert by_id[dir_id_n]["is_image"] is False
 
-            # Xem trước ảnh với ?inline=1 không làm tiêu thụ phiên 1 lượt
-            preview = await client.get(f"/api/download/{img_id}", params={"token": "img_tok", "inline": "1"})
+            preview = await client.get(
+                f"/api/download/{img_id_n}", params={"token": "img_norm", "inline": "1"}
+            )
             assert preview.status_code == 200
             assert preview.headers.get("Content-Disposition", "").startswith("inline")
             assert "Cache-Control" in preview.headers
             assert preview.content == b"\x89PNG\r\n\x1a\nPNG_DATA"
 
-            # Tải thường vẫn còn hoạt động (200), sau đó mới chuyển sang 410
-            dl = await client.get(f"/api/download/{img_id}", params={"token": "img_tok"})
+            dl = await client.get(f"/api/download/{img_id_n}", params={"token": "img_norm"})
             assert dl.status_code == 200
             assert dl.headers.get("Content-Disposition", "").startswith("attachment")
+    finally:
+        await srv_normal.stop()
+
+    # 2. Phiên 1 lượt (one_shot=True): ?inline=1 cũng tiêu thụ lượt, cấm tải lặp qua inline/download
+    server = WebGuestHttpServer(token="img_tok", upload_dir=upload_dir, one_shot=True)
+    img_id = server.add_shared_file(img)
+    txt_id = server.add_shared_file(txt)
+    port = await server.start(host="127.0.0.1", port=0)
+
+    try:
+        async with SimpleHttpClient(base_url=f"http://127.0.0.1:{port}") as client:
+            preview = await client.get(f"/api/download/{img_id}", params={"token": "img_tok", "inline": "1"})
+            assert preview.status_code == 200
+            assert preview.headers.get("Content-Disposition", "").startswith("inline")
+            assert preview.headers.get("Cache-Control") == "no-store"
+            assert preview.content == b"\x89PNG\r\n\x1a\nPNG_DATA"
+
+            # Lần 2 dù gọi ?inline=1 hay tải thường đều bị chặn 410 Gone
+            again_inline = await client.get(
+                f"/api/download/{img_id}", params={"token": "img_tok", "inline": "1"}
+            )
+            assert again_inline.status_code == 410
             dl_after = await client.get(f"/api/download/{txt_id}", params={"token": "img_tok"})
             assert dl_after.status_code == 410
     finally:

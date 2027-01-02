@@ -77,6 +77,12 @@ public final class TrustStore: @unchecked Sendable {
         _ = try? reload()
     }
 
+    /// Khởi tạo nghiêm ngặt: ném lỗi rõ ràng nếu `trusted.json` tồn tại nhưng bị hỏng hoặc chứng chỉ không hợp lệ.
+    public init(strictFileURL: URL) throws {
+        self.fileURL = strictFileURL
+        _ = try reload()
+    }
+
     public func reload() throws -> [TrustedDevice] {
         lock.lock()
         defer { lock.unlock() }

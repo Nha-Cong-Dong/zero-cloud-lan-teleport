@@ -39,12 +39,12 @@ jobs:
       prerelease: ${{ steps.info.outputs.prerelease }}
       publish: ${{ steps.mode.outputs.publish }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           # Cần lịch sử của main để kiểm commit được gắn tag nằm trên main.
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12.10"
       - name: Phiên bản và tag
@@ -88,7 +88,7 @@ jobs:
           fi
       - name: Tải sdist của thư viện LGPL (kiểm SHA-256)
         run: python packaging/release/release.py fetch-sources --out lgpl-sources
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-prepare
           path: |
@@ -146,35 +146,35 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       TAG: ${{ needs.prepare.outputs.tag }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-prepare
           path: in/prepare
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ${{ needs.cli.outputs.artifact }}
           path: in/cli
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ${{ needs.gui.outputs.zip-artifact }}
           path: in/gui
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ${{ needs.gui.outputs.setup-artifact }}
           path: in/setup
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ${{ needs.linux.outputs.artifact }}
           path: in/linux
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ${{ needs.flatpak.outputs.artifact }}
           path: in/flatpak
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ${{ needs.macos.outputs.artifact }}
           path: in/macos
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -207,7 +207,7 @@ jobs:
             cat out/SHA256SUMS.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-files-${{ needs.prepare.outputs.version }}
           path: out/
@@ -219,7 +219,7 @@ jobs:
           python3 repo/packaging/release/release.py update-manifests "$TAG" \
             --checksums out/SHA256SUMS.txt \
             --out manifests
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-manifests-${{ needs.prepare.outputs.version }}
           path: manifests/
@@ -254,7 +254,11 @@ jobs:
             echo "Bỏ qua cập nhật Homebrew Tap (chưa cấu hình secret HOMEBREW_TAP_TOKEN)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${TAP_REPO}.git" tap-repo
+          AUTH_B64="$(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/${TAP_REPO}.git.extraHeader"
+          export GIT_CONFIG_VALUE_0="Authorization: Basic ${AUTH_B64}"
+          git clone "https://github.com/${TAP_REPO}.git" tap-repo
           mkdir -p tap-repo/Casks
           cp manifests/homebrew/zcl-teleport.rb tap-repo/Casks/zcl-teleport.rb
           cd tap-repo
@@ -267,6 +271,7 @@ jobs:
           git add Casks/zcl-teleport.rb
           git commit -m "chore(cask): update zcl-teleport to ${VERSION}"
           git push origin HEAD
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 AUTH_B64
           echo "Đã cập nhật Homebrew Tap ${TAP_REPO} lên ${VERSION}." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Nộp PR cập nhật Winget (nếu đã cấu hình WINGET_TOKEN)
@@ -280,7 +285,11 @@ jobs:
             echo "Bỏ qua nộp PR Winget (cần secret WINGET_TOKEN và biến WINGET_FORK_REPO)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          git clone "https://x-access-token:${GH_TOKEN}@github.com/${WINGET_FORK}.git" winget-fork
+          AUTH_B64="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/${WINGET_FORK}.git.extraHeader"
+          export GIT_CONFIG_VALUE_0="Authorization: Basic ${AUTH_B64}"
+          git clone "https://github.com/${WINGET_FORK}.git" winget-fork
           cd winget-fork
           git remote add upstream https://github.com/microsoft/winget-pkgs.git
           git fetch upstream master --depth=1
@@ -294,6 +303,7 @@ jobs:
           git add "$dest"
           git commit -m "New version: NhaCongDong.ZCLTeleport version ${VERSION}"
           git push -f origin "$branch"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 AUTH_B64
           fork_owner="${WINGET_FORK%%/*}"
           gh pr create --repo microsoft/winget-pkgs \
             --base master \

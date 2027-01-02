@@ -140,6 +140,7 @@ class QuickReceiveGate:
         remote_device_id: str,
         remote_name: str,
         token: str,
+        peer_id: str | None = None,
     ) -> QuickSession | None:
         """Xét mở phiên gửi tạm mới từ một máy chưa ghép đôi. Từ chối → None."""
         if not self.is_active(now):
@@ -153,11 +154,14 @@ class QuickReceiveGate:
             return None
         if any(s.remote_device_id == remote_device_id for s in self._sessions.values()):
             return None
+        resolved_peer_id = quick_peer_id(remote_device_id) if peer_id is None else peer_id
+        if any(s.peer_id == resolved_peer_id for s in self._sessions.values()):
+            return None
         self._seq += 1
         session_id = f"qs-{self._seq}"
         session = QuickSession(
             session_id=session_id,
-            peer_id=quick_peer_id(remote_device_id),
+            peer_id=resolved_peer_id,
             remote_device_id=remote_device_id,
             remote_name=remote_name,
             ip=ip,
@@ -167,6 +171,10 @@ class QuickReceiveGate:
         )
         self._sessions[session_id] = session
         return session
+
+    def has_active_transfers(self) -> bool:
+        """True nếu còn bất kỳ phiên tạm nào có lượt truyền đang chạy dở."""
+        return any(bool(s.active_transfers) for s in self._sessions.values())
 
     def verify_data_token(self, now: float, token: str) -> QuickSession | None:
         """Đối chiếu `session_token` hằng thời gian cho kết nối `quick_data_open`.

@@ -277,7 +277,20 @@ public struct AppCopy: Sendable {
     public var receiptsTitle: String { isVi ? "Biên lai ký số" : "Signed receipts" }
     public var receiptVerified: String { isVi ? "Chữ ký hợp lệ" : "Signature valid" }
     public var receiptInvalid: String { isVi ? "Chữ ký không hợp lệ" : "Invalid signature" }
+    public var receiptMissingDigest: String { isVi ? "Chưa có biên nhận" : "No receipt recorded" }
+    public var receiptDiskMatched: String { isVi ? "Tệp trên đĩa nguyên vẹn" : "Files on disk intact" }
+    public var receiptDiskModified: String { isVi ? "Tệp trên đĩa đã thay đổi hoặc bị xóa" : "Files on disk modified or missing" }
     public var noReceiptsYet: String { isVi ? "Chưa có biên lai truyền tệp nào." : "No transfer receipts yet." }
+    public var shareImportGroupUnavailable: String {
+        isVi
+            ? "Không truy cập được vùng chia sẻ dùng chung (App Group) của ZCL Teleport."
+            : "Unable to access the ZCL Teleport shared App Group container."
+    }
+    public var shareImportInvalidManifest: String {
+        isVi
+            ? "Liên kết chia sẻ không hợp lệ hoặc tệp tạm không còn tồn tại."
+            : "Invalid share link or staged files are no longer available."
+    }
 
     // MARK: - Cài đặt (4 mục chuẩn)
     public var settingsTitle: String { isVi ? "Cài đặt" : "Settings" }

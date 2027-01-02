@@ -91,6 +91,43 @@ public struct MediaThumbnailView: View {
     }
 }
 
+/// Trang phát video giữ `AVPlayer` trong `@State` để không tạo lại mỗi lần `body` dựng lại và tự dọn khi đóng.
+private struct VideoPlayerPageView: View {
+    let url: URL
+    let isActive: Bool
+
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        Group {
+            if let player {
+                VideoPlayer(player: player)
+            } else {
+                Color.black
+            }
+        }
+        .onAppear {
+            if player == nil {
+                player = AVPlayer(url: url)
+            }
+        }
+        .onChange(of: isActive) { active in
+            if active {
+                if player == nil {
+                    player = AVPlayer(url: url)
+                }
+            } else {
+                player?.pause()
+            }
+        }
+        .onDisappear {
+            player?.pause()
+            player?.replaceCurrentItem(with: nil)
+            player = nil
+        }
+    }
+}
+
 /// Trình xem ảnh/video toàn màn hình vuốt ngang toàn cuộc trò chuyện, phóng to hai ngón, chia sẻ & lưu Ảnh.
 public struct MediaViewerView: View {
     public let urls: [URL]
@@ -115,7 +152,7 @@ public struct MediaViewerView: View {
                     ForEach(Array(urls.enumerated()), id: \.offset) { idx, url in
                         Group {
                             if MediaFileHelper.isVideo(url.path) {
-                                VideoPlayer(player: AVPlayer(url: url))
+                                VideoPlayerPageView(url: url, isActive: currentIndex == idx)
                             } else if let img = UIImage(contentsOfFile: url.path) {
                                 Image(uiImage: img)
                                     .resizable()

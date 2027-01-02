@@ -24,6 +24,7 @@ from teleport.core.relay import (
     RelayForwarder,
     RelayRouter,
     derive_e2e_relay_key,
+    derive_e2e_relay_key_ecdh,
     open_relay_envelope,
     seal_relay_envelope,
 )
@@ -69,8 +70,9 @@ class RelayPeerEndpoint:
 
     device_id: str
     fingerprint_hex: str
-    _next_seq: dict[str, int] | None = None
-    _expected_seq: dict[str, int] | None = None
+    private_key_pem: bytes | None = None
+    _next_seq: dict[tuple[str, str], int] | None = None
+    _expected_seq: dict[tuple[str, str], int] | None = None
 
     def __post_init__(self) -> None:
         if self._next_seq is None:
@@ -78,7 +80,21 @@ class RelayPeerEndpoint:
         if self._expected_seq is None:
             self._expected_seq = {}
 
-    def key_for(self, peer_fingerprint_hex: str, route_id: str) -> bytes:
+    def key_for(
+        self,
+        peer_fingerprint_hex: str,
+        route_id: str,
+        *,
+        peer_cert_pem: str | None = None,
+    ) -> bytes:
+        if self.private_key_pem is not None and peer_cert_pem is not None:
+            return derive_e2e_relay_key_ecdh(
+                self.private_key_pem,
+                peer_cert_pem,
+                self.fingerprint_hex,
+                peer_fingerprint_hex,
+                route_id,
+            )
         return derive_e2e_relay_key(self.fingerprint_hex, peer_fingerprint_hex, route_id)
 
     def pack_chunks(
@@ -90,13 +106,15 @@ class RelayPeerEndpoint:
         data: bytes,
         chunk_size: int = MAX_RELAY_PAYLOAD_BYTES,
         hop_limit: int = DEFAULT_MAX_HOPS,
+        dst_cert_pem: str | None = None,
     ) -> list[RelayEnvelope]:
         """Cắt dữ liệu thành các mảnh ≤ `chunk_size` và mã hóa E2E thành danh sách phong bì."""
         if chunk_size <= 0 or chunk_size > MAX_RELAY_PAYLOAD_BYTES:
             raise RelayError("chunk_size không hợp lệ")
         assert self._next_seq is not None
-        key = self.key_for(dst_fingerprint_hex, route_id)
-        seq = self._next_seq.get(route_id, 0)
+        key = self.key_for(dst_fingerprint_hex, route_id, peer_cert_pem=dst_cert_pem)
+        seq_key = (dst_device_id, route_id)
+        seq = self._next_seq.get(seq_key, 0)
         envelopes: list[RelayEnvelope] = []
         if not data:
             envelopes.append(
@@ -126,7 +144,7 @@ class RelayPeerEndpoint:
                     )
                 )
                 seq += 1
-        self._next_seq[route_id] = seq
+        self._next_seq[seq_key] = seq
         return envelopes
 
     def unpack_envelope(
@@ -134,17 +152,19 @@ class RelayPeerEndpoint:
         envelope: RelayEnvelope,
         *,
         src_fingerprint_hex: str,
+        src_cert_pem: str | None = None,
     ) -> bytes:
         """Giải mã và kiểm thứ tự `seq` chống phát lại cho phong bì nhận được."""
         if envelope.dst_device_id != self.device_id:
             raise RelayError("Phong bì không dành cho thiết bị này")
         assert self._expected_seq is not None
-        expected = self._expected_seq.get(envelope.route_id, 0)
+        seq_key = (envelope.src_device_id, envelope.route_id)
+        expected = self._expected_seq.get(seq_key, 0)
         if envelope.seq != expected:
             raise RelayError(f"Sai thứ tự seq: kỳ vọng {expected}, nhận {envelope.seq}")
-        key = self.key_for(src_fingerprint_hex, envelope.route_id)
+        key = self.key_for(src_fingerprint_hex, envelope.route_id, peer_cert_pem=src_cert_pem)
         plaintext = open_relay_envelope(envelope, e2e_key=key)
-        self._expected_seq[envelope.route_id] = expected + 1
+        self._expected_seq[seq_key] = expected + 1
         return plaintext
 
 
@@ -173,11 +193,15 @@ class LanRelayBroker:
         return self._forwarder.buffered_bytes
 
     def set_trusted_device_ids(self, trusted_device_ids: set[str]) -> None:
-        """Cập nhật tập thiết bị tin cậy đồng bộ; gỡ sink của thiết bị không còn tin cậy."""
-        self._trusted = set(trusted_device_ids)
+        """Cập nhật tập thiết bị tin cậy đồng bộ; gỡ sink và dọn RAM hàng đợi của thiết bị thôi tin cậy."""
+        new_trusted = set(trusted_device_ids)
+        removed = self._trusted - new_trusted
+        self._trusted = new_trusted
         for did in list(self._sinks):
             if did not in self._trusted:
                 self._sinks.pop(did, None)
+        for did in removed:
+            self._forwarder.drop_for(did)
 
     def reachable_peers(self) -> tuple[str, ...]:
         """Danh sách thiết bị tin cậy đang có kênh kết nối trực tiếp tới nút trung gian này."""
@@ -192,12 +216,29 @@ class LanRelayBroker:
     def unregister_peer_sink(self, device_id: str) -> None:
         self._sinks.pop(device_id, None)
 
-    async def handle_incoming(self, envelope: RelayEnvelope) -> bool:
+    async def handle_incoming(
+        self,
+        envelope: RelayEnvelope,
+        *,
+        queue_if_offline: bool = True,
+    ) -> bool:
         """Nhận khung từ máy nguồn, kiểm tra quyền và đẩy ngay sang đích nếu đang trực tuyến."""
         async with self._lock:
-            self._forwarder.accept_for_forward(envelope, trusted_device_ids=self._trusted)
             dst = envelope.dst_device_id
             sink = self._sinks.get(dst)
+            if not queue_if_offline and sink is None:
+                # Kiểm tra quyền & hop_limit mà không nạp khung vào RAM khi đích đang ngoại tuyến.
+                self._forwarder.prune_expired()
+                if envelope.src_device_id == self._forwarder._self_device_id:
+                    raise RelayError("Không chuyển tiếp khung mang nguồn là chính nút này")
+                if envelope.src_device_id == dst:
+                    raise RelayError("Thiết bị nguồn và đích trùng nhau")
+                if envelope.src_device_id not in self._trusted or dst not in self._trusted:
+                    raise RelayError("Thiết bị nguồn hoặc đích không nằm trong danh sách tin cậy")
+                if envelope.hop_limit <= 1:
+                    raise RelayError("Hết hop_limit, hủy khung để chặn vòng lặp")
+                return False
+            self._forwarder.accept_for_forward(envelope, trusted_device_ids=self._trusted)
             if sink is None:
                 return False
             pending = self._forwarder.pop_next_for(dst)
@@ -243,9 +284,12 @@ class RelayService:
         send_control: SendControlFn,
         allow_relay: bool = False,
         on_payload: RelayPayloadCallback | None = None,
+        self_private_key_pem: bytes | None = None,
+        get_peer_cert_pem: Callable[[str], str | None] | None = None,
     ) -> None:
         self._self_id = self_device_id
         self._get_peer_fp = get_peer_fingerprint
+        self._get_peer_cert_pem = get_peer_cert_pem
         self._get_trusted_ids = get_trusted_ids
         self._send_control = send_control
         self._allow_relay = bool(allow_relay)
@@ -253,12 +297,14 @@ class RelayService:
         self._endpoint = RelayPeerEndpoint(
             device_id=self_device_id,
             fingerprint_hex=self_fingerprint_hex,
+            private_key_pem=self_private_key_pem,
         )
         self._router = RelayRouter(self_device_id)
         self._broker = LanRelayBroker(
             self_device_id=self_device_id,
             trusted_device_ids=get_trusted_ids(),
         )
+        self._forward_locks: dict[str, asyncio.Lock] = {}
         self._tasks: set[asyncio.Task[None]] = set()
 
     @property
@@ -291,12 +337,20 @@ class RelayService:
                 await self._send_control(target, envelope_to_frame(env))
 
             self._broker.register_peer_sink(device_id, _sink)
+            self._spawn(self._flush_peer_queue(device_id))
             if self._allow_relay:
                 self._spawn(self._broadcast_relay_peers())
+
+    async def _flush_peer_queue(self, device_id: str) -> None:
+        lock = self._forward_locks.setdefault(device_id, asyncio.Lock())
+        async with lock:
+            with contextlib.suppress(Exception):
+                await self._broker.flush_for(device_id)
 
     def on_peer_disconnected(self, device_id: str) -> None:
         self._broker.unregister_peer_sink(device_id)
         self._router.remove_relay(device_id)
+        self._forward_locks.pop(device_id, None)
         if self._allow_relay:
             self._spawn(self._broadcast_relay_peers())
 
@@ -327,8 +381,15 @@ class RelayService:
             src_fp = self._get_peer_fp(env.src_device_id)
             if src_fp is None:
                 return
+            src_cert = (
+                self._get_peer_cert_pem(env.src_device_id) if self._get_peer_cert_pem is not None else None
+            )
             try:
-                plaintext = self._endpoint.unpack_envelope(env, src_fingerprint_hex=src_fp)
+                plaintext = self._endpoint.unpack_envelope(
+                    env,
+                    src_fingerprint_hex=src_fp,
+                    src_cert_pem=src_cert,
+                )
             except RelayError:
                 return
             if self._on_payload is not None:
@@ -349,23 +410,25 @@ class RelayService:
         from teleport.core.relay import RelayBufferFullError
 
         self.sync_trusted()
-        try:
-            delivered = await self._broker.handle_incoming(env)
-            if not delivered:
+        lock = self._forward_locks.setdefault(env.dst_device_id, asyncio.Lock())
+        async with lock:
+            try:
+                delivered = await self._broker.handle_incoming(env, queue_if_offline=False)
+                if not delivered:
+                    await self._send_control(
+                        from_device_id,
+                        RelayStatus(route_id=env.route_id, seq=env.seq, code="route_unreachable"),
+                    )
+            except RelayBufferFullError:
                 await self._send_control(
                     from_device_id,
-                    RelayStatus(route_id=env.route_id, seq=env.seq, code="route_unreachable"),
+                    RelayStatus(route_id=env.route_id, seq=env.seq, code="buffer_full"),
                 )
-        except RelayBufferFullError:
-            await self._send_control(
-                from_device_id,
-                RelayStatus(route_id=env.route_id, seq=env.seq, code="buffer_full"),
-            )
-        except RelayError:
-            await self._send_control(
-                from_device_id,
-                RelayStatus(route_id=env.route_id, seq=env.seq, code="hop_limit_exceeded"),
-            )
+            except RelayError:
+                await self._send_control(
+                    from_device_id,
+                    RelayStatus(route_id=env.route_id, seq=env.seq, code="hop_limit_exceeded"),
+                )
 
     async def send_payload(
         self,
@@ -379,6 +442,7 @@ class RelayService:
         dst_fp = self._get_peer_fp(dst_device_id)
         if dst_fp is None:
             raise RelayError("Thiết bị đích chưa nằm trong danh sách tin cậy")
+        dst_cert = self._get_peer_cert_pem(dst_device_id) if self._get_peer_cert_pem is not None else None
         hop = via_relay or self._router.next_hop(dst_device_id)
         if hop is None:
             raise RelayError("Không tìm thấy nút trung gian kết nối tới thiết bị đích")
@@ -387,6 +451,7 @@ class RelayService:
             dst_device_id=dst_device_id,
             dst_fingerprint_hex=dst_fp,
             data=data,
+            dst_cert_pem=dst_cert,
         )
         for env in envelopes:
             await self._send_control(hop, envelope_to_frame(env))

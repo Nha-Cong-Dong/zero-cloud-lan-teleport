@@ -331,3 +331,155 @@ def test_combobox_popup_is_rounded_and_translucent(qtbot):
     assert combo.view().property(theme.COMBO_POPUP_VIEW_PROPERTY) == "true"
     assert popup.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
     combo.hidePopup()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="chỉ kiểm tra khóa khởi tạo DLL trên Windows")
+def test_win_audio_dlls_double_checked_locking_thread_safe(monkeypatch):
+    import ctypes
+    import threading
+    import time
+    from unittest.mock import MagicMock
+
+    from teleport.ui import sounds
+
+    orig_winmm = sounds._winmm_dll
+    orig_k32 = sounds._kernel32_dll
+    loaded: list[str] = []
+    loaded_lock = threading.Lock()
+
+    def _fake_windll(name: str):
+        time.sleep(0.01)
+        with loaded_lock:
+            loaded.append(name)
+        return MagicMock(name=f"dll_{name}")
+
+    try:
+        monkeypatch.setattr(sounds, "_winmm_dll", None)
+        monkeypatch.setattr(sounds, "_kernel32_dll", None)
+        monkeypatch.setattr(ctypes, "WinDLL", _fake_windll)
+
+        barrier = threading.Barrier(8)
+        results: list[tuple[object, object]] = []
+        res_lock = threading.Lock()
+
+        def _worker() -> None:
+            barrier.wait()
+            pair = sounds._get_win_audio_dlls()
+            with res_lock:
+                results.append(pair)
+
+        threads = [threading.Thread(target=_worker) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5.0)
+
+        assert len(results) == 8
+        assert all(w is not None and k is not None for w, k in results)
+        assert len({id(w) for w, _ in results}) == 1
+        assert len({id(k) for _, k in results}) == 1
+        assert loaded.count("winmm") == 1
+        assert loaded.count("kernel32") == 1
+    finally:
+        sounds._winmm_dll = orig_winmm
+        sounds._kernel32_dll = orig_k32
+
+
+def test_session_temp_dir_thread_safe_and_cleanup_respects_active_procs(tmp_path, monkeypatch):
+    import threading
+
+    from teleport.ui import sounds
+
+    orig_temp_dir = sounds._temp_dir
+    orig_atexit = sounds._atexit_registered
+    created: list[str] = []
+
+    def _fake_mkdtemp(prefix: str = "") -> str:
+        d = tmp_path / f"{prefix}{len(created)}"
+        d.mkdir()
+        created.append(str(d))
+        return str(d)
+
+    try:
+        monkeypatch.setattr(sounds, "_temp_dir", None)
+        monkeypatch.setattr(sounds, "_atexit_registered", True)
+        monkeypatch.setattr(sounds.tempfile, "mkdtemp", _fake_mkdtemp)
+
+        barrier = threading.Barrier(8)
+        dirs: list[object] = []
+        lock = threading.Lock()
+
+        def _worker() -> None:
+            barrier.wait()
+            d = sounds._session_temp_dir()
+            with lock:
+                dirs.append(d)
+
+        threads = [threading.Thread(target=_worker) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5.0)
+
+        assert len(dirs) == 8
+        assert len(set(dirs)) == 1
+        assert len(created) == 1
+        temp_dir = sounds._temp_dir
+        assert temp_dir is not None and temp_dir.exists()
+
+        # Tiến trình vẫn còn sống (không dừng sau kill) -> không xóa thư mục đang phát.
+        class _StubbornProc:
+            def __init__(self) -> None:
+                self.terminated = False
+                self.killed = False
+
+            def poll(self) -> int | None:
+                return None
+
+            def terminate(self) -> None:
+                self.terminated = True
+
+            def wait(self, timeout: float | None = None) -> int:
+                del timeout
+                raise sounds.subprocess.TimeoutExpired("player", 0.01)
+
+            def kill(self) -> None:
+                self.killed = True
+
+        stubborn = _StubbornProc()
+        with sounds._proc_lock:
+            sounds._active_procs.append(stubborn)  # type: ignore[arg-type]
+        sounds._cleanup_temp_dir()
+        assert stubborn.terminated and stubborn.killed
+        assert temp_dir.exists()
+        assert sounds._temp_dir == temp_dir
+
+        # Khi tiến trình kết thúc bình thường -> xóa sạch thư mục tạm.
+        class _CleanProc:
+            def __init__(self) -> None:
+                self._done = False
+                self.waited = False
+
+            def poll(self) -> int | None:
+                return 0 if self._done else None
+
+            def terminate(self) -> None:
+                pass
+
+            def wait(self, timeout: float | None = None) -> int:
+                del timeout
+                self.waited = True
+                self._done = True
+                return 0
+
+        clean = _CleanProc()
+        with sounds._proc_lock:
+            sounds._active_procs.append(clean)  # type: ignore[arg-type]
+        sounds._cleanup_temp_dir()
+        assert clean.waited
+        assert not temp_dir.exists()
+        assert sounds._temp_dir is None
+    finally:
+        sounds._temp_dir = orig_temp_dir
+        sounds._atexit_registered = orig_atexit
+        sounds._reset_for_tests()

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import shiboken6
 from PySide6.QtCore import QCoreApplication, Qt
-from PySide6.QtGui import QCloseEvent, QGuiApplication
+from PySide6.QtGui import QCloseEvent, QGuiApplication, QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -47,8 +47,14 @@ class DirectLinkDialog(QDialog):
         super().__init__(parent)
         self._host = host
         self._active_uri: str = ""
+        self._host_starting = False
         self._host_running = False
-        self._seq = 0
+        self._client_connecting = False
+        self._client_connected = False
+        self._closed = False
+        self._host_seq = 0
+        self._scan_seq = 0
+        self._connect_seq = 0
 
         self.setObjectName("directLinkDialog")
         self.setWindowTitle(
@@ -202,13 +208,14 @@ class DirectLinkDialog(QDialog):
 
     def refresh_usb_status(self) -> None:
         """Đọc danh sách IPv4 qua cáp USB từ `Node` (không chặn luồng Qt)."""
-        seq = self._next_seq()
+        self._scan_seq += 1
+        seq = self._scan_seq
 
         def _read(node: Node) -> tuple[str, ...]:
             return node.local_usb_ips
 
         def _done(outcome: tuple[str, ...] | BaseException) -> None:
-            if not shiboken6.isValid(self) or seq != self._seq:
+            if not shiboken6.isValid(self) or self._closed or seq != self._scan_seq:
                 return
             if isinstance(outcome, BaseException) or not outcome:
                 self._usb_banner.setText(
@@ -237,13 +244,23 @@ class DirectLinkDialog(QDialog):
                 )
             )
 
-    def _next_seq(self) -> int:
-        self._seq += 1
-        return self._seq
+    @staticmethod
+    def _submit_stop_direct_mode(host: NodeHost, reason: str) -> None:
+        async def _stop(node: Node) -> None:
+            await node.stop_direct_mode(reason)
+
+        try:
+            host.submit(_stop)
+        except Exception:
+            log.debug("không gửi được lệnh dừng direct mode (%s)", reason, exc_info=True)
 
     def _on_start_host(self) -> None:
-        seq = self._next_seq()
+        self._host_seq += 1
+        seq = self._host_seq
+        host = self._host
+        self._host_starting = True
         self._start_host_btn.setEnabled(False)
+        self._stop_host_btn.setEnabled(True)
         self._status_label.setText(
             QCoreApplication.translate("DirectLinkDialog", "Đang khởi tạo điểm phát Wi-Fi tạm…")
         )
@@ -254,10 +271,16 @@ class DirectLinkDialog(QDialog):
             return endpoint, svg
 
         def _done(outcome: tuple[DirectEndpoint, str] | BaseException) -> None:
-            if not shiboken6.isValid(self) or seq != self._seq:
+            stale = not shiboken6.isValid(self) or self._closed or seq != self._host_seq
+            if stale:
+                if not isinstance(outcome, BaseException):
+                    self._submit_stop_direct_mode(host, "canceled_while_starting")
                 return
+            self._host_starting = False
             if isinstance(outcome, BaseException):
+                self._host_running = False
                 self._start_host_btn.setEnabled(True)
+                self._stop_host_btn.setEnabled(False)
                 self._status_label.setText(
                     str(outcome)
                     or QCoreApplication.translate("DirectLinkDialog", "Không thể bật điểm phát Wi-Fi tạm.")
@@ -280,9 +303,12 @@ class DirectLinkDialog(QDialog):
             self._status_label.setText(msg.replace("%1", endpoint.ssid))
 
         try:
-            self._host.submit(_run, on_done=_done)
+            host.submit(_run, on_done=_done)
         except Exception as exc:
+            self._host_starting = False
+            self._host_running = False
             self._start_host_btn.setEnabled(True)
+            self._stop_host_btn.setEnabled(False)
             self._status_label.setText(str(exc))
 
     def _on_connect_client(self) -> None:
@@ -292,7 +318,10 @@ class DirectLinkDialog(QDialog):
                 QCoreApplication.translate("DirectLinkDialog", "Hãy dán chuỗi kết nối trước khi tiếp tục.")
             )
             return
-        seq = self._next_seq()
+        self._connect_seq += 1
+        seq = self._connect_seq
+        host = self._host
+        self._client_connecting = True
         self._connect_btn.setEnabled(False)
         self._status_label.setText(
             QCoreApplication.translate("DirectLinkDialog", "Đang nối vào Wi-Fi tạm của máy phát…")
@@ -302,15 +331,21 @@ class DirectLinkDialog(QDialog):
             return await node.connect_direct_uri(uri)
 
         def _done(outcome: DirectEndpoint | BaseException) -> None:
-            if not shiboken6.isValid(self) or seq != self._seq:
+            stale = not shiboken6.isValid(self) or self._closed or seq != self._connect_seq
+            if stale:
+                if not isinstance(outcome, BaseException):
+                    self._submit_stop_direct_mode(host, "canceled_while_connecting")
                 return
+            self._client_connecting = False
             self._connect_btn.setEnabled(True)
             if isinstance(outcome, BaseException):
+                self._client_connected = False
                 self._status_label.setText(
                     str(outcome)
                     or QCoreApplication.translate("DirectLinkDialog", "Không thể nối vào Wi-Fi tạm.")
                 )
                 return
+            self._client_connected = True
             endpoint = outcome
             msg = QCoreApplication.translate(
                 "DirectLinkDialog",
@@ -323,18 +358,25 @@ class DirectLinkDialog(QDialog):
             )
 
         try:
-            self._host.submit(_run, on_done=_done)
+            host.submit(_run, on_done=_done)
         except Exception as exc:
+            self._client_connecting = False
             self._connect_btn.setEnabled(True)
             self._status_label.setText(str(exc))
 
     def _on_stop_mode(self) -> None:
+        self._host_seq += 1
+        self._connect_seq += 1
+        self._host_starting = False
         self._host_running = False
+        self._client_connecting = False
+        self._client_connected = False
         self._active_uri = ""
         self._uri_field.clear()
         self._copy_uri_btn.setEnabled(False)
         self._stop_host_btn.setEnabled(False)
         self._start_host_btn.setEnabled(True)
+        self._connect_btn.setEnabled(True)
         self._qr_label.clear()
         self._qr_label.setText(
             QCoreApplication.translate("DirectLinkDialog", "Bấm “Bắt đầu phát” để tạo mã QR")
@@ -342,14 +384,7 @@ class DirectLinkDialog(QDialog):
         self._status_label.setText(
             QCoreApplication.translate("DirectLinkDialog", "Đã dừng chế độ kết nối trực tiếp.")
         )
-
-        async def _stop(node: Node) -> None:
-            await node.stop_direct_mode("user_stopped")
-
-        try:
-            self._host.submit(_stop)
-        except Exception:
-            log.debug("không gửi được lệnh dừng direct mode", exc_info=True)
+        self._submit_stop_direct_mode(self._host, "user_stopped")
 
     def _on_copy_uri(self) -> None:
         if not self._active_uri:
@@ -361,7 +396,22 @@ class DirectLinkDialog(QDialog):
                 QCoreApplication.translate("DirectLinkDialog", "Đã chép mã kết nối vào bảng tạm.")
             )
 
+    def showEvent(self, event: QShowEvent) -> None:
+        self._closed = False
+        super().showEvent(event)
+
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self._host_running:
+        self._closed = True
+        need_stop = (
+            self._host_running or self._host_starting or self._client_connecting or self._client_connected
+        )
+        self._scan_seq += 1
+        if need_stop:
             self._on_stop_mode()
+        else:
+            self._host_seq += 1
+            self._connect_seq += 1
+            self._start_host_btn.setEnabled(True)
+            self._stop_host_btn.setEnabled(False)
+            self._connect_btn.setEnabled(True)
         super().closeEvent(event)

@@ -63,6 +63,7 @@ from teleport.app.storage_types import (
 from teleport.core import transfer as core_transfer
 from teleport.core.bitfield import Bitfield
 from teleport.core.blocks import BLOCK_SIZE, DIGEST_SIZE, block_count
+from teleport.core.filenames import sanitize_rel_path
 from teleport.core.messages import validate_device_id, validate_transfer_id
 from teleport.core.resume_state import (
     HEADER_SIZE,
@@ -463,6 +464,8 @@ def _read_record(self: ReceiveDir, ref: _DirRef, transfer_id: str) -> tuple[Tran
                 offer=record.offer,
                 verified=logged,
                 done_at=None,
+                subfolder=record.subfolder,
+                selected_indices=record.selected_indices,
             )
     return record, False
 
@@ -650,8 +653,11 @@ def _resume_in(
     record, broken = self._read_record(ref, transfer_id)
     if broken or record is None or record != scan.record or record.done_at is not None:
         raise _refused(transfer_id)
-    index = record.verified
     files = record.offer.files
+    if record.selected_indices is not None:
+        index = next((i for i in record.selected_indices if i >= record.verified), len(files))
+    else:
+        index = record.verified
     if index >= len(files):
         raise _refused(transfer_id)
     size = files[index].size
@@ -670,22 +676,31 @@ def _resume_in(
     part_exists = part_st is not None
     part_size = part_st.st_size if part_st is not None else 0
     part_blocks = n if part_exists and part_size >= size else part_size // BLOCK_SIZE
-    target = replay.target if replay is not None else None
+    state_target = replay.target if replay is not None else None
+    rel_path = files[index].rel_path
+    if record.subfolder:
+        rel_path = f"{record.subfolder}/{rel_path}" if rel_path else f"{record.subfolder}/{files[index].name}"
+    target_prefix = ""
+    if rel_path:
+        clean_rel = sanitize_rel_path(rel_path)
+        if "/" in clean_rel:
+            target_prefix = clean_rel.rsplit("/", 1)[0] + "/"
+    full_target = (target_prefix + state_target) if state_target is not None else None
     reserved = replay.reserved if replay is not None else False
     target_size: int | None = None
     target_identity: tuple[int, int] | None = None
-    if target is not None:
+    if full_target is not None:
         try:
-            st = self._lstat_in_root(target)
+            st = self._lstat_in_root(full_target)
         except FileNotFoundError:
             pass
-        except OSError as e:
+        except (OSError, StorageError) as e:
             raise _refused(transfer_id) from e
         else:
             if _is_plain_file(st):
                 target_size, target_identity = st.st_size, _identity(st)
     recovery = recover_target(
-        target=target, reserved=reserved, target_size=target_size, part_exists=part_exists, size=size
+        target=full_target, reserved=reserved, target_size=target_size, part_exists=part_exists, size=size
     )
     bits = replay.bits if replay is not None else Bitfield(n)
     leaves = replay.leaves if replay is not None else bytearray(DIGEST_SIZE * n)
@@ -734,7 +749,7 @@ def _resume_in(
             # Header (kèm `TARGET` + `RESERVED` khi `RESTART_REUSE`) bền trước, `.part` mới tạo
             # sau: sập ở giữa thì lần sau vẫn thiếu `.part` và rơi lại đúng dòng này của bảng,
             # không bao giờ thành “còn `.part`” cạnh `TARGET` + `RESERVED` cũ.
-            reuse = target if recovery is TargetRecovery.RESTART_REUSE else None
+            reuse = state_target if recovery is TargetRecovery.RESTART_REUSE else None
             log_ = ResumeLog._create(temp, index, size, n, target=reuse)
         else:
             log_ = ResumeLog._reopen(
@@ -747,20 +762,22 @@ def _resume_in(
                 truncate=state_size > replay.good_end,
                 name_records=replay.name_records,
                 marked=bits.count(),
-                target=target,
-                reserved=target if reserved else None,
+                target=state_target,
+                reserved=state_target if reserved else None,
             )
             # `NEW_NAME` mà còn `RESERVED`: file mang tên đích không còn là file giữ chỗ của
             # mình, nên quên `RESERVED` bền ngay (bản gọn không có nó) trước khi trả handle; không
             # thì sau một lần sập nữa, file đó bị ai cắt về 0 byte sẽ bị coi là file giữ chỗ.
             forget = recovery is TargetRecovery.NEW_NAME and reserved
-            pending_reserved = target if reserved and not forget else None
+            pending_reserved = state_target if reserved and not forget else None
             if (
                 forget
                 or log_.name_records >= MAX_NAME_RECORDS - 2
-                or needs_compaction(log_.length, compact_length_for(bits.count(), target, pending_reserved))
+                or needs_compaction(
+                    log_.length, compact_length_for(bits.count(), state_target, pending_reserved)
+                )
             ):
-                log_._write_compact(bits, leaves, target, pending_reserved)
+                log_._write_compact(bits, leaves, state_target, pending_reserved)
             elif cleared:
                 for start in range(0, len(cleared), MAX_RECORD_BLOCKS):
                     log_.append(encode_clear(cleared[start : start + MAX_RECORD_BLOCKS]))
@@ -786,7 +803,7 @@ def _resume_in(
         mode=mode,
         end=end,
         own_part=part_fd is not None,
-        target_name=target if mode is not ResumeMode.NORMAL else None,
+        target_name=full_target if mode is not ResumeMode.NORMAL else None,
         target_identity=target_identity if mode is not ResumeMode.NORMAL else None,
     )
     temp._parts[index] = part

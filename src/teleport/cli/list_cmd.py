@@ -141,7 +141,7 @@ def _render_list_output(
     if online:
         text.append("Thiết bị trong mạng:")
         for v in online:
-            where = ", ".join(f"{ip}:{v.port}" for ip in v.addresses)
+            where = ", ".join(f"[{ip}]:{v.port}" if ":" in ip else f"{ip}:{v.port}" for ip in v.addresses)
             text.append(
                 f"  {_name_label(v.name)}  {v.device_id[:8]}  {_os_label(v.os)}  {_paired_label(v)}  {where}"
             )

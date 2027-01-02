@@ -453,6 +453,19 @@ class SwarmCoordinator:
             return False
         return block_index in rg.staged
 
+    def receiver_has_block(self, origin_id: str, group_id: str, file_index: int, block_index: int) -> bool:
+        """Kiểm tra khối `(file_index, block_index)` đã được flush hoặc stage ở nhóm nhận hay chưa."""
+        rg = self._receivers.get((origin_id, group_id))
+        if rg is None or rg.closed:
+            return False
+        if file_index == rg.active_file:
+            return block_index in rg.flushed or block_index in rg.staged
+        if file_index < rg.active_file:
+            return True
+        return block_index < rg.local_contiguous.get(file_index, 0) or block_index in rg.local_extra.get(
+            file_index, ()
+        )
+
     def next_wakeup(self) -> float | None:
         """Mốc `now` sớm nhất cần gọi `tick(now)`."""
         earliest: float | None = None
@@ -480,6 +493,9 @@ class SwarmCoordinator:
                 if earliest is None or t < earliest:
                     earliest = t
             for pid, rp in rg.trusted_peers.items():
+                for until in rp.pull_backoff.values():
+                    if earliest is None or until < earliest:
+                        earliest = until
                 if rp.recv_data_open and not any(p.provider_id == pid for p in rg.in_flight.values()):
                     t = rp.recv_last_at + SWARM_IDLE_DATA_CLOSE
                     if earliest is None or t < earliest:
@@ -1480,12 +1496,13 @@ class SwarmCoordinator:
             self._emit(FlushSwarmBlock(origin_id, group_id, rg.transfer_id, file_index, cur, cur_digest))
             rg.cursor_waiting_since = now if rg.disk_cursor < rg.n_f else None
             rg.cursor_urgent_checked = False
-        # Dọn known_hashes đã flush quá lâu để giữ RAM phẳng
-        fmap = rg.known_hashes.get(file_index)
-        if fmap is not None and rg.disk_cursor > SWARM_HASH_BATCH:
-            cutoff = rg.disk_cursor - SWARM_HASH_BATCH
-            for old_idx in [k for k in fmap if k < cutoff]:
-                del fmap[old_idx]
+        # Giữ `known_hashes` của file đang chạy để luôn phục vụ peer đi sau và xác minh khối đến trễ;
+        # chỉ dọn bớt các file cũ đã kết thúc hoàn toàn khi bộ nhớ hash vượt quá ngưỡng hợp lý.
+        if len(rg.known_hashes) > 4:
+            for old_file in [fi for fi in list(rg.known_hashes) if fi < file_index]:
+                # Giữ lại ít nhất file gần nhất trước `file_index` nếu còn peer chậm chưa qua.
+                if old_file < file_index - 1:
+                    del rg.known_hashes[old_file]
         if rg.disk_cursor < rg.n_f:
             self._schedule_pulls(rg, now)
         return self._drain()

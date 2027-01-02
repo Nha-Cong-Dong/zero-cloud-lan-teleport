@@ -95,6 +95,8 @@ class MacOSDirectWifiBackend:
         return ssid or None
 
     async def connect_client(self, endpoint: DirectEndpoint) -> bool:
+        if endpoint.ssid.startswith("-"):
+            raise DirectWifiError("SSID bắt đầu bằng dấu '-' không được phép trên macOS")
         device = await self._find_wifi_device()
         self._wifi_device = device
         self._previous_ssid = await self._current_ssid(device)

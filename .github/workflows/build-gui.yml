@@ -21,6 +21,9 @@ on:
       setup-artifact:
         description: Tên artifact chứa file bộ cài
         value: ${{ jobs.build-windows.outputs.setup-artifact }}
+      msix-artifact:
+        description: Tên artifact chứa gói MSIX chưa ký cho Microsoft Store
+        value: ${{ jobs.build-windows.outputs.msix-artifact }}
 
 permissions:
   contents: read
@@ -33,6 +36,7 @@ jobs:
     outputs:
       zip-artifact: teleport-gui-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha7 }}-windows
       setup-artifact: teleport-gui-setup-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha7 }}-windows
+      msix-artifact: teleport-gui-msix-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha7 }}-windows
     env:
       # Inno Setup ghim đúng bản đã duyệt giấy phép (docs/product/ke_hoach.md mục 1, Giấy phép; văn bản ở
       # packaging/inno/licenses/). Tải từ GitHub Release chính thức của jrsoftware/issrc và kiểm SHA-256
@@ -42,14 +46,14 @@ jobs:
       INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe
       INNO_SHA256: 9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           # Ghim đúng bản vá như build-cli.yml (CPYTHON_LICENSE_TEXTS trong third_party.py).
           python-version: "3.12.10"
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
           cache-dependency-glob: |
@@ -68,6 +72,20 @@ jobs:
           PYTHONUTF8: "1"
           TELEPORT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: pyinstaller --noconfirm --clean --distpath dist --workpath build packaging/pyinstaller/teleport-gui.spec
+      - name: Biên dịch phần mở rộng Windows 11 (Shell Extension & Share Target Host)
+        shell: pwsh
+        run: |
+          cmake -S packaging/windows/shell_ext -B build/shell_ext -A x64
+          if ($LASTEXITCODE -ne 0) { throw "CMake configure TeleportShellExt lỗi" }
+          cmake --build build/shell_ext --config Release
+          if ($LASTEXITCODE -ne 0) { throw "CMake build TeleportShellExt lỗi" }
+          Copy-Item build/shell_ext/Release/TeleportShellExt.dll dist/teleport-gui/TeleportShellExt.dll -Force
+
+          cmake -S packaging/windows/share_host -B build/share_host -A x64
+          if ($LASTEXITCODE -ne 0) { throw "CMake configure TeleportShareHost lỗi" }
+          cmake --build build/share_host --config Release
+          if ($LASTEXITCODE -ne 0) { throw "CMake build TeleportShareHost lỗi" }
+          Copy-Item build/share_host/Release/TeleportShareHost.exe dist/teleport-gui/TeleportShareHost.exe -Force
       - name: Lấy phiên bản và commit
         id: meta
         shell: bash
@@ -85,12 +103,15 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "version_numeric=${numeric}" >> "$GITHUB_OUTPUT"
           echo "sha7=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-      - name: Ký số tệp thực thi GUI (nếu đã cấu hình chứng chỉ)
+      - name: Ký số tệp thực thi GUI và phần mở rộng Windows 11 (nếu đã cấu hình chứng chỉ)
         env:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
           WINDOWS_TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
-        run: python packaging/signing/sign_windows.py sign --if-configured --description "ZCL Teleport" dist/teleport-gui/Teleport.exe
+        run: |
+          python packaging/signing/sign_windows.py sign --if-configured --description "ZCL Teleport" dist/teleport-gui/Teleport.exe
+          python packaging/signing/sign_windows.py sign --if-configured --description "ZCL Teleport Shell Extension" dist/teleport-gui/TeleportShellExt.dll
+          python packaging/signing/sign_windows.py sign --if-configured --description "ZCL Teleport Share Target Host" dist/teleport-gui/TeleportShareHost.exe
       - name: Test khói trên exe (pytest -m frozen)
         env:
           TELEPORT_FROZEN_GUI_EXE: ${{ github.workspace }}\dist\teleport-gui\Teleport.exe
@@ -107,7 +128,7 @@ jobs:
           }
           $bytes = (Get-ChildItem dist/teleport-gui -Recurse -File | Measure-Object Length -Sum).Sum
           "Thư mục dist/teleport-gui: {0:N1} MB" -f ($bytes / 1MB) >> $env:GITHUB_STEP_SUMMARY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: teleport-gui-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha7 }}-windows
           # Một thư mục thì nó là gốc của zip: zip chứa teleport-gui\Teleport.exe, teleport-gui\_internal\...
@@ -116,7 +137,7 @@ jobs:
           overwrite: true  # "Re-run failed jobs" không vấp tên artifact đã có
           if-no-files-found: error
       - name: Khôi phục bộ cài Inno Setup từ cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/innosetup-${{ env.INNO_VERSION }}.exe
           key: inno-setup-${{ env.INNO_VERSION }}-${{ env.INNO_SHA256 }}
@@ -168,10 +189,24 @@ jobs:
       - name: Test cài/gỡ trên bộ cài (pytest -m frozen)
         # Runner chạy với quyền admin nên test cài cho cả máy và rule tường lửa cũng chạy.
         run: pytest tests/packaging/test_installer.py -m frozen -v
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: teleport-gui-setup-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha7 }}-windows
           path: installer/
           retention-days: 14
           overwrite: true  # "Re-run failed jobs" không vấp tên artifact đã có
+          if-no-files-found: error
+      - name: Đóng gói MSIX chưa ký cho Microsoft Store
+        shell: pwsh
+        run: |
+          python packaging/msix/build_msix.py `
+            --source dist/teleport-gui `
+            --output "msix/ZCLTeleport-${{ steps.meta.outputs.version }}-x64.msix"
+          if ($LASTEXITCODE -ne 0) { throw "Đóng gói MSIX lỗi, mã $LASTEXITCODE" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: teleport-gui-msix-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha7 }}-windows
+          path: msix/
+          retention-days: 14
+          overwrite: true
           if-no-files-found: error

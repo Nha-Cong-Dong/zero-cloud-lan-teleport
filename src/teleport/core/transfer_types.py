@@ -572,6 +572,7 @@ class RestoredReceive:
     leaves: bytes | bytearray
     part_blocks: int
     age: float
+    selected_indices: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1059,13 +1060,21 @@ class _Recv:
         if self.selected_indices is None:
             return Accept(self.key.transfer_id)
         n = len(self.offer.files)
+        # Nếu danh sách chỉ số JSON có nguy cơ vượt khung điều khiển (1 MiB), chuyển sang
+        # `file_bitfield` base64 (~167 KiB cho hẳn 1 000 000 tệp).
         if len(self.selected_indices) > n // 2:
             selected_set = frozenset(self.selected_indices)
             excluded = tuple(i for i in range(n) if i not in selected_set)
-            if excluded:
+            if not excluded:
+                return Accept(self.key.transfer_id)
+            if len(excluded) <= 60_000:
                 return Accept(self.key.transfer_id, excluded_indices=excluded)
-            return Accept(self.key.transfer_id)
-        return Accept(self.key.transfer_id, file_indices=self.selected_indices)
+        elif len(self.selected_indices) <= 60_000:
+            return Accept(self.key.transfer_id, file_indices=self.selected_indices)
+        bf = Bitfield(n)
+        for idx in self.selected_indices:
+            bf.set(idx)
+        return Accept(self.key.transfer_id, file_bitfield=bf.to_base64())
 
 
 _Transfer = _Send | _Recv

@@ -574,7 +574,7 @@
       return row;
     }
 
-    const isVisualHostFile = (f) => !!(f && !f.is_dir && (f.is_image || f.is_video || isVideoName(f.name)));
+    const isVisualHostFile = (f) => !!(f && !f.is_dir && !hs.oneShot && (f.is_image || f.is_video || isVideoName(f.name)));
     const sharedImgGallery = files
       .filter(isVisualHostFile)
       .map((f) => ({

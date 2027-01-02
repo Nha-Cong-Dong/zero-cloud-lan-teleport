@@ -24,14 +24,28 @@ internal class WebGuestUploadHandlers(
     ) {
         val contentLen = req.headers["content-length"]?.toLongOrNull() ?: -1L
         if (!validateUploadPreconditions(contentLen, output)) return
-        val relPath = resolveUploadRelPath(req.query["name"] ?: req.headers["x-file-name"], req.query["rel_path"])
+        if (!server.tryClaimOneShot()) {
+            writeErrorJson(output, HttpStatus.GONE, "Phiên chỉ dùng 1 lượt đã kết thúc hoặc đang thực hiện.")
+            return
+        }
+        val rawName = req.query["name"] ?: req.headers["x-filename"] ?: req.headers["x-file-name"]
+        val relPath = resolveUploadRelPath(rawName, req.query["rel_path"])
         val peerName = server.peerDisplayName(peerId)
         val uploadId = server.uploadManager.newUploadId()
 
-        if (!awaitApprovalIfNeeded(uploadId, peerId, peerName, relPath, contentLen, output, keepAlive = false)) {
-            return
+        var consumed = false
+        try {
+            if (!awaitApprovalIfNeeded(uploadId, peerId, peerName, relPath, contentLen, output, keepAlive = false)) {
+                return
+            }
+            consumed = executeSingleUpload(uploadId, peerId, peerName, relPath, contentLen, input, output)
+        } finally {
+            if (consumed) {
+                server.consumeOneShotIfNeeded()
+            } else {
+                server.releaseOneShotClaim()
+            }
         }
-        executeSingleUpload(uploadId, peerId, peerName, relPath, contentLen, input, output)
     }
 
     private fun validateUploadPreconditions(
@@ -57,7 +71,7 @@ internal class WebGuestUploadHandlers(
         contentLen: Long,
         input: InputStream,
         output: OutputStream,
-    ) {
+    ): Boolean {
         server.activeTransfers.incrementAndGet()
         var partFile: File? = null
         try {
@@ -69,11 +83,11 @@ internal class WebGuestUploadHandlers(
             if (partFile == null) {
                 server.config.onUploadAborted?.invoke(uploadId, peerId, relPath)
                 writeErrorJson(output, HttpStatus.BAD_REQUEST, "Tải lên bị ngắt giữa chừng hoặc đã bị hủy.")
-                return
+                return false
             }
             val outcome = deliverCompletedPart(peerId, peerName, relPath, partFile, contentLen)
             writeUploadOutcome(output, relPath, contentLen, outcome, sha256 = null, keepAlive = false)
-            if (outcome.accepted) server.consumeOneShotIfNeeded()
+            return outcome.accepted
         } finally {
             partFile?.delete()
             server.activeTransfers.decrementAndGet()
@@ -87,7 +101,11 @@ internal class WebGuestUploadHandlers(
         output: OutputStream,
         keepAlive: Boolean,
     ) {
-        val obj = readJsonBodyOrRespond(req, input, output, keepAlive) ?: return
+        val obj = readJsonBodyOrRespond(req, input, output, keepAlive = false) ?: return
+        if (!server.tryClaimOneShot()) {
+            writeErrorJson(output, HttpStatus.GONE, "Phiên chỉ dùng 1 lượt đã kết thúc hoặc đang thực hiện.")
+            return
+        }
         val rawName = (obj["name"] as? JsonPrimitive)?.content ?: "upload.bin"
         val rawRel = (obj["rel_path"] as? JsonPrimitive)?.content
         val totalSize = (obj["size"] as? JsonPrimitive)?.longOrNull ?: -1L
@@ -96,11 +114,13 @@ internal class WebGuestUploadHandlers(
         val initRes = server.uploadManager.initResumable(peerId, peerName, relPath, totalSize)
         val sess = initRes.session
         if (sess == null) {
-            writeErrorJson(output, initRes.statusCode, initRes.error, keepAlive)
+            server.releaseOneShotClaim()
+            writeErrorJson(output, initRes.statusCode, initRes.error, keepAlive = false)
             return
         }
-        if (!awaitApprovalIfNeeded(sess.uploadId, peerId, peerName, relPath, totalSize, output, keepAlive)) {
+        if (!awaitApprovalIfNeeded(sess.uploadId, peerId, peerName, relPath, totalSize, output, keepAlive = false)) {
             server.uploadManager.cancelUpload(sess.uploadId)
+            server.releaseOneShotClaim()
             return
         }
         WebGuestHttpHelpers.writeJson(
@@ -121,12 +141,12 @@ internal class WebGuestUploadHandlers(
         req: ParsedHttpRequest,
         output: OutputStream,
         keepAlive: Boolean,
-    ) {
+    ): Boolean {
         val uid = req.query["id"].orEmpty().trim()
         val sess = server.uploadManager.getSession(uid, peerId)
         if (sess == null) {
-            writeErrorJson(output, HttpStatus.NOT_FOUND, "Phiên tải lên không tồn tại.", keepAlive)
-            return
+            writeErrorJson(output, HttpStatus.NOT_FOUND, "Phiên tải lên không tồn tại.", keepAlive = false)
+            return false
         }
         WebGuestHttpHelpers.writeJson(
             output,
@@ -139,6 +159,7 @@ internal class WebGuestUploadHandlers(
             },
             keepAlive = keepAlive,
         )
+        return keepAlive
     }
 
     fun handleResumableChunk(
@@ -200,8 +221,12 @@ internal class WebGuestUploadHandlers(
         try {
             val sha256 = server.uploadManager.computeSha256Hex(sess.tempFile)
             val outcome = deliverCompletedPart(peerId, sess.peerName, sess.relPath, sess.tempFile, sess.totalSize)
-            writeUploadOutcome(output, sess.relPath, sess.totalSize, outcome, sha256, keepAlive)
-            if (outcome.accepted) server.consumeOneShotIfNeeded()
+            writeUploadOutcome(output, sess.relPath, sess.totalSize, outcome, sha256, keepAlive = false)
+            if (outcome.accepted) {
+                server.consumeOneShotIfNeeded()
+            } else {
+                server.releaseOneShotClaim()
+            }
         } finally {
             sess.tempFile.delete()
         }
@@ -212,30 +237,60 @@ internal class WebGuestUploadHandlers(
         req: ParsedHttpRequest,
         input: InputStream,
         output: OutputStream,
-        keepAlive: Boolean,
     ) {
         val uid = extractUploadId(req, input)
-        cancelSessionForPeer(uid, peerId, output, keepAlive)
+        cancelSessionForPeer(uid, peerId, output, keepAlive = false)
     }
 
     fun handleAuthorizedDelete(
         peerId: String,
         req: ParsedHttpRequest,
         output: OutputStream,
-        keepAlive: Boolean,
     ) {
+        if (req.path.startsWith("/api/text/")) {
+            val rawId = WebGuestHttpHelpers.decodeUrl(req.path.removePrefix("/api/text/").trim('/'))
+            val textId = rawId.toIntOrNull()
+            if (textId == null) {
+                writeErrorJson(output, HttpStatus.NOT_FOUND, "Không tìm thấy tin nhắn.", keepAlive = false)
+                return
+            }
+            val (status, err) = server.deleteGuestText(textId, peerId)
+            if (status != HttpStatus.OK) {
+                writeErrorJson(output, status, err ?: "Không thể xóa tin nhắn.", keepAlive = false)
+                return
+            }
+            WebGuestHttpHelpers.writeJson(
+                output,
+                HttpStatus.OK,
+                buildJsonObject {
+                    put("ok", true)
+                    put("id", textId)
+                },
+                keepAlive = false,
+            )
+            return
+        }
         if (!req.path.startsWith("/api/upload/")) {
             WebGuestHttpHelpers.writeResponse(
                 output,
                 HttpStatus.NOT_FOUND,
                 "text/plain",
                 "Not Found\n".toByteArray(StandardCharsets.UTF_8),
-                keepAlive = keepAlive,
+                keepAlive = false,
+            )
+            return
+        }
+        if (!server.currentScope.allowsUpload) {
+            writeErrorJson(
+                output,
+                HttpStatus.FORBIDDEN,
+                "Chế độ hiện tại không cho phép hủy tải lên.",
+                keepAlive = false,
             )
             return
         }
         val uid = WebGuestHttpHelpers.decodeUrl(req.path.removePrefix("/api/upload/").trim('/'))
-        cancelSessionForPeer(uid, peerId, output, keepAlive)
+        cancelSessionForPeer(uid, peerId, output, keepAlive = false)
     }
 
     private fun cancelSessionForPeer(
@@ -246,10 +301,11 @@ internal class WebGuestUploadHandlers(
     ) {
         val sess = server.uploadManager.getSession(uid, peerId)
         if (sess == null) {
-            writeErrorJson(output, HttpStatus.NOT_FOUND, "Phiên tải lên không tồn tại.", keepAlive)
+            writeErrorJson(output, HttpStatus.NOT_FOUND, "Phiên tải lên không tồn tại.", keepAlive = false)
             return
         }
         server.uploadManager.cancelUpload(uid)
+        server.releaseOneShotClaim()
         server.config.onUploadAborted?.invoke(uid, peerId, sess.relPath)
         WebGuestHttpHelpers.writeJson(
             output,

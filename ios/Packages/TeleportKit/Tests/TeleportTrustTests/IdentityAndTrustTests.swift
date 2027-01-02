@@ -32,7 +32,7 @@ final class IdentityAndTrustTests: XCTestCase {
         )
     }
 
-    func testTrustStoreAtomicPersistence() throws {
+    func testTrustStoreAtomicPersistenceAndStrictCorruptFailure() throws {
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: tmpDir) }
 
@@ -49,11 +49,34 @@ final class IdentityAndTrustTests: XCTestCase {
         try store.add(trusted)
         XCTAssertTrue(store.isTrusted(fingerprint: peer.fingerprint))
 
-        let reloaded = TrustStore(fileURL: storeURL)
+        let reloaded = try TrustStore(strictFileURL: storeURL)
         XCTAssertTrue(reloaded.isTrusted(fingerprint: peer.fingerprint))
         XCTAssertEqual(reloaded.device(forId: peer.deviceId)?.name, "MayTinh")
 
         try reloaded.remove(deviceId: peer.deviceId)
         XCTAssertFalse(reloaded.isTrusted(fingerprint: peer.fingerprint))
+
+        // Tệp trusted.json hỏng phải ném lỗi ở chế độ nghiêm ngặt, không được im lặng trả rỗng.
+        try Data("{not valid json".utf8).write(to: storeURL, options: .atomic)
+        XCTAssertThrowsError(try TrustStore(strictFileURL: storeURL))
+    }
+
+    func testIdentityStoreNeverWritesPlaintextKeyAndRejectsCorruptTrustStore() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+
+        // Khi trusted.json bị hỏng và danh tính chưa có -> bắt buộc báo lỗi, không tự tạo danh tính mới.
+        let trustedURL = tmpDir.appendingPathComponent("trusted.json")
+        try Data("{corrupt".utf8).write(to: trustedURL, options: .atomic)
+        let corruptStore = IdentityStore(directoryURL: tmpDir, useKeychain: false)
+        XCTAssertThrowsError(try corruptStore.loadOrCreate())
+
+        // Tạo danh tính sạch (chế độ test không Keychain) vẫn tuyệt đối không ghi tệp identity.key.raw ra đĩa.
+        try FileManager.default.removeItem(at: trustedURL)
+        let store = IdentityStore(directoryURL: tmpDir, useKeychain: false)
+        _ = try store.loadOrCreate()
+        let rawKeyURL = tmpDir.appendingPathComponent("identity.key.raw")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rawKeyURL.path))
     }
 }

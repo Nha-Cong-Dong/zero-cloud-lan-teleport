@@ -13,6 +13,7 @@ import contextlib
 import logging
 import os
 import re
+import secrets
 import subprocess
 import tempfile
 from pathlib import Path
@@ -35,15 +36,20 @@ _SSID_LINE_RE = re.compile(r"^\s*SSID\s*:\s*(.+?)\s*$", re.MULTILINE)
 _PROFILE_LINE_RE = re.compile(r"^\s*Profile\s*:\s*(.+?)\s*$", re.MULTILINE)
 
 
-def build_wpa2_profile_xml(ssid: str, passphrase: str) -> str:
-    """Sinh XML profile WPA2-Personal chuẩn Windows WLAN cho `netsh wlan add profile`."""
+def build_wpa2_profile_xml(ssid: str, passphrase: str, *, profile_name: str | None = None) -> str:
+    """Sinh XML profile WPA2-Personal chuẩn Windows WLAN cho `netsh wlan add profile`.
+
+    Tách riêng `<name>` (tên profile cục bộ ngẫu nhiên an toàn) khỏi `<SSID><name>` để tránh
+    wildcard `*` hoặc ghi đè/xóa nhầm hồ sơ Wi-Fi sẵn có của người dùng.
+    """
+    safe_profile = escape(profile_name or f"zcl-direct-{secrets.token_hex(6)}")
     safe_ssid = escape(ssid)
     safe_pass = escape(passphrase)
     hex_ssid = ssid.encode("utf-8").hex().upper()
     return (
         '<?xml version="1.0"?>\n'
         '<WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1">\n'
-        f"  <name>{safe_ssid}</name>\n"
+        f"  <name>{safe_profile}</name>\n"
         "  <SSIDConfig>\n"
         "    <SSID>\n"
         f"      <hex>{hex_ssid}</hex>\n"
@@ -93,11 +99,22 @@ async def _run_netsh(*args: str, timeout: float = 15.0) -> tuple[int, str, str]:
     )
 
 
-def _detect_p2p_ipv4() -> str | None:
+def _detect_p2p_ipv4(
+    *,
+    previous_ips: set[str] | None = None,
+    allow_wifi_fallback: bool = False,
+) -> str | None:
     transports = local_ipv4_transports()
-    for kind in (TransportKind.P2P_WIFI, TransportKind.WIFI):
+    for ip, ip_kind in transports:
+        if ip_kind is TransportKind.P2P_WIFI:
+            return ip
+    if previous_ips is not None:
         for ip, ip_kind in transports:
-            if ip_kind is kind:
+            if ip_kind is TransportKind.WIFI and ip not in previous_ips:
+                return ip
+    if allow_wifi_fallback:
+        for ip, ip_kind in transports:
+            if ip_kind is TransportKind.WIFI:
                 return ip
     return None
 
@@ -140,6 +157,7 @@ class WindowsDirectWifiBackend:
             ) from exc
 
         await self.stop_host()
+        before_ips = {ip for ip, _ in local_ipv4_transports()}
         ssid, passphrase = generate_direct_credentials()
         publisher = WiFiDirectAdvertisementPublisher()
         adv = publisher.advertisement
@@ -152,25 +170,31 @@ class WindowsDirectWifiBackend:
         publisher.start()
         self._publisher = publisher
 
-        ipv4: str | None = None
-        for _ in range(15):
-            ipv4 = _detect_p2p_ipv4()
-            if ipv4 is not None:
-                break
-            await asyncio.sleep(0.2)
+        try:
+            ipv4: str | None = None
+            for attempt in range(15):
+                ipv4 = _detect_p2p_ipv4(
+                    previous_ips=before_ips,
+                    allow_wifi_fallback=(attempt >= 12),
+                )
+                if ipv4 is not None:
+                    break
+                await asyncio.sleep(0.2)
 
-        if ipv4 is None:
+            if ipv4 is None:
+                raise DirectWifiError("Không lấy được địa chỉ IPv4 cho điểm phát Wi-Fi Direct Windows")
+
+            return DirectEndpoint(
+                ssid=ssid,
+                passphrase=passphrase,
+                ipv4=ipv4,
+                port=port,
+                device_id_prefix=device_id_prefix,
+                cert_fingerprint_prefix=cert_fingerprint_prefix,
+            )
+        except BaseException:
             await self.stop_host()
-            raise DirectWifiError("Không lấy được địa chỉ IPv4 cho điểm phát Wi-Fi Direct Windows")
-
-        return DirectEndpoint(
-            ssid=ssid,
-            passphrase=passphrase,
-            ipv4=ipv4,
-            port=port,
-            device_id_prefix=device_id_prefix,
-            cert_fingerprint_prefix=cert_fingerprint_prefix,
-        )
+            raise
 
     async def stop_host(self) -> None:
         publisher = self._publisher
@@ -191,26 +215,41 @@ class WindowsDirectWifiBackend:
 
     async def connect_client(self, endpoint: DirectEndpoint) -> bool:
         self._previous_profile = await self._current_profile_name()
-        xml_content = build_wpa2_profile_xml(endpoint.ssid, endpoint.passphrase)
+        profile_name = f"zcl-direct-{secrets.token_hex(6)}"
+        xml_content = build_wpa2_profile_xml(
+            endpoint.ssid,
+            endpoint.passphrase,
+            profile_name=profile_name,
+        )
 
         fd, raw_path = tempfile.mkstemp(prefix="teleport-wlan-", suffix=".xml")
         xml_path = Path(raw_path)
+        profile_added = False
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(xml_content)
             rc, _, _ = await _run_netsh("wlan", "add", "profile", f"filename={xml_path}", "user=current")
             if rc != 0:
                 raise DirectWifiError("Không thể đăng ký hồ sơ Wi-Fi tạm trên Windows")
+            profile_added = True
         finally:
             with contextlib.suppress(OSError):
                 xml_path.unlink()
 
-        self._temp_profile_name = endpoint.ssid
-        rc, _, _ = await _run_netsh("wlan", "connect", f"name={endpoint.ssid}", f"ssid={endpoint.ssid}")
-        if rc != 0:
-            log.warning("Windows netsh wlan connect trả mã lỗi %s", rc)
-            return False
-        return True
+        try:
+            rc, _, _ = await _run_netsh("wlan", "connect", f"name={profile_name}")
+            if rc != 0:
+                log.warning("Windows netsh wlan connect trả mã lỗi %s", rc)
+                with contextlib.suppress(Exception):
+                    await _run_netsh("wlan", "delete", "profile", f"name={profile_name}")
+                return False
+            self._temp_profile_name = profile_name
+            return True
+        except BaseException:
+            if profile_added:
+                with contextlib.suppress(Exception):
+                    await _run_netsh("wlan", "delete", "profile", f"name={profile_name}")
+            raise
 
     async def disconnect_client(self) -> None:
         temp_name = self._temp_profile_name

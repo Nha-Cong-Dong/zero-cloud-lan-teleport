@@ -97,61 +97,122 @@ fun splitOfferForWire(
 
 /** Lắp ráp [Offer] chia mảnh trên một kết nối điều khiển (sans-IO). */
 class OfferAssembler(
-    private val maxPending: Int = MessageRules.MAX_PENDING_CHUNKED_OFFERS,
+    maxPending: Int = MessageRules.MAX_PENDING_CHUNKED_OFFERS,
+    maxTotalFiles: Int = MessageRules.MAX_OFFER_FILES,
+    ttlSeconds: Double = MessageRules.OFFER_ASSEMBLER_TTL_SECONDS,
 ) {
+    private val maxPending = maxPending.coerceAtLeast(1)
+    private val maxTotalFiles = maxTotalFiles.coerceAtLeast(1)
+    private val ttlSeconds = ttlSeconds.coerceAtLeast(1.0)
+
     private data class Pending(
         val header: Offer,
         val expectedFiles: Int,
         val expectedChunks: Int,
+        val startedAtSeconds: Double = 0.0,
+        var lastChunkAtSeconds: Double = 0.0,
         var nextChunk: Int = 0,
         val files: MutableList<FileEntry> = mutableListOf(),
     )
 
     private val pending = mutableMapOf<String, Pending>()
+    private var bufferedFiles: Int = 0
 
     fun clear() {
         pending.clear()
+        bufferedFiles = 0
     }
 
-    fun feed(msg: WireMessage): Offer? =
-        when (msg) {
-            is Offer -> feedHeader(msg)
-            is OfferChunk -> feedChunk(msg)
+    /** Gỡ bỏ phiên lắp ráp dở cho [transferId] (ví dụ khi nhận `Cancel`). */
+    fun discard(transferId: String) {
+        val removed = pending.remove(transferId)
+        if (removed != null) {
+            bufferedFiles = (bufferedFiles - removed.files.size).coerceAtLeast(0)
+        }
+    }
+
+    /** Xóa mọi offer chia mảnh treo quá [ttlSeconds] giây; trả số phiên đã dọn. */
+    fun prune(nowSeconds: Double): Int {
+        val expired =
+            pending.entries
+                .filter { (_, state) -> nowSeconds - state.lastChunkAtSeconds >= ttlSeconds }
+                .map { it.key }
+        for (tid in expired) {
+            discard(tid)
+        }
+        return expired.size
+    }
+
+    fun feed(
+        msg: WireMessage,
+        nowSeconds: Double? = null,
+    ): Offer? {
+        if (nowSeconds != null) {
+            prune(nowSeconds)
+        }
+        val ts = nowSeconds ?: 0.0
+        return when (msg) {
+            is Offer -> feedHeader(msg, ts)
+            is OfferChunk -> feedChunk(msg, ts)
             else -> throw MessageError("OfferAssembler chỉ nhận Offer hoặc OfferChunk")
         }
+    }
 
-    private fun feedHeader(msg: Offer): Offer? {
+    private fun feedHeader(
+        msg: Offer,
+        nowSeconds: Double,
+    ): Offer? {
         val chunks = msg.manifestChunks ?: return msg
         val total = msg.totalFiles ?: throw MessageError("thiếu total_files")
         if (pending.containsKey(msg.transferId)) {
-            pending.remove(msg.transferId)
+            discard(msg.transferId)
             throw MessageError("trùng offer chia mảnh cho ${msg.transferId}")
         }
         if (pending.size >= maxPending) {
             throw MessageError("quá nhiều offer chia mảnh đang chờ lắp ráp")
         }
-        pending[msg.transferId] = Pending(msg, total, chunks)
+        val reserved = pending.values.sumOf { it.expectedFiles.toLong() }
+        if (reserved + total.toLong() > maxTotalFiles.toLong()) {
+            throw MessageError("tổng số file chờ lắp ráp offer vượt quá giới hạn bộ nhớ")
+        }
+        pending[msg.transferId] =
+            Pending(
+                header = msg,
+                expectedFiles = total,
+                expectedChunks = chunks,
+                startedAtSeconds = nowSeconds,
+                lastChunkAtSeconds = nowSeconds,
+            )
         return null
     }
 
-    private fun feedChunk(msg: OfferChunk): Offer? {
+    private fun feedChunk(
+        msg: OfferChunk,
+        nowSeconds: Double,
+    ): Offer? {
         val state =
             pending[msg.transferId]
                 ?: throw MessageError("nhận offer_chunk cho lượt không tồn tại: ${msg.transferId}")
         if (msg.chunkIndex != state.nextChunk) {
-            pending.remove(msg.transferId)
+            discard(msg.transferId)
             throw MessageError("thứ tự offer_chunk sai: mong đợi ${state.nextChunk}, nhận ${msg.chunkIndex}")
         }
         if (state.files.size + msg.files.size > state.expectedFiles) {
-            pending.remove(msg.transferId)
+            discard(msg.transferId)
             throw MessageError("tổng số file trong offer_chunk vượt quá total_files")
         }
+        if (bufferedFiles + msg.files.size > maxTotalFiles) {
+            discard(msg.transferId)
+            throw MessageError("bộ đệm lắp ráp offer vượt quá giới hạn")
+        }
         state.files.addAll(msg.files)
+        bufferedFiles += msg.files.size
+        state.lastChunkAtSeconds = nowSeconds
         state.nextChunk += 1
         if (state.nextChunk < state.expectedChunks) {
             return null
         }
-        pending.remove(msg.transferId)
+        discard(msg.transferId)
         if (state.files.size != state.expectedFiles) {
             throw MessageError("số file lắp ráp (${state.files.size}) không khớp total_files (${state.expectedFiles})")
         }

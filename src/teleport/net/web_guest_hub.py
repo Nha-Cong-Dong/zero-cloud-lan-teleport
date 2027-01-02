@@ -274,8 +274,13 @@ async def _handle_relay_upload(
             await self._send_json(
                 writer, 200, {"ok": True, "size": sent, "mode": "stream", "group_id": relay_id}
             )
+        except MemoryError as e:
+            await self._send_json(writer, 507, {"ok": False, "error": str(e)})
         except ConnectionAbortedError as e:
             await self._send_json(writer, 410, {"ok": False, "error": str(e)})
+        except TimeoutError as e:
+            self._hub.cancel_relay(relay_id, actor_peer=peer_id, reason="Hết thời gian chờ truyền dữ liệu")
+            await self._send_json(writer, 504, {"ok": False, "error": str(e)})
         except (asyncio.IncompleteReadError, ValueError) as e:
             self._hub.cancel_relay(relay_id, actor_peer=peer_id, reason="Dữ liệu tải lên bị gián đoạn")
             await self._send_json(writer, 400, {"ok": False, "error": str(e)})
@@ -329,6 +334,8 @@ async def _handle_relay_upload(
             self._iter_request_body(headers, reader),
         )
         await self._send_json(writer, 200, {"ok": True, "size": sent, "mode": "stream"})
+    except TimeoutError as e:
+        await self._send_json(writer, 504, {"ok": False, "error": str(e)})
     except ConnectionAbortedError as e:
         await self._send_json(writer, 410, {"ok": False, "error": str(e)})
     except (asyncio.IncompleteReadError, ValueError) as e:
@@ -344,7 +351,11 @@ async def _handle_relay_download(
     peer_id: str,
     writer: asyncio.StreamWriter,
 ) -> None:
+    headers_sent = False
+
     async def _send_stream_headers(filename: str, size: int) -> None:
+        nonlocal headers_sent
+        headers_sent = True
         ascii_filename = urllib.parse.quote(filename)
         cd_val = f"attachment; filename=\"{ascii_filename}\"; filename*=UTF-8''{ascii_filename}"
         lines = [
@@ -385,11 +396,13 @@ async def _handle_relay_download(
         try:
             await self._hub.serve_group_stream_download(relay_id, peer_id, _send_stream_headers, writer)
         except TimeoutError as e:
-            await self._send_json(writer, 504, {"ok": False, "error": str(e)})
+            if not headers_sent:
+                await self._send_json(writer, 504, {"ok": False, "error": str(e)})
         except ConnectionAbortedError:
             pass
         except ValueError as e:
-            await self._send_json(writer, 409, {"ok": False, "error": str(e)})
+            if not headers_sent:
+                await self._send_json(writer, 409, {"ok": False, "error": str(e)})
         return
 
     entry = self._hub.get_relay(relay_id)
@@ -421,11 +434,13 @@ async def _handle_relay_download(
     try:
         await self._hub.serve_stream_download(relay_id, peer_id, _send_stream_headers, writer)
     except TimeoutError as e:
-        await self._send_json(writer, 504, {"ok": False, "error": str(e)})
+        if not headers_sent:
+            await self._send_json(writer, 504, {"ok": False, "error": str(e)})
     except ConnectionAbortedError:
         pass
     except ValueError as e:
-        await self._send_json(writer, 409, {"ok": False, "error": str(e)})
+        if not headers_sent:
+            await self._send_json(writer, 409, {"ok": False, "error": str(e)})
 
 
 async def _handle_relay_cancel(

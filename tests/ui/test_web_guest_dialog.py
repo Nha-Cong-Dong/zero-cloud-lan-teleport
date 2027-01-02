@@ -371,3 +371,141 @@ def test_web_guest_photo_group_opens_album_grid_and_single_opens_image(
         assert pal.color(QPalette.ColorRole.ToolTipBase) == tok.surface_raised
         assert pal.color(QPalette.ColorRole.ToolTipText) == tok.text
     page.close()
+
+
+def test_web_guest_callbacks_suppress_runtime_error_after_delete(
+    qapp, qtbot, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mọi callback từ luồng nền/asyncio đều không làm crash `RuntimeError` nếu `WebGuestPage` đã bị hủy."""
+    import asyncio
+    from pathlib import Path
+
+    import shiboken6
+
+    from teleport.ui import web_guest_session as wgs
+
+    captured_kwargs: dict[str, object] = {}
+
+    class _FakeManager:
+        def __init__(self, **kwargs: object) -> None:
+            captured_kwargs.update(kwargs)
+
+        def available_interfaces(self) -> list[tuple[str, str]]:
+            return [("Wi-Fi", "192.168.1.10")]
+
+        async def start_session(self, **_kw: object) -> GuestSessionInfo:
+            return GuestSessionInfo(
+                token="tok",
+                port=7777,
+                local_ip="192.168.1.10",
+                url="http://192.168.1.10:7777/?token=tok",
+                qr_matrix=encode_qr("http://192.168.1.10:7777/?token=tok"),
+                qr_ascii="",
+                qr_svg="",
+                scope=GuestScope.BOTH,
+                one_shot=False,
+                short_url="http://192.168.1.10:7777",
+                pin="111222",
+            )
+
+        def set_peer_upload_dir(self, _pid: str, _pdir: Path) -> None:
+            pass
+
+        def shared_files_snapshot(self) -> list[tuple[str, str, Path, int, bool]]:
+            return []
+
+    monkeypatch.setattr(wgs, "WebGuestManager", _FakeManager)
+
+    submitted: list[tuple[object, object]] = []
+
+    class _FakeHost:
+        def submit(self, coro_fn: object, on_done: object = None) -> None:
+            submitted.append((coro_fn, on_done))
+
+        def call(self, fn: object, on_done: object = None) -> None:
+            del fn, on_done
+
+    class _FakeNode:
+        name = "MayPC"
+        create_subfolder = False
+        _guest_manager: object = None
+
+        class transfers:
+            receive_dir = tmp_path
+
+        async def stop_guest_session(self) -> None:
+            pass
+
+    page = WebGuestPage()
+    page.attach_host(_FakeHost())  # type: ignore[arg-type]
+    page._start_host_session()
+    assert len(submitted) == 1
+    coro_fn, on_done = submitted[0]
+
+    # Chạy coroutine khởi tạo trên vòng lặp tạm để đăng ký đầy đủ 12 callback vào _FakeManager.
+    result = asyncio.run(coro_fn(_FakeNode()))  # type: ignore[operator]
+
+    # Giả lập tình huống widget bị hủy (hoặc emit ném RuntimeError ngay trong lúc callback tới).
+    shiboken6.delete(page)
+    assert not shiboken6.isValid(page)
+
+    captured_kwargs["on_upload_progress"]("a.bin", 1, 10)  # type: ignore[operator]
+    captured_kwargs["on_upload_request"]("u1", "p1", "Phone", "a.bin", 10)  # type: ignore[operator]
+    captured_kwargs["on_peer_upload_complete"]("p1", "Phone", "a.bin", 10, tmp_path / "a.bin")  # type: ignore[operator]
+    captured_kwargs["on_peer_upload_aborted"]("p1", "a.bin", "cancel")  # type: ignore[operator]
+    captured_kwargs["on_peer_text_received"]("p1", "Phone", "hi")  # type: ignore[operator]
+    captured_kwargs["on_peers_changed"]([])  # type: ignore[operator]
+    captured_kwargs["on_session_timeout"]()  # type: ignore[operator]
+    captured_kwargs["on_clients_changed"](1)  # type: ignore[operator]
+    captured_kwargs["on_download_start"]("f1", "a.bin", "p1", 10)  # type: ignore[operator]
+    captured_kwargs["on_download_progress"]("f1", "p1", 5, 10)  # type: ignore[operator]
+    captured_kwargs["on_download_complete"]("f1", "a.bin", "p1", 10)  # type: ignore[operator]
+    captured_kwargs["on_session_extended"](300.0)  # type: ignore[operator]
+    on_done(result)  # type: ignore[operator]
+
+
+def test_app_shutdown_stops_web_guest_before_host_stop(
+    qapp, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`GuiApp.shutdown()` dừng phiên Web Guest TRƯỚC khi gọi `host.stop()` để không rò socket."""
+    from teleport.ui.app import GuiApp
+
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    app_ctrl = GuiApp(qapp, cfg)
+    order: list[str] = []
+
+    class _FakeHost:
+        running = False
+
+        def stop(self) -> None:
+            order.append("host.stop")
+
+        def join(self, _timeout: float = 0.0) -> bool:
+            order.append("host.join")
+            return True
+
+        def call(self, _fn: object, _on_done: object = None) -> None:
+            pass
+
+        def submit(self, _fn: object, _on_done: object = None) -> None:
+            pass
+
+    app_ctrl.host = _FakeHost()  # type: ignore[assignment]
+    orig_stop_session = app_ctrl.web_guest_page.stop_session
+
+    def _tracked_stop_session() -> None:
+        order.append("web_guest.stop_session")
+        orig_stop_session()
+
+    monkeypatch.setattr(app_ctrl.web_guest_page, "stop_session", _tracked_stop_session)
+    try:
+        app_ctrl.shutdown()
+    finally:
+        app_ctrl.window.hide()
+        app_ctrl.window.deleteLater()
+        qapp.processEvents()
+
+    assert "web_guest.stop_session" in order
+    assert "host.stop" in order
+    assert order.index("web_guest.stop_session") < order.index("host.stop")

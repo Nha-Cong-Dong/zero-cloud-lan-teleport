@@ -99,7 +99,7 @@ def test_empty_state_drop_emits_files_for_web_guest(qtbot, tmp_path):
 
     pos = QPointF(win.empty_state.rect().center())
     enter = QDragEnterEvent(
-        pos.toPoint(),
+        pos,
         Qt.DropAction.CopyAction,
         mime,
         Qt.MouseButton.LeftButton,

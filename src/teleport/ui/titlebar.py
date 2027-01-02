@@ -12,9 +12,11 @@ chạm HWND, ẩn cụm nút điều khiển và giữ lề chừa `0`, không l
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import functools
 import logging
+import math
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -476,6 +478,7 @@ class WindowControls(QWidget):
         layout.addWidget(self.minimize_button)
         layout.addWidget(self.maximize_button)
         layout.addWidget(self.close_button)
+        self._layout = layout
 
         self.retranslate()
         self.sync_window_state()
@@ -496,11 +499,21 @@ class WindowControls(QWidget):
             if not _post_syscommand(self._window, _SC_MAXIMIZE):
                 self._window.showMaximized()
 
-    def sync_window_state(self) -> None:
-        maximized = self._window.isMaximized()
-        self.maximize_button.set_kind("restore" if maximized else "maximize")
+    def sync_window_state(self, *, maximized: bool | None = None) -> None:
+        is_max = self._window.isMaximized() if maximized is None else bool(maximized)
+        margin_end = 0 if is_max else CONTROLS_MARGIN_END
+        width = BUTTON_WIDTH * 3 + margin_end
+        resized = self.width() != width or self.height() != CONTROLS_HEIGHT
+        if resized:
+            self.setFixedSize(width, CONTROLS_HEIGHT)
+        margins_changed = self._layout.contentsMargins().right() != margin_end
+        if margins_changed:
+            self._layout.setContentsMargins(0, 0, margin_end, 0)
+        if resized or margins_changed:
+            self._layout.activate()
+        self.maximize_button.set_kind("restore" if is_max else "maximize")
         t = QCoreApplication.translate
-        max_label = t("TitleBar", "Khôi phục") if maximized else t("TitleBar", "Phóng to")
+        max_label = t("TitleBar", "Khôi phục") if is_max else t("TitleBar", "Phóng to")
         self.maximize_button.setToolTip(max_label)
         self.maximize_button.setAccessibleName(max_label)
 
@@ -619,6 +632,28 @@ class WindowChrome:
             if hwnd:
                 _extend_top_shadow(hwnd)
 
+    def _is_window_maximized(self) -> bool:
+        if self._window.isMaximized():
+            return True
+        if (
+            sys.platform == "win32"
+            and self._enabled
+            and self._window.testAttribute(Qt.WidgetAttribute.WA_WState_Created)
+        ):
+            hwnd = int(self._window.winId())
+            if hwnd:
+                with contextlib.suppress(Exception):
+                    return bool(_user32().IsZoomed(hwnd))
+        return False
+
+    def _position_controls(self, *, maximized: bool) -> None:
+        self.controls.sync_window_state(maximized=maximized)
+        controls_w = self.controls.width()
+        x = 0 if self._window.isRightToLeft() else max(0, self._window.width() - controls_w)
+        y = 0 if maximized else 2
+        self.controls.move(x, y)
+        self.controls.raise_()
+
     def sync_layout(self) -> None:
         if not shiboken6.isValid(self._window) or not shiboken6.isValid(self.controls):
             return
@@ -627,10 +662,7 @@ class WindowChrome:
         self.controls.maximize_button.set_native_pressed(False)
         self.controls.setVisible(shown)
         if shown:
-            x = 0 if self._window.isRightToLeft() else max(0, self._window.width() - CONTROLS_WIDTH)
-            self.controls.move(x, 2)
-            self.controls.raise_()
-            self.controls.sync_window_state()
+            self._position_controls(maximized=self._is_window_maximized())
         if self._enabled and self._window.testAttribute(Qt.WidgetAttribute.WA_WState_Created):
             hwnd = int(self._window.winId())
             if hwnd:
@@ -724,6 +756,22 @@ class WindowChrome:
             log.debug("Xử lý tin native thanh tiêu đề lỗi", exc_info=True)
         return None
 
+    def _min_track_size_px(self) -> tuple[int, int]:
+        """Tính kích thước tối thiểu theo pixel vật lý cho `WM_GETMINMAXINFO`."""
+        min_w = int(self._window.minimumWidth())
+        min_h = int(self._window.minimumHeight())
+        if min_w <= 0 or min_h <= 0:
+            hint = self._window.minimumSizeHint()
+            if min_w <= 0 and hint.width() > 0:
+                min_w = int(hint.width())
+            if min_h <= 0 and hint.height() > 0:
+                min_h = int(hint.height())
+        dpr = max(1.0, float(self._window.devicePixelRatioF() or 1.0))
+        return (
+            round(min_w * dpr) if min_w > 0 else 0,
+            round(min_h * dpr) if min_h > 0 else 0,
+        )
+
     def _handle_getminmaxinfo(self, msg: Any) -> tuple[bool, int] | None:
         if sys.platform != "win32":
             return None
@@ -746,6 +794,11 @@ class WindowChrome:
         mmi.ptMaxPosition.y = int(rc_work.top) - int(rc_monitor.top)
         mmi.ptMaxSize.x = int(rc_work.right) - int(rc_work.left)
         mmi.ptMaxSize.y = work_bottom - int(rc_work.top)
+        min_px_w, min_px_h = self._min_track_size_px()
+        if min_px_w > 0:
+            mmi.ptMinTrackSize.x = max(int(mmi.ptMinTrackSize.x), min_px_w)
+        if min_px_h > 0:
+            mmi.ptMinTrackSize.y = max(int(mmi.ptMinTrackSize.y), min_px_h)
         return True, 0
 
     def _handle_nccalcsize(self, msg: Any) -> tuple[bool, int] | None:
@@ -798,10 +851,26 @@ class WindowChrome:
         if not _user32().ScreenToClient(hwnd, ctypes.byref(client_pt)):
             return None
 
-        dpr = max(1.0, float(self._window.devicePixelRatioF()))
-        local_pos = QPoint(round(int(client_pt.x) / dpr), round(int(client_pt.y) / dpr))
+        dpr = max(1.0, float(self._window.devicePixelRatioF() or 1.0))
+        local_x = math.floor(int(client_pt.x) / dpr)
+        local_y = math.floor(int(client_pt.y) / dpr)
+        zoomed = bool(_user32().IsZoomed(hwnd))
+        if zoomed:
+            # Khi phóng to, kẹp phần dư 1 px do DPI lẻ ở mép phải/đáy để điểm góc (width-1, 0)
+            # luôn rơi đúng vào nút Đóng thay vì lọt ra ngoài thành HTCAPTION (Fitts's Law).
+            max_x = max(0, self._window.width() - 1)
+            max_y = max(0, self._window.height() - 1)
+            if 0 <= local_x <= self._window.width():
+                local_x = min(local_x, max_x)
+            if 0 <= local_y <= self._window.height():
+                local_y = min(local_y, max_y)
+            if self.controls.isVisible() and (
+                self.controls.y() != 0 or self.controls.width() != BUTTON_WIDTH * 3
+            ):
+                self._position_controls(maximized=True)
+        local_pos = QPoint(local_x, local_y)
 
-        if not _user32().IsZoomed(hwnd):
+        if not zoomed:
             win_rect = _wintypes.RECT()
             if not _user32().GetWindowRect(hwnd, ctypes.byref(win_rect)):
                 return None

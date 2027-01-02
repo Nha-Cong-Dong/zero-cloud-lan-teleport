@@ -464,8 +464,13 @@ def _deliver_routed_and_prune(
     mtime_ms: int,
     is_dir: bool,
     subfolder_dir: Path | None,
+    root_dir: Path | None = None,
 ) -> Path:
     """(thread) Chuyển tệp nhận xong sang thư mục quy tắc và dọn thư mục con ngày-giờ nếu rỗng."""
+    if root_dir is not None:
+        with contextlib.suppress(OSError):
+            if dest_dir.resolve() == root_dir.resolve():
+                return src_path
     routed = routing.deliver_to_routed_dir(
         src_path,
         dest_dir,
@@ -658,7 +663,9 @@ class _Outbox:
     def __init__(self, device_id: str, conn: Connection) -> None:
         self._device_id = device_id
         self._conn = conn
-        self._queue: deque[TransferMessage | SwarmControlMessage] = deque()
+        self._queue: deque[
+            TransferMessage | SwarmControlMessage | tuple[TransferMessage | SwarmControlMessage, ...]
+        ] = deque()
         self._wake = asyncio.Event()
         self.idle = asyncio.Event()  # hàng rỗng và không có message đang gửi
         self.idle.set()
@@ -671,6 +678,21 @@ class _Outbox:
         return self._task
 
     def put(self, msg: TransferMessage | SwarmControlMessage) -> None:
+        self._enqueue(msg)
+
+    def put_batch(self, msgs: tuple[TransferMessage | SwarmControlMessage, ...]) -> None:
+        """Xếp một chuỗi bản tin gắn liền nhau (như Offer + các OfferChunk) thành 1 mục hàng đợi."""
+        if not msgs:
+            return
+        if len(msgs) == 1:
+            self._enqueue(msgs[0])
+            return
+        self._enqueue(msgs)
+
+    def _enqueue(
+        self,
+        item: TransferMessage | SwarmControlMessage | tuple[TransferMessage | SwarmControlMessage, ...],
+    ) -> None:
         import teleport.app.transfers as _transfers
 
         if self.closed:
@@ -686,7 +708,7 @@ class _Outbox:
             self._conn.abort()
             self.close()
             return
-        self._queue.append(msg)
+        self._queue.append(item)
         self.idle.clear()
         self._wake.set()
 
@@ -704,14 +726,23 @@ class _Outbox:
                     self.idle.set()
                     self._wake.clear()
                     await self._wake.wait()
-                msg = self._queue.popleft()
+                item = self._queue.popleft()
+                msgs = item if isinstance(item, tuple) else (item,)
                 self._sending = True
                 try:
-                    await self._conn.send(msg)
+                    for msg in msgs:
+                        if self.closed:
+                            return
+                        await self._conn.send(msg)
                 except ConnectionLostError:
                     return
                 except ValueError:
-                    log.exception("không gửi được message %s tới %s", type(msg).__name__, self._device_id[:8])
+                    log.exception(
+                        "không gửi được message tới %s, cắt kết nối để đồng bộ lại",
+                        self._device_id[:8],
+                    )
+                    self._conn.abort()
+                    return
                 finally:
                     self._sending = False
         finally:

@@ -494,14 +494,14 @@ _NOMOD = Qt.KeyboardModifier.NoModifier
 
 
 def drag_enter(target, data) -> bool:
-    ev = QDragEnterEvent(target.rect().center(), _COPY, data, _LEFT, _NOMOD)
+    ev = QDragEnterEvent(QPointF(target.rect().center()), _COPY, data, _LEFT, _NOMOD)
     ev.setAccepted(False)
     QApplication.sendEvent(target, ev)
     return ev.isAccepted()
 
 
 def drag_move(target, data) -> bool:
-    ev = QDragMoveEvent(target.rect().center(), _COPY, data, _LEFT, _NOMOD)
+    ev = QDragMoveEvent(QPointF(target.rect().center()), _COPY, data, _LEFT, _NOMOD)
     ev.setAccepted(False)
     QApplication.sendEvent(target, ev)
     return ev.isAccepted()

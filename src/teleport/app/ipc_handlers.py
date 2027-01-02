@@ -492,8 +492,12 @@ async def _cmd_routing_remove(
 ) -> None:
     from teleport.core.routing import routing_rule_to_dict
 
+    r_query = str(cmd_obj.get("rule_id", "")).strip()
+    if not r_query:
+        await server._write_json(writer, {"error": "invalid_rule_id"})
+        return
     cur = server._node.settings.routing_rules
-    removed = await _match_by_id_prefix(server, str(cmd_obj.get("rule_id", "")).strip(), cur, writer)
+    removed = await _match_by_id_prefix(server, r_query, cur, writer)
     if removed is None:
         return
     server._node.set_routing_rules(tuple(r for r in cur if r is not removed))
@@ -544,8 +548,12 @@ async def _cmd_watch_remove(
 ) -> None:
     from teleport.core.watch import watch_portal_to_dict
 
+    w_query = str(cmd_obj.get("portal_id", "")).strip()
+    if not w_query:
+        await server._write_json(writer, {"error": "invalid_portal_id"})
+        return
     cur = server._node.settings.watch_portals
-    removed = await _match_by_id_prefix(server, str(cmd_obj.get("portal_id", "")).strip(), cur, writer)
+    removed = await _match_by_id_prefix(server, w_query, cur, writer)
     if removed is None:
         return
     server._node.set_watch_portals(tuple(w for w in cur if w is not removed))
@@ -589,8 +597,12 @@ async def _cmd_sync_remove(
     cmd_obj: dict[str, Any],
     writer: asyncio.StreamWriter,
 ) -> None:
+    s_query = str(cmd_obj.get("rule_id", "")).strip()
+    if not s_query:
+        await server._write_json(writer, {"error": "invalid_rule_id"})
+        return
     cur = server._node.settings.sync_pairs
-    removed = await _match_by_id_prefix(server, str(cmd_obj.get("rule_id", "")).strip(), cur, writer)
+    removed = await _match_by_id_prefix(server, s_query, cur, writer)
     if removed is None:
         return
     server._node.set_sync_pairs(tuple(s for s in cur if s is not removed))

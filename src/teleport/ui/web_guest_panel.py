@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
 from typing import TYPE_CHECKING, Any, cast
 
@@ -805,7 +806,8 @@ class _WebGuestPanelMixin:
             if not isValid(self) or seq != self._session_seq or host is not self._host:
                 return
             if isinstance(result, GuestSessionInfo):
-                self.session_info_updated.emit(result)
+                with contextlib.suppress(RuntimeError):
+                    self.session_info_updated.emit(result)
 
         host.call(_update, _done)
 

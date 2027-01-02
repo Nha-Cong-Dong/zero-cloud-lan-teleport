@@ -83,9 +83,9 @@ public struct IncomingOfferSheet: View {
 
     private func offerFileRow(entry: OfferFileEntry, palette: TeleportPalette) -> some View {
         HStack(spacing: TeleportDimens.spacing8) {
-            FileTypeBadge(fileName: entry.relPath, palette: palette)
+            FileTypeBadge(fileName: entry.displayPath, palette: palette)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.relPath)
+                Text(entry.displayPath)
                     .font(TeleportTypography.caption)
                     .foregroundColor(palette.text)
                     .lineLimit(1)

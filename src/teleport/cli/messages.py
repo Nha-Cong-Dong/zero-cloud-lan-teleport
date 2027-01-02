@@ -459,8 +459,9 @@ def _config(args: argparse.Namespace) -> Path:
 def _valid_host(host: object) -> bool:
     if not isinstance(host, str):
         return False
+    raw = host.split("%", 1)[0] if "%" in host else host
     try:
-        return str(ipaddress.IPv4Address(host)) == host
+        return str(ipaddress.ip_address(raw)) == raw
     except ValueError:
         return False
 

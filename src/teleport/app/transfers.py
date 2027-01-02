@@ -354,6 +354,7 @@ from teleport.core.messages import CAP_MULTI_STREAM_V1 as CAP_MULTI_STREAM_V1
 from teleport.core.messages import CAP_PAUSE_V1 as CAP_PAUSE_V1
 from teleport.core.messages import CAP_STREAM_V1 as CAP_STREAM_V1
 from teleport.core.messages import CAP_SWARM_V1 as CAP_SWARM_V1
+from teleport.core.messages import Cancel as Cancel
 from teleport.core.messages import Complete as Complete
 from teleport.core.messages import DataOpen as DataOpen
 from teleport.core.messages import DataStreamOpen as DataStreamOpen
@@ -566,11 +567,13 @@ class TransferManager:
         self._tomb_stopped = False  # đang xả lúc đóng hay đã hủy: không hẹn ghi nữa
         # Ghi `outbox.json` (mục hàng đợi gửi bền).
         self._outbox_records: dict[tuple[str, str], OutboxRecord] = {}
+        self._outbox_pending_roots: dict[tuple[str, str], dict[int, str]] = {}
         self._outbox_dirty = False
         self._outbox_scheduled = False
         self._outbox_handle: asyncio.Handle | None = None
         self._outbox_task: asyncio.Task[None] | None = None
         self._outbox_job: DiskJob[None] | None = None
+        self._outbox_last_write: float | None = None
         self._outbox_stopped = False
         self._file_roots: dict[tuple[Direction, str, str, int], str] = {}
         self._next_delta_seq = 1
@@ -891,7 +894,8 @@ class TransferManager:
                 raise RuntimeError("send() không được gọi trong lúc đang thực hiện hành động của engine")
         except BaseException:
             if bundle_dir is not None:
-                shutil.rmtree(bundle_dir, ignore_errors=True)
+                with contextlib.suppress(RuntimeError):
+                    self._executor.submit(functools.partial(shutil.rmtree, bundle_dir, ignore_errors=True))
             raise
         entries = [f.entry for f in files]
         delta_flag = self._delta_enabled if use_delta is None else bool(use_delta)
@@ -917,7 +921,7 @@ class TransferManager:
             )
             self._outbox_records[(device_id, transfer_id)] = record
             self._outbox_dirty = True
-            self._schedule_outbox_save()
+            self._schedule_outbox_save(immediate=True)
         self._dispatch_now(actions)
         self._drain_deferred()
         return key
@@ -1002,7 +1006,8 @@ class TransferManager:
                 raise RuntimeError("send_group() không được gọi trong lúc đang thực hiện hành động")
         except BaseException:
             if bundle_dir is not None:
-                shutil.rmtree(bundle_dir, ignore_errors=True)
+                with contextlib.suppress(RuntimeError):
+                    self._executor.submit(functools.partial(shutil.rmtree, bundle_dir, ignore_errors=True))
             raise
         entries = [f.entry for f in files]
         use_delta = self._delta_enabled if use_delta is None else bool(use_delta)
@@ -1061,7 +1066,7 @@ class TransferManager:
                 )
                 self._outbox_records[(did, transfer_id)] = record
                 self._outbox_dirty = True
-                self._schedule_outbox_save()
+                self._schedule_outbox_save(immediate=True)
             if did_swarm is not None and group_id is not None:
                 origin_targets.append((did, transfer_id))
                 peer_transfers[did] = transfer_id
@@ -1289,12 +1294,16 @@ class TransferManager:
     def on_message(self, device_id: str, control_id: int, msg: object) -> None:
         """Message tới trên kết nối điều khiển `control_id`; loại không thuộc phạm vi bị bỏ qua."""
         if isinstance(msg, _TRANSFER_MESSAGE_TYPES):
+            if isinstance(msg, Cancel):
+                ctl = self._controls.get(device_id)
+                if ctl is not None and ctl.control_id == control_id:
+                    ctl.offer_assembler.discard(msg.transfer_id)
             if isinstance(msg, OfferChunk) or (isinstance(msg, Offer) and msg.manifest_chunks is not None):
                 ctl = self._controls.get(device_id)
                 if ctl is None or ctl.control_id != control_id:
                     return
                 try:
-                    assembled = ctl.offer_assembler.feed(msg)
+                    assembled = ctl.offer_assembler.feed(msg, now=self._loop.time())
                 except MessageError as e:
                     log.warning("offer chia mảnh từ %s không hợp lệ: %s", device_id, e)
                     return
@@ -1636,8 +1645,7 @@ class TransferManager:
             ctl = self._controls.get(action.device_id)
             if ctl is not None and ctl.control_id == action.control_id:
                 if isinstance(action.message, Offer):
-                    for wire_msg in split_offer_for_wire(action.message):
-                        ctl.outbox.put(wire_msg)
+                    ctl.outbox.put_batch(split_offer_for_wire(action.message))
                 else:
                     ctl.outbox.put(action.message)
                 if isinstance(action.message, DeltaProbe):
@@ -1652,11 +1660,10 @@ class TransferManager:
                 self._file_roots[(Direction.SEND, *pair, action.message.file_index)] = (
                     action.message.merkle_root
                 )
-                rec = self._outbox_records.get(pair)
-                if rec is not None:
-                    updated = rec.with_root(action.message.file_index, action.message.merkle_root)
-                    if updated != rec:
-                        self._outbox_records[pair] = updated
+                if pair in self._outbox_records:
+                    pending = self._outbox_pending_roots.setdefault(pair, {})
+                    if pending.get(action.message.file_index) != action.message.merkle_root:
+                        pending[action.message.file_index] = action.message.merkle_root
                         self._outbox_dirty = True
                         self._schedule_outbox_save()
         elif isinstance(action, WriteBlock):

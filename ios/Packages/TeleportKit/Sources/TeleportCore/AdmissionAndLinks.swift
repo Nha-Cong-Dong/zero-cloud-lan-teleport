@@ -74,11 +74,12 @@ public struct AdmissionGate: Sendable {
     }
 }
 
-/// Cấu hình Keepalive trên kết nối điều khiển (protocol = 1).
+/// Cấu hình Keepalive trên kết nối điều khiển (protocol = 1, mục 2.3).
 public enum KeepalivePolicy {
     public static let handshakeTimeoutSeconds: TimeInterval = 10
-    public static let pingIntervalSeconds: TimeInterval = 15
-    public static let pongTimeoutSeconds: TimeInterval = 10
+    public static let pingIntervalSeconds: TimeInterval = 10
+    public static let pongTimeoutSeconds: TimeInterval = 20
+    public static let controlDeadTimeoutSeconds: TimeInterval = 30
     public static let dataIdleTimeoutSeconds: TimeInterval = 30
     public static let pairingConfirmTimeoutSeconds: TimeInterval = 60
 }

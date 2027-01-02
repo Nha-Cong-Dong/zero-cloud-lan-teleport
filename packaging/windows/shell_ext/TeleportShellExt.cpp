@@ -11,6 +11,7 @@
 #include <shlwapi.h>
 
 #include <atomic>
+#include <limits>
 #include <new>
 #include <string>
 #include <vector>
@@ -24,18 +25,64 @@ namespace {
 static const CLSID CLSID_TeleportSendCommand = {
     0x7e4a6d21, 0x9c3b, 0x4f82, {0xb1, 0x05, 0x6f, 0x8e, 0x2a, 0x1d, 0x4c, 0x90}};
 
+constexpr DWORD kMaxDynamicPathChars = 32768;
+constexpr size_t kMaxCommandLineChars = 32767;
+
 std::atomic<long> g_dllRefCount{0};
+std::atomic<unsigned long> g_tempCounter{0};
 HMODULE g_module = nullptr;
 
 std::wstring GetModuleDirectory() {
-    wchar_t buf[MAX_PATH * 4]{};
-    DWORD len = GetModuleFileNameW(g_module, buf, static_cast<DWORD>(std::size(buf)));
-    if (len == 0 || len >= std::size(buf)) {
+    std::wstring buf(MAX_PATH, L'\0');
+    while (buf.size() <= kMaxDynamicPathChars) {
+        DWORD len = GetModuleFileNameW(g_module, buf.data(), static_cast<DWORD>(buf.size()));
+        if (len == 0) {
+            return L"";
+        }
+        if (len < buf.size()) {
+            buf.resize(len);
+            size_t pos = buf.find_last_of(L"\\/");
+            return (pos == std::wstring::npos) ? L"" : buf.substr(0, pos);
+        }
+        if (buf.size() >= kMaxDynamicPathChars) {
+            return L"";
+        }
+        buf.resize(buf.size() * 2);
+    }
+    return L"";
+}
+
+std::wstring GetTempDirectory() {
+    DWORD needed = GetTempPathW(0, nullptr);
+    if (needed == 0 || needed > kMaxDynamicPathChars) {
         return L"";
     }
-    std::wstring path(buf, len);
-    size_t pos = path.find_last_of(L"\\/");
-    return (pos == std::wstring::npos) ? L"" : path.substr(0, pos);
+    std::wstring dir(static_cast<size_t>(needed) + 1, L'\0');
+    DWORD len = GetTempPathW(static_cast<DWORD>(dir.size()), dir.data());
+    if (len == 0 || len >= dir.size()) {
+        return L"";
+    }
+    dir.resize(len);
+    if (!dir.empty() && dir.back() != L'\\' && dir.back() != L'/') {
+        dir.push_back(L'\\');
+    }
+    return dir;
+}
+
+bool WriteAllBytes(HANDLE hFile, const std::string& content) {
+    size_t offset = 0;
+    while (offset < content.size()) {
+        size_t remaining = content.size() - offset;
+        DWORD chunk = (remaining > static_cast<size_t>(std::numeric_limits<DWORD>::max()))
+                          ? std::numeric_limits<DWORD>::max()
+                          : static_cast<DWORD>(remaining);
+        DWORD written = 0;
+        if (!WriteFile(hFile, content.data() + offset, chunk, &written, nullptr) || written == 0) {
+            return false;
+        }
+        offset += static_cast<size_t>(written);
+    }
+    return true;
 }
 
 std::wstring QuoteArg(const std::wstring& arg) {
@@ -60,40 +107,55 @@ std::wstring QuoteArg(const std::wstring& arg) {
 }
 
 bool WriteUtf8Manifest(const std::vector<std::wstring>& paths, std::wstring& outPath) {
-    wchar_t tempDir[MAX_PATH]{};
-    if (GetTempPathW(MAX_PATH, tempDir) == 0) {
+    std::wstring tempDir = GetTempDirectory();
+    if (tempDir.empty()) {
         return false;
     }
-    wchar_t tempFile[MAX_PATH]{};
-    if (GetTempFileNameW(tempDir, L"zcl", 0, tempFile) == 0) {
-        return false;
-    }
-    HANDLE hFile = CreateFileW(
-        tempFile, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
-    if (hFile == INVALID_HANDLE_VALUE) {
-        DeleteFileW(tempFile);
-        return false;
-    }
+
     std::string utf8;
     for (const auto& p : paths) {
+        if (p.empty() || p.size() > static_cast<size_t>(std::numeric_limits<int>::max())) continue;
         int needed = WideCharToMultiByte(CP_UTF8, 0, p.c_str(), static_cast<int>(p.size()),
                                          nullptr, 0, nullptr, nullptr);
         if (needed <= 0) continue;
         size_t offset = utf8.size();
         utf8.resize(offset + static_cast<size_t>(needed));
-        WideCharToMultiByte(CP_UTF8, 0, p.c_str(), static_cast<int>(p.size()),
-                            utf8.data() + offset, needed, nullptr, nullptr);
+        int written = WideCharToMultiByte(CP_UTF8, 0, p.c_str(), static_cast<int>(p.size()),
+                                          utf8.data() + offset, needed, nullptr, nullptr);
+        if (written != needed) {
+            utf8.resize(offset);
+            continue;
+        }
         utf8.push_back('\n');
     }
-    DWORD written = 0;
-    BOOL ok = WriteFile(hFile, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
-    CloseHandle(hFile);
-    if (!ok || written != utf8.size()) {
-        DeleteFileW(tempFile);
+    if (utf8.empty()) {
         return false;
     }
-    outPath = tempFile;
-    return true;
+
+    DWORD pid = GetCurrentProcessId();
+    ULONGLONG tick = GetTickCount64();
+    for (int attempt = 0; attempt < 128; ++attempt) {
+        unsigned long seq = ++g_tempCounter;
+        std::wstring candidate = tempDir + L"zcl-ext-" + std::to_wstring(pid) + L"-" +
+                                 std::to_wstring(tick) + L"-" + std::to_wstring(seq) + L".txt";
+        HANDLE hFile = CreateFileW(candidate.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                   FILE_ATTRIBUTE_TEMPORARY, nullptr);
+        if (hFile == INVALID_HANDLE_VALUE) {
+            if (GetLastError() == ERROR_FILE_EXISTS) {
+                continue;
+            }
+            return false;
+        }
+        bool ok = WriteAllBytes(hFile, utf8);
+        CloseHandle(hFile);
+        if (!ok) {
+            DeleteFileW(candidate.c_str());
+            return false;
+        }
+        outPath = candidate;
+        return true;
+    }
+    return false;
 }
 
 void LaunchTeleportWithPaths(const std::vector<std::wstring>& paths) {
@@ -110,12 +172,18 @@ void LaunchTeleportWithPaths(const std::vector<std::wstring>& paths) {
 
     // Nếu vượt ngưỡng an toàn dòng lệnh Windows (~28 KiB), dùng --send-list + tự xóa tệp tạm.
     constexpr size_t kMaxInlineCmd = 28000;
+    std::wstring manifest;
     if (cmd.size() > kMaxInlineCmd) {
-        std::wstring manifest;
         if (!WriteUtf8Manifest(paths, manifest)) {
             return;
         }
         cmd = QuoteArg(exe) + L" --send-list " + QuoteArg(manifest) + L" --delete-send-list";
+    }
+    if (cmd.size() >= kMaxCommandLineChars) {
+        if (!manifest.empty()) {
+            DeleteFileW(manifest.c_str());
+        }
+        return;
     }
 
     STARTUPINFOW si{};
@@ -124,9 +192,12 @@ void LaunchTeleportWithPaths(const std::vector<std::wstring>& paths) {
     std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
     cmdBuf.push_back(L'\0');
     if (CreateProcessW(exe.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
-                       DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, nullptr, dir.c_str(), &si, &pi)) {
+                       DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, nullptr, dir.c_str(), &si,
+                       &pi)) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
+    } else if (!manifest.empty()) {
+        DeleteFileW(manifest.c_str());
     }
 }
 
@@ -167,7 +238,12 @@ class TeleportExplorerCommand final : public IExplorerCommand {
 
     IFACEMETHODIMP GetIcon(IShellItemArray* /*psiItemArray*/, LPWSTR* ppszIcon) override {
         if (!ppszIcon) return E_POINTER;
-        std::wstring icon = GetModuleDirectory() + L"\\Teleport.exe,0";
+        std::wstring dir = GetModuleDirectory();
+        if (dir.empty()) {
+            *ppszIcon = nullptr;
+            return E_FAIL;
+        }
+        std::wstring icon = dir + L"\\Teleport.exe,0";
         return SHStrDupW(icon.c_str(), ppszIcon);
     }
 

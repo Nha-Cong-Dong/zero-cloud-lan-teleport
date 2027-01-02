@@ -29,14 +29,29 @@
       if (r.status === 'canceled') { clearRelayMem(); return; }
       const xhr = new XMLHttpRequest();
       r.xhr = xhr;
-      xhr.timeout = 60000;
+      xhr.timeout = 0;
+      let idleTimer = null;
+      let idleTimedOut = false;
+      const clearIdleTimer = () => {
+        if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null; }
+      };
+      const resetIdleTimer = () => {
+        clearIdleTimer();
+        idleTimer = setTimeout(() => {
+          idleTimedOut = true;
+          try { xhr.abort(); } catch (_) {}
+        }, 60000);
+      };
       xhr.upload.onprogress = (ev) => {
+        resetIdleTimer();
         if (ev.lengthComputable && r.status === 'uploading') {
           r.pct = ev.total > 0 ? Math.round((ev.loaded / ev.total) * 100) : 100;
           updateRelayInDom(relayId);
         }
       };
+      xhr.onprogress = () => { resetIdleTimer(); };
       xhr.onload = () => {
+        clearIdleTimer();
         clearRelayMem();
         if (xhr.status >= 200 && xhr.status < 300) {
           r.pct = 100;
@@ -51,6 +66,7 @@
         if (window.ZclGuest && window.ZclGuest.syncKeepAwake) window.ZclGuest.syncKeepAwake();
       };
       const onFail = () => {
+        clearIdleTimer();
         r.xhr = null;
         if (r.status !== 'canceled' && !retried && r.mode !== 'stream') {
           retried = true;
@@ -66,12 +82,19 @@
       xhr.onerror = onFail;
       xhr.ontimeout = onFail;
       xhr.onabort = () => {
+        clearIdleTimer();
+        if (idleTimedOut) {
+          idleTimedOut = false;
+          onFail();
+          return;
+        }
         clearRelayMem();
         updateRelayInDom(relayId);
         if (window.ZclGuest && window.ZclGuest.syncKeepAwake) window.ZclGuest.syncKeepAwake();
       };
       xhr.open('POST', '/api/relay/upload/' + encodeURIComponent(relayId) + '?token=' + encodeURIComponent(tok()), true);
       xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      resetIdleTimer();
       xhr.send(payload);
     };
     sendAttempt();

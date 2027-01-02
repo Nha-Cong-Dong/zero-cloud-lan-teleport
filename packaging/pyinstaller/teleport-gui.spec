@@ -30,7 +30,13 @@ from pathlib import Path
 
 from packaging.version import Version
 from PyInstaller.utils.hooks import collect_submodules
-from PyInstaller.utils.win32 import versioninfo as vi
+
+IS_WINDOWS = sys.platform == "win32"
+IS_MACOS = sys.platform == "darwin"
+IS_LINUX = sys.platform.startswith("linux")
+
+if IS_WINDOWS:
+    from PyInstaller.utils.win32 import versioninfo as vi
 
 SPEC_DIR = Path(SPECPATH).resolve()
 REPO_DIR = SPEC_DIR.parents[1]
@@ -40,7 +46,7 @@ sys.path.insert(0, str(SPEC_DIR))
 import third_party  # noqa: E402  (nằm cạnh file spec)
 
 DIST_NAME = third_party.GUI_DIST_NAME
-EXE_NAME = "Teleport"
+EXE_NAME = "teleport-gui" if IS_LINUX else "Teleport"
 
 # Phiên bản chỉ lấy từ teleport.__version__ (đọc thẳng từ src/, không phụ thuộc gói đã cài).
 _init_spec = importlib.util.spec_from_file_location("_teleport_version", SRC_DIR / "teleport" / "__init__.py")
@@ -174,6 +180,25 @@ QT_UNUSED = (
     "pyside6/qt6svgwidgets*.dll",
     "pyside6/qt6opengl*.dll",
     "pyside6/qt6virtualkeyboard*.dll",
+    # Tương đương trên Linux/macOS (.so / .dylib): loại bỏ plugin/module Qt không dùng.
+    "pyside6/qt/translations/*",
+    "pyside6/qt/plugins/imageformats/libqicns.*",
+    "pyside6/qt/plugins/imageformats/libqpdf.*",
+    "pyside6/qt/plugins/imageformats/libqsvg.*",
+    "pyside6/qt/plugins/imageformats/libqtga.*",
+    "pyside6/qt/plugins/imageformats/libqtiff.*",
+    "pyside6/qt/plugins/imageformats/libqwbmp.*",
+    "pyside6/qt/plugins/vectorimageformats/*",
+    "pyside6/qt/plugins/iconengines/*",
+    "pyside6/qt/plugins/generic/*",
+    "pyside6/qt/plugins/networkinformation/*",
+    "pyside6/qt/plugins/tls/*",
+    "pyside6/qt/lib/libqt6pdf*",
+    "pyside6/qt/lib/libqt6qml*",
+    "pyside6/qt/lib/libqt6quick*",
+    "pyside6/qt/lib/libqt6svgwidgets*",
+    "pyside6/qt/lib/libqt6opengl*",
+    "pyside6/qt/lib/libqt6virtualkeyboard*",
 )
 a.binaries, _qt_dropped_bin = third_party.drop_files(a.binaries, QT_UNUSED)
 a.datas, _qt_dropped_data = third_party.drop_files(a.datas, QT_UNUSED)
@@ -184,39 +209,50 @@ a.binaries, _ucrt_dropped = third_party.drop_ucrt(a.binaries)
 if _ucrt_dropped:
     third_party.log(f"Bỏ {len(_ucrt_dropped)} file Universal CRT khỏi bản build: {', '.join(_ucrt_dropped)}")
 
-try:
-    license_audit = third_party.check(
-        [*a.scripts, *a.pure, *a.binaries, *a.datas, *pyz.dependencies],
-        repo_dir=REPO_DIR,
-        app_version=APP_VERSION,
-        edition=third_party.GUI_EDITION,
-    )
-except Exception:
-    third_party.remove_stale_dist(Path(DISTPATH), DIST_NAME)
-    raise
+license_audit = None
+if IS_WINDOWS:
+    try:
+        license_audit = third_party.check(
+            [*a.scripts, *a.pure, *a.binaries, *a.datas, *pyz.dependencies],
+            repo_dir=REPO_DIR,
+            app_version=APP_VERSION,
+            edition=third_party.GUI_EDITION,
+        )
+    except Exception:
+        third_party.remove_stale_dist(Path(DISTPATH), DIST_NAME)
+        raise
 
-version_info = vi.VSVersionInfo(
-    ffi=vi.FixedFileInfo(filevers=_release, prodvers=_release),
-    kids=[
-        vi.StringFileInfo(
-            [
-                vi.StringTable(
-                    "040904B0",
-                    [
-                        # Windows hiện FileDescription làm tên app (đầu toast, Task Manager, “Mở bằng”).
-                        vi.StringStruct("FileDescription", "ZCL Teleport"),
-                        vi.StringStruct("FileVersion", APP_VERSION),
-                        vi.StringStruct("InternalName", EXE_NAME),
-                        vi.StringStruct("LegalCopyright", "GPL-3.0-or-later"),
-                        vi.StringStruct("OriginalFilename", f"{EXE_NAME}.exe"),
-                        vi.StringStruct("ProductName", "Zero-Cloud LAN Teleport"),
-                        vi.StringStruct("ProductVersion", APP_VERSION),
-                    ],
-                )
-            ]
-        ),
-        vi.VarFileInfo([vi.VarStruct("Translation", [0x0409, 1200])]),
-    ],
+version_info = None
+if IS_WINDOWS:
+    version_info = vi.VSVersionInfo(
+        ffi=vi.FixedFileInfo(filevers=_release, prodvers=_release),
+        kids=[
+            vi.StringFileInfo(
+                [
+                    vi.StringTable(
+                        "040904B0",
+                        [
+                            # Windows hiện FileDescription làm tên app (đầu toast, Task Manager, “Mở bằng”).
+                            vi.StringStruct("FileDescription", "ZCL Teleport"),
+                            vi.StringStruct("FileVersion", APP_VERSION),
+                            vi.StringStruct("InternalName", EXE_NAME),
+                            vi.StringStruct("LegalCopyright", "GPL-3.0-or-later"),
+                            vi.StringStruct("OriginalFilename", f"{EXE_NAME}.exe"),
+                            vi.StringStruct("ProductName", "Zero-Cloud LAN Teleport"),
+                            vi.StringStruct("ProductVersion", APP_VERSION),
+                        ],
+                    )
+                ]
+            ),
+            vi.VarFileInfo([vi.VarStruct("Translation", [0x0409, 1200])]),
+        ],
+    )
+
+_mac_icns = REPO_DIR / "packaging" / "macos" / "teleport.icns"
+_exe_icon = (
+    str(SPEC_DIR / "teleport.ico")
+    if IS_WINDOWS
+    else (str(_mac_icns) if IS_MACOS and _mac_icns.is_file() else None)
 )
 
 exe = EXE(
@@ -236,7 +272,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     version=version_info,
-    icon=str(SPEC_DIR / "teleport.ico"),
+    icon=_exe_icon,
 )
 
 coll = COLLECT(
@@ -249,15 +285,25 @@ coll = COLLECT(
     name=DIST_NAME,
 )
 
-third_party.write_outputs(
-    license_audit,
-    dist_dir=Path(DISTPATH) / DIST_NAME,
-    repo_dir=REPO_DIR,
-)
-
-# Hướng dẫn cho người dùng cuối, cạnh Teleport.exe. Nguồn trong repo là UTF-8; read_text đổi mọi kiểu
-# xuống dòng (git có thể checkout CRLF) thành "\n". Ghi ra UTF-8 có BOM, xuống dòng CRLF, để Notepad của
-# mọi bản Windows 10 đọc đúng tiếng Việt. Nội dung lấy theo paths.py và ui/app.py (thư mục nhận, log):
-# đổi những chỗ đó thì sửa cả DOC-TRUOC.txt.
-_readme_text = (SPEC_DIR / "DOC-TRUOC.txt").read_text(encoding="utf-8-sig")
-(Path(DISTPATH) / DIST_NAME / "DOC-TRUOC.txt").write_text(_readme_text, encoding="utf-8-sig", newline="\r\n")
+_out_dist = Path(DISTPATH) / DIST_NAME
+if IS_WINDOWS:
+    assert license_audit is not None
+    third_party.write_outputs(
+        license_audit,
+        dist_dir=_out_dist,
+        repo_dir=REPO_DIR,
+    )
+    # Hướng dẫn cho người dùng cuối, cạnh Teleport.exe. Nguồn trong repo là UTF-8; read_text đổi mọi kiểu
+    # xuống dòng (git có thể checkout CRLF) thành "\n". Ghi ra UTF-8 có BOM, xuống dòng CRLF, để Notepad của
+    # mọi bản Windows 10 đọc đúng tiếng Việt. Nội dung lấy theo paths.py và ui/app.py (thư mục nhận, log):
+    # đổi những chỗ đó thì sửa cả DOC-TRUOC.txt.
+    _readme_text = (SPEC_DIR / "DOC-TRUOC.txt").read_text(encoding="utf-8-sig")
+    (_out_dist / "DOC-TRUOC.txt").write_text(_readme_text, encoding="utf-8-sig", newline="\r\n")
+else:
+    third_party.write_unix_outputs(
+        dist_dir=_out_dist,
+        repo_dir=REPO_DIR,
+        app_version=APP_VERSION,
+        platform_label="Linux AppImage" if IS_LINUX else "macOS DMG",
+        include_pyinstaller=True,
+    )

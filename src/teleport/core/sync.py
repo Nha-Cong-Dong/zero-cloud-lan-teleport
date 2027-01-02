@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
 
+from teleport.core.filenames import is_device_name
 from teleport.core.messages import MessageError, validate_device_id
 from teleport.core.watch import IGNORED_PREFIXES, IGNORED_TEMP_SUFFIXES
 
@@ -93,14 +94,26 @@ def _check_patterns(value: object) -> tuple[str, ...]:
     return tuple(cleaned)
 
 
+_WINDOWS_BAD_CHARS = frozenset('<>:"|?*')
+
+
 def normalize_sync_rel_path(rel_path: str) -> str:
-    """Chuẩn hóa đường dẫn tương đối POSIX trong thư mục đồng bộ; chặn thoát gốc (`..`, dẫn đầu `/`)."""
+    """Chuẩn hóa đường dẫn tương đối POSIX; chặn thoát gốc, ADS (`:`), tên thiết bị Windows."""
     if not isinstance(rel_path, str) or not rel_path or "\x00" in rel_path:
         raise ValueError("rel_path không hợp lệ")
+    if rel_path.startswith(("/", "\\")):
+        raise ValueError(f"rel_path không được bắt đầu bằng dấu gạch chéo: {rel_path!r}")
     norm = rel_path.replace("\\", "/").strip("/")
     parts = norm.split("/")
     if not norm or any(p in ("", ".", "..") for p in parts):
         raise ValueError(f"rel_path không an toàn: {rel_path!r}")
+    for part in parts:
+        if any(ch in _WINDOWS_BAD_CHARS or ch in _FORBIDDEN_CHARS or ord(ch) < 0x20 for ch in part):
+            raise ValueError(f"rel_path chứa ký tự không được phép: {rel_path!r}")
+        if part.endswith((".", " ")):
+            raise ValueError(f"rel_path không được kết thúc bằng dấu chấm hoặc khoảng trắng: {rel_path!r}")
+        if is_device_name(part):
+            raise ValueError(f"rel_path chứa tên thiết bị Windows bị cấm: {rel_path!r}")
     return "/".join(parts)
 
 

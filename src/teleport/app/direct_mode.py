@@ -135,11 +135,24 @@ class DirectModeController:
                         device_id_prefix=device_id_prefix,
                         cert_fingerprint_prefix=cert_fingerprint_prefix,
                     )
+                except asyncio.CancelledError:
+                    with contextlib.suppress(Exception):
+                        await self._backend.stop_host()
+                    self._session.host_failed()
+                    self._cancel_timer()
+                    raise
                 except Exception as exc:
+                    with contextlib.suppress(Exception):
+                        await self._backend.stop_host()
                     self._session.host_failed()
                     self._cancel_timer()
                     self._emit(DirectModeFailed(detail=str(exc)))
                     raise
+        # Nếu `stop()` được gọi chen vào trong lúc `start_host` đang `await`, tắt điểm phát ngay.
+        if self._session.phase is not DirectLinkPhase.STARTING_HOST:
+            with contextlib.suppress(Exception):
+                await self._backend.stop_host()
+            raise DirectWifiError("Phiên phát Wi-Fi tạm đã bị dừng trong lúc khởi tạo")
         if endpoint is None:
             self._session.host_failed()
             self._cancel_timer()

@@ -108,7 +108,11 @@ def cmd_daemon_run(args: argparse.Namespace) -> int:
                 log_format,
                 "transfer",
                 kind=type(ev).__name__,
-                transfer_id=getattr(ev, "transfer_id", None),
+                transfer_id=(
+                    ev.info.key.transfer_id
+                    if hasattr(ev, "info") and hasattr(ev.info, "key")
+                    else (ev.key.transfer_id if hasattr(ev, "key") else None)
+                ),
             ),
         )
         node_ref.append(node)
@@ -168,6 +172,9 @@ async def _with_ipc(args: argparse.Namespace, coro_fn: Any) -> int:
         return 1
     try:
         return int(await coro_fn(client))
+    except TimeoutError:
+        print("Quá thời gian chờ phản hồi từ dịch vụ nền.", file=sys.stderr, flush=True)
+        return 1
     except (IpcClientError, IpcProtocolError) as e:
         print(f"Lỗi giao tiếp IPC: {e}", file=sys.stderr, flush=True)
         return 1

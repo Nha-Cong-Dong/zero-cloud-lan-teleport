@@ -20,8 +20,12 @@ from typing import TYPE_CHECKING
 
 from teleport.core.messages import (
     CAP_QUICK_RECV_V1,
+    Offer,
+    OfferChunk,
     QuickDataOpen,
     QuickReady,
+    Reject,
+    RejectReason,
 )
 from teleport.core.quick_receive import (
     DEFAULT_QUICK_TTL,
@@ -78,8 +82,8 @@ class QuickReceiveService:
         return self._gate.is_active(self._now())
 
     def allows_anonymous(self) -> bool:
-        """`Listener`: cho phép kết nối ẩn danh tới khi đang bật nhận tạm thời."""
-        return self._gate.is_active(self._now())
+        """`Listener`: cho phép kết nối ẩn danh tới khi đang bật nhận tạm thời hoặc còn lượt truyền dở."""
+        return self._gate.is_active(self._now()) or self._gate.has_active_transfers()
 
     def enable(
         self,
@@ -156,14 +160,35 @@ class QuickReceiveService:
         transfers = self._node._transfers
         if self._node._closing or transfers is None:
             return
+        remote_device_id = conn.peer.hello.device_id
+        # Chặn tuyệt đối kẻ tấn công ẩn danh mạo danh `device_id` của chính máy này hoặc
+        # thiết bị đã ghép đôi trong `TrustStore` (tránh chiếm kênh điều khiển hay quy tắc định tuyến).
+        if (self._node._identity is not None and remote_device_id == self._node._identity.device_id) or (
+            self._node._store is not None and self._node._store.get(remote_device_id) is not None
+        ):
+            log.warning(
+                "%s: từ chối quick_open giả mạo device_id đã tồn tại (%s)",
+                conn.peer.address,
+                remote_device_id[:8],
+            )
+            conn.abort()
+            return
         now = self._now()
         token = secrets.token_hex(32)
+        # Cấp `peer_id` 32-hex nội bộ hoàn toàn biệt lập với `TrustStore` và `self._identity`.
+        own_id = self._node._identity.device_id if self._node._identity is not None else ""
+        isolated_peer_id = secrets.token_hex(16)
+        while isolated_peer_id == own_id or (
+            self._node._store is not None and self._node._store.get(isolated_peer_id) is not None
+        ):
+            isolated_peer_id = secrets.token_hex(16)
         session = self._gate.open_session(
             now,
             ip=conn.peer.address,
-            remote_device_id=conn.peer.hello.device_id,
+            remote_device_id=remote_device_id,
             remote_name=conn.peer.hello.name,
             token=token,
+            peer_id=isolated_peer_id,
         )
         if session is None:
             log.debug("%s: từ chối quick_open (không bật hoặc quá giới hạn)", conn.peer.address)
@@ -212,7 +237,30 @@ class QuickReceiveService:
         from teleport.app.transfers import TransferManager
 
         assert isinstance(transfers, TransferManager)
+        # Nếu chế độ nhận tạm đã tắt / hết TTL / one_shot đã kích hoạt, chặn mọi `Offer` mới!
+        if isinstance(msg, Offer | OfferChunk):
+            session = self._gate.by_peer_id(peer_id)
+            if session is not None and not self._gate.is_active(self._now()):
+                log.debug("từ chối offer mới trên phiên nhận tạm %s sau khi đã tắt", session.session_id)
+                entry = self._incoming_conns.get(session.session_id)
+                if entry is not None:
+                    if isinstance(msg, Offer) and msg.manifest_chunks is None:
+                        self._node._spawn(
+                            self._send_reject_and_maybe_close(entry[1], session, msg.transfer_id),
+                            f"quick-reject-{session.session_id}",
+                        )
+                    else:
+                        entry[1].abort()
+                return
         transfers.on_message(peer_id, conn_id, msg)
+
+    async def _send_reject_and_maybe_close(
+        self, conn: Connection, session: QuickSession, transfer_id: str
+    ) -> None:
+        with contextlib.suppress(Exception):
+            await conn.send(Reject(transfer_id, RejectReason.NOT_RECEIVING))
+        if not session.active_transfers:
+            conn.abort()
 
     # ---- Gửi nhanh tới máy chưa ghép đôi (phía máy gửi) ------------------------------------
 
@@ -242,6 +290,8 @@ class QuickReceiveService:
                 raise RuntimeError("máy đích không hỗ trợ chế độ nhận tạm thời")
             if conn.peer.cert is None:
                 raise RuntimeError("máy đích không cung cấp chứng chỉ TLS")
+            if conn.peer.hello.device_id != remote_device_id or conn.peer.cert.device_id != remote_device_id:
+                raise RuntimeError("danh tính máy đích không khớp thiết bị đã chọn")
             async with asyncio.timeout(OPENING_TIMEOUT):
                 msg = await conn.receive()
             if not isinstance(msg, QuickReady):
@@ -338,6 +388,11 @@ class QuickReceiveService:
                 if auto_disabled:
                     self._cancel_timer()
                     self._notify_and_readvertise(self.status())
+                # Đóng sạch socket `QUICK_CONTROL` ngay khi hết lượt đang chạy và chế độ đã tắt.
+                if (auto_disabled or not self._gate.is_active(self._now())) and not session.active_transfers:
+                    entry = self._incoming_conns.get(session.session_id)
+                    if entry is not None:
+                        self._node._spawn(entry[1].close(), f"quick-recv-close-{session.session_id}")
             # Đóng kết nối gửi tạm sau khi lượt gửi kết thúc.
             out = self._outgoing_tasks.get(peer_id)
             if out is not None and (

@@ -19,7 +19,9 @@ from teleport.app.storage_fs import (
     _get_hash_pool,
     _has_reparse_point,
     _identity,
+    _is_link,
     _is_plain_file,
+    _raise_if_unsafe_open,
     _retry_on_permission,
     _same_identity,
     _set_mtime,
@@ -33,12 +35,14 @@ from teleport.app.storage_part import (
 )
 from teleport.app.storage_types import (
     _DIR_FLAGS,
+    _DIR_NOFOLLOW_FLAGS,
     _FILE_MODE,
     _NAME_REJECTED_ERRNOS,
     _READ_FLAGS,
     _RESERVE_FLAGS,
     _STATE_FILE_MODE,
     _VERIFIED_LOG_FLAGS,
+    MAX_VERIFIED_LOG_BYTES,
     MOVEFILE_REPLACE_EXISTING,
     MOVEFILE_WRITE_THROUGH,
     TRANSFER_RECORD_NAME,
@@ -48,6 +52,7 @@ from teleport.app.storage_types import (
     PathTooLongError,
     ResumeMode,
     StorageError,
+    UnsafeReceiveDirError,
 )
 from teleport.core.filenames import (
     FALLBACK_MAX_BYTES,
@@ -126,12 +131,24 @@ def finalize(
         raise ValueError("transfer.json chưa ghi đủ các file trước file này")
     if is_dir:
         clean_rel = sanitize_rel_path(rel_path) if rel_path else fit_filename(name)
-        dir_path = self._root / clean_rel
-        dir_path.mkdir(parents=True, exist_ok=True)
+        dir_path = _ensure_safe_dir(self, clean_rel)
         if mtime_ms is not None:
             try:
-                s = mtime_ms / 1000.0
-                os.utime(dir_path, (s, s))
+                if sys.platform == "win32":
+                    st = os.lstat(dir_path)
+                    if _is_link(st) or not stat.S_ISDIR(st.st_mode):
+                        raise UnsafeReceiveDirError("thư mục đích đã bị đổi thành liên kết")
+                    s = mtime_ms / 1000.0
+                    os.utime(dir_path, (s, s))
+                else:
+                    dfd = _open_rel_dir_fd(self, clean_rel, create=False)
+                    try:
+                        s = mtime_ms / 1000.0
+                        os.utime(dfd, (s, s))
+                    finally:
+                        os.close(dfd)
+            except UnsafeReceiveDirError:
+                raise
             except OSError:
                 pass
         part._close_quietly()
@@ -165,20 +182,19 @@ def finalize(
         if reused is None:
             prefix = ""
             target_name = name
-            sub_dir: Path | None = None
+            dir_part: str | None = None
             if rel_path:
                 clean_rel = sanitize_rel_path(rel_path)
                 if "/" in clean_rel:
                     dir_part, base = clean_rel.rsplit("/", 1)
-                    sub_dir = self._root / dir_part
-                    sub_dir.mkdir(parents=True, exist_ok=True)
+                    _ensure_safe_dir(self, dir_part)
                     prefix = dir_part + "/"
                     target_name = base
                 else:
                     target_name = clean_rel
             taken = part._temp._taken_cache.get(prefix)
             if taken is None:
-                entries = os.listdir(sub_dir) if sub_dir is not None else self._list_root()
+                entries = _list_dir_in_root(self, dir_part) if dir_part is not None else self._list_root()
                 taken = {dedupe_key(entry) for entry in entries}
                 part._temp._taken_cache[prefix] = taken
             reused = self._place(part, target_name, taken, prefix=prefix)  # bước 1–5
@@ -196,15 +212,19 @@ def finalize(
 def finalize_small_batch(
     self: ReceiveDir,
     items: Sequence[tuple[PartFile, str, int | None, str]],
+    *,
+    allow_skip: bool = False,
 ) -> list[Path]:
-    """Đưa một lô tệp nhỏ `fast_small` (`NORMAL`, liên tiếp) ra thư mục nhận trong 1 rào cản bền.
+    """Đưa một lô tệp nhỏ `fast_small` (`NORMAL`, tăng dần) ra thư mục nhận trong 1 rào cản bền.
 
     Thứ tự đảm bảo an toàn mất điện cứng:
     1. `fsync` song song mọi `.part` trên `_get_hash_pool()` trước khi đổi tên (không bao giờ tạo
        tệp đích 0 byte hay hỏng nội dung nếu mất điện giữa lô).
     2. Giữ chỗ `O_CREAT | O_EXCL` và đổi tên nguyên tử cho từng tệp; chỉ tệp cuối lô dùng
        `MOVEFILE_WRITE_THROUGH` trên Windows (xả journal NTFS 1 lượt), POSIX bỏ `_sync_root()` giữa lô.
-    3. Một lần `_sync_root()` (POSIX) + một lần ghi nguyên tử `transfer.json` (`verified = last + 1`).
+       Nếu lỗi giữa lô sau khi đã đổi tên ≥ 1 tệp, ghi bền ngay `verified` cho phần đã xong rồi mới
+       ném lỗi để tránh lệch tiến độ giữa đĩa và `transfer.json`.
+    3. Một lần `_sync_root()` (POSIX) + một lần ghi bền trạng thái `verified` cho cả lô.
     """
     import teleport.app.storage as _storage
 
@@ -213,7 +233,9 @@ def finalize_small_batch(
         return []
     if len(items) == 1:
         part0, name0, mtime0, rel0 = items[0]
-        return [self.finalize(part0, name0, mtime_ms=mtime0, rel_path=rel0, is_dir=False)]
+        return [
+            self.finalize(part0, name0, mtime_ms=mtime0, rel_path=rel0, is_dir=False, allow_skip=allow_skip)
+        ]
 
     temp = items[0][0]._temp
     expected_idx = temp._record.verified
@@ -228,11 +250,16 @@ def finalize_small_batch(
             raise ValueError("mtime_ms phải là None hoặc số nguyên ≥ 0")
         if not isinstance(name, str):
             raise TypeError("name phải là chuỗi")
-        if part.file_index != expected_idx:
-            raise ValueError("các tệp trong lô phải có file_index liên tiếp từ verified")
+        if allow_skip:
+            if part.file_index < expected_idx:
+                raise ValueError("các tệp trong lô phải có file_index tăng nghiêm ngặt từ verified")
+            expected_idx = part.file_index + 1
+        else:
+            if part.file_index != expected_idx:
+                raise ValueError("các tệp trong lô phải có file_index liên tiếp từ verified")
+            expected_idx += 1
         if os.fstat(part._fd).st_size != part.size:
             raise StorageError(f"{part._label()}: .part không đúng kích thước, không đổi tên")
-        expected_idx += 1
 
     # Bước 1: đặt mtime (POSIX) và `fsync` song song các `.part` chưa bền, rồi đóng toàn bộ fd.
     if sys.platform != "win32":
@@ -284,73 +311,53 @@ def finalize_small_batch(
 
     # Bước 2: đổi tên không ghi đè cho cả lô (chỉ tệp cuối dùng WRITE_THROUGH trên Windows).
     paths: list[Path] = []
+    completed_parts: list[PartFile] = []
     last_pos = len(items) - 1
-    for i, (part, name, _mtime_ms, rel_path) in enumerate(items):
-        prefix = ""
-        target_name = name
-        sub_dir: Path | None = None
-        if rel_path:
-            clean_rel = sanitize_rel_path(rel_path)
-            if "/" in clean_rel:
-                dir_part, base = clean_rel.rsplit("/", 1)
-                sub_dir = self._root / dir_part
-                sub_dir.mkdir(parents=True, exist_ok=True)
-                prefix = dir_part + "/"
-                target_name = base
-            else:
-                target_name = clean_rel
-        taken = temp._taken_cache.get(prefix)
-        if taken is None:
-            entries = os.listdir(sub_dir) if sub_dir is not None else self._list_root()
-            taken = {dedupe_key(entry) for entry in entries}
-            temp._taken_cache[prefix] = taken
-        candidate = self._place(
-            part,
-            target_name,
-            taken,
-            prefix=prefix,
-            write_through=(i == last_pos),
-            sync_dir=False,
-        )
-        taken.add(dedupe_key(candidate.rsplit("/", 1)[-1]))
-        path = self._root / candidate
-        _storage._after_replace(path)
-        paths.append(path)
+    batch_checkpoint = VERIFIED_CHECKPOINT_INTERVAL * 4
+    try:
+        for i, (part, name, _mtime_ms, rel_path) in enumerate(items):
+            prefix = ""
+            target_name = name
+            dir_part: str | None = None
+            if rel_path:
+                clean_rel = sanitize_rel_path(rel_path)
+                if "/" in clean_rel:
+                    dir_part, base = clean_rel.rsplit("/", 1)
+                    _ensure_safe_dir(self, dir_part)
+                    prefix = dir_part + "/"
+                    target_name = base
+                else:
+                    target_name = clean_rel
+            taken = temp._taken_cache.get(prefix)
+            if taken is None:
+                entries = _list_dir_in_root(self, dir_part) if dir_part is not None else self._list_root()
+                taken = {dedupe_key(entry) for entry in entries}
+                temp._taken_cache[prefix] = taken
+            candidate = self._place(
+                part,
+                target_name,
+                taken,
+                prefix=prefix,
+                write_through=(i == last_pos),
+                sync_dir=False,
+            )
+            taken.add(dedupe_key(candidate.rsplit("/", 1)[-1]))
+            path = self._root / candidate
+            paths.append(path)
+            completed_parts.append(part)
+            _storage._after_replace(path)
+    except BaseException:
+        if completed_parts:
+            with contextlib.suppress(OSError, StorageError, ValueError):
+                self._sync_root()
+                _commit_verified(self, temp, completed_parts[-1], checkpoint_interval=batch_checkpoint)
+            for done_part in completed_parts:
+                self._drop_state(done_part)
+        raise
 
     # Bước 3: 1 lần đồng bộ thư mục (POSIX) + 1 lần ghi bền trạng thái `verified` cho cả lô.
-    # Với lượt lớn (> 64 tệp), dùng `verified.log` 4 byte giữa các mốc checkpoint 64 tệp để tránh
-    # viết lại toàn bộ `transfer.json` O(N²) sau mỗi lô 16 tệp.
     self._sync_root()
-    last_part = items[-1][0]
-    old = temp._record
-    verified = last_part.file_index + 1
-    total = len(old.offer.files)
-    done = verified == total
-    new = TransferRecord(
-        receiver=old.receiver,
-        sender=old.sender,
-        offer=old.offer,
-        verified=verified,
-        done_at=_storage._utc_now() if done else None,
-    )
-    batch_checkpoint = VERIFIED_CHECKPOINT_INTERVAL * 4
-    use_append_log = not done and total > batch_checkpoint and (verified % batch_checkpoint) != 0
-    if use_append_log:
-        temp._check_dir()
-        if temp._verified_fd is None:
-            temp._verified_fd = temp._ref().open(
-                VERIFIED_LOG_NAME, _VERIFIED_LOG_FLAGS, mode=_STATE_FILE_MODE
-            )
-        _write_all(temp._verified_fd, struct.pack(">I", verified))
-        _storage._full_fsync(temp._verified_fd)
-        temp._record = new
-    else:
-        temp._record_identity = _write_atomic_in(temp, TRANSFER_RECORD_NAME, [encode_transfer_record(new)])
-        temp._record = new
-        if temp._verified_fd is not None:
-            temp._close_verified_log()
-            with contextlib.suppress(OSError):
-                temp._ref().unlink(VERIFIED_LOG_NAME)
+    _commit_verified(self, temp, completed_parts[-1], checkpoint_interval=batch_checkpoint)
     _storage._after_record(paths[-1])
     for part, _name, _mtime_ms, _rel_path in items:
         self._drop_state(part)
@@ -442,7 +449,7 @@ def _place(
             if not refreshed:
                 refreshed = True
                 try:
-                    cur = os.listdir(self._root / prefix.rstrip("/")) if prefix else self._list_root()
+                    cur = _list_dir_in_root(self, prefix.rstrip("/")) if prefix else self._list_root()
                     taken.update(dedupe_key(e) for e in cur)
                 except OSError:
                     pass
@@ -456,7 +463,7 @@ def _place(
             if not refreshed:
                 refreshed = True
                 try:
-                    cur = os.listdir(self._root / prefix.rstrip("/")) if prefix else self._list_root()
+                    cur = _list_dir_in_root(self, prefix.rstrip("/")) if prefix else self._list_root()
                     taken.update(dedupe_key(e) for e in cur)
                 except OSError:
                     pass
@@ -636,11 +643,22 @@ def _discard_reserve(
                 )
                 return
         if sys.platform == "win32":
+            entry_dir = os.path.dirname(candidate)
+            if entry_dir:
+                _assert_safe_rel_dir_win(self, entry_dir, create=False)
             path = os.path.join(self._root_str, candidate)
             _retry_on_permission(lambda: os.unlink(path))
         else:
-            root_fd = self._root_fd_or_raise()
-            _retry_on_permission(lambda: os.unlink(candidate, dir_fd=root_fd))
+            if "/" in candidate:
+                entry_dir, base = candidate.rsplit("/", 1)
+                pfd = _open_rel_dir_fd(self, entry_dir, create=False)
+                try:
+                    _retry_on_permission(lambda: os.unlink(base, dir_fd=pfd))
+                finally:
+                    os.close(pfd)
+            else:
+                root_fd = self._root_fd_or_raise()
+                _retry_on_permission(lambda: os.unlink(candidate, dir_fd=root_fd))
     except FileNotFoundError:
         pass
     except (OSError, ValueError) as e:
@@ -675,30 +693,53 @@ def _replace(self: ReceiveDir, part: PartFile, candidate: str, *, write_through:
     import teleport.app.storage as _storage
 
     if sys.platform == "win32":
+        entry_dir = os.path.dirname(candidate)
+        if entry_dir:
+            _assert_safe_rel_dir_win(self, entry_dir, create=False)
         src = str(part._path)
         dst = os.path.join(self._root_str, candidate)
+        try:
+            if _is_link(os.lstat(dst)):
+                raise UnsafeReceiveDirError("file đích là liên kết")
+        except FileNotFoundError:
+            pass
         flags = MOVEFILE_REPLACE_EXISTING | (MOVEFILE_WRITE_THROUGH if write_through else 0)
         _retry_on_permission(lambda: _storage._move_file_ex(src, dst, flags))
         return
     temp_fd = part._temp._fd_or_raise()
+    if "/" in candidate:
+        entry_dir, base = candidate.rsplit("/", 1)
+        pfd = _open_rel_dir_fd(self, entry_dir, create=False)
+        try:
+            _retry_on_permission(lambda: os.replace(part._name, base, src_dir_fd=temp_fd, dst_dir_fd=pfd))
+        finally:
+            os.close(pfd)
+        return
     root_fd = self._root_fd_or_raise()
     _retry_on_permission(lambda: os.replace(part._name, candidate, src_dir_fd=temp_fd, dst_dir_fd=root_fd))
 
 
-def _record_verified(self: ReceiveDir, part: PartFile) -> None:
-    """Bước 7: ghi nhận `verified = file_index + 1` (`done_at` khi là file cuối).
+def _commit_verified(
+    self: ReceiveDir,
+    temp: TransferTemp,
+    last_part: PartFile,
+    *,
+    checkpoint_interval: int,
+) -> None:
+    """Ghi bền tiến độ `verified` vào `verified.log` hoặc checkpoint về `transfer.json`.
 
-    Với lượt lớn (> `VERIFIED_CHECKPOINT_INTERVAL` file), các bước lẻ nối 4 byte vào
-    `verified.log` + `fsync` thay vì viết lại toàn bộ `transfer.json` O(N²); cứ mỗi
-    `VERIFIED_CHECKPOINT_INTERVAL` file và ở file cuối thì ghi lại `transfer.json` nguyên tử
-    và dọn `verified.log`.
+    Luôn checkpoint khi vượt qua mốc bội `checkpoint_interval`, khi `verified.log` sắp chạm trần
+    `MAX_VERIFIED_LOG_BYTES`, hoặc khi tệp cuối cùng (toàn lượt hoặc của `selected_indices`) hoàn tất.
     """
     import teleport.app.storage as _storage
 
-    temp = part._temp
     old = temp._record
-    verified = part.file_index + 1
     total = len(old.offer.files)
+    selected = old.selected_indices
+    if selected is not None and last_part.file_index >= selected[-1]:
+        verified = total
+    else:
+        verified = last_part.file_index + 1
     done = verified == total
     new = TransferRecord(
         receiver=old.receiver,
@@ -706,9 +747,15 @@ def _record_verified(self: ReceiveDir, part: PartFile) -> None:
         offer=old.offer,
         verified=verified,
         done_at=_storage._utc_now() if done else None,
+        subfolder=old.subfolder,
+        selected_indices=selected,
     )
+    crossed_checkpoint = (verified // checkpoint_interval) != (old.verified // checkpoint_interval)
     use_append_log = (
-        not done and total > VERIFIED_CHECKPOINT_INTERVAL and (verified % VERIFIED_CHECKPOINT_INTERVAL) != 0
+        not done
+        and total > checkpoint_interval
+        and not crossed_checkpoint
+        and (temp._verified_log_bytes + 4) <= MAX_VERIFIED_LOG_BYTES
     )
     if use_append_log:
         temp._check_dir()
@@ -716,16 +763,28 @@ def _record_verified(self: ReceiveDir, part: PartFile) -> None:
             temp._verified_fd = temp._ref().open(
                 VERIFIED_LOG_NAME, _VERIFIED_LOG_FLAGS, mode=_STATE_FILE_MODE
             )
-        _write_all(temp._verified_fd, struct.pack(">I", verified))
-        _storage._full_fsync(temp._verified_fd)
-        temp._record = new
-        return
+            try:
+                temp._verified_log_bytes = os.fstat(temp._verified_fd).st_size
+            except OSError:
+                temp._verified_log_bytes = 0
+        if (temp._verified_log_bytes + 4) <= MAX_VERIFIED_LOG_BYTES:
+            _write_all(temp._verified_fd, struct.pack(">I", verified))
+            _storage._full_fsync(temp._verified_fd)
+            temp._verified_log_bytes += 4
+            temp._record = new
+            return
     temp._record_identity = _write_atomic_in(temp, TRANSFER_RECORD_NAME, [encode_transfer_record(new)])
     temp._record = new
+    temp._verified_log_bytes = 0
     if temp._verified_fd is not None:
         temp._close_verified_log()
         with contextlib.suppress(OSError):
             temp._ref().unlink(VERIFIED_LOG_NAME)
+
+
+def _record_verified(self: ReceiveDir, part: PartFile) -> None:
+    """Bước 7: ghi nhận `verified = file_index + 1` (`done_at` khi là file cuối)."""
+    _commit_verified(self, part._temp, part, checkpoint_interval=VERIFIED_CHECKPOINT_INTERVAL)
 
 
 def _drop_state(self: ReceiveDir, part: PartFile) -> None:
@@ -760,20 +819,123 @@ def _sync_root(self: ReceiveDir) -> None:
     _storage._fsync_dir(self._root_fd_or_raise())
 
 
-def _open_in_root(self: ReceiveDir, entry: str, flags: int) -> int:
-    entry_dir = os.path.dirname(entry)
-    if entry_dir:
-        full_parent = os.path.join(self._root_str, entry_dir)
-        if not os.path.exists(full_parent):
-            os.makedirs(full_parent, exist_ok=True)
+def _split_rel_segments(rel_dir: str) -> list[str]:
+    segs = [s for s in rel_dir.replace("\\", "/").split("/") if s]
+    for seg in segs:
+        if seg in (".", "..") or "\x00" in seg:
+            raise UnsafeReceiveDirError(f"đường dẫn con không hợp lệ: {rel_dir!r}")
+    return segs
+
+
+def _assert_safe_rel_dir_win(self: ReceiveDir, rel_dir: str, *, create: bool = False) -> Path:
+    """Windows: duyệt từng cấp thư mục con, chặn symlink/junction và xác minh `realpath` nằm trong gốc."""
+    segs = _split_rel_segments(rel_dir)
+    root_real = os.path.normcase(os.path.realpath(self._root_str))
+    cur = self._root_str
+    for seg in segs:
+        cur = os.path.join(cur, seg)
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            if not create:
+                raise
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(cur)
+            st = os.lstat(cur)
+        if _is_link(st) or not stat.S_ISDIR(st.st_mode):
+            raise UnsafeReceiveDirError("thư mục con trong thư mục nhận là liên kết hoặc không phải thư mục")
+    cur_real = os.path.normcase(os.path.realpath(cur))
+    if cur_real != root_real and not cur_real.startswith(root_real + os.sep):
+        raise UnsafeReceiveDirError("thư mục con thoát ra ngoài thư mục nhận")
+    return Path(cur)
+
+
+def _open_rel_dir_fd(self: ReceiveDir, rel_dir: str, *, create: bool = False) -> int:
+    """POSIX: mở từng thành phần thư mục con từ `root_fd` bằng `O_NOFOLLOW | O_DIRECTORY`."""
+    segs = _split_rel_segments(rel_dir)
+    cur_fd = os.open(".", _DIR_FLAGS, dir_fd=self._root_fd_or_raise())
+    for seg in segs:
+        try:
+            nxt = os.open(seg, _DIR_NOFOLLOW_FLAGS, dir_fd=cur_fd)
+        except FileNotFoundError:
+            if not create:
+                os.close(cur_fd)
+                raise
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(seg, dir_fd=cur_fd)
+            try:
+                nxt = os.open(seg, _DIR_NOFOLLOW_FLAGS, dir_fd=cur_fd)
+            except OSError as e:
+                os.close(cur_fd)
+                _raise_if_unsafe_open(e)
+                raise
+        except OSError as e:
+            os.close(cur_fd)
+            _raise_if_unsafe_open(e)
+            raise
+        os.close(cur_fd)
+        cur_fd = nxt
+    return cur_fd
+
+
+def _ensure_safe_dir(self: ReceiveDir, rel_dir: str) -> Path:
+    """Tạo (nếu chưa có) và xác minh mọi cấp thư mục con trong `ReceiveDir` không qua symlink/junction."""
     if sys.platform == "win32":
-        return os.open(os.path.join(self._root_str, entry), flags, _FILE_MODE)
+        return _assert_safe_rel_dir_win(self, rel_dir, create=True)
+    fd = _open_rel_dir_fd(self, rel_dir, create=True)
+    os.close(fd)
+    return self._root / rel_dir
+
+
+def _list_dir_in_root(self: ReceiveDir, rel_dir: str) -> list[str]:
+    """Liệt kê tên mục của thư mục con `rel_dir` mà không đi theo symlink/junction."""
+    if sys.platform == "win32":
+        safe = _assert_safe_rel_dir_win(self, rel_dir, create=False)
+        return os.listdir(safe)
+    fd = _open_rel_dir_fd(self, rel_dir, create=False)
+    try:
+        return os.listdir(fd)
+    finally:
+        os.close(fd)
+
+
+def _open_in_root(self: ReceiveDir, entry: str, flags: int) -> int:
+    create_parents = bool(flags & os.O_CREAT)
+    if sys.platform == "win32":
+        entry_dir = os.path.dirname(entry)
+        if entry_dir:
+            _assert_safe_rel_dir_win(self, entry_dir, create=create_parents)
+        full = os.path.join(self._root_str, entry)
+        if not (flags & os.O_EXCL):
+            try:
+                if _is_link(os.lstat(full)):
+                    raise UnsafeReceiveDirError("tệp đích trong thư mục nhận là liên kết")
+            except FileNotFoundError:
+                pass
+        return os.open(full, flags, _FILE_MODE)
+    if "/" in entry:
+        entry_dir, base = entry.rsplit("/", 1)
+        pfd = _open_rel_dir_fd(self, entry_dir, create=create_parents)
+        try:
+            return os.open(base, flags, _FILE_MODE, dir_fd=pfd)
+        finally:
+            os.close(pfd)
     return os.open(entry, flags, _FILE_MODE, dir_fd=self._root_fd_or_raise())
 
 
 def _lstat_in_root(self: ReceiveDir, entry: str) -> os.stat_result:
     if sys.platform == "win32":
+        entry_dir = os.path.dirname(entry)
+        if entry_dir:
+            _assert_safe_rel_dir_win(self, entry_dir, create=False)
         return os.lstat(os.path.join(self._root_str, entry))
+    if "/" in entry:
+        entry_dir, base = entry.rsplit("/", 1)
+        pfd = _open_rel_dir_fd(self, entry_dir, create=False)
+        try:
+            return os.lstat(base, dir_fd=pfd)
+        finally:
+            os.close(pfd)
     return os.lstat(entry, dir_fd=self._root_fd_or_raise())
 
 

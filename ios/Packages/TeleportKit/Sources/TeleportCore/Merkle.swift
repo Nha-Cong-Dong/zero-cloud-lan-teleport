@@ -9,6 +9,7 @@ public enum MerkleError: Error, Equatable, Sendable {
 public struct MerkleStream: Sendable {
     public static let leafSize = 32
     public static let emptyRoot = TeleportCrypto.sha256(Data())
+    public static let emptyRootHex = TeleportCrypto.hexEncode(emptyRoot)
 
     private var stack: [(level: Int, hash: Data)] = []
     public private(set) var count: Int = 0

@@ -231,7 +231,7 @@
       (hs.files || []).forEach((f) => {
         const dlUrl = '/api/download/' + encodeURIComponent(f.id) + '?token=' + encodeURIComponent(tok());
         const inlineUrl = dlUrl + '&inline=1';
-        if (!f.is_dir && (f.is_image || f.is_video || isVideoName(f.name))) {
+        if (!f.is_dir && !hs.oneShot && (f.is_image || f.is_video || isVideoName(f.name))) {
           mediaItems.push({ name: f.name, url: inlineUrl, dlUrl, isVideo: !!(f.is_video || isVideoName(f.name)) });
         } else {
           fileItems.push({
@@ -239,7 +239,7 @@
             size: f.size || 0,
             isDir: !!f.is_dir,
             dlUrl,
-            canPreview: !!(f.can_preview || f.is_pdf),
+            canPreview: !!(f.is_doc_preview || f.is_pdf),
             isPdf: !!f.is_pdf,
             id: f.id,
           });

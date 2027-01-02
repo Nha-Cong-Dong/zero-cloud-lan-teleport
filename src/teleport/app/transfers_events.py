@@ -8,6 +8,7 @@ import functools
 import logging
 import shutil
 from collections import deque
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from teleport.app.diskio import DiskJob
@@ -210,8 +211,9 @@ def _report(self: TransferManager, event: TransferEvent) -> None:
             sent = self._payload_sent.pop(pair, 0)
             if result is not TransferResult.SUSPENDED and pair in self._outbox_records:
                 del self._outbox_records[pair]
+                self._outbox_pending_roots.pop(pair, None)
                 self._outbox_dirty = True
-                self._schedule_outbox_save()
+                self._schedule_outbox_save(immediate=True)
             group_id = self._origin_transfer_to_group.pop(pair, None)
             if group_id is not None:
                 reason = _swarm_origin_end_reason(result)
@@ -323,6 +325,21 @@ def _record_history(self: TransferManager, info: TransferInfo, result: TransferR
     self._history.record(entry)
 
 
+async def _cleanup_temp_bundle(self: TransferManager, device_id: str, bundle_dir: Path) -> None:
+    """Đợi kênh dữ liệu liên quan `device_id` hoàn tất (`settled`) rồi xóa `zip_bundle` trên executor."""
+    waiters = [slot.done.wait() for slot in list(self._data.values()) if slot.device_id == device_id]
+    if waiters:
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(5.0):
+                await asyncio.gather(*waiters, return_exceptions=True)
+    try:
+        job = self._executor.submit(functools.partial(shutil.rmtree, bundle_dir, ignore_errors=True))
+    except RuntimeError:
+        shutil.rmtree(bundle_dir, ignore_errors=True)
+        return
+    await job.settled()
+
+
 def _forget_transfer(self: TransferManager, key: TransferKey) -> None:
     """Lượt đã kết thúc: gỡ hàng đĩa, file nguồn, đường dẫn file cuối, dấu hủy ghép đôi."""
     pair = (key.device_id, key.transfer_id)
@@ -335,7 +352,11 @@ def _forget_transfer(self: TransferManager, key: TransferKey) -> None:
         self._sources.pop(pair, None)
         bundle_dir = self._temp_bundles.pop(pair, None)
         if bundle_dir is not None and bundle_dir not in self._temp_bundles.values():
-            self._executor.submit(functools.partial(shutil.rmtree, bundle_dir, ignore_errors=True))
+            self._spawn(
+                _cleanup_temp_bundle(self, key.device_id, bundle_dir),
+                "transfer-bundle-cleanup",
+                disk=True,
+            )
         return
     lane = self._lanes.get(pair)
     if lane is not None:

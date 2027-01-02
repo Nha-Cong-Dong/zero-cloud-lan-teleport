@@ -335,7 +335,8 @@ async def _pair_by_address(
     if code is not None:
         return code
     try:
-        output.text(f"Đang kết nối tới {ip}:{port}…")
+        endpoint_str = f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
+        output.text(f"Đang kết nối tới {endpoint_str}…")
         result = await _pair_with(node, lines, prompter, [ip], port, state=state)
         _emit_result(output, result)
         _warn_same_name_peers(output, node, result)

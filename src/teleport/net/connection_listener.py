@@ -7,6 +7,7 @@ import ipaddress
 import logging
 import socket
 import ssl
+import sys
 from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING, Self, cast
 
@@ -222,6 +223,8 @@ class Listener:
         if host == "0.0.0.0" and socket.has_ipv6:
             v6_sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
             try:
+                if sys.platform != "win32":
+                    v6_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 v6_sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
                 v6_sock.bind(("::", actual_port))
                 v6_server = await asyncio.start_server(
@@ -393,16 +396,23 @@ class Listener:
 
         peername = writer.get_extra_info("peername")
         ip, port = (peername[0], peername[1]) if isinstance(peername, tuple) else ("", 0)
+        scope_id = peername[3] if isinstance(peername, tuple) and len(peername) >= 4 else 0
+        peer_addr = ip
         if isinstance(ip, str) and ":" in ip:
+            base_ip = ip.split("%", 1)[0]
             try:
-                parsed_peer = ipaddress.IPv6Address(ip.split("%", 1)[0])
+                parsed_peer = ipaddress.IPv6Address(base_ip)
                 if parsed_peer.ipv4_mapped is not None:
                     ip = str(parsed_peer.ipv4_mapped)
+                    peer_addr = ip
+                elif parsed_peer.is_link_local and scope_id and "%" not in ip:
+                    # Giữ `%scope_id` cho link-local trên Linux/macOS để mở kết nối dữ liệu ngược lại.
+                    peer_addr = f"{base_ip}%{scope_id}"
             except ValueError:
                 pass
         task = asyncio.current_task()
         assert task is not None
-        task.set_name(f"{_conn._TASK_NAME} {format_host_port(ip, port)}")
+        task.set_name(f"{_conn._TASK_NAME} {format_host_port(peer_addr, port)}")
         if self._closed:
             _abort(writer)
             return
@@ -421,13 +431,19 @@ class Listener:
         ticket = decision
         try:
             self._tasks[task] = writer
-            await self._serve(reader, writer, ticket, port)
+            await self._serve(reader, writer, ticket, port, peer_address=peer_addr)
         finally:
             self._tasks.pop(task, None)
             self._gate.finish(ticket, _now())
 
     async def _serve(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, ticket: Ticket, port: int
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        ticket: Ticket,
+        port: int,
+        *,
+        peer_address: str | None = None,
     ) -> None:
         """Mở đầu kết nối rồi giao cho `on_connection`; luôn đóng kết nối khi xong.
 
@@ -466,7 +482,7 @@ class Listener:
                 _tune_data_transport(writer)
             conn = _conn.Connection(
                 kind=kind,
-                peer=PeerInfo(address=ip, port=port, hello=hello, cert=cert),
+                peer=PeerInfo(address=peer_address or ip, port=port, hello=hello, cert=cert),
                 is_server=True,
                 opening=opening,
                 opened_at=loop.time(),

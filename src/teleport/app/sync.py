@@ -36,6 +36,17 @@ log = logging.getLogger("teleport.app.sync")
 _HASH_CHUNK = 256 * 1024
 
 
+def _is_link_or_junction(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junc = getattr(os.path, "isjunction", None)
+    if is_junc is not None:
+        with contextlib.suppress(OSError):
+            if is_junc(path):
+                return True
+    return False
+
+
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fh:
@@ -69,6 +80,8 @@ def scan_sync_dir(
         kept_dirs: list[str] = []
         for dname in dirnames:
             dpath = Path(dirpath) / dname
+            if _is_link_or_junction(dpath):
+                continue
             try:
                 rel_d = dpath.relative_to(resolved_root).as_posix()
             except ValueError:
@@ -83,7 +96,7 @@ def scan_sync_dir(
                 return entries
             fpath = Path(dirpath) / fname
             try:
-                if fpath.is_symlink():
+                if _is_link_or_junction(fpath):
                     continue
                 resolved_file = fpath.resolve()
                 if not resolved_file.is_relative_to(resolved_root) or not resolved_file.is_file():
@@ -200,14 +213,38 @@ def plan_sync_round(
     return SyncPlanResult(rule=rule, local_manifest=local, actions=tuple(actions))
 
 
+def _unique_conflict_dest(resolved_root: Path, conflict_rel_path: str) -> Path | None:
+    """Chọn đường dẫn bản sao xung đột không trùng tên và không đi qua symlink/junction."""
+    norm = normalize_sync_rel_path(conflict_rel_path)
+    base_dest = resolved_root / Path(*norm.split("/"))
+    cur = resolved_root
+    for part in norm.split("/")[:-1]:
+        cur = cur / part
+        if cur.exists() and _is_link_or_junction(cur):
+            return None
+    if not base_dest.exists() and not _is_link_or_junction(base_dest):
+        resolved = base_dest.resolve()
+        return resolved if resolved.is_relative_to(resolved_root) else None
+    stem = base_dest.stem
+    suffix = base_dest.suffix
+    parent = base_dest.parent
+    for n in range(1, 10_000):
+        cand = parent / f"{stem} ({n}){suffix}"
+        if not cand.exists() and not _is_link_or_junction(cand):
+            resolved = cand.resolve()
+            return resolved if resolved.is_relative_to(resolved_root) else None
+    return None
+
+
 def apply_local_sync_actions(
     local_dir: Path,
     actions: Sequence[SyncAction],
 ) -> tuple[list[Path], list[Path]]:
     """Áp dụng phần thao tác cục bộ an toàn trước khi kéo tệp mới từ máy kia.
 
-    - Với `CONFLICT`: sao chép (bảo toàn) tệp cục bộ sang `conflict_rel_path` trước khi nhận bản từ peer.
-    - Với `DELETE_LOCAL`: xóa tệp cục bộ an toàn (đảm bảo nằm trong `local_dir`).
+    - Với `CONFLICT`: sao chép (bảo toàn) tệp cục bộ sang `conflict_rel_path` (có chống trùng tên)
+      trước khi nhận bản từ peer.
+    - Với `DELETE_LOCAL`: xóa tệp cục bộ an toàn (chặn symlink/junction, đảm bảo nằm trong `local_dir`).
     Trả về `(saved_conflicts, deleted_files)`.
     """
     resolved_root = local_dir.resolve()
@@ -215,13 +252,29 @@ def apply_local_sync_actions(
     deleted_files: list[Path] = []
 
     for act in actions:
-        target = (resolved_root / act.rel_path).resolve()
+        try:
+            norm = normalize_sync_rel_path(act.rel_path)
+        except ValueError:
+            continue
+        raw_target = resolved_root / Path(*norm.split("/"))
+        if _is_link_or_junction(raw_target):
+            continue
+        cur = resolved_root
+        unsafe_parent = False
+        for seg in norm.split("/")[:-1]:
+            cur = cur / seg
+            if cur.exists() and _is_link_or_junction(cur):
+                unsafe_parent = True
+                break
+        if unsafe_parent:
+            continue
+        target = raw_target.resolve()
         if not target.is_relative_to(resolved_root):
             continue
         if act.kind is SyncActionKind.CONFLICT and act.conflict_rel_path is not None:
             if target.is_file():
-                conflict_dest = (resolved_root / act.conflict_rel_path).resolve()
-                if conflict_dest.is_relative_to(resolved_root):
+                conflict_dest = _unique_conflict_dest(resolved_root, act.conflict_rel_path)
+                if conflict_dest is not None:
                     conflict_dest.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(target, conflict_dest)
                     saved_conflicts.append(conflict_dest)

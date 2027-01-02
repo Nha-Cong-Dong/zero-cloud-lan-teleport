@@ -1117,6 +1117,7 @@ function connectEvents() {
       if (Array.isArray(payload.uploads)) serverUploads = payload.uploads;
     } catch (_) {}
   };
+  es.addEventListener('ping', touchSse);
   es.addEventListener('init', (ev) => { onInit(ev); try { if (window.ZclHub) window.ZclHub.onEvent('init', JSON.parse(ev.data)); } catch (_) {} });
   es.addEventListener('files_updated', (ev) => { touchSse(); try { const p = JSON.parse(ev.data); if (p.files) syncFilesAndUnread(p.files); } catch (_) {} });
   es.addEventListener('text_message', (ev) => { touchSse(); try { const p = JSON.parse(ev.data); if (p.item && !lastTexts.some((x) => x.id === p.item.id)) syncTextsAndUnread([...lastTexts, p.item]); } catch (_) {} });

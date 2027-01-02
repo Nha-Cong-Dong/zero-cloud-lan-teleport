@@ -45,10 +45,29 @@ class WatchPortalEvent:
     error: str | None = None
 
 
-def scan_watch_dir(source_dir: Path, recursive: bool) -> dict[str, tuple[int, int]]:
-    """Quét thư mục `source_dir` trả ánh xạ `rel_path -> (size, mtime_ns)` (không theo symlink)."""
+def _is_link_or_junction(path: Path | os.DirEntry[str]) -> bool:
     try:
-        if source_dir.is_symlink() or not source_dir.is_dir():
+        if path.is_symlink():
+            return True
+    except OSError:
+        return True
+    is_junc = getattr(path, "is_junction", None)
+    if callable(is_junc):
+        with contextlib.suppress(OSError):
+            if is_junc():
+                return True
+    path_junc = getattr(os.path, "isjunction", None)
+    if path_junc is not None:
+        with contextlib.suppress(OSError):
+            if path_junc(path):
+                return True
+    return False
+
+
+def scan_watch_dir(source_dir: Path, recursive: bool) -> dict[str, tuple[int, int]]:
+    """Quét thư mục `source_dir` trả ánh xạ `rel_path -> (size, mtime_ns)` (không theo symlink/junction)."""
+    try:
+        if _is_link_or_junction(source_dir) or not source_dir.is_dir():
             return {}
     except OSError:
         return {}
@@ -60,7 +79,7 @@ def scan_watch_dir(source_dir: Path, recursive: bool) -> dict[str, tuple[int, in
                     if is_ignored_watch_name(item.name):
                         continue
                     try:
-                        if item.is_symlink():
+                        if _is_link_or_junction(item):
                             continue
                         st = item.stat(follow_symlinks=False)
                     except OSError:
@@ -72,14 +91,16 @@ def scan_watch_dir(source_dir: Path, recursive: bool) -> dict[str, tuple[int, in
         return entries
 
     for root, dirs, files in os.walk(source_dir, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if not is_ignored_watch_name(d) and not Path(root, d).is_symlink())
+        dirs[:] = sorted(
+            d for d in dirs if not is_ignored_watch_name(d) and not _is_link_or_junction(Path(root, d))
+        )
         files.sort()
         for fname in files:
             if is_ignored_watch_name(fname):
                 continue
             fpath = Path(root, fname)
             try:
-                if fpath.is_symlink():
+                if _is_link_or_junction(fpath):
                     continue
                 st = os.lstat(fpath)
             except OSError:
@@ -115,6 +136,7 @@ class WatchPortalService:
         self._stability = stability
         self._last_save_job: DiskJob[None] | None = None
         self._state_path = Path(state_path) if state_path is not None else None
+        self._state_loaded = False
         self._last_saved_state: bytes = b""
         self._rules: tuple[WatchPortalRule, ...] = ()
         self._tracker = WatchTracker()
@@ -161,7 +183,12 @@ class WatchPortalService:
         """Cập nhật danh sách quy tắc; bật/tắt tác vụ quét tương ứng."""
         self._rules = tuple(rules)
         self._tracker.set_rules(self._rules)
-        if self._state_path is not None and any(r.enabled and r.persist_state for r in self._rules):
+        if (
+            not self._state_loaded
+            and self._state_path is not None
+            and any(r.enabled and r.persist_state for r in self._rules)
+        ):
+            self._state_loaded = True
             self._load_persisted_state()
         valid_keys = {(r.id, r.device_id) for r in self._rules if r.enabled}
         for key in [k for k in self._pending if k not in valid_keys]:

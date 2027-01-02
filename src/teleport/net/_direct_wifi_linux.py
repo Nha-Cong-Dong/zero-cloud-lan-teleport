@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import secrets
 import shutil
 
 from teleport.core.direct_link import DEFAULT_DIRECT_PORT, DirectEndpoint
@@ -44,11 +45,22 @@ async def _run_nmcli(*args: str, timeout: float = 20.0) -> tuple[int, str, str]:
     )
 
 
-def _detect_local_wifi_ipv4() -> str | None:
+def _detect_local_wifi_ipv4(
+    *,
+    previous_ips: set[str] | None = None,
+    allow_wifi_fallback: bool = False,
+) -> str | None:
     transports = local_ipv4_transports()
-    for kind in (TransportKind.P2P_WIFI, TransportKind.WIFI):
+    for ip, ip_kind in transports:
+        if ip_kind is TransportKind.P2P_WIFI:
+            return ip
+    if previous_ips is not None:
         for ip, ip_kind in transports:
-            if ip_kind is kind:
+            if ip_kind is TransportKind.WIFI and ip not in previous_ips:
+                return ip
+    if allow_wifi_fallback:
+        for ip, ip_kind in transports:
+            if ip_kind is TransportKind.WIFI:
                 return ip
     return None
 
@@ -87,8 +99,9 @@ class LinuxDirectWifiBackend:
         cert_fingerprint_prefix: str = "",
     ) -> DirectEndpoint:
         await self.stop_host()
+        before_ips = {ip for ip, _ in local_ipv4_transports()}
         ssid, passphrase = generate_direct_credentials()
-        con_name = f"teleport-direct-{ssid[-6:]}"
+        con_name = f"zcl-direct-{secrets.token_hex(6)}"
         rc, _, _ = await _run_nmcli(
             "device",
             "wifi",
@@ -104,24 +117,30 @@ class LinuxDirectWifiBackend:
             raise DirectWifiError("Không thể tạo điểm phát Wi-Fi tạm bằng NetworkManager")
         self._host_con_name = con_name
 
-        ipv4: str | None = None
-        for _ in range(15):
-            ipv4 = _detect_local_wifi_ipv4()
-            if ipv4 is not None:
-                break
-            await asyncio.sleep(0.2)
-        if ipv4 is None:
-            await self.stop_host()
-            raise DirectWifiError("Không lấy được địa chỉ IPv4 cho điểm phát Wi-Fi tạm")
+        try:
+            ipv4: str | None = None
+            for attempt in range(15):
+                ipv4 = _detect_local_wifi_ipv4(
+                    previous_ips=before_ips,
+                    allow_wifi_fallback=(attempt >= 12),
+                )
+                if ipv4 is not None:
+                    break
+                await asyncio.sleep(0.2)
+            if ipv4 is None:
+                raise DirectWifiError("Không lấy được địa chỉ IPv4 cho điểm phát Wi-Fi tạm")
 
-        return DirectEndpoint(
-            ssid=ssid,
-            passphrase=passphrase,
-            ipv4=ipv4,
-            port=port,
-            device_id_prefix=device_id_prefix,
-            cert_fingerprint_prefix=cert_fingerprint_prefix,
-        )
+            return DirectEndpoint(
+                ssid=ssid,
+                passphrase=passphrase,
+                ipv4=ipv4,
+                port=port,
+                device_id_prefix=device_id_prefix,
+                cert_fingerprint_prefix=cert_fingerprint_prefix,
+            )
+        except BaseException:
+            await self.stop_host()
+            raise
 
     async def stop_host(self) -> None:
         con_name = self._host_con_name
@@ -133,22 +152,40 @@ class LinuxDirectWifiBackend:
                 await _run_nmcli("connection", "delete", con_name)
 
     async def connect_client(self, endpoint: DirectEndpoint) -> bool:
+        if endpoint.ssid.startswith("-"):
+            raise DirectWifiError("SSID bắt đầu bằng dấu '-' không được phép với nmcli")
         self._previous_uuid = await self._active_wifi_uuid()
-        con_name = f"teleport-client-{endpoint.ssid[:12]}"
+        con_name = f"zcl-client-{secrets.token_hex(6)}"
+        # Tạo kết nối rõ ràng bằng key-value + `con-name` ngẫu nhiên để chặn argument injection
+        # và tự dọn sạch nếu kết nối thất bại giữa chừng.
         rc, _, _ = await _run_nmcli(
-            "device",
+            "connection",
+            "add",
+            "type",
             "wifi",
-            "connect",
-            endpoint.ssid,
-            "password",
-            endpoint.passphrase,
-            "name",
+            "con-name",
             con_name,
+            "ssid",
+            endpoint.ssid,
+            "wifi-sec.key-mgmt",
+            "wpa-psk",
+            "wifi-sec.psk",
+            endpoint.passphrase,
         )
         if rc != 0:
             return False
-        self._client_con_name = con_name
-        return True
+        try:
+            rc_up, _, _ = await _run_nmcli("connection", "up", con_name)
+            if rc_up != 0:
+                with contextlib.suppress(Exception):
+                    await _run_nmcli("connection", "delete", con_name)
+                return False
+            self._client_con_name = con_name
+            return True
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await _run_nmcli("connection", "delete", con_name)
+            raise
 
     async def disconnect_client(self) -> None:
         con_name = self._client_con_name

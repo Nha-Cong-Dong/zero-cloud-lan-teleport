@@ -61,6 +61,7 @@ class WebGuestServer(
     internal val sessionId: String = WebGuestServerConfig.generateSessionId()
     private val closed = AtomicBoolean(false)
     private val consumed = AtomicBoolean(false)
+    private val oneShotClaimed = AtomicBoolean(false)
     internal val activeTransfers = AtomicInteger(0)
     private val textSeq = AtomicInteger(0)
     private val texts = CopyOnWriteArrayList<WebGuestTextItem>()
@@ -307,8 +308,21 @@ class WebGuestServer(
         warningSent = false
     }
 
+    internal fun tryClaimOneShot(): Boolean {
+        if (!config.oneShot) return true
+        if (consumed.get()) return false
+        return oneShotClaimed.compareAndSet(false, true)
+    }
+
+    internal fun releaseOneShotClaim() {
+        if (config.oneShot && !consumed.get()) {
+            oneShotClaimed.set(false)
+        }
+    }
+
     internal fun consumeOneShotIfNeeded() {
         if (config.oneShot && consumed.compareAndSet(false, true)) {
+            oneShotClaimed.set(true)
             scope.launch {
                 delay(WebGuestDefaults.ONE_SHOT_CLOSE_DELAY_MS)
                 config.onSessionExpired?.invoke("one_shot")
@@ -324,14 +338,18 @@ class WebGuestServer(
         }
     }
 
-    private fun acceptNextSocket(server: ServerSocket): Socket? =
-        try {
-            server.accept()
-        } catch (_: SocketException) {
-            null
-        } catch (_: Exception) {
-            if (closed.get()) null else acceptNextSocket(server)
+    private fun acceptNextSocket(server: ServerSocket): Socket? {
+        while (!closed.get()) {
+            try {
+                return server.accept()
+            } catch (_: SocketException) {
+                return null
+            } catch (_: Exception) {
+                if (closed.get()) return null
+            }
         }
+        return null
+    }
 
     private fun dispatchAcceptedSocket(socket: Socket) {
         if (!clientSlots.tryAcquire()) {
@@ -412,8 +430,8 @@ class WebGuestServer(
         val req = readNextRequest(input, output) ?: return false
         touchActivity()
         val keepAlive = shouldKeepAlive(req, reqIdx)
-        val keepOpenForSse = dispatchRequest(socket, clientIp, req, input, output, keepAlive)
-        return keepAlive && !keepOpenForSse && !consumed.get() && !closed.get()
+        val canContinue = dispatchRequest(socket, clientIp, req, input, output, keepAlive)
+        return keepAlive && canContinue && !consumed.get() && !closed.get()
     }
 
     private fun readNextRequest(
@@ -451,6 +469,10 @@ class WebGuestServer(
         reqIdx: Int,
     ): Boolean {
         if (config.oneShot || reqIdx + 1 >= WebGuestDefaults.KEEP_ALIVE_MAX_REQUESTS) return false
+        if (req.method != "GET" && req.method != "OPTIONS") return false
+        if (req.headers.containsKey("transfer-encoding")) return false
+        val rawLen = req.headers["content-length"]
+        if (rawLen != null && rawLen.trim() != "0") return false
         val conn = req.headers["connection"].orEmpty().lowercase(Locale.US)
         val clientWants =
             (req.httpVersion == "HTTP/1.1" && !conn.contains("close")) ||
@@ -466,7 +488,8 @@ class WebGuestServer(
         output: OutputStream,
         keepAlive: Boolean,
     ): Boolean {
-        if (publicHandlers.tryHandlePublicRoute(clientIp, req, input, output, keepAlive)) return false
+        val publicKeep = publicHandlers.tryHandlePublicRoute(clientIp, req, input, output, keepAlive)
+        if (publicKeep != null) return publicKeep
         val authResult = authGuard.verifyRequest(clientIp, req.headers, req.query)
         if (!authResult.ok) {
             val extra =
@@ -486,6 +509,7 @@ class WebGuestServer(
                 authResult.statusCode,
                 "text/plain; charset=utf-8",
                 msg.toByteArray(StandardCharsets.UTF_8),
+                keepAlive = false,
                 extraHeaders = extra,
             )
             return false
@@ -507,11 +531,11 @@ class WebGuestServer(
         when (req.method) {
             "GET" -> publicHandlers.handleAuthorizedGet(socket, clientIp, peerId, req, output, keepAlive)
             "POST" -> {
-                publicHandlers.handleAuthorizedPost(clientIp, peerId, req, input, output, keepAlive)
+                publicHandlers.handleAuthorizedPost(clientIp, peerId, req, input, output, keepAlive = false)
                 false
             }
             "DELETE" -> {
-                uploadHandlers.handleAuthorizedDelete(peerId, req, output, keepAlive)
+                uploadHandlers.handleAuthorizedDelete(peerId, req, output)
                 false
             }
             else -> {
@@ -520,6 +544,7 @@ class WebGuestServer(
                     HttpStatus.METHOD_NOT_ALLOWED,
                     "text/plain",
                     "Method Not Allowed\n".toByteArray(StandardCharsets.UTF_8),
+                    keepAlive = false,
                 )
                 false
             }
@@ -558,7 +583,7 @@ class WebGuestServer(
             while (scope.isActive && !closed.get() && !socket.isClosed) {
                 delay(WebGuestDefaults.SSE_KEEPALIVE_MS)
                 synchronized(client.writeLock) {
-                    output.write(": keepalive\n\n".toByteArray(StandardCharsets.UTF_8))
+                    output.write("event: ping\ndata: {}\n\n".toByteArray(StandardCharsets.UTF_8))
                     output.flush()
                 }
             }
@@ -587,6 +612,28 @@ class WebGuestServer(
         sseClients.filter { it.peerId == peerId }.forEach { sendSseToClient(it, "text_message", payload) }
         config.onTextReceived?.invoke(peerId, peerDisplayName(peerId), text)
         return item
+    }
+
+    internal fun deleteGuestText(
+        textId: Int,
+        peerId: String,
+    ): Pair<Int, String?> {
+        if (!currentScope.allowsUpload) {
+            return HttpStatus.FORBIDDEN to "Chế độ hiện tại không cho phép xóa tin nhắn."
+        }
+        val item =
+            texts.firstOrNull { it.id == textId }
+                ?: return HttpStatus.NOT_FOUND to "Không tìm thấy tin nhắn."
+        if (item.sender == "host" || item.peerId.isNullOrBlank() || item.peerId != peerId) {
+            return HttpStatus.FORBIDDEN to "Không có quyền xóa tin nhắn này."
+        }
+        if (!texts.remove(item)) {
+            return HttpStatus.NOT_FOUND to "Không tìm thấy tin nhắn."
+        }
+        touchActivity()
+        val payload = buildJsonObject { put("id", textId) }
+        sseClients.filter { it.peerId == peerId }.forEach { sendSseToClient(it, "text_deleted", payload) }
+        return HttpStatus.OK to null
     }
 
     internal fun updatePeerName(

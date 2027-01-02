@@ -362,6 +362,15 @@ def _on_accept(self: TransferEngine, peer: _Peer, msg: Accept) -> None:
                 valid = tuple(i for i in range(n) if i not in excluded)
                 t.selected_indices = frozenset(valid)
                 t.total_size = sum(t.offer.files[i].size for i in valid)
+        elif msg.file_bitfield is not None:
+            try:
+                bf = Bitfield.from_base64(msg.file_bitfield, n)
+            except ValueError:
+                return
+            valid = tuple(i for i in range(n) if i in bf)
+            if 0 < len(valid) < n:
+                t.selected_indices = frozenset(valid)
+                t.total_size = sum(t.offer.files[i].size for i in valid)
 
 
 def _on_reject(self: TransferEngine, peer: _Peer, msg: Reject) -> None:
