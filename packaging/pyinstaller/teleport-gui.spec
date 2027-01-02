@@ -63,6 +63,14 @@ hiddenimports = collect_submodules("zeroconf")
 _QM_DIR = SRC_DIR / "teleport" / "ui" / "i18n"
 datas = [(str(qm), "teleport/ui/i18n") for qm in sorted(_QM_DIR.glob("*.qm"))]
 
+# Mã JavaScript tĩnh của Web LAN Hub (đọc qua importlib.resources: files("teleport.net") / "web_hub_static").
+_WEB_HUB_STATIC_DIR = SRC_DIR / "teleport" / "net" / "web_hub_static"
+datas += [
+    (str(f), "teleport/net/web_hub_static")
+    for f in sorted(_WEB_HUB_STATIC_DIR.glob("*.js"))
+    if f.is_file()
+]
+
 # Tài sản của ui (đọc qua importlib.resources: files("teleport.ui") / "assets" / ...). Lấy MỌI file trong
 # assets/ (không lọc theo đuôi), để file lạ lọt vào thư mục đó làm third_party.check dừng build thay vì
 # bị bỏ qua lặng lẽ; đích giữ nguyên đường dẫn tương đối với src/.

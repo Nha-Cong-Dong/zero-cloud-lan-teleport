@@ -382,7 +382,7 @@ def test_web_guest_callbacks_suppress_runtime_error_after_delete(
 
     import shiboken6
 
-    from teleport.ui import web_guest_page as wgp
+    from teleport.ui import web_guest_session as wgs
 
     captured_kwargs: dict[str, object] = {}
 
@@ -414,7 +414,7 @@ def test_web_guest_callbacks_suppress_runtime_error_after_delete(
         def shared_files_snapshot(self) -> list[tuple[str, str, Path, int, bool]]:
             return []
 
-    monkeypatch.setattr(wgp, "WebGuestManager", _FakeManager)
+    monkeypatch.setattr(wgs, "WebGuestManager", _FakeManager)
 
     submitted: list[tuple[object, object]] = []
 

@@ -1,4 +1,5 @@
 import org.gradle.api.GradleException
+import org.gradle.api.tasks.Sync
 import java.io.File
 
 plugins {
@@ -84,6 +85,19 @@ android {
         buildConfig = true
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
+            val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
+            test.dependsOn(tasks.named("prepareRobolectricDeps"))
+            test.systemProperty("robolectric.offline", "true")
+            test.systemProperty(
+                "robolectric.dependency.dir",
+                robolectricDepsDir.get().asFile.absolutePath,
+            )
+        }
+    }
+
     packaging {
         resources {
             excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
@@ -113,8 +127,30 @@ dependencies {
     implementation(libs.zxing.core)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     testImplementation(libs.junit4)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
+}
+
+val robolectricSdk34 by configurations.creating {
+    isTransitive = false
+}
+val robolectricSdk35 by configurations.creating {
+    isTransitive = false
+}
+
+dependencies {
+    robolectricSdk34(libs.robolectric.android.all.api34)
+    robolectricSdk35(libs.robolectric.android.all.api35)
+}
+
+tasks.register<Sync>("prepareRobolectricDeps") {
+    from(robolectricSdk34, robolectricSdk35)
+    into(layout.buildDirectory.dir("robolectric-deps"))
 }

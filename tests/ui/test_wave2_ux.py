@@ -485,6 +485,11 @@ def test_text_bubble_long_unbroken_text_has_compact_height_and_footer_copy_butto
     assert bubble.toolTip()
     assert bubble.height() <= expected_msg_h + 32
     # Nút sao chép nằm gọn ở thanh nút tròn bên cạnh thẻ bong bóng (ẩn lúc nghỉ, hiện khi di chuột).
+    # Xóa trạng thái hover giả nếu con trỏ ảo trên CI (Xvfb/offscreen) tình cờ nằm trong khung khi show().
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    QCoreApplication.sendEvent(bubble, QEvent(QEvent.Type.Leave))
+    bubble.set_row_hovered(False)
     assert bubble.copy_button.parentWidget().parentWidget() is bubble
     assert bubble.copy_button.parentWidget().isHidden()
 

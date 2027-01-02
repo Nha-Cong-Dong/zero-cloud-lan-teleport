@@ -767,3 +767,28 @@ async def test_web_guest_preview_endpoint_and_file_meta(tmp_path) -> None:
         assert data["sheets"][0]["rows"] == [["Mặt hàng", "Giá"], ["Cà phê", "35000"]]
     finally:
         await srv.stop()
+
+
+def test_web_hub_static_js_parts_and_syntax(tmp_path) -> None:
+    import shutil
+    import subprocess
+    from importlib import resources
+
+    from teleport.net.web_hub_js import WEB_HUB_JS, WEB_HUB_JS_PARTS
+
+    static_dir = resources.files("teleport.net") / "web_hub_static"
+    for name in WEB_HUB_JS_PARTS:
+        part = static_dir / name
+        assert part.is_file(), f"Thiếu tệp JS tĩnh: {name}"
+        assert part.read_text(encoding="utf-8").strip()
+
+    assert "__WEB_SVG_ICONS_JSON__" not in WEB_HUB_JS
+    assert WEB_HUB_JS.startswith("(function(){")
+    assert WEB_HUB_JS.rstrip().endswith("})();")
+
+    node = shutil.which("node")
+    if node:
+        js_file = tmp_path / "hub.js"
+        js_file.write_text(WEB_HUB_JS, encoding="utf-8")
+        proc = subprocess.run([node, "--check", str(js_file)], capture_output=True, text=True, check=False)
+        assert proc.returncode == 0, f"Lỗi cú pháp JS:\n{proc.stderr}"
